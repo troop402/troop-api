@@ -41,6 +41,19 @@
       margin: 0 auto;
     }
 
+    body.carpool-disabled .section-card,
+    body.carpool-disabled .kpi-grid,
+    body.carpool-disabled .stats-row,
+    body.carpool-disabled #ambiguityAlertBanner,
+    body.carpool-disabled #safetyAlertBanner,
+    body.carpool-disabled #tabularExportBtn,
+    body.carpool-disabled #downloadExcelBtn,
+    body.carpool-disabled #viewCarpoolLink {
+      opacity: 0.42;
+      pointer-events: none;
+      user-select: none;
+    }
+
     header:not(.t402-auth-bar) {
       display: flex;
       justify-content: space-between;
@@ -1456,6 +1469,7 @@
           </div>
           <!-- Navigation -->
           <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+            <button type="button" id="coordCarpoolToggleBtn" class="btn" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">🚫 No Carpool</button>
             <button type="button" id="refreshBtn" class="btn" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">🔄 Refresh</button>
             <a id="viewCarpoolLink" href="#" class="btn">🚗 Carpool View</a>
             <a id="twhSignupLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View or edit sign-ups on Website">🌐 Website Sign-Ups ↗</a>
@@ -1463,6 +1477,18 @@
           </div>
         </div>
       </header>
+
+      <!-- Carpool Disabled Banner (shown when event is marked No Carpool or excluded by default) -->
+      <div id="carpoolDisabledBanner" class="no-print" style="display:none; background:#f8fafc; border:1.5px dashed #94a3b8; border-radius:10px; padding:0.9rem 1.1rem; margin-bottom:1rem; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem;">
+        <div style="display:flex; align-items:center; gap:0.65rem;">
+          <span style="font-size:1.3rem;">🚫</span>
+          <div>
+            <div style="font-weight:800; color:#0f172a; font-size:0.95rem;">Troop Carpool Is Disabled for This Event</div>
+            <div style="font-size:0.82rem; color:#475569; margin-top:2px;">Coordinator worksheet tools are locked until troop carpool is enabled for this event.</div>
+          </div>
+        </div>
+        <button type="button" id="bannerAddCarpoolBtn" class="btn" style="color:#0f766e; border-color:#5eead4; background:#f0fdfa; font-weight:700;" onclick="toggleCoordinatorEventCarpool()">+ Add Carpool</button>
+      </div>
 
       <!-- Disparity Notification Toast (floating, shown if TWH changes while away) -->
       <div id="disparityBanner" class="disparity-banner">
@@ -3082,6 +3108,73 @@
       }
     }
 
+    function updateCoordCarpoolStatusUI() {
+      const status = carpoolBaseline?.carpoolStatus || { isCarpoolCandidate: true, isCarpoolHeuristic: true, carpoolOverride: null };
+      const hasCarpool = status.isCarpoolCandidate !== false;
+      document.body.classList.toggle('carpool-disabled', !hasCarpool);
+
+      const banner = document.getElementById('carpoolDisabledBanner');
+      if (banner) banner.style.display = hasCarpool ? 'none' : 'flex';
+
+      const btn = document.getElementById('coordCarpoolToggleBtn');
+      if (btn) {
+        if (hasCarpool) {
+          btn.textContent = '🚫 No Carpool';
+          btn.style.color = '#991b1b';
+          btn.style.borderColor = '#fecaca';
+          btn.style.background = '#fef2f2';
+          btn.title = 'Mark this event as not providing troop carpool';
+        } else {
+          btn.textContent = '+ Add Carpool';
+          btn.style.color = '#0f766e';
+          btn.style.borderColor = '#5eead4';
+          btn.style.background = '#f0fdfa';
+          btn.title = 'Enable troop carpool for this event';
+        }
+      }
+    }
+
+    async function toggleCoordinatorEventCarpool() {
+      const status = carpoolBaseline?.carpoolStatus || { isCarpoolCandidate: true, isCarpoolHeuristic: true, carpoolOverride: null };
+      const hasCarpool = status.isCarpoolCandidate !== false;
+      const nextEnabled = hasCarpool ? false : (status.isCarpoolHeuristic ? null : true);
+      const btn = document.getElementById('coordCarpoolToggleBtn');
+      const bannerBtn = document.getElementById('bannerAddCarpoolBtn');
+      if (btn) btn.disabled = true;
+      if (bannerBtn) bannerBtn.disabled = true;
+      try {
+        const res = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ carpoolEnabled: nextEnabled }),
+        });
+        if (!res.ok) throw new Error('Failed to save carpool setting');
+        if (!carpoolBaseline) carpoolBaseline = {};
+        carpoolBaseline.carpoolStatus = {
+          isCarpoolHeuristic: Boolean(status.isCarpoolHeuristic),
+          carpoolOverride: nextEnabled,
+          isCarpoolCandidate: nextEnabled !== null ? nextEnabled : Boolean(status.isCarpoolHeuristic),
+        };
+        try {
+          const cachedEvs = JSON.parse(localStorage.getItem('twh_manager_events_cache') || '[]');
+          if (Array.isArray(cachedEvs)) {
+            const match = cachedEvs.find(e => String(e.id) === String(eventId));
+            if (match) {
+              match.carpoolOverride = nextEnabled;
+              match.isCarpoolCandidate = carpoolBaseline.carpoolStatus.isCarpoolCandidate;
+              localStorage.setItem('twh_manager_events_cache', JSON.stringify(cachedEvs));
+            }
+          }
+        } catch {}
+        updateCoordCarpoolStatusUI();
+      } catch (err) {
+        alert('Could not update event carpool setting: ' + (err.message || err));
+      } finally {
+        if (btn) btn.disabled = false;
+        if (bannerBtn) bannerBtn.disabled = false;
+      }
+    }
+
     function renderPage() {
       const meta = carpoolBaseline.meta || {};
       const loc = (localDraft && localDraft.location !== undefined) ? localDraft.location : (meta.location || '');
@@ -3139,6 +3232,7 @@
       }
 
       document.getElementById('viewCarpoolLink').href = `/carpool.html?id=${encodeURIComponent(eventId)}`;
+      updateCoordCarpoolStatusUI();
 
       // Render Ambiguity Alert Banner (Deduplicated across TO and FROM legs)
       const ambiguityBanner = document.getElementById('ambiguityAlertBanner');

@@ -253,24 +253,40 @@
         container.className = 'event-grid';
         container.innerHTML = filtered.map((ev) => {
           const id = encodeURIComponent(ev.id);
-          const coordBtn = caps.canCoordinate
-            ? `<a href="/coordinator.html?id=${id}" class="btn btn-coord">Coordinator</a>`
+          const hasCarpool = Boolean(ev.isCarpoolCandidate);
+          const cardStyle = hasCarpool
+            ? ''
+            : 'background:#f8fafc;border-style:dashed;border-color:#cbd5e1;box-shadow:none;';
+          const headerStyle = hasCarpool ? '' : 'opacity:0.62;';
+          const noCarpoolBadge = !hasCarpool
+            ? `<span class="event-type" style="background:#f1f5f9;color:#475569;margin-left:0.3rem;">No Troop Carpool</span>`
             : '';
-          const noCarpoolBadge = ev.carpoolOverride === false
-            ? `<span class="event-type" style="background:#fef2f2;color:#b91c1c;margin-left:0.3rem;">No Troop Carpool</span>`
-            : '';
-          let toggleCarpoolBtn = '';
-          if (caps.canCoordinate) {
-            if (ev.isCarpoolCandidate) {
-              toggleCarpoolBtn = `<button type="button" class="btn btn-coord" style="flex:0 0 auto;font-size:0.78rem;padding:0.45rem 0.65rem;color:#991b1b;border-color:#fecaca;background:#fef2f2;" data-carpool-toggle="${id}" data-next-enabled="false" title="Mark this event as not providing troop carpool">🚫 No Carpool</button>`;
-            } else {
-              const nextVal = ev.isCarpoolHeuristic ? 'auto' : 'true';
-              toggleCarpoolBtn = `<button type="button" class="btn btn-coord" style="flex:0 0 auto;font-size:0.78rem;padding:0.45rem 0.65rem;color:#0f766e;border-color:#99f6e4;background:#f0fdfa;" data-carpool-toggle="${id}" data-next-enabled="${nextVal}" title="Add troop carpool to this event">+ Carpool</button>`;
-            }
+
+          let actionsHtml = '';
+          if (hasCarpool) {
+            const coordBtn = caps.canCoordinate
+              ? `<a href="/coordinator.html?id=${id}" class="btn btn-coord">Coordinator</a>`
+              : '';
+            const disableBtn = caps.canCoordinate
+              ? `<button type="button" class="btn btn-coord" style="flex:0 0 auto;font-size:0.78rem;padding:0.45rem 0.65rem;color:#991b1b;border-color:#fecaca;background:#fef2f2;" data-carpool-toggle="${id}" data-next-enabled="false" title="Mark this event as not providing troop carpool">🚫 No Carpool</button>`
+              : '';
+            actionsHtml = `
+              <a href="/carpool.html?id=${id}" class="btn btn-primary">View Carpool</a>
+              ${coordBtn}
+              ${disableBtn}
+            `;
+          } else if (caps.canCoordinate) {
+            const nextVal = ev.isCarpoolHeuristic ? 'auto' : 'true';
+            actionsHtml = `
+              <button type="button" class="btn btn-coord" style="flex:1;color:#0f766e;border-color:#5eead4;background:#f0fdfa;" data-carpool-toggle="${id}" data-next-enabled="${nextVal}" title="Enable troop carpool for this event">+ Add Carpool</button>
+            `;
+          } else {
+            actionsHtml = `<span style="font-size:0.8rem;color:#64748b;font-style:italic;">No troop carpool organized for this event</span>`;
           }
+
           return `
-            <article class="event-card">
-              <div>
+            <article class="event-card" style="${cardStyle}">
+              <div style="${headerStyle}">
                 <div>
                   <span class="event-type">${window.TroopUtils.escapeHtml(ev.eventType || 'Troop Event')}</span>
                   ${noCarpoolBadge}
@@ -282,9 +298,7 @@
                 </div>
               </div>
               <div class="card-actions">
-                <a href="/carpool.html?id=${id}" class="btn btn-primary">View Carpool</a>
-                ${coordBtn}
-                ${toggleCarpoolBtn}
+                ${actionsHtml}
               </div>
             </article>
           `;

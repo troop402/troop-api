@@ -4436,8 +4436,25 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
   }
 
   try {
-    const carpool = await fetchEventCarpoolDetails({ eventId, forceRefresh });
-    return res.status(200).json(carpool);
+    const [carpool, settings] = await Promise.all([
+      fetchEventCarpoolDetails({ eventId, forceRefresh }),
+      readEventSettings(),
+    ]);
+    const setting = settings[String(eventId)] || null;
+    const cachedEv = (cache.upcomingEvents?.events || []).find((e) => String(e.id) === String(eventId));
+    const isCarpoolHeuristic = cachedEv
+      ? Boolean(cachedEv.isCarpoolCandidate)
+      : (carpool.meta && typeof carpool.meta.isCarpoolCandidate === 'boolean' ? carpool.meta.isCarpoolCandidate : true);
+    const carpoolOverride = typeof setting?.carpoolEnabled === 'boolean' ? setting.carpoolEnabled : null;
+    const isCarpoolCandidate = carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic;
+    return res.status(200).json({
+      ...carpool,
+      carpoolStatus: {
+        isCarpoolHeuristic,
+        carpoolOverride,
+        isCarpoolCandidate,
+      },
+    });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to retrieve event carpool details.' });
   }

@@ -825,19 +825,27 @@
 
     function updateToggleCarpoolBtn(ev) {
       const btn = document.getElementById('toggleCarpoolSettingBtn');
+      const hasCarpool = Boolean(ev?.isCarpoolCandidate);
+      ['openCarpoolLink', 'openCoordinatorLink', 'tabularExportBtn', 'downloadExcelBtn'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.opacity = hasCarpool ? '' : '0.4';
+        el.style.pointerEvents = hasCarpool ? '' : 'none';
+        if (el.tagName === 'BUTTON') el.disabled = !hasCarpool;
+      });
       if (!btn || !ev) return;
-      if (ev.isCarpoolCandidate) {
+      if (hasCarpool) {
         btn.textContent = '🚫 No Carpool';
         btn.style.color = '#991b1b';
         btn.style.borderColor = '#fecaca';
         btn.style.background = '#fef2f2';
         btn.title = 'Mark this event as not providing troop carpool';
       } else {
-        btn.textContent = '+ Carpool';
+        btn.textContent = '+ Add Carpool';
         btn.style.color = '#0f766e';
-        btn.style.borderColor = '#99f6e4';
+        btn.style.borderColor = '#5eead4';
         btn.style.background = '#f0fdfa';
-        btn.title = 'Add troop carpool to this event';
+        btn.title = 'Enable troop carpool for this event';
       }
     }
 
