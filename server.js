@@ -7,6 +7,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { pathToFileURL } from 'url';
 import { buildCarpoolWorkbook, buildTabularWorkbook } from './excel-export.js';
+import { createStorage } from './storage.js';
 
 try {
   process.loadEnvFile?.();
@@ -16,6 +17,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3080;
+const storage = createStorage();
 
 // Security & Authentication Configuration
 const TROOP_APP_KEY = process.env.TROOP_APP_KEY || 'troop402-app-access';
@@ -68,13 +70,58 @@ function verifySignedToken(token) {
     if (payload.exp && Date.now() > payload.exp) {
       return null; // Expired
     }
-    if (payload.authAt && (Date.now() - payload.authAt > COORDINATOR_MAX_SESSION_MS)) {
+    // Apply legacy 24h ceiling only to legacy coordinator tokens (not 90-day user sessions)
+    if (payload.sessionType !== 'user_session' && payload.authAt && (Date.now() - payload.authAt > COORDINATOR_MAX_SESSION_MS)) {
       return null; // Exceeded absolute max session duration (e.g. 24 hours)
     }
     return payload;
   } catch {
     return null;
   }
+}
+
+const SESSION_COOKIE_NAME = 'twh_session';
+const SESSION_MAX_AGE_DAYS = process.env.SESSION_MAX_AGE_DAYS !== undefined
+  ? Math.max(1, parseFloat(process.env.SESSION_MAX_AGE_DAYS) || 90)
+  : 90;
+const SESSION_MAX_AGE_MS = Math.round(SESSION_MAX_AGE_DAYS * 24 * 60 * 60 * 1000);
+
+function parseCookies(req) {
+  const header = req.headers?.cookie || '';
+  const out = {};
+  if (!header) return out;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+  }
+  return out;
+}
+
+function setSessionCookie(res, token) {
+  const maxAgeSec = Math.floor(SESSION_MAX_AGE_MS / 1000);
+  const isProd = process.env.NODE_ENV === 'production';
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSec}`,
+  ];
+  if (isProd) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
 function extractBearerToken(req) {
@@ -88,43 +135,118 @@ function extractBearerToken(req) {
   return null;
 }
 
-// Role-Based Access Control Middleware
+function extractSessionToken(req) {
+  const cookies = parseCookies(req);
+  if (cookies[SESSION_COOKIE_NAME]) {
+    return cookies[SESSION_COOKIE_NAME];
+  }
+  return extractBearerToken(req);
+}
+
+function getRealCapabilities(payload) {
+  if (!payload) {
+    return { canView: false, canDrive: false, canCoordinate: false, canAdmin: false };
+  }
+
+  // Dynamically re-evaluate capabilities against live cached 45973/46073 maps when available
+  if (payload.sessionType === 'user_session' && payload.authMethod !== 'demo' && payload.userId && cache.rosterSummary?.security) {
+    const sec = cache.rosterSummary.security;
+    const liveUser = sec.usersByUserId.get(String(payload.userId).toLowerCase());
+    if (liveUser) {
+      return resolveUserCapabilities(liveUser, sec);
+    }
+  }
+
+  if (payload.capabilities && typeof payload.capabilities === 'object') {
+    return {
+      canView: Boolean(payload.capabilities.canView),
+      canDrive: Boolean(payload.capabilities.canDrive),
+      canCoordinate: Boolean(payload.capabilities.canCoordinate),
+      canAdmin: Boolean(payload.capabilities.canAdmin),
+    };
+  }
+
+  // Legacy token backwards compatibility
+  const hasCoord = payload.role === 'coordinator' ||
+    (Array.isArray(payload.roles) && (payload.roles.includes('coordinator') || payload.roles.includes('Event Planner')));
+  const hasView = hasCoord || payload.role === 'viewer' ||
+    (Array.isArray(payload.roles) && (payload.roles.includes('viewer') || payload.roles.includes('Adult') || payload.roles.includes('Scout')));
+  return {
+    canView: Boolean(hasView),
+    canDrive: Boolean(hasCoord),
+    canCoordinate: Boolean(hasCoord),
+    canAdmin: Array.isArray(payload.roles) && payload.roles.some((r) => String(r).toLowerCase() === 'site administrator'),
+  };
+}
+
+function getEffectiveCapabilities(payload) {
+  const realCaps = getRealCapabilities(payload);
+  if (realCaps.canAdmin && payload?.previewRole) {
+    const mode = String(payload.previewRole).toLowerCase();
+    if (mode === 'coordinator') {
+      return { canView: true, canDrive: true, canCoordinate: true, canAdmin: false };
+    }
+    if (mode === 'driver') {
+      return { canView: true, canDrive: true, canCoordinate: false, canAdmin: false };
+    }
+    if (mode === 'viewer' || mode === 'scout') {
+      return { canView: true, canDrive: false, canCoordinate: false, canAdmin: false };
+    }
+  }
+  return realCaps;
+}
+
+function checkRequirement(caps, requiredRole) {
+  if (requiredRole === 'admin' || requiredRole === 'canAdmin') return Boolean(caps.canAdmin);
+  if (requiredRole === 'coordinator' || requiredRole === 'canCoordinate') return Boolean(caps.canCoordinate);
+  if (requiredRole === 'driver' || requiredRole === 'canDrive') return Boolean(caps.canDrive);
+  return Boolean(caps.canView);
+}
+
+// Role & Capability-Based Access Control Middleware (Cookie + Bearer + TROOP_APP_KEY)
 function requireRole(requiredRole = 'viewer') {
   return (req, res, next) => {
-    const token = extractBearerToken(req);
+    const token = extractSessionToken(req);
     if (token) {
       const payload = verifySignedToken(token);
       if (payload) {
-        const hasCoordinatorRole = payload.role === 'coordinator' ||
-          (Array.isArray(payload.roles) && (payload.roles.includes('coordinator') || payload.roles.includes('Event Planner')));
-        const hasViewerRole = payload.role === 'viewer' || payload.role === 'coordinator' ||
-          (Array.isArray(payload.roles) && (payload.roles.includes('viewer') || payload.roles.includes('Adult') || payload.roles.includes('coordinator') || payload.roles.includes('Event Planner')));
-
-        if (requiredRole === 'coordinator' && !hasCoordinatorRole) {
-          return res.status(403).json({ error: 'Forbidden: Coordinator privileges required.' });
+        const caps = getEffectiveCapabilities(payload);
+        if (!checkRequirement(caps, requiredRole)) {
+          const roleLabelMap = {
+            admin: 'Admin',
+            canAdmin: 'Admin',
+            coordinator: 'Coordinator',
+            canCoordinate: 'Coordinator',
+            driver: 'Driver',
+            canDrive: 'Driver',
+            viewer: 'Viewer',
+            canView: 'Viewer',
+          };
+          const roleLabel = roleLabelMap[requiredRole] || requiredRole;
+          return res.status(403).json({ error: `Forbidden: ${roleLabel} privileges required.` });
         }
-        if (requiredRole === 'viewer' && !hasViewerRole) {
-          return res.status(403).json({ error: 'Forbidden: Viewer privileges required.' });
-        }
-        req.user = payload;
-        if (hasCoordinatorRole) {
-          req.coordinator = payload;
+        req.user = { ...payload, capabilities: caps };
+        if (caps.canCoordinate) {
+          req.coordinator = req.user;
         }
         return next();
       }
-      // If token is invalid or expired and coordinator role is required, fail with 401
-      if (requiredRole === 'coordinator') {
+      if (requiredRole === 'coordinator' || requiredRole === 'canCoordinate' || requiredRole === 'admin' || requiredRole === 'canAdmin') {
         return res.status(401).json({ error: 'Invalid or expired session token.' });
       }
-      // For viewer role, do not abort immediately: fall through to check x-troop-key or ?key=
     }
 
-    // Support legacy x-troop-key or ?key= parameter for viewer access
-    if (requiredRole === 'viewer') {
+    // Retain TROOP_APP_KEY for machine/website-to-API endpoints without user auth
+    if (requiredRole === 'viewer' || requiredRole === 'canView') {
       const expectedKey = process.env.TROOP_APP_KEY || TROOP_APP_KEY;
       const providedKey = req.headers['x-troop-key'] || req.query.key;
       if (providedKey && providedKey === expectedKey) {
-        req.user = { role: 'viewer', exp: null };
+        req.user = {
+          role: 'viewer',
+          authMethod: 'app_key',
+          capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+          exp: null,
+        };
         return next();
       }
     }
@@ -134,14 +256,103 @@ function requireRole(requiredRole = 'viewer') {
 }
 
 const requireViewerAuth = requireRole('viewer');
+const requireDriverAuth = requireRole('canDrive');
 const requireCoordinatorAuth = requireRole('coordinator');
+const requireAdminAuth = requireRole('canAdmin');
 const requireAppAuth = requireViewerAuth; // Alias for consistency
+
+function renderAccessDeniedHtml(requiredLabel = 'Coordinator') {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Access Denied — Troop 402 Carpool</title>
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; }
+    .denied-wrap { max-width: 520px; margin: 4rem auto; padding: 2rem; background: #fff; border: 1px solid #e2e8f0; border-radius: 14px; text-align: center; box-shadow: 0 6px 20px rgba(15,23,42,0.06); }
+    .denied-wrap h1 { margin: 0.5rem 0; font-size: 1.4rem; color: #991b1b; }
+    .denied-wrap p { color: #475569; line-height: 1.5; font-size: 0.94rem; }
+    .denied-btn { display: inline-block; margin-top: 1rem; padding: 0.65rem 1.2rem; background: #2563eb; color: #fff; text-decoration: none; border-radius: 9px; font-weight: 700; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <main class="denied-wrap">
+    <div style="font-size:2.4rem;">🔒</div>
+    <h1>Access Denied</h1>
+    <p>Your current account does not have <strong>${requiredLabel}</strong> permissions required to view this page.</p>
+    <p style="font-size:0.84rem; color:#64748b;">If you signed in with the wrong account, use <strong>Log Out</strong> in the top bar to switch accounts.</p>
+    <a class="denied-btn" href="/">Return to Events Home</a>
+  </main>
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+</body>
+</html>`;
+}
+
+// Global Auth Gate Middleware (runs BEFORE express.static to protect all pages)
+function globalPageAuthMiddleware(req, res, next) {
+  const p = req.path || '/';
+
+  // Public allowlist: health checks, login page, auth API, shared UI assets
+  if (
+    p === '/healthz'
+    || p === '/api/health'
+    || p === '/login'
+    || p === '/login.html'
+    || p === '/favicon.ico'
+    || p.startsWith('/api/auth/')
+    || p.startsWith('/shared/')
+  ) {
+    return next();
+  }
+
+  // Let API routes handle their own 401/403 JSON auth via requireRole(...)
+  if (p.startsWith('/api/')) {
+    return next();
+  }
+
+  // Friendly redirect routes (/carpool/:id, /coordinator/:id, /manager) preserve query redirect
+  if (/^\/(carpool|coordinator)\/\d+$/.test(p) || p === '/manager') {
+    return next();
+  }
+
+  // Browser / HTML route: require valid session cookie (or Bearer token)
+  const token = extractSessionToken(req);
+  const payload = token ? verifySignedToken(token) : null;
+
+  if (!payload) {
+    const returnTo = encodeURIComponent(req.originalUrl || '/');
+    return res.redirect(302, `/login?returnTo=${returnTo}`);
+  }
+
+  const caps = getEffectiveCapabilities(payload);
+  req.user = { ...payload, capabilities: caps };
+
+  // Enforce page-level capability gates
+  if ((p === '/coordinator.html' || p === '/manager.html') && !caps.canCoordinate) {
+    return res.status(403).type('html').send(renderAccessDeniedHtml('Coordinator (Maintain Events)'));
+  }
+  if ((p === '/admin.html' || p === '/admin') && !caps.canAdmin) {
+    return res.status(403).type('html').send(renderAccessDeniedHtml('Site Administrator'));
+  }
+  if ((p === '/driver.html' || p === '/driver') && !caps.canDrive) {
+    return res.status(403).type('html').send(renderAccessDeniedHtml('Driver'));
+  }
+
+  return next();
+}
+
+const ROSTER_CACHE_TTL_MS = process.env.ROSTER_CACHE_TTL_MS !== undefined
+  ? Math.max(0, parseInt(process.env.ROSTER_CACHE_TTL_MS, 10) || 0)
+  : 12 * 60 * 60 * 1000; // default 12 hours
 
 const cache = {
   rosterBuffer: null,
   rosterSummary: null,
   rosterTimestamp: 0,
-  rosterTtlMs: 12 * 60 * 60 * 1000, // 12 hours
+  rosterTtlMs: ROSTER_CACHE_TTL_MS,
 
   events: null,
   eventsTimestamp: 0,
@@ -161,6 +372,10 @@ let activeEventsPromise = null;
 const activeCarpoolPromises = new Map();
 
 app.use(express.json());
+app.use(globalPageAuthMiddleware);
+app.get('/login', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'login.html'));
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get(['/healthz', '/api/health'], (_req, res) => {
@@ -307,13 +522,13 @@ function invalidateTwhSession() {
   cachedTwhSessionKey = '';
 }
 
-async function authenticateTroopWebHost({ troopUrl, username, password }, forceFresh = false) {
+async function authenticateTroopWebHost({ troopUrl, username, password }, forceFresh = false, cacheSession = true) {
   if (!troopUrl || !username || !password) {
     throw new Error('Missing troopUrl, username, or password.');
   }
 
   const sessionKey = `${troopUrl}|${username}`;
-  if (!forceFresh && cachedTwhSession && cachedTwhSessionKey === sessionKey && Date.now() < cachedTwhSessionExpiresAt) {
+  if (cacheSession && !forceFresh && cachedTwhSession && cachedTwhSessionKey === sessionKey && Date.now() < cachedTwhSessionExpiresAt) {
     return cachedTwhSession;
   }
 
@@ -391,16 +606,23 @@ async function authenticateTroopWebHost({ troopUrl, username, password }, forceF
     const authenticatedResponse = await client.get(new URL(redirectUrl, postUrl).toString(), {
       followRedirect: false,
     });
+    const bodyStr = String(authenticatedResponse.body || '');
+    const isLoggedIn = !/Invalid User ID|invalid password|Log On\s*</i.test(bodyStr)
+      && (/Log Off|Menu_Item_ID=|formCustom\.aspx/i.test(bodyStr) || authenticatedResponse.statusCode === 200);
 
-    sessionResult = { client, rootUrl, loginUrl: authenticatedResponse.url, authenticatedResponse };
+    sessionResult = { client, rootUrl, loginUrl: authenticatedResponse.url, authenticatedResponse, isLoggedIn };
   } else {
-    sessionResult = { client, rootUrl, loginUrl: loginResponse.url, authenticatedResponse: loginPostResponse };
+    const bodyStr = String(loginPostResponse.body || '');
+    const isLoggedIn = /Log Off/i.test(bodyStr) && !/Invalid User ID|invalid password/i.test(bodyStr);
+    sessionResult = { client, rootUrl, loginUrl: loginResponse.url, authenticatedResponse: loginPostResponse, isLoggedIn };
   }
 
-  cachedTwhSession = sessionResult;
-  cachedTwhSessionKey = sessionKey;
-  cachedTwhSessionExpiresAt = Date.now() + TWH_SESSION_TTL_MS;
-  ensureTwhKeepAlive();
+  if (cacheSession) {
+    cachedTwhSession = sessionResult;
+    cachedTwhSessionKey = sessionKey;
+    cachedTwhSessionExpiresAt = Date.now() + TWH_SESSION_TTL_MS;
+    ensureTwhKeepAlive();
+  }
 
   return sessionResult;
 }
@@ -684,21 +906,49 @@ async function downloadRosterExport(session) {
 async function fetchRosterFromTroopWebHost(config) {
   let session = await authenticateTroopWebHost(config);
   try {
-    const [rosterBuffer, crossRef52053Buffer, crossRef52055Buffer] = await Promise.all([
+    const [
+      rosterBuffer,
+      crossRef52053Buffer,
+      crossRef52055Buffer,
+      userPerm45973Buffer,
+      taskRole46073Buffer,
+    ] = await Promise.all([
       downloadRosterExport(session),
       downloadReportExport(session, 52053).catch(() => null),
       downloadReportExport(session, 52055).catch(() => null),
+      downloadReportExport(session, 45973).catch(() => null),
+      downloadReportExport(session, 46073).catch(() => null),
     ]);
-    return { rosterBuffer, crossRef52053Buffer, crossRef52055Buffer };
+    return {
+      rosterBuffer,
+      crossRef52053Buffer,
+      crossRef52055Buffer,
+      userPerm45973Buffer,
+      taskRole46073Buffer,
+    };
   } catch (err) {
     invalidateTwhSession();
     session = await authenticateTroopWebHost(config, true);
-    const [rosterBuffer, crossRef52053Buffer, crossRef52055Buffer] = await Promise.all([
+    const [
+      rosterBuffer,
+      crossRef52053Buffer,
+      crossRef52055Buffer,
+      userPerm45973Buffer,
+      taskRole46073Buffer,
+    ] = await Promise.all([
       downloadRosterExport(session),
       downloadReportExport(session, 52053).catch(() => null),
       downloadReportExport(session, 52055).catch(() => null),
+      downloadReportExport(session, 45973).catch(() => null),
+      downloadReportExport(session, 46073).catch(() => null),
     ]);
-    return { rosterBuffer, crossRef52053Buffer, crossRef52055Buffer };
+    return {
+      rosterBuffer,
+      crossRef52053Buffer,
+      crossRef52055Buffer,
+      userPerm45973Buffer,
+      taskRole46073Buffer,
+    };
   }
 }
 
@@ -804,7 +1054,194 @@ function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, mem
   return { scoutToParents, adultToScouts };
 }
 
-function computeRosterSummary(csvBuffer, crossRef52053Buffer = null, crossRef52055Buffer = null) {
+function extract10DigitPhones(...values) {
+  const nums = new Set();
+  for (const val of values) {
+    if (!val) continue;
+    const parts = String(val).split(/[\/,;]+/);
+    for (const p of parts) {
+      let digits = p.replace(/\D/g, '');
+      if (digits.length === 11 && digits.startsWith('1')) {
+        digits = digits.slice(1);
+      }
+      if (digits.length === 10) {
+        nums.add(digits);
+      }
+    }
+  }
+  return Array.from(nums);
+}
+
+/**
+ * Compute authoritative TWH security maps from:
+ *  - Menu_Item_ID=45973 (User Permissions Report CSV: User Name, User ID, Role, Role Description)
+ *  - Menu_Item_ID=46073 (Task Role Report CSV: Authorized Task, Task Description, Role, Role Description)
+ */
+function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersByName) {
+  const rolesByTask = new Map();
+  const tasksByRole = new Map();
+  const usersByUserId = new Map();
+  const usersByName = new Map();
+  const usersByPhone = new Map();
+
+  // 1. Parse 46073 (Task Role Report)
+  if (taskRole46073Buffer) {
+    const text = Buffer.isBuffer(taskRole46073Buffer)
+      ? taskRole46073Buffer.toString('utf8')
+      : String(taskRole46073Buffer);
+    const rows = parseCsv(text);
+    for (const r of rows) {
+      const task = String(r['Authorized Task'] || r.Task || '').trim();
+      const role = String(r.Role || '').trim();
+      if (!task || !role) continue;
+      // Guard against TWH rows where an unassigned task has its description shifted into the Role column
+      if (role.length > 60 && role.includes(' ')) continue;
+
+      const taskKey = task.toLowerCase();
+      if (!rolesByTask.has(taskKey)) rolesByTask.set(taskKey, new Set());
+      rolesByTask.get(taskKey).add(role);
+
+      const roleKey = role.toLowerCase();
+      if (!tasksByRole.has(roleKey)) tasksByRole.set(roleKey, new Set());
+      tasksByRole.get(roleKey).add(task);
+    }
+  }
+
+  // 2. Parse 45973 (User Permissions Report)
+  if (userPerm45973Buffer) {
+    const text = Buffer.isBuffer(userPerm45973Buffer)
+      ? userPerm45973Buffer.toString('utf8')
+      : String(userPerm45973Buffer);
+    const rows = parseCsv(text);
+    const grouped = new Map();
+
+    for (const r of rows) {
+      const rawName = String(r['User Name'] || '').trim();
+      const userId = String(r['User ID'] || '').trim();
+      const role = String(r.Role || '').trim();
+      if (!userId) continue;
+
+      const uidKey = userId.toLowerCase();
+      if (!grouped.has(uidKey)) {
+        grouped.set(uidKey, { userId, rawName, roles: [] });
+      }
+      const entry = grouped.get(uidKey);
+      if (role && !entry.roles.includes(role)) {
+        entry.roles.push(role);
+      }
+    }
+
+    for (const [uidKey, entry] of grouped.entries()) {
+      // Link to authoritative roster member via exact name or quoted-nickname variations
+      let member = membersByName?.get(entry.rawName.toLowerCase()) || null;
+      if (!member && membersByName && entry.rawName) {
+        const vars = getNameVariations(entry.rawName);
+        for (const v of vars) {
+          if (membersByName.has(v)) {
+            member = membersByName.get(v);
+            break;
+          }
+        }
+      }
+
+      const canonicalName = member?.name || entry.rawName;
+      const isAdult = member
+        ? Boolean(member.isAdult)
+        : entry.roles.some((r) => /^(Adult|Adult Leader|ASM Leader|Event Planner|Site Administrator)$/i.test(r));
+      const phones = member
+        ? extract10DigitPhones(member.cellPhone, member.homePhone, member.workPhone, member.phone)
+        : [];
+
+      const userRecord = {
+        userId: entry.userId,
+        name: canonicalName,
+        rawUserName: entry.rawName,
+        displayName: member?.displayName || toDisplayName(canonicalName),
+        isAdult,
+        roles: entry.roles,
+        email: member?.email || '',
+        phone: member?.phone || '',
+        phones,
+        patrol: member?.patrol || '',
+        leadership: member?.leadership || '',
+        linkedToRoster: Boolean(member),
+      };
+
+      usersByUserId.set(uidKey, userRecord);
+
+      // Index by canonical name and all variations
+      const nameKeys = new Set([
+        canonicalName.toLowerCase(),
+        ...getNameVariations(canonicalName),
+        ...getNameVariations(entry.rawName),
+      ]);
+      for (const nk of nameKeys) {
+        if (nk && !usersByName.has(nk)) {
+          usersByName.set(nk, userRecord);
+        }
+      }
+
+      // Index by normalized 10-digit phone numbers (supporting shared phones)
+      for (const num of phones) {
+        const list = usersByPhone.get(num) || [];
+        if (!list.some((u) => u.userId.toLowerCase() === uidKey)) {
+          list.push(userRecord);
+        }
+        usersByPhone.set(num, list);
+      }
+    }
+  }
+
+  return {
+    rolesByTask,
+    tasksByRole,
+    usersByUserId,
+    usersByName,
+    usersByPhone,
+  };
+}
+
+/**
+ * Derive explicit 4-tier capabilities from TWH roles + 46073 Task-Role mapping:
+ *  - canView:       any authenticated TWH user
+ *  - canCoordinate: strictly driven by TWH Task "Maintain Events" (no manual overrides)
+ *  - canAdmin:      TWH Role "Site Administrator"
+ *  - canDrive:      Adult member authorized for "Sign Myself Up For Events" (or canCoordinate)
+ */
+function resolveUserCapabilities(userRecord, securityMaps) {
+  if (!userRecord) {
+    return { canView: false, canDrive: false, canCoordinate: false, canAdmin: false };
+  }
+
+  const roles = Array.isArray(userRecord.roles) ? userRecord.roles : [];
+  const roleSetLower = new Set(roles.map((r) => String(r).toLowerCase()));
+  const rolesByTask = securityMaps?.rolesByTask || new Map();
+
+  function hasTask(taskName) {
+    const allowedRoles = rolesByTask.get(String(taskName).toLowerCase());
+    if (!allowedRoles || allowedRoles.size === 0) return false;
+    for (const r of allowedRoles) {
+      if (roleSetLower.has(String(r).toLowerCase())) return true;
+    }
+    return false;
+  }
+
+  const canView = true;
+  const canCoordinate = hasTask('Maintain Events');
+  const canAdmin = roleSetLower.has('site administrator');
+  const canSignUpSelf = hasTask('Sign Myself Up For Events');
+  const canDrive = Boolean(userRecord.isAdult) && (canSignUpSelf || canCoordinate);
+
+  return { canView, canDrive, canCoordinate, canAdmin };
+}
+
+function computeRosterSummary(
+  csvBuffer,
+  crossRef52053Buffer = null,
+  crossRef52055Buffer = null,
+  userPerm45973Buffer = null,
+  taskRole46073Buffer = null,
+) {
   const text = csvBuffer.toString('utf8');
   const records = parseCsv(text);
 
@@ -901,6 +1338,7 @@ function computeRosterSummary(csvBuffer, crossRef52053Buffer = null, crossRef520
   }
 
   const crossRef = computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, membersByName);
+  const security = computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersByName);
 
   return {
     totalMembers: records.length,
@@ -908,7 +1346,44 @@ function computeRosterSummary(csvBuffer, crossRef52053Buffer = null, crossRef520
     adultsCount,
     membersByName,
     crossRef,
+    security,
   };
+}
+
+async function hydrateRosterFromStorage() {
+  try {
+    const bundle = await storage.getCache('roster-bundle');
+    if (!bundle || !bundle.rosterCsv) return null;
+    const rosterBuffer = Buffer.from(bundle.rosterCsv, 'utf8');
+    const crossRef52053Buffer = bundle.crossRef52053Csv ? Buffer.from(bundle.crossRef52053Csv, 'utf8') : null;
+    const crossRef52055Buffer = bundle.crossRef52055Csv ? Buffer.from(bundle.crossRef52055Csv, 'utf8') : null;
+    const userPerm45973Buffer = bundle.userPerm45973Csv ? Buffer.from(bundle.userPerm45973Csv, 'utf8') : null;
+    const taskRole46073Buffer = bundle.taskRole46073Csv ? Buffer.from(bundle.taskRole46073Csv, 'utf8') : null;
+    const summary = computeRosterSummary(
+      rosterBuffer,
+      crossRef52053Buffer,
+      crossRef52055Buffer,
+      userPerm45973Buffer,
+      taskRole46073Buffer,
+    );
+    const ts = bundle.cachedAt ? new Date(bundle.cachedAt).getTime() : Date.now();
+    cache.rosterBuffer = rosterBuffer;
+    cache.crossRef52053Buffer = crossRef52053Buffer;
+    cache.crossRef52055Buffer = crossRef52055Buffer;
+    cache.userPerm45973Buffer = userPerm45973Buffer;
+    cache.taskRole46073Buffer = taskRole46073Buffer;
+    cache.rosterSummary = summary;
+    cache.rosterTimestamp = Number.isNaN(ts) ? Date.now() : ts;
+    return {
+      buffer: rosterBuffer,
+      summary,
+      cachedAt: new Date(cache.rosterTimestamp).toISOString(),
+      fresh: true,
+      hydratedFromStorage: true,
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function getRosterData(forceRefresh = false) {
@@ -921,6 +1396,19 @@ async function getRosterData(forceRefresh = false) {
     };
   }
 
+  // Tier 1 Hydrate-First Policy: if in-memory cache is cold, hydrate instantly from storage.js
+  // and trigger a non-blocking background TWH refresh if persisted data is older than TTL.
+  if (!forceRefresh && !cache.rosterSummary) {
+    const hydrated = await hydrateRosterFromStorage();
+    if (hydrated) {
+      if (!isRosterCacheFresh()) {
+        // Trigger non-blocking background refresh (never blocks caller or crashes if TWH is down)
+        getRosterData(true).catch(() => {});
+      }
+      return hydrated;
+    }
+  }
+
   if (activeRosterPromise) {
     return activeRosterPromise;
   }
@@ -931,18 +1419,42 @@ async function getRosterData(forceRefresh = false) {
     const rosterBuffer = Buffer.isBuffer(fetchResult) ? fetchResult : fetchResult.rosterBuffer;
     const crossRef52053Buffer = fetchResult.crossRef52053Buffer || null;
     const crossRef52055Buffer = fetchResult.crossRef52055Buffer || null;
-    const summary = computeRosterSummary(rosterBuffer, crossRef52053Buffer, crossRef52055Buffer);
+    const userPerm45973Buffer = fetchResult.userPerm45973Buffer || null;
+    const taskRole46073Buffer = fetchResult.taskRole46073Buffer || null;
+    const summary = computeRosterSummary(
+      rosterBuffer,
+      crossRef52053Buffer,
+      crossRef52055Buffer,
+      userPerm45973Buffer,
+      taskRole46073Buffer,
+    );
 
     cache.rosterBuffer = rosterBuffer;
     cache.crossRef52053Buffer = crossRef52053Buffer;
     cache.crossRef52055Buffer = crossRef52055Buffer;
+    cache.userPerm45973Buffer = userPerm45973Buffer;
+    cache.taskRole46073Buffer = taskRole46073Buffer;
     cache.rosterSummary = summary;
     cache.rosterTimestamp = Date.now();
+
+    const cachedAtIso = new Date(cache.rosterTimestamp).toISOString();
+
+    // Persist warm cache bundle to storage.js (best-effort, non-fatal)
+    storage.setCache('roster-bundle', {
+      cachedAt: cachedAtIso,
+      rosterCsv: rosterBuffer.toString('utf8'),
+      crossRef52053Csv: crossRef52053Buffer ? crossRef52053Buffer.toString('utf8') : null,
+      crossRef52055Csv: crossRef52055Buffer ? crossRef52055Buffer.toString('utf8') : null,
+      userPerm45973Csv: userPerm45973Buffer ? userPerm45973Buffer.toString('utf8') : null,
+      taskRole46073Csv: taskRole46073Buffer ? taskRole46073Buffer.toString('utf8') : null,
+    }).catch((err) => {
+      console.warn('[Storage] Failed to persist roster-bundle cache:', err.message);
+    });
 
     return {
       buffer: rosterBuffer,
       summary,
-      cachedAt: new Date(cache.rosterTimestamp).toISOString(),
+      cachedAt: cachedAtIso,
       fresh: false,
     };
   })();
@@ -3251,6 +3763,8 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false }) {
     };
 
     cache.carpoolByEventId.set(eventId, { data: result, timestamp: Date.now() });
+    // Non-blocking audit state snapshot (records initial baseline or external TWH changes)
+    maybeRecordEventStateSnapshot(eventId, drivers).catch(() => {});
     return result;
   })();
 
@@ -3262,7 +3776,337 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false }) {
   }
 }
 
-// Routes
+// --- Milestone 2 Global Authentication Routes ---
+function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMethod) {
+  const capabilities = resolveUserCapabilities(userRecord, securityMaps);
+  let relatedScouts = [];
+  if (crossRefMaps?.adultToScouts && userRecord.name) {
+    for (const v of getNameVariations(userRecord.name)) {
+      const found = crossRefMaps.adultToScouts.get(v);
+      if (found && found.length > 0) {
+        relatedScouts = found.map((s) => ({
+          name: s.name,
+          displayName: s.displayName || toDisplayName(s.name),
+          patrol: s.patrol || '',
+        }));
+        break;
+      }
+    }
+  }
+
+  const now = Date.now();
+  return {
+    sessionType: 'user_session',
+    authMethod,
+    userId: userRecord.userId,
+    name: userRecord.name,
+    displayName: userRecord.displayName || toDisplayName(userRecord.name),
+    isAdult: Boolean(userRecord.isAdult),
+    roles: userRecord.roles || [],
+    capabilities,
+    relatedScouts,
+    role: capabilities.canCoordinate ? 'coordinator' : 'viewer',
+    authAt: now,
+    exp: now + SESSION_MAX_AGE_MS,
+  };
+}
+
+function getPrimaryRoleInfo(capabilities) {
+  const caps = capabilities || {};
+  if (caps.canAdmin) {
+    return { key: 'admin', label: 'Site Admin', badgeClass: 't402-role-admin' };
+  }
+  if (caps.canCoordinate) {
+    return { key: 'coordinator', label: 'Coordinator', badgeClass: 't402-role-coordinator' };
+  }
+  if (caps.canDrive) {
+    return { key: 'driver', label: 'Driver', badgeClass: 't402-role-driver' };
+  }
+  return { key: 'viewer', label: 'Scout', badgeClass: 't402-role-viewer' };
+}
+
+function issueUserSession(res, userRecord, securityMaps, crossRefMaps, authMethod) {
+  const payload = buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMethod);
+  const token = createSignedToken(payload);
+  setSessionCookie(res, token);
+  const primaryRole = getPrimaryRoleInfo(payload.capabilities);
+  return { token, user: { ...payload, primaryRole } };
+}
+
+app.get('/api/auth/config', (_req, res) => {
+  return res.json({
+    enableDemoLogin: process.env.ENABLE_DEMO_LOGIN === 'true',
+    sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
+    methods: ['twh', 'phone'],
+  });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const token = extractSessionToken(req);
+  if (!token) {
+    return res.status(401).json({ authenticated: false, error: 'Not signed in.' });
+  }
+  const payload = verifySignedToken(token);
+  if (!payload) {
+    clearSessionCookie(res);
+    return res.status(401).json({ authenticated: false, error: 'Session expired.' });
+  }
+  const realCaps = getRealCapabilities(payload);
+  const capabilities = getEffectiveCapabilities(payload);
+  const primaryRole = getPrimaryRoleInfo(capabilities);
+  return res.json({
+    authenticated: true,
+    user: {
+      userId: payload.userId || null,
+      name: payload.name || (capabilities.canCoordinate ? 'Coordinator' : 'Member'),
+      displayName: payload.displayName || payload.name || (capabilities.canCoordinate ? 'Coordinator' : 'Member'),
+      isAdult: Boolean(payload.isAdult),
+      roles: payload.roles || [],
+      capabilities,
+      primaryRole,
+      isRealAdmin: Boolean(realCaps.canAdmin),
+      previewRole: (realCaps.canAdmin && payload.previewRole) ? String(payload.previewRole) : null,
+      relatedScouts: payload.relatedScouts || [],
+      authMethod: payload.authMethod || 'token',
+      exp: payload.exp || null,
+    },
+  });
+});
+
+app.post('/api/auth/preview-role', (req, res) => {
+  const token = extractSessionToken(req);
+  if (!token) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+  const payload = verifySignedToken(token);
+  if (!payload) {
+    return res.status(401).json({ error: 'Invalid or expired session.' });
+  }
+  const realCaps = getRealCapabilities(payload);
+  if (!realCaps.canAdmin) {
+    return res.status(403).json({ error: 'Forbidden: Site Admin privileges required to switch preview role.' });
+  }
+
+  const rawRole = String(req.body?.role || 'admin').trim().toLowerCase();
+  const allowed = new Set(['admin', 'coordinator', 'driver', 'viewer']);
+  if (!allowed.has(rawRole)) {
+    return res.status(400).json({ error: 'Invalid preview role. Use admin, coordinator, driver, or viewer.' });
+  }
+
+  const nextPayload = {
+    ...payload,
+    previewRole: rawRole === 'admin' ? null : rawRole,
+  };
+  delete nextPayload.exp;
+  delete nextPayload.iat;
+  const maxAgeMs = SESSION_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
+  const newToken = createSignedToken(nextPayload, maxAgeMs);
+  setSessionCookie(res, newToken);
+
+  const capabilities = getEffectiveCapabilities(nextPayload);
+  return res.json({
+    ok: true,
+    previewRole: nextPayload.previewRole,
+    capabilities,
+  });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  clearSessionCookie(res);
+  return res.json({ ok: true });
+});
+
+app.post('/api/auth/login/twh', async (req, res) => {
+  const username = String(req.body?.username || '').trim();
+  const password = String(req.body?.password || '');
+
+  if (!username || !password) {
+    return res.status(400).json({ error: 'TroopWebHost User ID and password are required.' });
+  }
+
+  let config;
+  try {
+    config = getTroopWebHostConfig();
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+
+  try {
+    // 1. Verify user's credentials against TroopWebHost in an isolated disposable CookieJar
+    const testSession = await authenticateTroopWebHost(
+      { troopUrl: config.troopUrl, username, password },
+      true,
+      false, // NEVER overwrite shared service-account session!
+    );
+
+    if (!testSession || !testSession.isLoggedIn) {
+      return res.status(401).json({ error: 'Invalid TroopWebHost User ID or password.' });
+    }
+
+    // 2. Look up authoritative user record & roles from cached 45973/46073 maps
+    const rosterData = await getRosterData(false);
+    const security = rosterData.summary.security;
+    const crossRef = rosterData.summary.crossRef;
+    let userRecord = security?.usersByUserId?.get(username.toLowerCase()) || null;
+
+    if (!userRecord) {
+      // Fallback if user was added to TWH after last cache refresh: trigger fresh roster fetch once
+      const freshRoster = await getRosterData(true);
+      userRecord = freshRoster.summary.security?.usersByUserId?.get(username.toLowerCase()) || {
+        userId: username,
+        name: username,
+        displayName: username,
+        isAdult: false,
+        roles: [],
+      };
+      const { user } = issueUserSession(res, userRecord, freshRoster.summary.security, freshRoster.summary.crossRef, 'twh');
+      return res.json({ ok: true, status: 'authenticated', user });
+    }
+
+    const { user } = issueUserSession(res, userRecord, security, crossRef, 'twh');
+    return res.json({ ok: true, status: 'authenticated', user });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'TroopWebHost login verification failed.' });
+  }
+});
+
+app.post('/api/auth/login/phone/start', async (req, res) => {
+  const rawPhone = String(req.body?.phone || '').trim();
+  const digitsList = extract10DigitPhones(rawPhone);
+  if (digitsList.length === 0) {
+    return res.status(400).json({ error: 'Please enter a valid 10-digit phone number.' });
+  }
+  const phone = digitsList[0];
+
+  try {
+    const rosterData = await getRosterData(false);
+    const security = rosterData.summary.security;
+    const crossRef = rosterData.summary.crossRef;
+    const matches = security?.usersByPhone?.get(phone) || [];
+
+    if (matches.length === 0) {
+      return res.status(404).json({
+        error: 'No Troop 402 account found for that phone number. Try signing in with your TroopWebHost User ID & password instead.',
+      });
+    }
+
+    if (matches.length === 1) {
+      const { user } = issueUserSession(res, matches[0], security, crossRef, 'phone');
+      return res.json({ ok: true, status: 'authenticated', user });
+    }
+
+    // Multiple accounts share this number (e.g., spouses or parent + scout): return disambiguation list
+    return res.json({
+      ok: true,
+      status: 'disambiguate',
+      phone,
+      matches: matches.map((u) => {
+        const caps = resolveUserCapabilities(u, security);
+        const primaryRole = getPrimaryRoleInfo(caps);
+        return {
+          userId: u.userId,
+          displayName: u.displayName,
+          isAdult: Boolean(u.isAdult),
+          primaryRole,
+          roleLabel: primaryRole.label,
+        };
+      }),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Unable to look up phone number.' });
+  }
+});
+
+app.post('/api/auth/login/phone/select', async (req, res) => {
+  const rawPhone = String(req.body?.phone || '').trim();
+  const userId = String(req.body?.userId || '').trim();
+  const digitsList = extract10DigitPhones(rawPhone);
+
+  if (digitsList.length === 0 || !userId) {
+    return res.status(400).json({ error: 'Phone number and selected userId are required.' });
+  }
+  const phone = digitsList[0];
+
+  try {
+    const rosterData = await getRosterData(false);
+    const security = rosterData.summary.security;
+    const crossRef = rosterData.summary.crossRef;
+    const matches = security?.usersByPhone?.get(phone) || [];
+    const selected = matches.find((u) => u.userId.toLowerCase() === userId.toLowerCase());
+
+    if (!selected) {
+      return res.status(403).json({ error: 'Selected account does not match the provided phone number.' });
+    }
+
+    const { user } = issueUserSession(res, selected, security, crossRef, 'phone');
+    return res.json({ ok: true, status: 'authenticated', user });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Unable to complete phone sign-in.' });
+  }
+});
+
+app.post('/api/auth/login/demo', (req, res) => {
+  if (process.env.ENABLE_DEMO_LOGIN !== 'true') {
+    return res.status(403).json({ error: 'Demo login is disabled.' });
+  }
+
+  const preset = String(req.body?.preset || '').toLowerCase();
+  const presets = {
+    scout: {
+      userId: 'demo-scout',
+      name: 'Demo, Scout',
+      displayName: 'Demo Scout',
+      isAdult: false,
+      roles: ['Scout'],
+      capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+    },
+    driver: {
+      userId: 'demo-driver',
+      name: 'Demo, Driver',
+      displayName: 'Demo Driver',
+      isAdult: true,
+      roles: ['Adult'],
+      capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+    },
+    coordinator: {
+      userId: 'demo-coordinator',
+      name: 'Demo, Coordinator',
+      displayName: 'Demo Coordinator',
+      isAdult: true,
+      roles: ['Adult', 'Event Planner'],
+      capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+    },
+    admin: {
+      userId: 'demo-admin',
+      name: 'Demo, Admin',
+      displayName: 'Demo Site Admin',
+      isAdult: true,
+      roles: ['Adult', 'Event Planner', 'Site Administrator'],
+      capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+    },
+  };
+
+  const chosen = presets[preset];
+  if (!chosen) {
+    return res.status(400).json({ error: 'Invalid demo preset. Use scout, driver, coordinator, or admin.' });
+  }
+
+  const now = Date.now();
+  const payload = {
+    sessionType: 'user_session',
+    authMethod: 'demo',
+    ...chosen,
+    relatedScouts: [],
+    role: chosen.capabilities.canCoordinate ? 'coordinator' : 'viewer',
+    authAt: now,
+    exp: now + SESSION_MAX_AGE_MS,
+  };
+  const token = createSignedToken(payload);
+  setSessionCookie(res, token);
+  return res.json({ ok: true, status: 'authenticated', user: payload });
+});
+
+// Legacy Token Exchange Routes (kept for backwards-compatible API callers & tests)
 app.post('/api/auth/token', (req, res) => {
   const { appKey, password } = req.body || {};
   const expectedKey = process.env.TROOP_APP_KEY || TROOP_APP_KEY;
@@ -3459,6 +4303,17 @@ app.get(['/api/roster/summary', '/api/roster-summary'], requireAppAuth, async (r
   }
 });
 
+const EVENT_SETTINGS_PATH = 'events/event-settings.json';
+
+async function readEventSettings() {
+  try {
+    const data = await storage.readJson(EVENT_SETTINGS_PATH);
+    return (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
+  } catch {
+    return {};
+  }
+}
+
 app.get('/api/events', requireAppAuth, async (req, res) => {
   const days = req.query.days ? parseInt(req.query.days, 10) : 90;
   const forceRefresh = req.query.forceRefresh === 'true';
@@ -3470,10 +4325,99 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
   }
 
   try {
-    const events = await fetchUpcomingEvents({ days, forceRefresh });
+    const [rawEvents, settings] = await Promise.all([
+      fetchUpcomingEvents({ days, forceRefresh }),
+      readEventSettings(),
+    ]);
+    const events = rawEvents.map((ev) => {
+      const setting = settings[String(ev.id)];
+      const isCarpoolHeuristic = Boolean(ev.isCarpoolCandidate);
+      const carpoolOverride = typeof setting?.carpoolEnabled === 'boolean' ? setting.carpoolEnabled : null;
+      return {
+        ...ev,
+        isCarpoolHeuristic,
+        carpoolOverride,
+        isCarpoolCandidate: carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic,
+        carpoolUpdatedAt: setting?.updatedAt || null,
+        carpoolUpdatedBy: setting?.updatedBy || null,
+      };
+    });
     return res.status(200).json({ events });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to retrieve upcoming events.' });
+  }
+});
+
+app.post('/api/events/:id/carpool-setting', requireCoordinatorAuth, async (req, res) => {
+  const eventId = String(req.params.id || '').trim();
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+
+  const rawEnabled = req.body?.carpoolEnabled;
+  if (rawEnabled !== true && rawEnabled !== false && rawEnabled !== null) {
+    return res.status(400).json({ error: 'carpoolEnabled must be true, false, or null (auto).' });
+  }
+
+  try {
+    const settings = await readEventSettings();
+    const prevSetting = settings[eventId] || null;
+    const prevValue = typeof prevSetting?.carpoolEnabled === 'boolean' ? prevSetting.carpoolEnabled : null;
+    const nowIso = new Date().toISOString();
+    const actor = {
+      userId: req.user?.userId || null,
+      displayName: req.user?.displayName || req.user?.name || 'Coordinator',
+      authMethod: req.user?.authMethod || 'session',
+    };
+
+    if (rawEnabled === null) {
+      delete settings[eventId];
+    } else {
+      settings[eventId] = {
+        carpoolEnabled: rawEnabled,
+        updatedAt: nowIso,
+        updatedBy: actor,
+      };
+    }
+
+    await storage.writeJson(
+      EVENT_SETTINGS_PATH,
+      settings,
+      `events: set carpoolEnabled=${rawEnabled} for event ${eventId} by ${actor.displayName}`,
+    );
+
+    // Record timestamped, actor-attributed audit entry in top-level audit/audit-event-settings.jsonl
+    storage.appendAuditEntry('settings', {
+      eventId,
+      entryType: 'change',
+      action: 'carpool_setting_update',
+      timestamp: nowIso,
+      actor,
+      changes: [
+        {
+          field: 'carpoolEnabled',
+          from: prevValue,
+          to: rawEnabled,
+        },
+      ],
+      summary: rawEnabled === false
+        ? `${actor.displayName} marked event #${eventId} as not providing troop carpool`
+        : rawEnabled === true
+          ? `${actor.displayName} enabled troop carpool for event #${eventId}`
+          : `${actor.displayName} reset event #${eventId} carpool setting to automatic`,
+    }).catch((err) => {
+      console.warn(`[Audit] Failed to append carpool_setting_update for event ${eventId}:`, err.message || err);
+    });
+
+    return res.json({
+      ok: true,
+      eventId,
+      carpoolOverride: rawEnabled,
+      updatedAt: nowIso,
+      updatedBy: actor,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to save event carpool setting.' });
   }
 });
 
@@ -3962,6 +4906,159 @@ async function updateEventDriverInTWH({
   };
 }
 
+/**
+ * Build a structured timestamped "change" audit entry cleanly separating
+ * discrete field-level changes (for UI activity feeds & notifications)
+ * from full raw before/after snapshots (for forensic history / rollback).
+ */
+function buildDriverAuditChangeEntry({
+  eventId,
+  actor = {},
+  driverName,
+  before = {},
+  after = {},
+  source = 'coordinator',
+}) {
+  const actorObj = {
+    userId: actor.userId || actor.role || 'coordinator',
+    name: actor.name || 'Coordinator',
+    displayName: actor.displayName || (actor.name ? toDisplayName(actor.name) : 'Coordinator'),
+    source,
+  };
+  const driverObj = {
+    name: driverName,
+    displayName: toDisplayName(driverName),
+  };
+
+  const changes = [];
+  const beforeComment = before.comment !== undefined ? String(before.comment ?? '') : null;
+  const afterComment = after.comment !== undefined ? String(after.comment ?? '') : null;
+  if (afterComment !== null && beforeComment !== afterComment) {
+    changes.push({
+      field: 'comment',
+      action: beforeComment ? (afterComment ? 'updated' : 'cleared') : 'set',
+      from: beforeComment,
+      to: afterComment,
+    });
+  }
+
+  if (after.seats !== undefined && before.seats !== after.seats) {
+    changes.push({
+      field: 'seats',
+      action: 'updated',
+      from: before.seats ?? null,
+      to: after.seats,
+    });
+  }
+
+  if (after.drivingToFrom !== undefined && before.drivingToFrom !== after.drivingToFrom) {
+    changes.push({
+      field: 'drivingToFrom',
+      action: 'updated',
+      from: before.drivingToFrom ?? null,
+      to: after.drivingToFrom,
+    });
+  }
+
+  if (after.attending !== undefined && before.attending !== after.attending) {
+    changes.push({
+      field: 'attending',
+      action: 'updated',
+      from: before.attending ?? null,
+      to: after.attending,
+    });
+  }
+
+  const summaryParts = changes.map((c) => {
+    if (c.field === 'comment') return `updated driver comment`;
+    if (c.field === 'seats') return `changed seats (${c.from ?? '?'} -> ${c.to})`;
+    if (c.field === 'drivingToFrom') return `changed driving (${c.from || '?'} -> ${c.to})`;
+    if (c.field === 'attending') return `changed attending (${c.from || '?'} -> ${c.to})`;
+    return `updated ${c.field}`;
+  });
+
+  const summary = summaryParts.length > 0
+    ? `${actorObj.displayName} ${summaryParts.join(', ')} for ${driverObj.displayName}`
+    : `${actorObj.displayName} saved ${driverObj.displayName}`;
+
+  return {
+    entryType: 'change',
+    eventId: String(eventId),
+    timestamp: new Date().toISOString(),
+    actor: actorObj,
+    driver: driverObj,
+    changes,
+    summary,
+    snapshot: {
+      before: {
+        comment: beforeComment,
+        seats: before.seats ?? null,
+        drivingToFrom: before.drivingToFrom ?? null,
+        attending: before.attending ?? null,
+      },
+      after: {
+        comment: afterComment,
+        seats: after.seats ?? null,
+        drivingToFrom: after.drivingToFrom ?? null,
+        attending: after.attending ?? null,
+      },
+    },
+  };
+}
+
+const lastEventSnapshotSig = new Map();
+
+/**
+ * Record a timestamped "state_snapshot" entry in audit/audit-event-<eventId>.jsonl
+ * whenever an event's TWH driver state is first observed or changes externally.
+ */
+async function maybeRecordEventStateSnapshot(eventId, drivers, reason = null, targetStorage = storage) {
+  if (!eventId || !Array.isArray(drivers) || drivers.length === 0) return null;
+  if (targetStorage.mode === 'memory') return null;
+
+  const driversMap = {};
+  const sigParts = [];
+  for (const d of drivers) {
+    if (!d || !d.name) continue;
+    const entry = {
+      comment: d.comment || '',
+      seats: d.seats || 0,
+      drivingToFrom: d.drivingToFrom || '',
+      attending: d.attending || '',
+    };
+    driversMap[d.name] = entry;
+    sigParts.push(`${d.name}|${entry.attending}|${entry.drivingToFrom}|${entry.seats}|${entry.comment}`);
+  }
+  sigParts.sort();
+  const signature = crypto.createHash('sha256').update(sigParts.join('\n')).digest('hex').slice(0, 16);
+
+  const evKey = String(eventId);
+  let prevSig = lastEventSnapshotSig.get(evKey) || null;
+  if (!prevSig) {
+    const existing = await targetStorage.getAuditEntries(evKey, { entryType: 'state_snapshot', limit: 1 });
+    if (existing.length > 0 && existing[0].stateSignature) {
+      prevSig = existing[0].stateSignature;
+      lastEventSnapshotSig.set(evKey, prevSig);
+    }
+  }
+
+  if (prevSig === signature && reason !== 'manual_checkpoint') {
+    return null;
+  }
+
+  const effectiveReason = reason || (prevSig ? 'external_twh_change' : 'baseline');
+  lastEventSnapshotSig.set(evKey, signature);
+
+  const res = await targetStorage.appendAuditEntry(evKey, {
+    entryType: 'state_snapshot',
+    reason: effectiveReason,
+    stateSignature: signature,
+    driverCount: Object.keys(driversMap).length,
+    drivers: driversMap,
+  });
+  return res.entry;
+}
+
 app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, res) => {
   const eventId = req.params.id;
   if (!eventId || !/^\d+$/.test(eventId)) {
@@ -4010,9 +5107,95 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
       return res.status(409).json(result);
     }
 
+    // Record structured audit entry (best-effort, non-blocking to response)
+    const auditEntry = buildDriverAuditChangeEntry({
+      eventId,
+      actor: req.user || req.coordinator || {},
+      driverName: result.driverName || driverName,
+      before: { comment: baselineComment },
+      after: {
+        comment: updatedComment,
+        seats: passengerSeats !== undefined ? passengerSeats : undefined,
+        drivingToFrom,
+      },
+      source: 'coordinator',
+    });
+    storage.appendAuditEntry(eventId, auditEntry).catch((err) => {
+      console.warn('[Audit] Failed to append driver-update audit entry:', err.message);
+    });
+
     return res.json(result);
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to update driver in TroopWebHost.' });
+  }
+});
+
+// Storage & Audit Endpoints (Coordinator-protected)
+app.get('/api/storage/status', requireCoordinatorAuth, (req, res) => {
+  return res.json({
+    storage: storage.getStatus(),
+    rosterCache: {
+      hasInMemorySummary: Boolean(cache.rosterSummary),
+      cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
+      ttlMs: cache.rosterTtlMs,
+      securityUsersCount: cache.rosterSummary?.security?.usersByUserId?.size || 0,
+      securityTasksCount: cache.rosterSummary?.security?.rolesByTask?.size || 0,
+    },
+  });
+});
+
+app.post('/api/storage/pull', requireCoordinatorAuth, async (req, res) => {
+  try {
+    const paths = Array.isArray(req.body?.paths) ? req.body.paths : null;
+    const result = await storage.pullFromGithub(paths);
+    if (!result.ok) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to pull snapshot from GitHub.' });
+  }
+});
+
+app.post('/api/storage/push', requireCoordinatorAuth, async (req, res) => {
+  const { path: relPath, force, message } = req.body || {};
+  if (!relPath) {
+    return res.status(400).json({ error: 'path is required.' });
+  }
+  try {
+    const result = await storage.pushToGithub(relPath, { force: Boolean(force), message });
+    if (result.conflict) {
+      return res.status(409).json(result);
+    }
+    if (!result.ok) {
+      return res.status(400).json(result);
+    }
+    return res.json(result);
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to push file to GitHub.' });
+  }
+});
+
+app.get('/api/events/:id/audit', requireCoordinatorAuth, async (req, res) => {
+  const eventId = req.params.id;
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+  try {
+    const entries = await storage.getAuditEntries(eventId, {
+      entryType: req.query.entryType || undefined,
+      driverName: req.query.driverName || undefined,
+      actorUserId: req.query.actorUserId || undefined,
+      limit: req.query.limit ? parseInt(req.query.limit, 10) : undefined,
+    });
+    return res.json({
+      eventId,
+      auditFile: storage.getAuditPath(eventId),
+      count: entries.length,
+      entries,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to read event audit log.' });
   }
 });
 
@@ -4097,11 +5280,16 @@ app.get('/manager', (req, res) => {
 
 export {
   app,
+  storage,
   authenticateTroopWebHost,
   invalidateTwhSession,
   downloadRosterExport,
   parseCsv,
   computeRosterSummary,
+  computeSecurityMaps,
+  resolveUserCapabilities,
+  buildDriverAuditChangeEntry,
+  maybeRecordEventStateSnapshot,
   parseDriverComments,
   getRosterData,
   getAdultTrainingData,
@@ -4133,6 +5321,6 @@ const isMainModule = process.argv[1] && pathToFileURL(process.argv[1]).href === 
 if (isMainModule) {
   const HOST = process.env.HOST || '0.0.0.0';
   app.listen(PORT, HOST, () => {
-    console.log(`Server listening on http://${HOST}:${PORT}`);
+    console.log(`Server listening on http://${HOST}:${PORT} (storage mode: ${storage.mode})`);
   });
 }

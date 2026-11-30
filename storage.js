@@ -1,0 +1,535 @@
+import fs from 'fs';
+import path from 'path';
+
+const SYNC_META_FILE = '.sync-meta.json';
+
+function normalizeRelPath(relPath) {
+  return String(relPath || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/\.\.(\/|$)/g, '');
+}
+
+function encodeGitHubPath(relPath) {
+  return normalizeRelPath(relPath)
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+/**
+ * Pluggable persistence adapter supporting 4 automatic modes:
+ *  1. 'fs'     - DATA_DIR set only (local Unraid dev or future paid Render Persistent Disk)
+ *  2. 'github' - GITHUB_DATA_REPO + GITHUB_DATA_TOKEN set only (Render free tier mainline)
+ *  3. 'hybrid' - Both DATA_DIR and GITHUB_DATA_REPO set (fast local disk + GitHub bootstrap + in-app Pull/Push with SHA conflict detection)
+ *  4. 'memory' - Neither set (graceful stateless fallback)
+ */
+export function createStorage(options = {}) {
+  const dataDir = options.dataDir !== undefined
+    ? options.dataDir
+    : (process.env.DATA_DIR || '').trim();
+  const githubRepo = options.githubRepo !== undefined
+    ? options.githubRepo
+    : (process.env.GITHUB_DATA_REPO || '').trim();
+  const githubToken = options.githubToken !== undefined
+    ? options.githubToken
+    : (process.env.GITHUB_DATA_TOKEN || '').trim();
+  const githubBranch = options.githubBranch !== undefined
+    ? options.githubBranch
+    : ((process.env.GITHUB_DATA_BRANCH || 'main').trim() || 'main');
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+
+  const hasFs = Boolean(dataDir);
+  const hasGithub = Boolean(githubRepo && githubToken);
+  const mode = hasFs && hasGithub
+    ? 'hybrid'
+    : (hasFs ? 'fs' : (hasGithub ? 'github' : 'memory'));
+
+  // In-memory store (used for 'memory' mode AND as fast read-through cache for 'github' mode)
+  const memFiles = new Map();
+  const githubShaCache = new Map();
+
+  function resolveLocalPath(relPath) {
+    const clean = normalizeRelPath(relPath);
+    return path.resolve(dataDir, clean);
+  }
+
+  function ensureLocalDir(filePath) {
+    const dir = path.dirname(filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+
+  function readSyncMeta() {
+    if (!hasFs) return { files: {}, lastPulledAt: null, lastPushedAt: null };
+    const metaPath = resolveLocalPath(SYNC_META_FILE);
+    try {
+      if (fs.existsSync(metaPath)) {
+        const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+        return {
+          files: parsed.files || {},
+          lastPulledAt: parsed.lastPulledAt || null,
+          lastPushedAt: parsed.lastPushedAt || null,
+        };
+      }
+    } catch {
+      // Ignore corrupt meta
+    }
+    return { files: {}, lastPulledAt: null, lastPushedAt: null };
+  }
+
+  function writeSyncMeta(meta) {
+    if (!hasFs) return;
+    const metaPath = resolveLocalPath(SYNC_META_FILE);
+    ensureLocalDir(metaPath);
+    fs.writeFileSync(metaPath, JSON.stringify(meta, null, 2), 'utf8');
+  }
+
+  // --- GitHub v3 Contents REST API Helpers ---
+  async function githubGetFile(relPath) {
+    if (!hasGithub) return null;
+    const clean = normalizeRelPath(relPath);
+    const url = `https://api.github.com/repos/${githubRepo}/contents/${encodeGitHubPath(clean)}?ref=${encodeURIComponent(githubBranch)}`;
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${githubToken}`,
+        'User-Agent': 'troop-api-storage',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    });
+
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`GitHub GET ${clean} failed (${res.status}): ${errText.slice(0, 200)}`);
+    }
+
+    const json = await res.json();
+    const content = json.content
+      ? Buffer.from(String(json.content).replace(/\n/g, ''), 'base64').toString('utf8')
+      : '';
+    if (json.sha) {
+      githubShaCache.set(clean, json.sha);
+    }
+    return { content, sha: json.sha || null };
+  }
+
+  async function githubListDir(dirRelPath) {
+    if (!hasGithub) return [];
+    const clean = normalizeRelPath(dirRelPath);
+    const url = `https://api.github.com/repos/${githubRepo}/contents/${encodeGitHubPath(clean)}?ref=${encodeURIComponent(githubBranch)}`;
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${githubToken}`,
+        'User-Agent': 'troop-api-storage',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+    });
+
+    if (res.status === 404) return [];
+    if (!res.ok) return [];
+
+    const items = await res.json();
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((item) => item.type === 'file' && item.name !== '.gitkeep')
+      .map((item) => ({ path: item.path, name: item.name, sha: item.sha }));
+  }
+
+  async function githubPutFile(relPath, contentStr, message, expectedSha = undefined) {
+    if (!hasGithub) return { ok: false, reason: 'github_not_configured' };
+    const clean = normalizeRelPath(relPath);
+    const url = `https://api.github.com/repos/${githubRepo}/contents/${encodeGitHubPath(clean)}`;
+
+    let sha = expectedSha !== undefined ? expectedSha : githubShaCache.get(clean);
+    if (sha === undefined) {
+      const existing = await githubGetFile(clean);
+      sha = existing ? existing.sha : null;
+    }
+
+    const body = {
+      message: message || `Update ${clean}`,
+      content: Buffer.from(String(contentStr), 'utf8').toString('base64'),
+      branch: githubBranch,
+    };
+    if (sha) {
+      body.sha = sha;
+    }
+
+    const res = await fetchImpl(url, {
+      method: 'PUT',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${githubToken}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'troop-api-storage',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      body: JSON.stringify(body),
+    });
+
+    if (res.status === 409 || res.status === 422) {
+      const errText = await res.text().catch(() => '');
+      const conflictErr = new Error(`GitHub SHA conflict on ${clean} (${res.status}): ${errText.slice(0, 200)}`);
+      conflictErr.isConflict = true;
+      throw conflictErr;
+    }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`GitHub PUT ${clean} failed (${res.status}): ${errText.slice(0, 200)}`);
+    }
+
+    const json = await res.json();
+    const newSha = json?.content?.sha || null;
+    if (newSha) {
+      githubShaCache.set(clean, newSha);
+    }
+    return { ok: true, sha: newSha };
+  }
+
+  // --- Core Text Read / Write ---
+  async function readText(relPath) {
+    const clean = normalizeRelPath(relPath);
+
+    if (mode === 'memory') {
+      return memFiles.has(clean) ? memFiles.get(clean) : null;
+    }
+
+    if (mode === 'fs') {
+      const full = resolveLocalPath(clean);
+      if (!fs.existsSync(full)) return null;
+      return fs.readFileSync(full, 'utf8');
+    }
+
+    if (mode === 'hybrid') {
+      const full = resolveLocalPath(clean);
+      if (fs.existsSync(full)) {
+        return fs.readFileSync(full, 'utf8');
+      }
+      // Automatic bootstrap from GitHub when local folder is mounted but file is absent
+      try {
+        const remote = await githubGetFile(clean);
+        if (remote) {
+          ensureLocalDir(full);
+          fs.writeFileSync(full, remote.content, 'utf8');
+          const meta = readSyncMeta();
+          meta.files[clean] = { sha: remote.sha, syncedAt: new Date().toISOString() };
+          writeSyncMeta(meta);
+          return remote.content;
+        }
+      } catch {
+        // Best-effort bootstrap
+      }
+      return null;
+    }
+
+    // mode === 'github'
+    if (memFiles.has(clean)) {
+      return memFiles.get(clean);
+    }
+    const remote = await githubGetFile(clean);
+    if (!remote) return null;
+    memFiles.set(clean, remote.content);
+    return remote.content;
+  }
+
+  async function writeText(relPath, contentStr, commitMessage) {
+    const clean = normalizeRelPath(relPath);
+    const text = String(contentStr ?? '');
+    memFiles.set(clean, text);
+
+    if (mode === 'memory') {
+      return { ok: true, mode };
+    }
+
+    if (mode === 'fs' || mode === 'hybrid') {
+      const full = resolveLocalPath(clean);
+      ensureLocalDir(full);
+      fs.writeFileSync(full, text, 'utf8');
+      return { ok: true, mode };
+    }
+
+    // mode === 'github' with optimistic SHA conflict retry
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const result = await githubPutFile(clean, text, commitMessage || `Update ${clean}`);
+        return { ok: true, mode, sha: result.sha };
+      } catch (err) {
+        if (err.isConflict && attempt < maxAttempts) {
+          // Refresh SHA and retry
+          const latest = await githubGetFile(clean);
+          githubShaCache.set(clean, latest ? latest.sha : null);
+          continue;
+        }
+        throw err;
+      }
+    }
+    return { ok: false, mode };
+  }
+
+  // --- High-Level JSON & Audit JSONL Helpers ---
+  async function readJson(relPath) {
+    const raw = await readText(relPath);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeJson(relPath, data, commitMessage) {
+    const serialized = `${JSON.stringify(data, null, 2)}\n`;
+    return writeText(relPath, serialized, commitMessage);
+  }
+
+  async function getCache(key) {
+    const safeKey = String(key || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return readJson(`cache/${safeKey}.json`);
+  }
+
+  async function setCache(key, data) {
+    const safeKey = String(key || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return writeJson(`cache/${safeKey}.json`, data, `chore(cache): update ${safeKey}`);
+  }
+
+  function getEventStatePath(eventId) {
+    return `events/event-${String(eventId).replace(/[^0-9a-zA-Z_-]/g, '')}-state.json`;
+  }
+
+  function getAuditPath(eventId) {
+    return `audit/audit-event-${String(eventId).replace(/[^0-9a-zA-Z_-]/g, '')}.jsonl`;
+  }
+
+  async function getEventState(eventId) {
+    return (await readJson(getEventStatePath(eventId))) || { eventId: String(eventId), drivers: {}, updatedAt: null };
+  }
+
+  async function saveEventState(eventId, stateObj) {
+    const payload = {
+      ...stateObj,
+      eventId: String(eventId),
+      updatedAt: new Date().toISOString(),
+    };
+    return writeJson(getEventStatePath(eventId), payload, `chore(event): update event ${eventId} sidecar state`);
+  }
+
+  /**
+   * Append a single timestamped JSON entry to audit/audit-event-<eventId>.jsonl.
+   * On GitHub mode, retries on SHA conflict by re-fetching the latest remote lines
+   * and appending our new line so concurrent edits never drop an audit record.
+   */
+  async function appendAuditEntry(eventId, entry) {
+    const relPath = getAuditPath(eventId);
+    const enriched = {
+      id: entry.id || `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      timestamp: entry.timestamp || new Date().toISOString(),
+      eventId: String(eventId),
+      ...entry,
+    };
+    const line = JSON.stringify(enriched);
+
+    if (mode === 'memory') {
+      const prev = memFiles.get(relPath) || '';
+      const next = prev ? `${prev.trimEnd()}\n${line}\n` : `${line}\n`;
+      memFiles.set(relPath, next);
+      return { ok: true, entry: enriched };
+    }
+
+    if (mode === 'fs' || mode === 'hybrid') {
+      const full = resolveLocalPath(relPath);
+      ensureLocalDir(full);
+      // If hybrid and file doesn't exist locally yet, bootstrap from GitHub first so we don't lose history
+      if (mode === 'hybrid' && !fs.existsSync(full)) {
+        await readText(relPath);
+      }
+      fs.appendFileSync(full, `${line}\n`, 'utf8');
+      return { ok: true, entry: enriched };
+    }
+
+    // mode === 'github' with conflict-safe append retry
+    const maxAttempts = 4;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const remote = await githubGetFile(relPath);
+      const prevContent = remote ? remote.content : '';
+      const nextContent = prevContent ? `${prevContent.trimEnd()}\n${line}\n` : `${line}\n`;
+      try {
+        const res = await githubPutFile(
+          relPath,
+          nextContent,
+          `audit(event-${eventId}): ${enriched.entryType || 'change'} ${enriched.driver?.displayName || ''}`.trim(),
+          remote ? remote.sha : null,
+        );
+        memFiles.set(relPath, nextContent);
+        return { ok: true, entry: enriched, sha: res.sha };
+      } catch (err) {
+        if (err.isConflict && attempt < maxAttempts) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    return { ok: false, entry: enriched };
+  }
+
+  async function getAuditEntries(eventId, filters = {}) {
+    const relPath = getAuditPath(eventId);
+    const raw = await readText(relPath);
+    if (!raw) return [];
+
+    let entries = raw
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l);
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean);
+
+    if (filters.entryType) {
+      entries = entries.filter((e) => e.entryType === filters.entryType);
+    }
+    if (filters.driverName) {
+      const target = String(filters.driverName).toLowerCase();
+      entries = entries.filter((e) =>
+        (e.driver?.name || '').toLowerCase().includes(target)
+        || (e.driver?.displayName || '').toLowerCase().includes(target));
+    }
+    if (filters.actorUserId) {
+      const target = String(filters.actorUserId).toLowerCase();
+      entries = entries.filter((e) => (e.actor?.userId || '').toLowerCase() === target);
+    }
+    if (filters.limit && Number(filters.limit) > 0) {
+      entries = entries.slice(-Number(filters.limit));
+    }
+    return entries;
+  }
+
+  // --- In-App Pull / Push Sync (for Hybrid / Local Dev with GitHub Repo) ---
+  async function pullFromGithub(relPaths = null) {
+    if (!hasFs || !hasGithub) {
+      return { ok: false, error: 'Pull requires both DATA_DIR and GITHUB_DATA_REPO/GITHUB_DATA_TOKEN to be configured.' };
+    }
+
+    let targets = Array.isArray(relPaths) && relPaths.length > 0 ? relPaths.map(normalizeRelPath) : null;
+    if (!targets) {
+      const [cacheFiles, eventFiles, auditFiles] = await Promise.all([
+        githubListDir('cache'),
+        githubListDir('events'),
+        githubListDir('audit'),
+      ]);
+      targets = [...cacheFiles, ...eventFiles, ...auditFiles].map((f) => f.path);
+    }
+
+    const meta = readSyncMeta();
+    const pulled = [];
+    const missing = [];
+
+    for (const relPath of targets) {
+      const remote = await githubGetFile(relPath);
+      if (!remote) {
+        missing.push(relPath);
+        continue;
+      }
+      const full = resolveLocalPath(relPath);
+      ensureLocalDir(full);
+      fs.writeFileSync(full, remote.content, 'utf8');
+      meta.files[relPath] = { sha: remote.sha, syncedAt: new Date().toISOString() };
+      pulled.push({ path: relPath, sha: remote.sha, bytes: remote.content.length });
+    }
+
+    meta.lastPulledAt = new Date().toISOString();
+    writeSyncMeta(meta);
+    return { ok: true, pulled, missing, lastPulledAt: meta.lastPulledAt };
+  }
+
+  async function pushToGithub(relPath, { force = false, message = '' } = {}) {
+    if (!hasFs || !hasGithub) {
+      return { ok: false, error: 'Push requires both DATA_DIR and GITHUB_DATA_REPO/GITHUB_DATA_TOKEN to be configured.' };
+    }
+    const clean = normalizeRelPath(relPath);
+    const full = resolveLocalPath(clean);
+    if (!fs.existsSync(full)) {
+      return { ok: false, error: `Local file not found: ${clean}` };
+    }
+
+    const localContent = fs.readFileSync(full, 'utf8');
+    const meta = readSyncMeta();
+    const expectedSha = meta.files[clean]?.sha || null;
+
+    // Inspect live remote SHA to detect concurrent production edits before overwriting
+    const remote = await githubGetFile(clean);
+    const remoteSha = remote ? remote.sha : null;
+
+    if (!force && remoteSha && remoteSha !== expectedSha) {
+      return {
+        ok: false,
+        conflict: true,
+        path: clean,
+        expectedSha,
+        remoteSha,
+        message: `Remote file ${clean} has been modified on ${githubRepo} (${githubBranch}) since your last pull.`,
+      };
+    }
+
+    const putRes = await githubPutFile(
+      clean,
+      localContent,
+      message || `sync(dev->live): push ${clean}`,
+      remoteSha,
+    );
+
+    meta.files[clean] = { sha: putRes.sha, syncedAt: new Date().toISOString() };
+    meta.lastPushedAt = new Date().toISOString();
+    writeSyncMeta(meta);
+    return { ok: true, path: clean, sha: putRes.sha, lastPushedAt: meta.lastPushedAt };
+  }
+
+  function getStatus() {
+    const meta = readSyncMeta();
+    return {
+      mode,
+      hasFs,
+      hasGithub,
+      dataDir: hasFs ? dataDir : null,
+      githubRepo: hasGithub ? githubRepo : null,
+      githubBranch: hasGithub ? githubBranch : null,
+      trackedSyncFiles: Object.keys(meta.files || {}).length,
+      lastPulledAt: meta.lastPulledAt,
+      lastPushedAt: meta.lastPushedAt,
+    };
+  }
+
+  return {
+    mode,
+    getStatus,
+    readText,
+    writeText,
+    readJson,
+    writeJson,
+    getCache,
+    setCache,
+    getEventState,
+    saveEventState,
+    getEventStatePath,
+    getAuditPath,
+    appendAuditEntry,
+    getAuditEntries,
+    pullFromGithub,
+    pushToGithub,
+  };
+}
+
+export const storage = createStorage();

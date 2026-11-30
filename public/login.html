@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign In — Troop 402 Carpool</title>
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: #0f172a;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1.25rem;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 440px;
+      background: #ffffff;
+      border-radius: 16px;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
+      overflow: hidden;
+    }
+    .login-header {
+      padding: 1.75rem 1.75rem 1.25rem;
+      text-align: center;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .login-header .logo {
+      font-size: 2rem;
+      margin-bottom: 0.35rem;
+    }
+    .login-header h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .login-header p {
+      margin: 0.35rem 0 0;
+      font-size: 0.88rem;
+      color: #64748b;
+    }
+    .tab-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      background: #f1f5f9;
+      padding: 0.35rem;
+      margin: 1.25rem 1.5rem 0;
+      border-radius: 10px;
+      gap: 0.3rem;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      padding: 0.6rem 0.5rem;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: #475569;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .tab-btn.active {
+      background: #ffffff;
+      color: #1d4ed8;
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+    }
+    .login-body {
+      padding: 1.35rem 1.5rem 1.75rem;
+    }
+    .field {
+      margin-bottom: 1rem;
+    }
+    .field label {
+      display: block;
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 0.35rem;
+    }
+    .field input {
+      width: 100%;
+      padding: 0.72rem 0.85rem;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 9px;
+      font-size: 1rem;
+      color: #0f172a;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .field input:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+    .hint {
+      font-size: 0.78rem;
+      color: #64748b;
+      margin-top: 0.35rem;
+      line-height: 1.4;
+    }
+    .submit-btn {
+      width: 100%;
+      padding: 0.8rem 1rem;
+      border: none;
+      border-radius: 10px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 0.96rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .submit-btn:hover:not(:disabled) {
+      background: #1d4ed8;
+    }
+    .submit-btn:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+    .alert {
+      padding: 0.7rem 0.85rem;
+      border-radius: 9px;
+      font-size: 0.85rem;
+      margin-bottom: 1rem;
+      display: none;
+      line-height: 1.4;
+    }
+    .alert.error {
+      display: block;
+      background: #fef2f2;
+      color: #991b1b;
+      border: 1px solid #fecaca;
+    }
+    .alert.info {
+      display: block;
+      background: #eff6ff;
+      color: #1e40af;
+      border: 1px solid #bfdbfe;
+    }
+    .hidden { display: none !important; }
+    .disambig-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      margin-top: 0.75rem;
+    }
+    .disambig-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.75rem 0.9rem;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      background: #f8fafc;
+      cursor: pointer;
+      text-align: left;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .disambig-item:hover {
+      border-color: #2563eb;
+      background: #eff6ff;
+    }
+    .disambig-name {
+      font-weight: 700;
+      font-size: 0.95rem;
+      color: #0f172a;
+    }
+    .disambig-meta {
+      font-size: 0.78rem;
+      color: #64748b;
+      margin-top: 0.15rem;
+    }
+    .back-link {
+      margin-top: 0.75rem;
+      background: none;
+      border: none;
+      color: #2563eb;
+      font-size: 0.84rem;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 0;
+    }
+    .demo-section {
+      margin-top: 1.4rem;
+      padding-top: 1.15rem;
+      border-top: 1px dashed #cbd5e1;
+    }
+    .demo-title {
+      font-size: 0.76rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: #64748b;
+      margin: 0 0 0.65rem;
+      text-align: center;
+    }
+    .demo-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 0.45rem;
+    }
+    .demo-btn {
+      padding: 0.55rem 0.4rem;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .demo-btn:hover {
+      border-color: #2563eb;
+      color: #1d4ed8;
+      background: #eff6ff;
+    }
+  </style>
+</head>
+<body>
+  <main class="login-card">
+    <div class="login-header">
+      <div class="logo">🏕️</div>
+      <h1>Troop 402 Carpool</h1>
+      <p>Sign in with your TroopWebHost account or phone number</p>
+    </div>
+
+    <div class="tab-bar" role="tablist">
+      <button type="button" class="tab-btn active" id="tabTwh" role="tab" aria-selected="true">TroopWebHost Login</button>
+      <button type="button" class="tab-btn" id="tabPhone" role="tab" aria-selected="false">Phone Number</button>
+    </div>
+
+    <div class="login-body">
+      <div id="loginAlert" class="alert" role="alert"></div>
+
+      <!-- Tab 1: TroopWebHost Username & Password -->
+      <form id="twhForm">
+        <div class="field">
+          <label for="twhUsername">TroopWebHost User ID</label>
+          <input id="twhUsername" name="username" type="text" autocomplete="username" placeholder="e.g. KMcguire" required>
+        </div>
+        <div class="field">
+          <label for="twhPassword">TroopWebHost Password</label>
+          <input id="twhPassword" name="password" type="password" autocomplete="current-password" required>
+          <div class="hint">Verified directly against TroopWebHost. Your password is never saved.</div>
+        </div>
+        <button type="submit" class="submit-btn" id="twhSubmitBtn">Sign In with TroopWebHost</button>
+      </form>
+
+      <!-- Tab 2: Phone Number (2-Step with Disambiguation) -->
+      <form id="phoneForm" class="hidden">
+        <div id="phoneStep1">
+          <div class="field">
+            <label for="phoneInput">Your Mobile or Home Phone Number</label>
+            <input id="phoneInput" name="phone" type="tel" autocomplete="tel" placeholder="(925) 555-1234" required>
+            <div class="hint">Matched against your Troop 402 roster contact record.</div>
+          </div>
+          <button type="submit" class="submit-btn" id="phoneSubmitBtn">Continue</button>
+        </div>
+
+        <div id="phoneStep2" class="hidden">
+          <p style="margin:0; font-size:0.88rem; color:#334155; font-weight:600;">
+            Multiple Troop 402 accounts share this phone number. Select your name:
+          </p>
+          <div id="disambigList" class="disambig-list"></div>
+          <button type="button" class="back-link" id="phoneBackBtn">&larr; Use a different phone number</button>
+        </div>
+      </form>
+
+      <!-- Optional Env-Gated Demo Mode -->
+      <div id="demoSection" class="demo-section hidden">
+        <div class="demo-title">Demo Mode (Quick Preview)</div>
+        <div class="demo-grid">
+          <button type="button" class="demo-btn" data-preset="scout">General User</button>
+          <button type="button" class="demo-btn" data-preset="driver">Driver</button>
+          <button type="button" class="demo-btn" data-preset="coordinator">Coordinator</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/shared/person-utils.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const rawReturnTo = params.get('returnTo') || '/';
+      // Prevent open redirects: only allow same-origin relative paths
+      const returnTo = (rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')) ? rawReturnTo : '/';
+
+      const alertEl = document.getElementById('loginAlert');
+      const tabTwh = document.getElementById('tabTwh');
+      const tabPhone = document.getElementById('tabPhone');
+      const twhForm = document.getElementById('twhForm');
+      const phoneForm = document.getElementById('phoneForm');
+      const phoneStep1 = document.getElementById('phoneStep1');
+      const phoneStep2 = document.getElementById('phoneStep2');
+      const disambigList = document.getElementById('disambigList');
+      const phoneBackBtn = document.getElementById('phoneBackBtn');
+      const demoSection = document.getElementById('demoSection');
+
+      let pendingPhone = '';
+
+      function showAlert(msg, type = 'error') {
+        alertEl.textContent = msg;
+        alertEl.className = `alert ${type}`;
+      }
+
+      function clearAlert() {
+        alertEl.textContent = '';
+        alertEl.className = 'alert';
+      }
+
+      function switchTab(mode) {
+        clearAlert();
+        const isTwh = mode === 'twh';
+        tabTwh.classList.toggle('active', isTwh);
+        tabTwh.setAttribute('aria-selected', String(isTwh));
+        tabPhone.classList.toggle('active', !isTwh);
+        tabPhone.setAttribute('aria-selected', String(!isTwh));
+        twhForm.classList.toggle('hidden', !isTwh);
+        phoneForm.classList.toggle('hidden', isTwh);
+        if (!isTwh) {
+          phoneStep1.classList.remove('hidden');
+          phoneStep2.classList.add('hidden');
+        }
+      }
+
+      tabTwh.addEventListener('click', () => switchTab('twh'));
+      tabPhone.addEventListener('click', () => switchTab('phone'));
+
+      phoneBackBtn.addEventListener('click', () => {
+        clearAlert();
+        phoneStep1.classList.remove('hidden');
+        phoneStep2.classList.add('hidden');
+      });
+
+      // Check auth config (whether Demo Login is enabled)
+      fetch('/api/auth/config', { credentials: 'same-origin' })
+        .then((r) => r.ok ? r.json() : {})
+        .then((cfg) => {
+          if (cfg.enableDemoLogin) {
+            demoSection.classList.remove('hidden');
+          }
+        })
+        .catch(() => {});
+
+      // TWH Username + Password submit
+      twhForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearAlert();
+        const btn = document.getElementById('twhSubmitBtn');
+        const username = document.getElementById('twhUsername').value.trim();
+        const password = document.getElementById('twhPassword').value;
+        if (!username || !password) return;
+
+        btn.disabled = true;
+        btn.textContent = 'Verifying with TroopWebHost...';
+        try {
+          const res = await fetch('/api/auth/login/twh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ username, password }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showAlert(data.error || 'Sign-in failed. Please check your TroopWebHost User ID and password.');
+            return;
+          }
+          window.location.href = returnTo;
+        } catch (err) {
+          showAlert('Unable to reach server. Please try again.');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Sign In with TroopWebHost';
+        }
+      });
+
+      // Phone Step 1 submit
+      phoneForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearAlert();
+        const btn = document.getElementById('phoneSubmitBtn');
+        const phone = document.getElementById('phoneInput').value.trim();
+        if (!phone) return;
+
+        btn.disabled = true;
+        btn.textContent = 'Looking up account...';
+        try {
+          const res = await fetch('/api/auth/login/phone/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ phone }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showAlert(data.error || 'Could not find a matching Troop 402 account for that phone number.');
+            return;
+          }
+          if (data.status === 'authenticated') {
+            window.location.href = returnTo;
+            return;
+          }
+          if (data.status === 'disambiguate' && Array.isArray(data.matches)) {
+            pendingPhone = data.phone || phone;
+            disambigList.innerHTML = '';
+            data.matches.forEach((m) => {
+              const item = document.createElement('button');
+              item.type = 'button';
+              item.className = 'disambig-item';
+              item.innerHTML = `
+                <div>
+                  <div class="disambig-name">${window.TroopUtils.escapeHtml(m.displayName)}</div>
+                  <div class="disambig-meta">${window.TroopUtils.escapeHtml(m.roleLabel || (m.isAdult ? 'Adult' : 'Scout'))} &bull; ${window.TroopUtils.escapeHtml(m.userId)}</div>
+                </div>
+                <span style="color:#2563eb; font-weight:700;">Select &rarr;</span>
+              `;
+              item.addEventListener('click', () => selectPhoneAccount(pendingPhone, m.userId));
+              disambigList.appendChild(item);
+            });
+            phoneStep1.classList.add('hidden');
+            phoneStep2.classList.remove('hidden');
+          }
+        } catch (err) {
+          showAlert('Unable to reach server. Please try again.');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Continue';
+        }
+      });
+
+      async function selectPhoneAccount(phone, userId) {
+        clearAlert();
+        showAlert('Signing in...', 'info');
+        try {
+          const res = await fetch('/api/auth/login/phone/select', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ phone, userId }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showAlert(data.error || 'Could not complete sign-in.');
+            return;
+          }
+          window.location.href = returnTo;
+        } catch {
+          showAlert('Unable to reach server. Please try again.');
+        }
+      }
+
+      // Demo quick-login buttons
+      demoSection.querySelectorAll('.demo-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          clearAlert();
+          const preset = btn.getAttribute('data-preset');
+          try {
+            const res = await fetch('/api/auth/login/demo', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              credentials: 'same-origin',
+              body: JSON.stringify({ preset }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              showAlert(data.error || 'Demo login is disabled.');
+              return;
+            }
+            window.location.href = returnTo;
+          } catch {
+            showAlert('Unable to reach server.');
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
