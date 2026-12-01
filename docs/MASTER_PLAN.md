@@ -135,44 +135,52 @@ Putting persistence first gives us instant (<50 ms) cold-start/dev-restart cache
 
 ---
 
-## Milestone 3 — Unified Mobile-First Home, Driver Self-Service Form, Notifications & Admin/Coordinator Tools
+## Milestone 3 — Driver Self-Service Form, Notifications, Audit History Drawer & Admin Console (Approved Plan)
 
-### 3.1 Unified Mobile-First Home Screen (`public/index.html`)
-- Replaces the legacy bare `index.html` with a responsive, mobile-first event dashboard adapting to `user.capabilities`:
-  - **All Users (`canView`):** Upcoming outings as clean mobile cards showing date, location, and **"View Carpool"** (plus quick family ride status for their `relatedScouts`).
-  - **Drivers (`canDrive`):** Prominent **"Drive / Update My Carpool"** button on each event card.
-  - **Coordinators (`canCoordinate`):** **"Coordinator Worksheet"** button, quick links to **Change History**, **Phone & Account Health**, and existing **`/manager.html`** (kept intact until you choose to retire it).
-  - **Site Admins (`canAdmin`):** Link to **`/admin.html`**.
+> **Build Rule**: All new Milestone 3 UI MUST follow the **Style-Guide-First Rule** (`PROJECT_CONTRACT.md` §12.1.4): add new `.t402-*` primitives to `public/shared/ui.css` and showcase them in `public/style-guide.html` FIRST, then consume strictly via `.t402-*` classes (verified automatically by `npm test`).
+
+### 3.1 Events Home Screen Enhancements (`public/index.html`)
+- **Drivers (`canDrive`)**: Add **"🚗 Drive / My Carpool"** button on carpool-enabled event cards linking to `/driver.html?id=:id`.
+- **Site Admins (`canAdmin`)**: Replace `📋 Manager` in the top nav bar with **`⚙️ Admin`** (`/admin.html`, visible only to `canAdmin`) alongside `🎨 Style Guide`.
+- **Retire `manager.html`**: Redirect `/manager` and `/manager.html` to `/admin.html` (Site Admin only) after merging all useful operational tools into `/admin.html`.
 
 ### 3.2 Mobile-First Driver Self-Service Form (`public/driver.html?id=:id`)
 - Scoped strictly to the logged-in `canDrive` user (server enforces `req.user.name === targetDriverName`).
-- **Progressive Disclosure UX (Simple Up Top, Full Carpool Visibility Below / One Tap Away):**
-  - Keeps the primary mobile entry form clean and focused on the logged-in driver's own car.
-  - Below the form (or via a 1-tap expandable section / link to the responsive `/carpool.html?id=:id` view), drivers can inspect **all current cars, open seats, and assigned scouts** so they have full context before claiming or changing riders.
-- **Fields Supported:**
+- **Self-Registration + Updates**: Supports **both** updating an existing driver row AND **adding oneself as a new driver** on TroopWebHost (`Form_ID=3707`) even if the adult has not yet checked "Driving" on TWH.
+- **Progressive Disclosure UX**:
+  - Clean mobile-first form up top built on `.t402-*` primitives (`44px+` touch targets).
+  - **"👀 View Full Carpool"** button opens a **Slide-Over Drawer / Mobile Bottom Sheet** (`.t402-drawer`) showing all current drivers, open seats, and assigned scouts without losing the driver's draft (plus link to full `/carpool.html?id=:id`).
+- **Fields Supported**:
   - **Attending Status** (`Y` / `N`) & **Driving Direction** (`Both` / `To Only` / `From Only` / `Not Driving`).
-  - **Seats Available** (auto-seeded from roster `seatBelts` if blank, with clear reminder about driver seatbelt).
-  - **Split TO / FROM Rider Picker:** 1-tap chips for their own `relatedScouts` + searchable dropdown for other attending scouts/adults, supporting identical `Both` or independent `TO` / `FROM` leg rosters.
-  - **Rich Sidecar Details (stored in `storage.js` → `events/event-<id>.json`):**
-    - Departure Time & Place (`TO` leg and `FROM` leg independently).
-    - **Gear / Cargo Space Guidance** (e.g., `Normal Trunk`, `Large / SUV / Roof Rack`, `Truck Bed / Trailer Hitch`, `Compact / Tight on Gear Space`) + extended notes.
-- **Hybrid TWH + Sidecar Persistence (`POST /api/events/:id/my-driver-update`):**
-  - Auto-formats a compact, parser-safe summary (<= 100 chars) and writes `Attending`, `Driving To / From`, `Seats`, and `Comment` directly to TroopWebHost (`Form_ID=3707`).
-  - Saves rich per-leg metadata (`departureTime`, `departureLocation`, `gearCapacity`, `extendedNotes`) to `storage.js` and logs the change to `audit/event-<id>.jsonl`.
-  - Surfaces the rich sidecar details cleanly in both `/carpool.html` and `/coordinator.html`.
-- **Cross-Driver Conflict Warning & Email Notifications (`notifications.js`):**
+  - **Seats Available** (auto-seeded from roster `seatBelts` if blank, with clear reminder excluding driver seat).
+  - **Split TO / FROM Rider Picker**: 1-tap chips for their own `relatedScouts` + searchable picker for attending scouts/adults, supporting unified `Both` or independent `TO` / `FROM` leg rosters.
+  - **Rich Sidecar Details** (stored in `storage.js` → `events/event-<id>-state.json`):
+    - Independent `TO` and `FROM` departure time & place.
+    - Gear/cargo space guidance + extended notes.
+- **Hybrid TWH + Sidecar Persistence (`POST /api/events/:id/my-driver-update`)**:
+  - Auto-formats a compact, parser-safe summary (<= 100 chars) and writes `Attending`, `Driving To / From`, `Seats`, and `Comment` directly to TroopWebHost.
+  - Saves rich per-leg metadata to `events/event-<id>-state.json` and appends a timestamped, actor-attributed `change` entry to `audit/audit-event-<id>.jsonl`.
+  - Surfaces rich sidecar details in `/carpool.html` and `/coordinator.html`.
+- **Serious Reassignment Confirmation Modal & Conflict Notifications (`notifications.js`)**:
   - Already-assigned scouts show a clear badge (`"Already riding TO with Brandon T."`).
-  - Claiming an already-assigned scout or dropping existing riders triggers an explicit confirmation dialog (*"This affects Brandon Tsukroff's car — they and the coordinator will be notified by email."*).
-  - Pluggable `notifications.js` sends lightweight email alerts (via configurable SMTP / Resend env vars; cleanly logs & skips if email env vars are unset).
+  - Claiming an already-assigned scout triggers a **prominent, serious Confirmation Modal** warning that they are reassigning a scout from another driver's car and that **the affected driver and scout/parent MUST be notified** so no one is left behind — requiring explicit confirmation before saving (with a 1-tap button to peek the full carpool first).
+  - Flags the conflict for the coordinator and dispatches through pluggable `notifications.js`:
+    - Free-tier HTTPS email API (**Resend** — 3,000/mo free via zero-dep `fetch()`) or **Gmail SMTP** (Troop Gmail + App Password), cleanly falling back to the in-app Coordinator/Audit feed when email env vars are unset.
 
-### 3.3 Coordinator & Site Admin Diagnostic Views
-- **Coordinator Tools (`canCoordinate`):**
-  - **Change History Drawer/Modal** (in `/coordinator.html`): Filterable live feed from `audit/event-<id>.jsonl` showing actor, timestamp, driver, and before → after diff.
-  - **Phone & Account Health Modal/View:** Live view of missing phone numbers and shared-phone collisions across `45897` vs. `45973`.
-- **Site Administrator Page (`public/admin.html`, gated to `canAdmin`):**
-  - **Storage & Cache Diagnostics:** Active `storage.js` mode (`DATA_DIR` / `GitHub` / `Bootstrap` / `Memory`), cache timestamps, manual flush/re-sync, and live `45973`/`46073` Role-to-Task explorer.
-  - **"Preview As User / Role" Switcher:** Sets a signed preview override (only honor-checked if the real underlying cookie holds `canAdmin`) so you can safely test & demo General User, Driver, and Coordinator experiences from one browser.
+### 3.3 Coordinator Change History Drawer (`public/coordinator.html`)
+- **Slide-Over `🕒 History` Drawer** (`.t402-drawer`) right inside `coordinator.html` (accessible to `canCoordinate`):
+  - Live filterable feed from `audit/audit-event-<id>.jsonl` showing both timestamped, actor-attributed app `change` entries (with before → after diffs) and deduplicated TWH `state_snapshot` checkpoints.
+  - Filter by entry type (`All` / `App Changes` / `TWH Snapshots`) and by driver name.
 
-### 3.4 Milestone 3 Verification
-- Automated tests for `my-driver-update` self-scoping (rejects editing another driver with `403`), compact 100-char TWH formatting + sidecar round-trip, conflict detection + notification trigger, and `canAdmin` preview gating.
+### 3.4 Site Admin Console (`public/admin.html`, gated strictly to `canAdmin` — replaces `manager.html`)
+- Merges operational tools from `manager.html` (Troop Roster summary + Force Sync, Event Hub & Spreadsheet Exports) with new Admin diagnostics, built natively on `.t402-*` primitives:
+  1. **Storage Status & GitHub Sync**: Active `storage.js` mode (`hybrid` / `github` / `fs` / `memory`), tracked sync files, timestamps, and 1-click **Pull from GitHub** / **Push to GitHub** buttons with clear SHA conflict alerts.
+  2. **Roster & TWH `45973`/`46073` Cache Inspector**: Cache age, member/role counts, Role-to-Task lookup, Phone & Account Health check, and Force Refresh button.
+  3. **Event Carpool Overrides Manager**: View/toggle `events/event-settings.json` overrides and 1-click **Prune Past Events** cleanup.
+  4. **Cross-Event Audit Log Viewer**: Browse `audit/audit-event-settings.jsonl` and per-event `audit/audit-event-<id>.jsonl` files with filters and 1-click JSONL download.
+- *(Note: Site Admin in-app "View As" role switcher is already live in the top-bar Account Popover from Milestone 2!)*
+
+### 3.5 Milestone 3 Verification
+- Automated tests in `tests/smoke.test.js` for `my-driver-update` self-scoping (403 on editing another driver), new-driver TWH registration payload formatting, serious conflict detection + notification dispatch, Coordinator audit drawer endpoint, Admin-only `/admin.html` & `/manager` redirect, and Style-Guide-First guardrail compliance.
 - Full end-to-end mobile & desktop walkthrough on `http://unraid:3080` across all 4 capability levels.
+
