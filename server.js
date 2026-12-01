@@ -341,6 +341,10 @@ function globalPageAuthMiddleware(req, res, next) {
     return res.status(403).type('html').send(renderAccessDeniedHtml('Driver'));
   }
 
+  if ((p === '/style-guide.html' || p === '/style-guide') && !caps.canAdmin) {
+    return res.status(403).type('html').send(renderAccessDeniedHtml('Site Admin'));
+  }
+
   return next();
 }
 

@@ -173,6 +173,9 @@
     if (caps.canCoordinate) {
       navLinks.push({ href: '/manager.html', label: '📋 Manager', active: path === '/manager.html' });
     }
+    if (caps.canAdmin) {
+      navLinks.push({ href: '/style-guide.html', label: '🎨 Style Guide', active: path === '/style-guide.html' });
+    }
 
     const desktopNavHtml = navLinks
       .map((item) => `<a href="${item.href}" class="t402-nav-link ${item.active ? 'active' : ''}">${item.label}</a>`)
