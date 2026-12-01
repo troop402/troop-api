@@ -543,7 +543,18 @@
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
 }
 
-/* Canonical Button Hierarchy (1 solid primary per card/section, subtle secondary/danger) */
+.t402-card-disabled {
+  background: var(--t402-bg);
+  border-style: dashed;
+  border-color: var(--t402-border-strong);
+  box-shadow: none;
+}
+
+.t402-card-disabled .t402-card-body {
+  opacity: 0.62;
+}
+
+/* Canonical Button Hierarchy (1 solid primary per card/section, subtle secondary/danger/positive) */
 .t402-btn {
   display: inline-flex;
   align-items: center;
@@ -587,6 +598,18 @@
 
 .t402-btn-secondary:hover:not(:disabled) {
   background: var(--t402-border);
+}
+
+.t402-btn-positive {
+  background: #f0fdfa;
+  color: #0f766e;
+  border-color: #5eead4;
+}
+
+.t402-btn-positive:hover:not(:disabled) {
+  background: #0d9488;
+  border-color: #0d9488;
+  color: #ffffff;
 }
 
 .t402-btn-danger {

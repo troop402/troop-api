@@ -1487,7 +1487,7 @@
             <div style="font-size:0.82rem; color:#475569; margin-top:2px;">Coordinator worksheet tools are locked until troop carpool is enabled for this event.</div>
           </div>
         </div>
-        <button type="button" id="bannerAddCarpoolBtn" class="btn" style="color:#0f766e; border-color:#5eead4; background:#f0fdfa; font-weight:700;" onclick="toggleCoordinatorEventCarpool()">+ Add Carpool</button>
+        <button type="button" id="bannerAddCarpoolBtn" class="t402-btn t402-btn-positive" onclick="toggleCoordinatorEventCarpool()">+ Add Carpool</button>
       </div>
 
       <!-- Disparity Notification Toast (floating, shown if TWH changes while away) -->
@@ -3119,16 +3119,18 @@
       const btn = document.getElementById('coordCarpoolToggleBtn');
       if (btn) {
         if (hasCarpool) {
+          btn.className = 't402-btn t402-btn-danger';
+          btn.style.minHeight = '34px';
+          btn.style.padding = '0.3rem 0.7rem';
+          btn.style.fontSize = '0.82rem';
           btn.textContent = '🚫 No Carpool';
-          btn.style.color = '#991b1b';
-          btn.style.borderColor = '#fecaca';
-          btn.style.background = '#fef2f2';
           btn.title = 'Mark this event as not providing troop carpool';
         } else {
+          btn.className = 't402-btn t402-btn-positive';
+          btn.style.minHeight = '34px';
+          btn.style.padding = '0.3rem 0.7rem';
+          btn.style.fontSize = '0.82rem';
           btn.textContent = '+ Add Carpool';
-          btn.style.color = '#0f766e';
-          btn.style.borderColor = '#5eead4';
-          btn.style.background = '#f0fdfa';
           btn.title = 'Enable troop carpool for this event';
         }
       }

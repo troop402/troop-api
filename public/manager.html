@@ -835,16 +835,12 @@
       });
       if (!btn || !ev) return;
       if (hasCarpool) {
+        btn.className = 't402-btn t402-btn-danger';
         btn.textContent = '🚫 No Carpool';
-        btn.style.color = '#991b1b';
-        btn.style.borderColor = '#fecaca';
-        btn.style.background = '#fef2f2';
         btn.title = 'Mark this event as not providing troop carpool';
       } else {
+        btn.className = 't402-btn t402-btn-positive';
         btn.textContent = '+ Add Carpool';
-        btn.style.color = '#0f766e';
-        btn.style.borderColor = '#5eead4';
-        btn.style.background = '#f0fdfa';
         btn.title = 'Enable troop carpool for this event';
       }
     }

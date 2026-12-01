@@ -378,11 +378,12 @@
     <!-- 2. Buttons & Hierarchy -->
     <section class="sg-section">
       <h2 class="sg-section-title">2. Button Hierarchy</h2>
-      <p class="sg-section-note">One solid <code>.t402-btn-primary</code> per card/section; secondary actions use <code>.t402-btn-secondary</code>; destructive actions use subtle <code>.t402-btn-danger</code>. Use <code>.t402-btn-icon-mobile</code> when an icon-only compact tap target helps on narrow phones.</p>
+      <p class="sg-section-note">One solid <code>.t402-btn-primary</code> per card/section; secondary actions use <code>.t402-btn-secondary</code>; enable/add actions use <code>.t402-btn-positive</code>; destructive/disable actions use <code>.t402-btn-danger</code>. Always use these shared classes (never inline color/background styles) so hover states stay identical across every page.</p>
       <div class="t402-card">
         <div class="sg-row">
           <button type="button" class="t402-btn t402-btn-primary">View Carpool</button>
           <button type="button" class="t402-btn t402-btn-secondary">Coordinator</button>
+          <button type="button" class="t402-btn t402-btn-positive">+ Add Carpool</button>
           <button type="button" class="t402-btn t402-btn-danger">🚫 No Carpool</button>
           <button type="button" class="t402-btn t402-btn-ghost">Cancel</button>
           <button type="button" class="t402-btn t402-btn-secondary t402-btn-icon-mobile" aria-label="Change History">
@@ -413,15 +414,17 @@
 
     <!-- 4. Roomy 2-Column Card Grid -->
     <section class="sg-section">
-      <h2 class="sg-section-title">4. Layout &amp; Event Card Grid</h2>
-      <p class="sg-section-note">Standard pages use <code>.t402-container</code> (<code>max-width: 1060px</code>) and <code>.t402-card-grid</code> (<code>minmax(min(100%, 420px), 1fr)</code>) — 2 roomy cards per row on desktop, 1 full-width card on mobile, zero button wrapping.</p>
+      <h2 class="sg-section-title">4. Layout &amp; Event Card Grid (Active vs. Disabled Non-Carpool Card)</h2>
+      <p class="sg-section-note">Standard pages use <code>.t402-container</code> (<code>max-width: 1060px</code>) and <code>.t402-card-grid</code> (<code>minmax(min(100%, 420px), 1fr)</code>). Events without troop carpool use <code>.t402-card-disabled</code> (muted body, dashed border, no Carpool/Coordinator buttons) with only the active <code>.t402-btn-positive</code> <strong>+ Add Carpool</strong> button for coordinators.</p>
       <div class="t402-card-grid">
         <article class="t402-card t402-card-interactive">
-          <span class="sg-event-type">Campout</span>
-          <h3 class="sg-event-title">Yosemite Valley Spring Campout</h3>
-          <div class="sg-event-meta">
-            <span>📅 05/15/2026 – 05/17/2026</span>
-            <span>📍 Upper Pines Campground</span>
+          <div class="t402-card-body">
+            <span class="sg-event-type">Campout</span>
+            <h3 class="sg-event-title">Yosemite Valley Spring Campout</h3>
+            <div class="sg-event-meta">
+              <span>📅 05/15/2026 – 05/17/2026</span>
+              <span>📍 Upper Pines Campground</span>
+            </div>
           </div>
           <div class="sg-card-actions">
             <button type="button" class="t402-btn t402-btn-primary">View Carpool</button>
@@ -429,20 +432,20 @@
             <button type="button" class="t402-btn t402-btn-danger t402-btn-compact">🚫 No Carpool</button>
           </div>
         </article>
-        <article class="t402-card t402-card-interactive">
-          <div>
-            <span class="sg-event-type">Outing</span>
-            <span class="sg-event-type" style="background:#fef2f2;color:#b91c1c;margin-left:0.25rem;">No Troop Carpool</span>
-          </div>
-          <h3 class="sg-event-title">Local Cabin Planning Night</h3>
-          <div class="sg-event-meta">
-            <span>📅 05/20/2026</span>
-            <span>📍 Lafayette Scout Cabin</span>
+        <article class="t402-card t402-card-disabled">
+          <div class="t402-card-body">
+            <div>
+              <span class="sg-event-type">Troop Meeting</span>
+              <span class="sg-event-type" style="background:#f1f5f9;color:#475569;margin-left:0.25rem;">No Troop Carpool</span>
+            </div>
+            <h3 class="sg-event-title">Local Cabin Planning Night</h3>
+            <div class="sg-event-meta">
+              <span>📅 05/20/2026</span>
+              <span>📍 Lafayette Scout Cabin</span>
+            </div>
           </div>
           <div class="sg-card-actions">
-            <button type="button" class="t402-btn t402-btn-primary">View Carpool</button>
-            <button type="button" class="t402-btn t402-btn-secondary">Coordinator</button>
-            <button type="button" class="t402-btn t402-btn-secondary t402-btn-compact">+ Carpool</button>
+            <button type="button" class="t402-btn t402-btn-positive">+ Add Carpool</button>
           </div>
         </article>
       </div>
