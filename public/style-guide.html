@@ -325,13 +325,13 @@
       </p>
     </div>
 
-    <!-- 0. Two-Mode Architecture & Authoritative Alignment Roadmap -->
+    <!-- 0. Two-Mode Architecture -->
     <section class="sg-section">
-      <h2 class="sg-section-title">0. Two-Mode Architecture &amp; Authoritative Alignment Roadmap</h2>
+      <h2 class="sg-section-title">0. Two-Mode Architecture</h2>
       <p class="sg-section-note">
         This site intentionally supports <strong>two first-class layout modes</strong> sharing the same tokens, top shell, semantic badges, and hover cards — so mobile-first workflows feel native on phones without ever downgrading desktop spreadsheet tools.
       </p>
-      <div class="t402-card-grid" style="margin-bottom:1rem;">
+      <div class="t402-card-grid">
         <div class="t402-card">
           <strong style="display:block;margin-bottom:0.35rem;color:var(--t402-primary);">Mode 1 — Portal &amp; Workflow Pages</strong>
           <div style="font-size:0.84rem;color:#334155;line-height:1.5;">
@@ -346,16 +346,6 @@
             <strong>Desktop (&gt; 768px)</strong> preserves full dense sortable/filterable tables verbatim. <strong>Mobile (&le; 768px)</strong> uses CSS-only <code>.t402-responsive-table</code> + <code>data-label</code> to transform the exact same <code>&lt;tr&gt;</code> DOM nodes into stacked cards — zero HTML duplication, zero lost sort/filter/hover features.
           </div>
         </div>
-      </div>
-
-      <div class="t402-card">
-        <strong style="display:block;margin-bottom:0.45rem;font-size:0.9rem;">Authoritative Alignment Roadmap</strong>
-        <ul class="sg-rules-list">
-          <li><strong>Phase 1 — Global Shell &amp; Portal Pages (Complete)</strong>: Shared fixed 52px top bar, mobile hamburger drawer, circular avatar popover, single server-provided <code>user.primaryRole</code>, global background sync pill, and canonical <code>Carpool Events / All Events</code> pills across <code>index.html</code>, <code>login.html</code>, and <code>manager.html</code>.</li>
-          <li><strong>Phase 2 — Non-Destructive Mobile Utility on <code>carpool.html</code> (Complete)</strong>: Applied CSS-only <code>.t402-responsive-table</code> + <code>data-label</code> + mobile sort dropdown across all 5 tables on <code>carpool.html</code> (100% desktop &amp; print parity preserved).</li>
-          <li><strong>Phase 3 — Milestone 3 New Pages Native on <code>.t402-*</code> (Next)</strong>: Build Driver Self-Service Form (<code>/driver.html</code>), Coordinator Change History slide-over drawer, and Site Admin Console (<code>/admin.html</code>) directly on <code>/shared/ui.css</code> primitives from day one.</li>
-          <li><strong>Phase 4 — Shared Hover Card &amp; Incremental Legacy Token Cleanup (Future)</strong>: Extract the duplicated Person Hover Card popover (<code>Name ›</code>) into <code>public/shared/person-popover.js</code> and incrementally align legacy page tokens without disrupting desktop workflows.</li>
-        </ul>
       </div>
     </section>
 
