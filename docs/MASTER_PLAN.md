@@ -165,7 +165,8 @@ Putting persistence first gives us instant (<50 ms) cold-start/dev-restart cache
   - Already-assigned scouts show a clear badge (`"Already riding TO with Brandon T."`).
   - Claiming an already-assigned scout triggers a **prominent, serious Confirmation Modal** warning that they are reassigning a scout from another driver's car and that **the affected driver and scout/parent MUST be notified** so no one is left behind — requiring explicit confirmation before saving (with a 1-tap button to peek the full carpool first).
   - Flags the conflict for the coordinator and dispatches through pluggable `notifications.js`:
-    - Free-tier HTTPS email API (**Resend** — 3,000/mo free via zero-dep `fetch()`) or **Gmail SMTP** (Troop Gmail + App Password), cleanly falling back to the in-app Coordinator/Audit feed when email env vars are unset.
+    - Supports **both** **Resend** (free-tier HTTPS API, 3,000/mo free via zero-dep `fetch()`) **and** **Gmail / SMTP** (Troop Gmail + App Password or generic SMTP), auto-selecting the active transport based on environment variables (`RESEND_API_KEY` vs `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`), and cleanly falling back to the in-app Coordinator/Audit feed when email env vars are unset.
+    - Includes a dedicated **`docs/EMAIL_SETUP.md`** deployment setup guide (parallel to `docs/STORAGE_SETUP.md`), and links all install/deployment setup guides (Storage, Email, Render env vars) from the top-level **`README.md`**.
 
 ### 3.3 Coordinator Change History Drawer (`public/coordinator.html`)
 - **Slide-Over `🕒 History` Drawer** (`.t402-drawer`) right inside `coordinator.html` (accessible to `canCoordinate`):
