@@ -2970,3 +2970,80 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.equal(resetJson.carpoolOverride, null);
   });
 });
+
+describe('Style Guide & Section 12 Contract Guardrails', () => {
+  const publicDir = path.join(__dirname, '..', 'public');
+  const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
+  const styleGuideHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
+  const allHtmlFiles = fs.readdirSync(publicDir).filter((f) => f.endsWith('.html') && f !== 'wireframe.html');
+  const authenticatedHtmlFiles = allHtmlFiles.filter((f) => f !== 'login.html');
+
+  it('requires every authenticated HTML page to load the shared shell and contain zero hardcoded app keys', () => {
+    for (const file of authenticatedHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(content.includes('/shared/ui.css'), `${file} must include /shared/ui.css`);
+      assert.ok(content.includes('/shared/person-utils.js'), `${file} must include /shared/person-utils.js`);
+      assert.ok(content.includes('/shared/auth.js'), `${file} must include /shared/auth.js`);
+      assert.ok(!content.includes('DEFAULT_TROOP_APP_KEY'), `${file} must not hardcode DEFAULT_TROOP_APP_KEY`);
+    }
+  });
+
+  it('prevents unscoped bare header { CSS rules that could bleed into #t402GlobalAuthBar', () => {
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const styleBlocks = [...content.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join('\n');
+      for (const line of styleBlocks.split('\n')) {
+        const trimmed = line.trim();
+        assert.ok(
+          !/^header\s*\{/.test(trimmed),
+          `${file} contains bare "header {" CSS rule that collides with #t402GlobalAuthBar — use "header:not(.t402-auth-bar) {" or a class`,
+        );
+      }
+    }
+  });
+
+  it('enforces Style-Guide-First parity: every .t402-btn-* and .t402-card-* class used on app pages must exist in ui.css and style-guide.html', () => {
+    for (const file of authenticatedHtmlFiles) {
+      if (file === 'style-guide.html') continue;
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const matches = new Set(content.match(/\bt402-(?:btn|card)-[a-z0-9-]+\b/g) || []);
+      for (const cls of matches) {
+        assert.ok(
+          uiCss.includes(`.${cls}`),
+          `${file} uses .${cls} which is not defined in public/shared/ui.css`,
+        );
+        assert.ok(
+          styleGuideHtml.includes(cls),
+          `${file} uses .${cls} which is not showcased in public/style-guide.html (Style-Guide-First Rule 12.1.4)`,
+        );
+      }
+    }
+  });
+
+  it('forbids hover-blocking inline background/color styles on .t402-btn elements', () => {
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const tags = content.match(/<(?:button|a)\b[^>]*\bt402-btn\b[^>]*>/gi) || [];
+      for (const tag of tags) {
+        const styleMatch = tag.match(/\bstyle\s*=\s*"([^"]*)"/i);
+        if (styleMatch) {
+          const styleVal = styleMatch[1];
+          assert.ok(
+            !/(?:^|;)\s*(?:background|background-color|color)\s*:/i.test(styleVal),
+            `${file} has inline color/background style on a .t402-btn element (blocks :hover): ${tag}`,
+          );
+        }
+      }
+    }
+  });
+
+  it('enforces canonical server-computed isCarpoolCandidate filtering on event list pages', () => {
+    for (const file of ['index.html', 'manager.html']) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(
+        content.includes('isCarpoolCandidate'),
+        `${file} must filter carpool events using server-computed isCarpoolCandidate`,
+      );
+    }
+  });
+});
