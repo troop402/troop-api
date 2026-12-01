@@ -693,6 +693,229 @@
     <div id="sgPopFamily" style="padding-top:0.4rem;border-top:1px solid #e2e8f0;font-size:0.76rem;color:#334155;"></div>
   </div>
 
+  <!-- Section 7: Milestone 3 Primitives (Driver Controls, Conflict Modal, Audit Feed & Admin Stats) -->
+  <div class="t402-container" style="padding-top:0;">
+    <section class="sg-section">
+      <div class="sg-section-head">
+        <h2>7. Driver Controls, Confirmation Modal, Audit Feed &amp; Admin Primitives</h2>
+        <span class="sg-section-tag">.t402-seg-group · .t402-chip · .t402-modal · .t402-audit-feed · .t402-stat-grid · .t402-tab-bar</span>
+      </div>
+      <div class="t402-card-grid">
+        <div class="t402-card">
+          <div class="t402-label" style="margin-bottom:0.45rem;">Segmented Controls &amp; Interactive Rider Chips</div>
+          <div class="t402-seg-group t402-seg-group-full" id="sgSegDemo" style="margin-bottom:0.85rem;">
+            <button type="button" class="t402-seg-btn active">Both Ways</button>
+            <button type="button" class="t402-seg-btn">To Only</button>
+            <button type="button" class="t402-seg-btn">From Only</button>
+            <button type="button" class="t402-seg-btn">Not Driving</button>
+          </div>
+          <div class="t402-chip-list" id="sgChipDemo" style="margin-bottom:0.9rem;">
+            <button type="button" class="t402-chip selected">✓ Elena Simone <span class="t402-chip-badge">My Scout</span></button>
+            <button type="button" class="t402-chip">Gwyneth Ayers</button>
+            <button type="button" class="t402-chip conflict">⚠ Penny Campos <span class="t402-chip-badge">With Brandon T.</span></button>
+          </div>
+          <button type="button" class="t402-btn t402-btn-danger" id="sgOpenModalBtn">⚠️ Preview Serious Reassignment Modal</button>
+        </div>
+
+        <div class="t402-card">
+          <div class="t402-label" style="margin-bottom:0.45rem;">Admin Stat Cards, Tab Bar &amp; Audit Feed</div>
+          <div class="t402-tab-bar" id="sgTabDemo">
+            <button type="button" class="t402-tab-btn active">📦 Storage</button>
+            <button type="button" class="t402-tab-btn">👥 Roster</button>
+            <button type="button" class="t402-tab-btn">📜 Audit</button>
+          </div>
+          <div class="t402-stat-grid" style="margin-bottom:0.85rem;">
+            <div class="t402-stat-card">
+              <div class="t402-stat-label">Storage Mode</div>
+              <div class="t402-stat-value" style="font-size:1.15rem;">hybrid</div>
+              <div class="t402-stat-sub">GitHub + Local FS</div>
+            </div>
+            <div class="t402-stat-card">
+              <div class="t402-stat-label">Active Drivers</div>
+              <div class="t402-stat-value" style="font-size:1.15rem;">155</div>
+              <div class="t402-stat-sub">TWH 45973/46073</div>
+            </div>
+          </div>
+          <div class="t402-audit-feed">
+            <div class="t402-audit-item">
+              <div class="t402-audit-meta">
+                <strong>Driver Self-Update • Jason Simone</strong>
+                <span>Today, 2:15 PM</span>
+              </div>
+              <div>Updated seats (3 → 4) and TO/FROM riders.</div>
+              <div class="t402-audit-diff">comment: "Elena" → "Elena, Gwyneth"</div>
+            </div>
+            <div class="t402-audit-item conflict">
+              <div class="t402-audit-meta">
+                <strong>⚠️ Reassignment Conflict Flagged</strong>
+                <span>Today, 2:18 PM</span>
+              </div>
+              <div>Claimed <strong>Penny Campos</strong> (previously riding TO with Brandon T.). Coordinator notified.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="t402-card" style="margin-top:1rem;">
+        <div class="t402-label" style="margin-bottom:0.5rem;">Segmented-Cap "All Cars" Cards, Seat Stepper &amp; Square Timeline Rider Tiles (.t402-car-card · .t402-car-cap · .t402-stepper-card · .t402-timeline-pill)</div>
+        <div class="t402-card-grid" style="margin-bottom:0.85rem;">
+          <div class="t402-car-card is-me" style="margin-bottom:0;">
+            <div class="t402-car-cap" aria-hidden="true">🚗</div>
+            <div class="t402-car-main">
+              <div class="t402-car-head">
+                <div class="t402-car-driver">
+                  <button type="button" class="t402-person-btn" data-sg-person="Jason Simone" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0142" data-sg-email="jason@example.com" data-sg-family="Scout: Elena Simone">Jason Simone (You)</button>
+                </div>
+                <span class="t402-car-seat-pill has-open">1 open</span>
+              </div>
+              <div class="t402-rider-pills">
+                <button type="button" class="t402-rider-pill" data-sg-person="Elena Simone" data-sg-role="Scout" data-sg-phone="Parent: (925) 555-0142" data-sg-email="jason@example.com" data-sg-family="Parent: Jason Simone">Elena S.</button>
+                <button type="button" class="t402-rider-pill" data-sg-person="Gwyneth Ayers" data-sg-role="Scout • Sun Bear" data-sg-phone="Parent: (510) 316-1215" data-sg-email="elenabc44@gmail.com" data-sg-family="Parent: Elena Ayers">Gwyneth A.</button>
+                <span class="t402-rider-pill-open">+1 open</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="t402-car-card t402-car-card-split" style="margin-bottom:0;">
+            <div class="t402-car-cap" aria-hidden="true">🚗</div>
+            <div class="t402-car-main">
+              <div class="t402-car-head">
+                <div class="t402-car-driver">
+                  <button type="button" class="t402-person-btn" data-sg-person="Brandon Tsukroff" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0188" data-sg-email="brandon@example.com" data-sg-family="Vehicle: Honda Odyssey">Brandon T.</button>
+                </div>
+                <span class="t402-car-seat-pill is-split">⇄ Split</span>
+              </div>
+              <div class="t402-leg-rows">
+                <div class="t402-leg-row">
+                  <span class="t402-leg-tag to">TO</span>
+                  <div class="t402-rider-pills">
+                    <button type="button" class="t402-rider-pill">Penny C.</button>
+                    <button type="button" class="t402-rider-pill">Mila R.</button>
+                    <span class="t402-rider-pill-open">+1 open</span>
+                  </div>
+                </div>
+                <div class="t402-leg-row">
+                  <span class="t402-leg-tag from">FROM</span>
+                  <div class="t402-rider-pills">
+                    <button type="button" class="t402-rider-pill">Penny C.</button>
+                    <span class="t402-rider-pill-open">+2 open</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="t402-card-grid">
+          <div class="t402-stepper-card" style="margin-bottom:0;">
+            <div class="t402-stepper-cap" aria-hidden="true">💺</div>
+            <div class="t402-stepper-body">
+              <div>
+                <div style="font-size:0.92rem;font-weight:800;">Passenger Seats TO</div>
+                <div style="font-size:0.74rem;color:var(--t402-muted);">Excluding the driver seat</div>
+              </div>
+              <div class="t402-stepper-controls">
+                <button type="button" class="t402-step-circle">−</button>
+                <div class="t402-seat-num">3</div>
+                <button type="button" class="t402-step-circle">+</button>
+              </div>
+            </div>
+          </div>
+          <div class="t402-timeline-pills" style="align-items:center;">
+            <span class="t402-timeline-pill">Elena<span class="t402-timeline-pill-sub">S.</span></span>
+            <span class="t402-timeline-pill">Gwyneth<span class="t402-timeline-pill-sub">A.</span></span>
+            <span class="t402-timeline-pill t402-timeline-pill-warn">⚠ Penny<span class="t402-timeline-pill-sub">Not Signed Up</span></span>
+            <span class="t402-timeline-pill-open">+1<span class="t402-timeline-pill-sub">open</span></span>
+          </div>
+        </div>
+
+        <h3 style="margin:1.25rem 0 0.65rem;font-size:0.95rem;">7.7 Saturated Highlighted Personal Event Card &amp; Floating Toast</h3>
+        <article class="t402-event-card-mine" style="margin-bottom:0.85rem;">
+          <div>
+            <div class="t402-card-head-row">
+              <div class="t402-mine-badges" style="margin-bottom:0;">
+                <span class="t402-mine-badge">🚘 You're Driving</span>
+                <span class="t402-mine-type">Camping</span>
+              </div>
+              <button type="button" class="t402-btn-card-dismiss" title="Mark as no troop carpool">🚫 No Carpool</button>
+            </div>
+            <h2 class="t402-mine-title">Lassen Volcanic National Park</h2>
+            <div class="t402-mine-meta">
+              <span>📅 Fri Oct 10 – Sun Oct 12</span>
+              <span>📍 Manzanita Lake Campground</span>
+            </div>
+          </div>
+          <div class="t402-mycar-summary">
+            <div class="t402-mycar-leg">
+              <div class="t402-mycar-leg-head">
+                <span class="t402-mycar-leg-title">➡️ Outbound (TO)</span>
+                <span class="t402-mycar-leg-sub">Scout Cabin · Fri 5:30 PM (late)</span>
+              </div>
+              <div class="t402-mycar-pills">
+                <span class="t402-mycar-pill">Elena S.</span>
+              </div>
+            </div>
+            <div class="t402-mycar-leg">
+              <div class="t402-mycar-leg-head">
+                <span class="t402-mycar-leg-title">⬅️ Return (FROM)</span>
+                <span class="t402-mycar-leg-sub">Scout Cabin · Standard return</span>
+              </div>
+              <div class="t402-mycar-pills">
+                <span class="t402-mycar-pill">Elena S.</span>
+                <span class="t402-mycar-pill-open">+1 open</span>
+              </div>
+            </div>
+          </div>
+          <div class="t402-mine-actions">
+            <span class="t402-btn t402-btn-primary">🚗🚗 All Cars</span>
+            <span class="t402-btn t402-btn-positive">🚘 My Car</span>
+            <div class="t402-dropdown">
+              <button type="button" class="t402-btn t402-btn-secondary">📊 Reports ▾</button>
+              <div class="t402-dropdown-menu">
+                <span class="t402-dropdown-item">🚗 Event Carpool Report</span>
+                <span class="t402-dropdown-item">📋 Coordinator Worksheet</span>
+                <span class="t402-dropdown-item">📑 Custom Report (.xlsx)</span>
+                <span class="t402-dropdown-item">📥 Legacy Spreadsheet (.xlsx)</span>
+              </div>
+            </div>
+          </div>
+        </article>
+        <div class="t402-toast open" style="position:static;transform:none;width:100%;max-width:480px;">
+          <div class="t402-toast-body">
+            <div class="t402-toast-title">✓ My Car Saved</div>
+            <div class="t402-toast-msg">Updated TroopWebHost for Lassen Volcanic National Park.</div>
+          </div>
+          <button type="button" class="t402-toast-close" aria-label="Dismiss">×</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Sample Serious Reassignment Confirmation Modal -->
+  <div class="t402-modal-backdrop" id="sgModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="sgModalTitle">
+    <div class="t402-modal t402-modal-danger">
+      <div class="t402-modal-header">
+        <h3 class="t402-modal-title" id="sgModalTitle">⚠️ Reassigning Scout from Another Driver</h3>
+        <button type="button" class="t402-btn t402-btn-ghost" id="sgCloseModalBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="t402-modal-body">
+        <div class="t402-banner danger" style="margin-bottom:0.85rem;">
+          <div><strong>Penny Campos</strong> is already assigned to ride <strong>TO</strong> with <strong>Brandon T.</strong></div>
+        </div>
+        <p style="margin:0 0 0.65rem;">
+          Adding this scout to your car will create a duplicate/reassignment conflict. <strong>You MUST notify the other driver and the scout's parent directly</strong> so nobody is left behind at departure.
+        </p>
+        <p style="margin:0;color:var(--t402-muted);font-size:0.84rem;">
+          The trip coordinator will also be automatically notified when you confirm.
+        </p>
+      </div>
+      <div class="t402-modal-footer">
+        <button type="button" class="t402-btn t402-btn-secondary" id="sgCancelModalBtn">Cancel</button>
+        <button type="button" class="t402-btn t402-btn-danger" id="sgConfirmModalBtn">I Understand — Save &amp; Notify Coordinator</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Sample Slide-Over Drawer (Desktop) / Bottom Sheet (Mobile) -->
   <div class="t402-drawer-backdrop" id="sgDrawerBackdrop" role="dialog" aria-modal="true" aria-labelledby="sgDrawerTitle">
     <div class="t402-drawer">
@@ -705,17 +928,19 @@
         <p style="margin-top:0;font-size:0.86rem;color:var(--t402-muted);">
           On desktop this slides in from the right; on phones (&le; 640px) it rises as a thumb-friendly bottom sheet.
         </p>
-        <div class="sg-audit-item">
-          <div class="sg-audit-time">Today, 12:14 PM • Jason Simone (Site Admin)</div>
-          <div>Added <strong>Elena Simone</strong> to TO &amp; FROM legs (4 seats).</div>
-        </div>
-        <div class="sg-audit-item">
-          <div class="sg-audit-time">Today, 11:42 AM • Kim McGuire (Coordinator)</div>
-          <div>Resolved duplicate rider claim for <strong>Penny Campos</strong>.</div>
-        </div>
-        <div class="sg-audit-item">
-          <div class="sg-audit-time">Yesterday, 8:05 PM • TWH Snapshot</div>
-          <div>Captured baseline carpool state (11 drivers, 34 scouts).</div>
+        <div class="t402-audit-feed">
+          <div class="t402-audit-item">
+            <div class="t402-audit-meta"><strong>Jason Simone (Site Admin)</strong><span>Today, 12:14 PM</span></div>
+            <div>Added <strong>Elena Simone</strong> to TO &amp; FROM legs (4 seats).</div>
+          </div>
+          <div class="t402-audit-item conflict">
+            <div class="t402-audit-meta"><strong>Kim McGuire (Coordinator)</strong><span>Today, 11:42 AM</span></div>
+            <div>Resolved duplicate rider claim for <strong>Penny Campos</strong>.</div>
+          </div>
+          <div class="t402-audit-item snapshot">
+            <div class="t402-audit-meta"><strong>TWH Snapshot</strong><span>Yesterday, 8:05 PM</span></div>
+            <div>Captured baseline carpool state (11 drivers, 34 scouts).</div>
+          </div>
         </div>
       </div>
       <div class="t402-drawer-footer">
@@ -736,6 +961,40 @@
         });
       });
 
+      const segBtns = document.querySelectorAll('#sgSegDemo .t402-seg-btn');
+      segBtns.forEach((b) => {
+        b.addEventListener('click', () => {
+          segBtns.forEach((other) => other.classList.remove('active'));
+          b.classList.add('active');
+        });
+      });
+
+      const tabBtns = document.querySelectorAll('#sgTabDemo .t402-tab-btn');
+      tabBtns.forEach((b) => {
+        b.addEventListener('click', () => {
+          tabBtns.forEach((other) => other.classList.remove('active'));
+          b.classList.add('active');
+        });
+      });
+
+      document.querySelectorAll('#sgChipDemo .t402-chip').forEach((c) => {
+        c.addEventListener('click', () => c.classList.toggle('selected'));
+      });
+
+      const modalBackdrop = document.getElementById('sgModalBackdrop');
+      const openModalBtn = document.getElementById('sgOpenModalBtn');
+      const closeModal = () => modalBackdrop && modalBackdrop.classList.remove('open');
+      if (openModalBtn) openModalBtn.addEventListener('click', () => modalBackdrop && modalBackdrop.classList.add('open'));
+      ['sgCloseModalBtn', 'sgCancelModalBtn', 'sgConfirmModalBtn'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', closeModal);
+      });
+      if (modalBackdrop) {
+        modalBackdrop.addEventListener('click', (e) => {
+          if (e.target === modalBackdrop) closeModal();
+        });
+      }
+
       const backdrop = document.getElementById('sgDrawerBackdrop');
       const openBtn = document.getElementById('sgOpenDrawerBtn');
       const closeBtn = document.getElementById('sgCloseDrawerBtn');
@@ -753,7 +1012,10 @@
         });
       }
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeDrawer();
+        if (e.key === 'Escape') {
+          closeDrawer();
+          closeModal();
+        }
       });
 
       const syncBtn = document.getElementById('sgDemoSyncBtn');

@@ -137,8 +137,10 @@
       display: flex;
       gap: 0.5rem;
       flex-wrap: wrap;
-      padding-top: 0.5rem;
-      border-top: 1px solid #f1f5f9;
+    }
+    .card-actions > .t402-btn,
+    .card-actions > .t402-dropdown {
+      flex: 1;
     }
     .btn {
       flex: 1;
@@ -200,8 +202,18 @@
     <div id="eventsContainer" class="status-box">Loading upcoming events...</div>
   </main>
 
+  <!-- Floating Bottom Toast -->
+  <div id="t402Toast" class="t402-toast" role="status" aria-live="polite" aria-hidden="true">
+    <div class="t402-toast-body">
+      <div class="t402-toast-title" id="t402ToastTitle"></div>
+      <div class="t402-toast-msg" id="t402ToastMsg"></div>
+    </div>
+    <button type="button" class="t402-toast-close" id="t402ToastClose" aria-label="Dismiss notification">×</button>
+  </div>
+
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/all-cars-drawer.js"></script>
   <script>
     (function () {
       const container = document.getElementById('eventsContainer');
@@ -212,9 +224,50 @@
       const allCountEl = document.getElementById('allEventsCount');
       const subtitleEl = document.getElementById('welcomeSubtitle');
 
+      const toastEl = document.getElementById('t402Toast');
+      const toastTitleEl = document.getElementById('t402ToastTitle');
+      const toastMsgEl = document.getElementById('t402ToastMsg');
+      const toastCloseBtn = document.getElementById('t402ToastClose');
+      let toastTimer = null;
+
       let allEvents = [];
-      let currentFilter = 'carpool'; // 'carpool' | 'all' — matches manager.html
+      let mySummaries = {};
+      let currentFilter = 'carpool'; // 'carpool' | 'all'
       let currentUser = null;
+
+      const esc = (s) => window.TroopUtils.escapeHtml(String(s ?? ''));
+
+      function hideToast() {
+        if (!toastEl) return;
+        toastEl.classList.remove('open');
+        toastEl.setAttribute('aria-hidden', 'true');
+        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+      }
+
+      function showToast(title, message, tone) {
+        if (!toastEl) return;
+        toastEl.classList.toggle('t402-toast-warning', tone === 'warning');
+        toastTitleEl.textContent = title || 'Saved';
+        toastMsgEl.textContent = message || '';
+        toastEl.setAttribute('aria-hidden', 'false');
+        requestAnimationFrame(() => toastEl.classList.add('open'));
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(hideToast, 6500);
+      }
+
+      toastCloseBtn?.addEventListener('click', hideToast);
+
+      function consumePendingToast() {
+        try {
+          const raw = sessionStorage.getItem('t402_toast');
+          if (!raw) return;
+          sessionStorage.removeItem('t402_toast');
+          const parsed = JSON.parse(raw);
+          if (parsed && (parsed.title || parsed.message)) {
+            showToast(parsed.title || '✓ Saved', parsed.message || '', parsed.tone || 'success');
+          }
+        } catch {}
+      }
 
       function updateCounts() {
         const carpoolCount = allEvents.filter((ev) => Boolean(ev.isCarpoolCandidate)).length;
@@ -229,6 +282,102 @@
         filterAllBtn.classList.toggle('active', nextFilter === 'all');
         filterAllBtn.setAttribute('aria-selected', String(nextFilter === 'all'));
         renderEvents();
+      }
+
+      function renderCompactPills(riders, openCount) {
+        const parts = (riders || []).map((r) => `<span class="t402-mycar-pill">${esc(r.compact || r.name)}</span>`);
+        if (openCount > 0) parts.push(`<span class="t402-mycar-pill-open">+${openCount} open</span>`);
+        if (!parts.length) return '<span class="t402-mycar-leg-sub" style="font-style:italic;">No riders assigned yet</span>';
+        return parts.join('');
+      }
+
+      function renderMyCarSummaryHtml(summary) {
+        if (!summary) return '';
+        const car = summary.myCar;
+        const scouts = summary.myScouts || [];
+        const blocks = [];
+
+        if (car) {
+          const plan = car.drivingToFrom || 'To and From';
+          const isNotDriving = /^not\s*driving$/i.test(plan);
+          const isToOnly = /^to(\s*only)?$/i.test(plan);
+          const isFromOnly = /^from(\s*only)?$/i.test(plan);
+
+          if (isNotDriving) {
+            blocks.push(`
+              <div class="t402-mycar-leg">
+                <div class="t402-mycar-leg-head" style="margin-bottom:0;">
+                  <span class="t402-mycar-leg-title">🚫 Not Driving</span>
+                  <span class="t402-mycar-leg-sub">${car.attending === 'N' ? 'Not Attending' : 'Attending'}</span>
+                </div>
+              </div>
+            `);
+          } else if (car.sameLegs) {
+            const subParts = [car.departureToPlace && car.departureToPlace !== 'Scout Cabin' ? car.departureToPlace : '', car.departureToTime || ''].filter(Boolean);
+            blocks.push(`
+              <div class="t402-mycar-leg">
+                <div class="t402-mycar-leg-head">
+                  <span class="t402-mycar-leg-title">🚗 Round Trip (TO &amp; FROM)</span>
+                  <span class="t402-mycar-leg-sub">${esc(subParts.join(' · ') || 'Standard Scout Cabin departure & return')}</span>
+                </div>
+                <div class="t402-mycar-pills">${renderCompactPills(car.toRiders, car.openSeatsTo)}</div>
+              </div>
+            `);
+          } else {
+            if (!isFromOnly) {
+              const toSub = [car.departureToPlace || 'Scout Cabin', car.departureToTime || 'Standard departure'].filter(Boolean).join(' · ');
+              blocks.push(`
+                <div class="t402-mycar-leg">
+                  <div class="t402-mycar-leg-head">
+                    <span class="t402-mycar-leg-title">➡️ Outbound (TO)</span>
+                    <span class="t402-mycar-leg-sub">${esc(toSub)}</span>
+                  </div>
+                  <div class="t402-mycar-pills">${renderCompactPills(car.toRiders, car.openSeatsTo)}</div>
+                </div>
+              `);
+            }
+            if (!isToOnly) {
+              const fromSub = [car.departureFromPlace || 'Scout Cabin', car.departureFromTime || 'Standard return'].filter(Boolean).join(' · ');
+              blocks.push(`
+                <div class="t402-mycar-leg">
+                  <div class="t402-mycar-leg-head">
+                    <span class="t402-mycar-leg-title">⬅️ Return (FROM)</span>
+                    <span class="t402-mycar-leg-sub">${esc(fromSub)}</span>
+                  </div>
+                  <div class="t402-mycar-pills">${renderCompactPills(car.fromRiders, car.openSeatsFrom)}</div>
+                </div>
+              `);
+            }
+          }
+
+          const notesLine = [car.cargoNotes ? `🎒 ${car.cargoNotes}` : '', car.note ? `💬 ${car.note}` : ''].filter(Boolean).join('  ·  ');
+          if (notesLine && !isNotDriving) {
+            blocks.push(`<div class="t402-mycar-leg"><div class="t402-mycar-note" style="margin-top:0;">${esc(notesLine)}</div></div>`);
+          }
+        } else if (scouts.length > 0) {
+          const scoutPills = scouts.map((s) => {
+            let rideTxt = 'Needs ride';
+            if (s.assignedDriverTo && s.assignedDriverFrom) {
+              rideTxt = s.assignedDriverTo === s.assignedDriverFrom ? `w/ ${s.assignedDriverTo}` : `TO ${s.assignedDriverTo} / FROM ${s.assignedDriverFrom}`;
+            } else if (s.assignedDriverTo) {
+              rideTxt = `TO ${s.assignedDriverTo}`;
+            } else if (s.assignedDriverFrom) {
+              rideTxt = `FROM ${s.assignedDriverFrom}`;
+            }
+            return `<span class="t402-mycar-pill">${esc(s.compact)} · ${esc(rideTxt)}</span>`;
+          }).join('');
+          blocks.push(`
+            <div class="t402-mycar-leg">
+              <div class="t402-mycar-leg-head">
+                <span class="t402-mycar-leg-title">🎒 Signed-Up Scout${scouts.length > 1 ? 's' : ''}</span>
+              </div>
+              <div class="t402-mycar-pills">${scoutPills}</div>
+            </div>
+          `);
+        }
+
+        if (!blocks.length) return '';
+        return `<div class="t402-mycar-summary">${blocks.join('')}</div>`;
       }
 
       function renderEvents() {
@@ -250,48 +399,106 @@
           return;
         }
 
+        // Pin personally signed-up events to the top while preserving chronological order within each group
+        const sorted = [...filtered].sort((a, b) => {
+          const aMine = Boolean(mySummaries[String(a.id)]?.isSignedUp);
+          const bMine = Boolean(mySummaries[String(b.id)]?.isSignedUp);
+          if (aMine !== bMine) return aMine ? -1 : 1;
+          return 0;
+        });
+
         container.className = 'event-grid';
-        container.innerHTML = filtered.map((ev) => {
+        container.innerHTML = sorted.map((ev) => {
           const id = encodeURIComponent(ev.id);
           const hasCarpool = Boolean(ev.isCarpoolCandidate);
-          const cardCls = hasCarpool ? 'event-card' : 'event-card t402-card-disabled';
-          const noCarpoolBadge = !hasCarpool
-            ? `<span class="event-type" style="background:#f1f5f9;color:#475569;margin-left:0.3rem;">No Troop Carpool</span>`
+          const summary = mySummaries[String(ev.id)] || null;
+          const isMine = Boolean(summary?.isSignedUp);
+
+          const disableCornerBtn = (hasCarpool && caps.canCoordinate)
+            ? `<button type="button" class="t402-btn-card-dismiss" data-carpool-toggle="${id}" data-next-enabled="false" title="Mark this event as not providing troop carpool">🚫 No Carpool</button>`
             : '';
 
           let actionsHtml = '';
           if (hasCarpool) {
-            const coordBtn = caps.canCoordinate
-              ? `<a href="/coordinator.html?id=${id}" class="t402-btn t402-btn-secondary" style="flex:1;">Coordinator</a>`
+            const safeTitleAttr = esc(ev.title || `Event #${ev.id}`);
+            const driveBtn = caps.canDrive
+              ? `<a href="/driver.html?id=${id}" class="t402-btn t402-btn-positive">🚘 My Car</a>`
               : '';
-            const disableBtn = caps.canCoordinate
-              ? `<button type="button" class="t402-btn t402-btn-danger" style="flex:0 0 auto;font-size:0.8rem;padding:0.45rem 0.7rem;" data-carpool-toggle="${id}" data-next-enabled="false" title="Mark this event as not providing troop carpool">🚫 No Carpool</button>`
+            const coordItem = caps.canCoordinate
+              ? `<a href="/coordinator.html?id=${id}" class="t402-dropdown-item">📋 Coordinator Worksheet</a>`
               : '';
+            const reportsMenu = `
+              <div class="t402-dropdown">
+                <button type="button" class="t402-btn t402-btn-secondary" data-reports-toggle aria-haspopup="menu" aria-expanded="false">📊 Reports ▾</button>
+                <div class="t402-dropdown-menu" role="menu">
+                  <a href="/carpool.html?id=${id}" class="t402-dropdown-item" role="menuitem">🚗 Event Carpool Report</a>
+                  ${coordItem}
+                  <div class="t402-dropdown-divider"></div>
+                  <a href="/carpool.html?id=${id}&openCustomReport=1" class="t402-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
+                  <button type="button" class="t402-dropdown-item" role="menuitem" data-download-legacy="${id}" data-event-title="${safeTitleAttr}">📥 Legacy Spreadsheet (.xlsx)</button>
+                </div>
+              </div>
+            `;
             actionsHtml = `
-              <a href="/carpool.html?id=${id}" class="t402-btn t402-btn-primary" style="flex:1;">View Carpool</a>
-              ${coordBtn}
-              ${disableBtn}
+              <button type="button" class="t402-btn t402-btn-primary" data-open-all-cars="${id}" data-event-title="${safeTitleAttr}">🚗🚗 All Cars</button>
+              ${driveBtn}
+              ${reportsMenu}
             `;
           } else if (caps.canCoordinate) {
             const nextVal = ev.isCarpoolHeuristic ? 'auto' : 'true';
             actionsHtml = `
-              <button type="button" class="t402-btn t402-btn-positive" style="flex:1;" data-carpool-toggle="${id}" data-next-enabled="${nextVal}" title="Enable troop carpool for this event">+ Add Carpool</button>
+              <button type="button" class="t402-btn t402-btn-positive" data-carpool-toggle="${id}" data-next-enabled="${nextVal}" title="Enable troop carpool for this event">+ Add Carpool</button>
             `;
           } else {
             actionsHtml = `<span style="font-size:0.8rem;color:#64748b;font-style:italic;">No troop carpool organized for this event</span>`;
           }
 
+          if (isMine && hasCarpool) {
+            const badgeText = summary.isDriving ? '🚘 You\'re Driving' : '✓ Signed Up';
+            const summaryHtml = renderMyCarSummaryHtml(summary);
+            return `
+              <article class="t402-event-card-mine">
+                <div>
+                  <div class="t402-card-head-row">
+                    <div class="t402-mine-badges" style="margin-bottom:0;">
+                      <span class="t402-mine-badge">${badgeText}</span>
+                      <span class="t402-mine-type">${esc(ev.eventType || 'Troop Event')}</span>
+                    </div>
+                    ${disableCornerBtn}
+                  </div>
+                  <h2 class="t402-mine-title">${esc(ev.title || `Event #${ev.id}`)}</h2>
+                  <div class="t402-mine-meta">
+                    ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
+                    ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
+                  </div>
+                </div>
+                ${summaryHtml}
+                <div class="t402-mine-actions">
+                  ${actionsHtml}
+                </div>
+              </article>
+            `;
+          }
+
+          const cardCls = hasCarpool ? 'event-card' : 'event-card t402-card-disabled';
+          const noCarpoolBadge = !hasCarpool
+            ? `<span class="event-type" style="background:#f1f5f9;color:#475569;margin-left:0.3rem;">No Troop Carpool</span>`
+            : '';
+
           return `
             <article class="${cardCls}">
               <div class="t402-card-body">
-                <div>
-                  <span class="event-type">${window.TroopUtils.escapeHtml(ev.eventType || 'Troop Event')}</span>
-                  ${noCarpoolBadge}
+                <div class="t402-card-head-row">
+                  <div>
+                    <span class="event-type" style="margin-bottom:0;">${esc(ev.eventType || 'Troop Event')}</span>
+                    ${noCarpoolBadge}
+                  </div>
+                  ${disableCornerBtn}
                 </div>
-                <h2 class="event-title">${window.TroopUtils.escapeHtml(ev.title || `Event #${ev.id}`)}</h2>
+                <h2 class="event-title">${esc(ev.title || `Event #${ev.id}`)}</h2>
                 <div class="event-meta">
-                  ${ev.start ? `<span>📅 ${window.TroopUtils.escapeHtml(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${window.TroopUtils.escapeHtml(ev.end)}` : ''}</span>` : ''}
-                  ${ev.location ? `<span>📍 ${window.TroopUtils.escapeHtml(ev.location)}</span>` : ''}
+                  ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
+                  ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
                 </div>
               </div>
               <div class="card-actions">
@@ -300,6 +507,79 @@
             </article>
           `;
         }).join('');
+
+        // Wire All Cars Drawer trigger
+        container.querySelectorAll('[data-open-all-cars]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const evId = btn.getAttribute('data-open-all-cars');
+            const evTitle = btn.getAttribute('data-event-title') || '';
+            if (window.TroopAllCarsDrawer) {
+              window.TroopAllCarsDrawer.open({ eventId: evId, eventTitle: evTitle, currentUser });
+            } else {
+              window.location.href = `/carpool.html?id=${encodeURIComponent(evId)}`;
+            }
+          });
+        });
+
+        // Wire Reports Dropdown trigger
+        const closeAllDropdowns = () => {
+          container.querySelectorAll('.t402-dropdown.open').forEach((dd) => {
+            dd.classList.remove('open');
+            const t = dd.querySelector('[data-reports-toggle]');
+            if (t) t.setAttribute('aria-expanded', 'false');
+          });
+        };
+
+        container.querySelectorAll('[data-reports-toggle]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const dd = btn.closest('.t402-dropdown');
+            const wasOpen = dd.classList.contains('open');
+            closeAllDropdowns();
+            if (!wasOpen) {
+              const menu = dd.querySelector('.t402-dropdown-menu');
+              const rect = btn.getBoundingClientRect();
+              if (menu) {
+                if (rect.top < 220) {
+                  menu.style.top = 'calc(100% + 6px)';
+                  menu.style.bottom = 'auto';
+                } else {
+                  menu.style.bottom = 'calc(100% + 6px)';
+                  menu.style.top = 'auto';
+                }
+              }
+              dd.classList.add('open');
+              btn.setAttribute('aria-expanded', 'true');
+            }
+          });
+        });
+
+        // Wire Legacy Spreadsheet (.xlsx) direct download
+        container.querySelectorAll('[data-download-legacy]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            closeAllDropdowns();
+            const evId = btn.getAttribute('data-download-legacy');
+            const evTitle = btn.getAttribute('data-event-title') || `Event_${evId}`;
+            showToast('⏳ Preparing Spreadsheet…', `Generating Legacy Excel (.xlsx) for ${evTitle}…`, 'success');
+            try {
+              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(evId)}/carpool.xlsx`);
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const blob = await res.blob();
+              const safeTitle = evTitle.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '').slice(0, 40) || evId;
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `carpool_${evId}_${safeTitle}.xlsx`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 4000);
+              showToast('✓ Spreadsheet Downloaded', `carpool_${evId}_${safeTitle}.xlsx`, 'success');
+            } catch (err) {
+              showToast('Download Failed', err.message || 'Could not download spreadsheet.', 'warning');
+            }
+          });
+        });
 
         container.querySelectorAll('[data-carpool-toggle]').forEach((btn) => {
           btn.addEventListener('click', async () => {
@@ -329,11 +609,51 @@
         });
       }
 
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.t402-dropdown')) {
+          container.querySelectorAll('.t402-dropdown.open').forEach((dd) => {
+            dd.classList.remove('open');
+            const t = dd.querySelector('[data-reports-toggle]');
+            if (t) t.setAttribute('aria-expanded', 'false');
+          });
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          container.querySelectorAll('.t402-dropdown.open').forEach((dd) => {
+            dd.classList.remove('open');
+            const t = dd.querySelector('[data-reports-toggle]');
+            if (t) t.setAttribute('aria-expanded', 'false');
+          });
+        }
+      });
+
+      async function syncMySummaries() {
+        const carpoolIds = allEvents
+          .filter((ev) => Boolean(ev.isCarpoolCandidate))
+          .map((ev) => String(ev.id))
+          .slice(0, 15);
+        if (!carpoolIds.length) return;
+        try {
+          const res = await window.TroopAuth.apiFetch(`/api/events/my-summary?ids=${encodeURIComponent(carpoolIds.join(','))}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data && data.summaries && typeof data.summaries === 'object') {
+            mySummaries = data.summaries;
+            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+            renderEvents();
+          }
+        } catch {
+          // Non-fatal; standard cards remain visible
+        }
+      }
+
       searchInput.addEventListener('input', renderEvents);
       filterCarpoolBtn.addEventListener('click', () => setFilter('carpool'));
       filterAllBtn.addEventListener('click', () => setFilter('all'));
 
       async function init() {
+        consumePendingToast();
         currentUser = await window.TroopAuth.ready();
         if (!currentUser) return;
         const caps = currentUser.capabilities || {};
@@ -342,6 +662,12 @@
         } else {
           subtitleEl.textContent = 'Select an outing to view carpool assignments and driver details.';
         }
+
+        // Load cached personal summaries immediately so returning from My Car shows fresh dark card right away
+        try {
+          const cachedSum = JSON.parse(localStorage.getItem('twh_my_event_summaries') || '{}');
+          if (cachedSum && typeof cachedSum === 'object') mySummaries = cachedSum;
+        } catch {}
 
         const cacheKey = 'twh_manager_events_cache';
         const prevCachedStr = localStorage.getItem(cacheKey) || '';
@@ -374,6 +700,8 @@
           } else {
             await syncFn();
           }
+          // Background-fetch personal signup & My Car summaries for carpool events
+          syncMySummaries();
         } catch (err) {
           if (!renderedFromCache) {
             container.className = 'status-box';

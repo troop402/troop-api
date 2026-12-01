@@ -1469,6 +1469,7 @@
           </div>
           <!-- Navigation -->
           <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+            <button type="button" id="coordHistoryBtn" class="btn" onclick="openCoordinatorHistoryDrawer()" title="View timestamped audit log and TWH snapshots for this event">🕒 History</button>
             <button type="button" id="coordCarpoolToggleBtn" class="btn" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">🚫 No Carpool</button>
             <button type="button" id="refreshBtn" class="btn" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">🔄 Refresh</button>
             <a id="viewCarpoolLink" href="#" class="btn">🚗 Carpool View</a>
@@ -6935,5 +6936,150 @@
     </div>
     <div class="person-popover-body" id="popoverBody"></div>
   </div>
+
+  <!-- Slide-Over Coordinator Audit History Drawer -->
+  <div class="t402-drawer-backdrop no-print" id="coordHistoryBackdrop" role="dialog" aria-modal="true" aria-labelledby="coordHistoryTitle">
+    <div class="t402-drawer" style="width:500px;">
+      <div class="t402-drawer-handle"></div>
+      <div class="t402-drawer-header">
+        <h3 class="t402-drawer-title" id="coordHistoryTitle">🕒 Event Change History</h3>
+        <button type="button" class="t402-btn t402-btn-ghost" id="closeCoordHistoryBtn" aria-label="Close history drawer">✕</button>
+      </div>
+      <div class="t402-drawer-body">
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.85rem;">
+          <div class="t402-seg-group" id="historyTypeSeg">
+            <button type="button" class="t402-seg-btn active" data-type="">All</button>
+            <button type="button" class="t402-seg-btn" data-type="change">App Changes</button>
+            <button type="button" class="t402-seg-btn" data-type="state_snapshot">TWH Snapshots</button>
+          </div>
+          <input type="search" id="historyDriverSearch" class="t402-input" style="min-height:38px;flex:1;min-width:150px;" placeholder="Filter by driver…">
+        </div>
+        <div id="coordHistoryMeta" style="font-size:0.78rem;color:var(--t402-muted);margin-bottom:0.7rem;"></div>
+        <div id="coordHistoryFeed" class="t402-audit-feed">
+          <div style="color:var(--t402-muted);font-size:0.86rem;">Open to load event audit history…</div>
+        </div>
+      </div>
+      <div class="t402-drawer-footer">
+        <button type="button" class="t402-btn t402-btn-secondary" id="refreshCoordHistoryBtn">🔄 Refresh</button>
+        <button type="button" class="t402-btn t402-btn-primary" id="doneCoordHistoryBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const backdrop = document.getElementById('coordHistoryBackdrop');
+      const feedEl = document.getElementById('coordHistoryFeed');
+      const metaEl = document.getElementById('coordHistoryMeta');
+      const searchEl = document.getElementById('historyDriverSearch');
+      let activeType = '';
+      let cachedEntries = [];
+
+      const escHtml = (s) => (window.TroopUtils && window.TroopUtils.escapeHtml)
+        ? window.TroopUtils.escapeHtml(s)
+        : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+      function fmtTime(ts) {
+        if (!ts) return '—';
+        try {
+          return new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        } catch {
+          return String(ts);
+        }
+      }
+
+      function renderFeed() {
+        const q = (searchEl?.value || '').trim().toLowerCase();
+        const filtered = cachedEntries.filter((e) => {
+          if (activeType && e.entryType !== activeType) return false;
+          if (q) {
+            const hay = `${e.driver?.name || ''} ${e.driver?.displayName || ''} ${e.actor?.name || ''} ${JSON.stringify(e.changes || '')}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        if (!filtered.length) {
+          feedEl.innerHTML = '<div style="color:var(--t402-muted);font-size:0.86rem;padding:1rem 0;">No audit history entries match this filter yet.</div>';
+          return;
+        }
+
+        feedEl.innerHTML = filtered.map((e) => {
+          const isSnap = e.entryType === 'state_snapshot';
+          const hasConflicts = Array.isArray(e.conflicts) && e.conflicts.length > 0;
+          const cls = ['t402-audit-item', isSnap ? 'snapshot' : '', hasConflicts ? 'conflict' : ''].filter(Boolean).join(' ');
+          const who = isSnap
+            ? `📸 TWH Snapshot (${escHtml(e.reason || 'sync')})`
+            : `${hasConflicts ? '⚠️ ' : '✏️ '}${escHtml(e.actor?.name || e.actor?.userId || 'Coordinator')} (${escHtml(e.source || e.actor?.role || 'app')})`;
+
+          let bodyHtml = '';
+          if (isSnap) {
+            bodyHtml = `<div>Captured baseline state for <strong>${e.driverCount ?? 0}</strong> driver(s).</div>`;
+          } else {
+            const drv = e.driver?.displayName || e.driver?.name || 'Driver';
+            const changes = Array.isArray(e.changes) ? e.changes : [];
+            const diffLines = changes.map((c) => `${c.field}: "${c.before ?? ''}" → "${c.after ?? ''}"`);
+            bodyHtml = `<div>Updated <strong>${escHtml(drv)}</strong></div>`;
+            if (diffLines.length) {
+              bodyHtml += `<div class="t402-audit-diff">${escHtml(diffLines.join('\n'))}</div>`;
+            }
+            if (hasConflicts) {
+              bodyHtml += `<div style="margin-top:0.35rem;font-size:0.8rem;color:#92400e;"><strong>Conflicts:</strong> ${e.conflicts.map((c) => `${escHtml(c.riderName)} (${escHtml(c.leg)} from ${escHtml(c.previousDriver)})`).join(', ')}</div>`;
+            }
+          }
+
+          return `
+            <div class="${cls}">
+              <div class="t402-audit-meta">
+                <strong>${who}</strong>
+                <span>${escHtml(fmtTime(e.timestamp))}</span>
+              </div>
+              ${bodyHtml}
+            </div>
+          `;
+        }).join('');
+      }
+
+      async function loadHistory() {
+        const evId = new URLSearchParams(window.location.search).get('id');
+        if (!evId) return;
+        feedEl.innerHTML = '<div style="color:var(--t402-muted);font-size:0.86rem;">Loading audit history…</div>';
+        try {
+          const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(evId)}/audit?limit=200`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          cachedEntries = (data.entries || []).slice().reverse();
+          metaEl.textContent = `${cachedEntries.length} entry(ies) · ${data.auditFile || ''}`;
+          renderFeed();
+        } catch (err) {
+          feedEl.innerHTML = `<div class="t402-banner danger">Failed to load audit history: ${escHtml(err.message || err)}</div>`;
+        }
+      }
+
+      function closeDrawer() {
+        if (backdrop) backdrop.classList.remove('open');
+      }
+
+      window.openCoordinatorHistoryDrawer = function () {
+        if (backdrop) backdrop.classList.add('open');
+        loadHistory();
+      };
+
+      document.getElementById('closeCoordHistoryBtn')?.addEventListener('click', closeDrawer);
+      document.getElementById('doneCoordHistoryBtn')?.addEventListener('click', closeDrawer);
+      document.getElementById('refreshCoordHistoryBtn')?.addEventListener('click', loadHistory);
+      backdrop?.addEventListener('click', (e) => { if (e.target === backdrop) closeDrawer(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+      searchEl?.addEventListener('input', renderFeed);
+      document.querySelectorAll('#historyTypeSeg .t402-seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#historyTypeSeg .t402-seg-btn').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          activeType = btn.getAttribute('data-type') || '';
+          renderFeed();
+        });
+      });
+    })();
+  </script>
 </body>
 </html>

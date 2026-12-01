@@ -170,10 +170,8 @@
     const navLinks = [
       { href: '/', label: '🏕️ Events', active: path === '/' || path === '/index.html' },
     ];
-    if (caps.canCoordinate) {
-      navLinks.push({ href: '/manager.html', label: '📋 Manager', active: path === '/manager.html' });
-    }
     if (caps.canAdmin) {
+      navLinks.push({ href: '/admin.html', label: '⚙️ Admin', active: path === '/admin.html' || path === '/admin' });
       navLinks.push({ href: '/style-guide.html', label: '🎨 Style Guide', active: path === '/style-guide.html' });
     }
 

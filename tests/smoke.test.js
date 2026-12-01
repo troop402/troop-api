@@ -253,10 +253,10 @@ describe('API smoke tests', () => {
     assert.equal(response.headers.get('location'), '/coordinator.html?id=1957');
   });
 
-  it('redirects /manager to /manager.html', async () => {
+  it('redirects /manager to /admin.html', async () => {
     const response = await fetch(`${baseUrl}/manager`, { redirect: 'manual' });
     assert.equal(response.status, 302);
-    assert.equal(response.headers.get('location'), '/manager.html');
+    assert.equal(response.headers.get('location'), '/admin.html');
   });
 
   it('ensures all HTML frontend scripts compile with zero syntax errors', () => {
@@ -264,6 +264,8 @@ describe('API smoke tests', () => {
       'public/index.html',
       'public/login.html',
       'public/style-guide.html',
+      'public/driver.html',
+      'public/admin.html',
       'public/manager.html',
       'public/coordinator.html',
       'public/carpool.html',
@@ -3038,12 +3040,312 @@ describe('Style Guide & Section 12 Contract Guardrails', () => {
   });
 
   it('enforces canonical server-computed isCarpoolCandidate filtering on event list pages', () => {
-    for (const file of ['index.html', 'manager.html']) {
+    for (const file of ['index.html', 'admin.html']) {
       const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
       assert.ok(
         content.includes('isCarpoolCandidate'),
         `${file} must filter carpool events using server-computed isCarpoolCandidate`,
       );
     }
+  });
+});
+
+describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin Console', () => {
+  it('formats compact <=100-char TWH comments for unified, split TO/FROM, single-leg, and long lists', async () => {
+    const { formatDriverSelfServiceComment } = await import('../server.js');
+
+    const unified = formatDriverSelfServiceComment({
+      toRiders: ['Simone, Elena', 'Ayers, Gwyneth'],
+      fromRiders: ['Elena Simone', 'Gwyneth Ayers'],
+      drivingToFrom: 'To and From',
+    });
+    assert.equal(unified, 'Elena Simone, Gwyneth Ayers');
+    assert.ok(unified.length <= 100);
+
+    const split = formatDriverSelfServiceComment({
+      toRiders: ['Simone, Elena', 'Ayers, Gwyneth'],
+      fromRiders: ['Simone, Elena'],
+      drivingToFrom: 'To and From',
+    });
+    assert.equal(split, 'TO: Elena Simone, Gwyneth Ayers | FROM: Elena Simone');
+    assert.ok(split.length <= 100);
+
+    const notDriving = formatDriverSelfServiceComment({
+      toRiders: ['Simone, Elena'],
+      fromRiders: ['Simone, Elena'],
+      drivingToFrom: 'Not Driving',
+      shortNote: 'Cannot drive this trip',
+    });
+    assert.equal(notDriving, 'Cannot drive this trip');
+
+    const huge = formatDriverSelfServiceComment({
+      toRiders: [
+        'Alexander, Christopher', 'Bartholomew, Maximilian', 'Cunningham, Elizabeth',
+        'Fitzgerald, Genevieve', 'Montgomery, Penelope', 'Washington, Alexandria',
+      ],
+      fromRiders: ['Alexander, Christopher'],
+      drivingToFrom: 'To and From',
+      shortNote: 'Leaving 5pm sharp from Scout House',
+    });
+    assert.ok(huge.length <= 100, `Expected <=100 chars, got ${huge.length}: ${huge}`);
+
+    // Split TO/FROM seat capacities (e.g., Lassen: 1 seat TO, 2 seats FROM) round-trip cleanly through parser
+    const { parseDriverComments } = await import('../server.js');
+    const splitSeatsComment = formatDriverSelfServiceComment({
+      toRiders: ['Simone, Elena'],
+      fromRiders: ['Simone, Elena'],
+      toSeats: 1,
+      fromSeats: 2,
+      drivingToFrom: 'To and From',
+    });
+    assert.equal(splitSeatsComment, 'TO (1): Elena Simone. FROM (2): Elena Simone.');
+    const parsed = parseDriverComments(
+      [{ name: 'Simone, Jason', attending: 'Y', seats: 3, drivingToFrom: 'Both', comment: splitSeatsComment }],
+      [{ name: 'Simone, Elena', patrol: 'Sun Bear', attending: 'Y' }],
+      [],
+      [],
+    );
+    assert.equal(parsed.enrichedDrivers[0].toSeats, 1);
+    assert.equal(parsed.enrichedDrivers[0].fromSeats, 2);
+    assert.equal(parsed.enrichedDrivers[0].openSeatsTo, 0);
+    assert.equal(parsed.enrichedDrivers[0].openSeatsFrom, 1);
+  });
+
+  it('detects TO and FROM rider conflicts against other drivers while ignoring self', async () => {
+    const { detectDriverRiderConflicts } = await import('../server.js');
+
+    const existingDrivers = [
+      {
+        name: 'Simone, Jason',
+        assignedScoutsTo: [{ name: 'Simone, Elena' }],
+        assignedScoutsFrom: [{ name: 'Simone, Elena' }],
+      },
+      {
+        name: 'Tsukroff, Brandon',
+        assignedScoutsTo: [{ name: 'Campos, Penny' }],
+        assignedScoutsFrom: [{ name: 'Campos, Penny' }, { name: 'Ayers, Gwyneth' }],
+      },
+    ];
+
+    const conflicts = detectDriverRiderConflicts({
+      driverName: 'Jason Simone',
+      toRiders: ['Elena Simone', 'Penny Campos'],
+      fromRiders: ['Elena Simone', 'Gwyneth Ayers'],
+      existingDrivers,
+    });
+
+    assert.equal(conflicts.length, 2);
+    assert.ok(conflicts.some((c) => c.riderName === 'Penny Campos' && c.leg === 'TO' && c.previousDriver === 'Tsukroff, Brandon'));
+    assert.ok(conflicts.some((c) => c.riderName === 'Gwyneth Ayers' && c.leg === 'FROM' && c.previousDriver === 'Tsukroff, Brandon'));
+  });
+
+  it('supports Resend HTTPS, Gmail/SMTP, explicit EMAIL_PROVIDER override, and graceful in-app fallback in notifications.js', async () => {
+    const { createNotifier } = await import('../notifications.js');
+
+    // 1. In-app fallback when no email env vars are configured
+    const fallbackNotifier = createNotifier({});
+    assert.equal(fallbackNotifier.getStatus().provider, 'in-app');
+    assert.equal(fallbackNotifier.getStatus().emailEnabled, false);
+    const fbRes = await fallbackNotifier.notifyConflict({
+      eventId: '2175',
+      eventTitle: 'Spring Campout',
+      actor: { name: 'Jason Simone' },
+      conflicts: [{ riderName: 'Penny Campos', leg: 'TO', previousDriver: 'Brandon Tsukroff' }],
+    });
+    assert.equal(fbRes.delivered, false);
+    assert.equal(fbRes.provider, 'in-app');
+
+    // 2. Resend HTTPS API transport
+    let capturedResendReq = null;
+    const resendNotifier = createNotifier(
+      {
+        RESEND_API_KEY: 're_test_123',
+        EMAIL_FROM: 'Troop 402 <carpool@troop402.org>',
+        NOTIFY_COORDINATOR_EMAILS: 'coord@troop402.org',
+      },
+      {
+        fetch: async (url, init) => {
+          capturedResendReq = { url, init, body: JSON.parse(init.body) };
+          return { ok: true, status: 200, json: async () => ({ id: 'resend_msg_42' }) };
+        },
+      },
+    );
+    assert.equal(resendNotifier.getStatus().provider, 'resend');
+    const resendRes = await resendNotifier.notifyConflict({
+      eventId: '2175',
+      eventTitle: 'Spring Campout',
+      actor: { name: 'Jason Simone' },
+      conflicts: [{ riderName: 'Penny Campos', leg: 'TO', previousDriver: 'Brandon Tsukroff' }],
+      appBaseUrl: 'https://troop402-api.onrender.com',
+    });
+    assert.equal(resendRes.delivered, true);
+    assert.equal(resendRes.provider, 'resend');
+    assert.equal(resendRes.messageId, 'resend_msg_42');
+    assert.equal(capturedResendReq.url, 'https://api.resend.com/emails');
+    assert.deepEqual(capturedResendReq.body.to, ['coord@troop402.org']);
+    assert.ok(capturedResendReq.body.html.includes('Penny Campos'));
+
+    // 3. Gmail App Password / SMTP transport + explicit override when both are set
+    let capturedSmtpCfg = null;
+    let capturedMailOpts = null;
+    const smtpNotifier = createNotifier(
+      {
+        EMAIL_PROVIDER: 'smtp',
+        RESEND_API_KEY: 're_ignored_because_override',
+        GMAIL_USER: 'troop402@gmail.com',
+        GMAIL_APP_PASSWORD: 'abcd efgh ijkl mnop',
+        NOTIFY_COORDINATOR_EMAILS: 'coord@troop402.org',
+      },
+      {
+        createTransport: (cfg) => {
+          capturedSmtpCfg = cfg;
+          return {
+            sendMail: async (opts) => {
+              capturedMailOpts = opts;
+              return { messageId: '<smtp-99@gmail.com>' };
+            },
+          };
+        },
+      },
+    );
+    assert.equal(smtpNotifier.getStatus().provider, 'smtp');
+    const smtpRes = await smtpNotifier.notifyConflict({
+      eventId: '2175',
+      actor: { name: 'Jason Simone' },
+      conflicts: [{ riderName: 'Penny Campos', leg: 'FROM', previousDriver: 'Brandon Tsukroff' }],
+    });
+    assert.equal(smtpRes.delivered, true);
+    assert.equal(smtpRes.provider, 'smtp');
+    assert.equal(capturedSmtpCfg.host, 'smtp.gmail.com');
+    assert.equal(capturedSmtpCfg.port, 465);
+    assert.equal(capturedSmtpCfg.secure, true);
+    assert.ok(capturedMailOpts.text.includes('Penny Campos'));
+  });
+
+  it('enforces self-scoping on /api/events/:id/my-driver-update, gates /admin & /manager to Site Admin, and exposes admin overview/audit', async () => {
+    const http = await import('node:http');
+    const { app, createSignedToken } = await import('../server.js');
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const makeCookie = (payload) => `twh_session=${encodeURIComponent(createSignedToken(payload))}`;
+
+      const scoutCookie = makeCookie({
+        userId: 'scout1',
+        name: 'Elena Simone',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+      });
+      const driverCookie = makeCookie({
+        userId: 'driver1',
+        name: 'Jason Simone',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      });
+      const coordCookie = makeCookie({
+        userId: 'coord1',
+        name: 'Kim McGuire',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      });
+      const adminCookie = makeCookie({
+        userId: 'admin1',
+        name: 'Jason Simone',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+      });
+
+      // 1. Scout cannot call /api/events/2175/my-driver-update (403)
+      const scoutRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: scoutCookie },
+        body: JSON.stringify({ passengerSeats: 2 }),
+      });
+      assert.equal(scoutRes.status, 403);
+
+      // 2. Driver cannot edit a DIFFERENT driver's entry (strict self-scoping -> 403)
+      const otherDriverRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ driverName: 'Tsukroff, Brandon', passengerSeats: 3 }),
+      });
+      assert.equal(otherDriverRes.status, 403);
+      const otherDriverJson = await otherDriverRes.json();
+      assert.ok(otherDriverJson.error.includes('scoped strictly'));
+
+      // 3. Coordinator is blocked from /admin.html, /manager.html, and /api/admin/* (403)
+      for (const p of ['/admin.html', '/manager.html', '/api/admin/overview', '/api/admin/audit']) {
+        const res = await fetch(`${baseUrl}${p}`, { headers: { Cookie: coordCookie }, redirect: 'manual' });
+        assert.equal(res.status, 403, `Coordinator should get 403 on ${p}, got ${res.status}`);
+      }
+
+      // 4. Site Admin gets 302 redirect on /manager and /manager.html -> /admin.html, and 200 on /admin.html
+      for (const p of ['/manager', '/manager.html']) {
+        const res = await fetch(`${baseUrl}${p}`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
+        assert.equal(res.status, 302, `Admin should get 302 redirect on ${p}`);
+        assert.equal(res.headers.get('location'), '/admin.html');
+      }
+      const adminPageRes = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: adminCookie } });
+      assert.equal(adminPageRes.status, 200);
+
+      // 5. Site Admin gets structured JSON from /api/admin/overview and /api/admin/audit
+      const ovRes = await fetch(`${baseUrl}/api/admin/overview`, { headers: { Cookie: adminCookie } });
+      assert.equal(ovRes.status, 200);
+      const ovJson = await ovRes.json();
+      assert.ok(ovJson.storage && ovJson.storage.mode);
+      assert.ok(ovJson.notifications && ovJson.notifications.provider);
+      assert.ok(ovJson.rosterCache);
+
+      const audRes = await fetch(`${baseUrl}/api/admin/audit`, { headers: { Cookie: adminCookie } });
+      assert.equal(audRes.status, 200);
+      const audJson = await audRes.json();
+      assert.ok(Array.isArray(audJson.files));
+      assert.ok(Array.isArray(audJson.entries));
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('documents email and storage deployment setup guides in docs/ and links them from README.md', () => {
+    const rootDir = path.join(__dirname, '..');
+    const readme = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
+    const emailDoc = fs.readFileSync(path.join(rootDir, 'docs', 'EMAIL_SETUP.md'), 'utf8');
+    assert.ok(readme.includes('docs/STORAGE_SETUP.md'), 'README.md must link to docs/STORAGE_SETUP.md');
+    assert.ok(readme.includes('docs/EMAIL_SETUP.md'), 'README.md must link to docs/EMAIL_SETUP.md');
+    assert.ok(emailDoc.includes('RESEND_API_KEY'), 'EMAIL_SETUP.md must document Resend');
+    assert.ok(emailDoc.includes('GMAIL_APP_PASSWORD'), 'EMAIL_SETUP.md must document Gmail SMTP');
+  });
+
+  it('preserves seats and riders across TWH (Both/To/From) and wizard (To and From/To Only/From Only) drivingToFrom labels', async () => {
+    const { parseDriverComments } = await import('../server.js');
+    const scouts = [
+      { name: 'Simone, Elianna', attending: 'Y', patrol: 'Eagles' },
+      { name: 'Avery, Gwyneth', attending: 'Y', patrol: 'Eagles' },
+    ];
+    const drivers = [
+      { name: 'Simone, Jason', seats: 4, drivingToFrom: 'To and From', attending: 'Y', comment: 'Elianna Simone' },
+      { name: 'Driver, Two', seats: 3, drivingToFrom: 'To Only', attending: 'Y', comment: 'Gwyneth Avery' },
+      { name: 'Driver, Three', seats: 5, drivingToFrom: 'From', attending: 'Y', comment: '' },
+    ];
+    const parsed = parseDriverComments(drivers, scouts, [], scouts);
+    const d1 = parsed.enrichedDrivers.find((d) => d.name === 'Simone, Jason');
+    const d2 = parsed.enrichedDrivers.find((d) => d.name === 'Driver, Two');
+    const d3 = parsed.enrichedDrivers.find((d) => d.name === 'Driver, Three');
+
+    assert.equal(d1.toSeats, 3, 'To and From must preserve TO passenger seats');
+    assert.equal(d1.fromSeats, 3, 'To and From must preserve FROM passenger seats');
+    assert.equal(d1.claimedRidersTo.length, 1, 'To and From must preserve TO riders');
+    assert.equal(d1.claimedRidersFrom.length, 1, 'To and From must preserve FROM riders');
+
+    assert.equal(d2.toSeats, 2, 'To Only must preserve TO seats');
+    assert.equal(d2.fromSeats, 0, 'To Only must set FROM seats to 0');
+    assert.equal(d2.claimedRidersTo.length, 1);
+    assert.equal(d2.claimedRidersFrom.length, 0);
+
+    assert.equal(d3.toSeats, 0, 'From must set TO seats to 0');
+    assert.equal(d3.fromSeats, 4, 'From must preserve FROM seats');
   });
 });

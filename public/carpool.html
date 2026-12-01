@@ -813,6 +813,7 @@
           </div>
           <!-- Operations & Navigation -->
           <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+            <a id="driverSelfServiceLink" href="#" class="btn" style="display:none;">🚘 My Car</a>
             <a id="coordGridLink" href="#" class="btn">🗂️ Coordinator View</a>
             <button id="refreshBtn" class="btn" onclick="refreshData()">🔄 Refresh Website Data</button>
             <a id="twhSignupLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View sign-ups on Website">🌐 Website Sign-Ups ↗</a>
@@ -1426,6 +1427,18 @@
       document.getElementById('eventLocation').innerHTML = locHtml;
       document.getElementById('cachedAtTime').textContent = effectiveCachedAt ? new Date(effectiveCachedAt).toLocaleTimeString() : 'Just now';
       document.getElementById('coordGridLink').href = `/coordinator.html?id=${encodeURIComponent(eventId)}`;
+      const driveLink = document.getElementById('driverSelfServiceLink');
+      if (driveLink) {
+        driveLink.href = `/driver.html?id=${encodeURIComponent(eventId)}`;
+        const u = window.TroopAuth && window.TroopAuth.getUser ? window.TroopAuth.getUser() : null;
+        if (u?.capabilities?.canDrive) {
+          driveLink.style.display = '';
+        }
+      }
+      if (!window.__t402AutoOpenedCustomReport && new URLSearchParams(window.location.search).get('openCustomReport') === '1') {
+        window.__t402AutoOpenedCustomReport = true;
+        setTimeout(() => { if (typeof openTabularExportModal === 'function') openTabularExportModal(); }, 100);
+      }
 
       // Direct TWH Links
       const twhSignup = document.getElementById('twhSignupLink');

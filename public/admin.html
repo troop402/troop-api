@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Site Admin Console — Troop 402</title>
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--t402-bg);
+      color: var(--t402-text);
+      margin: 0;
+      padding: 0;
+      line-height: 1.5;
+    }
+
+    .admin-hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 0.85rem;
+      margin-bottom: 1.15rem;
+    }
+
+    .admin-hero h1 {
+      margin: 0 0 0.2rem;
+      font-size: 1.55rem;
+      letter-spacing: -0.02em;
+    }
+
+    .admin-hero p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--t402-muted);
+    }
+
+    .admin-tab-panel {
+      display: none;
+    }
+
+    .admin-tab-panel.active {
+      display: block;
+    }
+
+    .admin-table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border: 1px solid var(--t402-border);
+      border-radius: 10px;
+      background: var(--t402-surface);
+    }
+
+    .admin-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+
+    .admin-table th,
+    .admin-table td {
+      padding: 0.62rem 0.78rem;
+      border-bottom: 1px solid var(--t402-border);
+      text-align: left;
+      vertical-align: middle;
+    }
+
+    .admin-table th {
+      background: var(--t402-surface-subtle);
+      font-size: 0.75rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: var(--t402-muted);
+      white-space: nowrap;
+    }
+
+    .admin-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .admin-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.14rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      background: var(--t402-surface-subtle);
+      color: #334155;
+      white-space: nowrap;
+    }
+
+    .admin-badge.green { background: #dcfce7; color: #166534; }
+    .admin-badge.blue { background: #dbeafe; color: #1e40af; }
+    .admin-badge.amber { background: #fef3c7; color: #92400e; }
+    .admin-badge.red { background: #fee2e2; color: #991b1b; }
+
+    .admin-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      margin-bottom: 0.9rem;
+    }
+
+    .mono-sm {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.78rem;
+    }
+
+    .admin-event-row-disabled {
+      opacity: 0.65;
+      background: var(--t402-bg);
+    }
+  </style>
+</head>
+<body>
+  <main class="t402-container-wide" style="max-width:1280px;">
+    <div class="admin-hero">
+      <div>
+        <h1>⚙️ Site Admin Console</h1>
+        <p>Persistent storage sync, TroopWebHost roster &amp; security cache, event overrides, cross-event audit logs, and email notifications.</p>
+      </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <button type="button" class="t402-btn t402-btn-secondary" id="refreshAllAdminBtn">🔄 Refresh All</button>
+        <a href="/style-guide.html" class="t402-btn t402-btn-ghost">🎨 Style Guide</a>
+      </div>
+    </div>
+
+    <div id="adminAlertBanner" class="t402-banner info" style="display:none;margin-bottom:1rem;"></div>
+
+    <!-- Top KPI Summary -->
+    <div class="t402-stat-grid">
+      <div class="t402-stat-card">
+        <div class="t402-stat-label">Storage Mode</div>
+        <div class="t402-stat-value" id="kpiStorageMode">—</div>
+        <div class="t402-stat-sub" id="kpiStorageRepo">Loading…</div>
+      </div>
+      <div class="t402-stat-card">
+        <div class="t402-stat-label">Roster Members</div>
+        <div class="t402-stat-value" id="kpiMembers">—</div>
+        <div class="t402-stat-sub" id="kpiRolesBreakdown">—</div>
+      </div>
+      <div class="t402-stat-card">
+        <div class="t402-stat-label">Carpool Overrides</div>
+        <div class="t402-stat-value" id="kpiOverrides">—</div>
+        <div class="t402-stat-sub" id="kpiPrunable">—</div>
+      </div>
+      <div class="t402-stat-card">
+        <div class="t402-stat-label">Audit Log Files</div>
+        <div class="t402-stat-value" id="kpiAuditFiles">—</div>
+        <div class="t402-stat-sub" id="kpiAuditSub">JSONL trails</div>
+      </div>
+      <div class="t402-stat-card">
+        <div class="t402-stat-label">Email Transport</div>
+        <div class="t402-stat-value" id="kpiEmailProvider">—</div>
+        <div class="t402-stat-sub" id="kpiEmailSub">—</div>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="t402-tab-bar" id="adminTabBar" role="tablist">
+      <button type="button" class="t402-tab-btn active" data-tab="storage" role="tab">📦 Storage &amp; Sync</button>
+      <button type="button" class="t402-tab-btn" data-tab="roster" role="tab">👥 Roster &amp; Cache</button>
+      <button type="button" class="t402-tab-btn" data-tab="events" role="tab">🏕️ Events &amp; Overrides</button>
+      <button type="button" class="t402-tab-btn" data-tab="audit" role="tab">📜 Audit Logs</button>
+      <button type="button" class="t402-tab-btn" data-tab="notifications" role="tab">✉️ Notifications</button>
+    </div>
+
+    <!-- TAB 1: Storage & GitHub Sync -->
+    <section class="admin-tab-panel active" id="tab-storage">
+      <div class="t402-card" style="margin-bottom:1rem;">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0;font-size:1.08rem;">GitHub &amp; Local Storage Sync</h2>
+            <div id="storageSyncMeta" style="font-size:0.82rem;color:var(--t402-muted);margin-top:0.15rem;">Loading storage metadata…</div>
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="t402-btn t402-btn-primary" id="pullGithubBtn">⬇️ Pull Snapshot from GitHub</button>
+          </div>
+        </div>
+
+        <div id="storageConflictBanner" class="t402-banner warning" style="display:none;margin-bottom:0.85rem;"></div>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>File Path</th>
+                <th>Category</th>
+                <th>Size</th>
+                <th>Source / Sync</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="storageFilesBody">
+              <tr><td colspan="5" style="color:var(--t402-muted);">Loading files…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: Roster & TWH 45973/46073 Cache Inspector -->
+    <section class="admin-tab-panel" id="tab-roster">
+      <div class="t402-card" style="margin-bottom:1rem;">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0;font-size:1.08rem;">Roster &amp; TWH Security Cache (45973 / 46073)</h2>
+            <div id="rosterCacheMeta" style="font-size:0.82rem;color:var(--t402-muted);margin-top:0.15rem;">—</div>
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="t402-btn t402-btn-primary" id="forceRosterSyncBtn">🔄 Force Roster Sync</button>
+            <a href="/api/roster?format=csv" class="t402-btn t402-btn-secondary">📥 Roster CSV</a>
+          </div>
+        </div>
+
+        <div class="t402-stat-grid" id="rosterHealthGrid"></div>
+
+        <h3 style="margin:1rem 0 0.5rem;font-size:0.95rem;">Role-to-Task Security Map Sample (TWH 46073)</h3>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>TWH Task</th>
+                <th>Authorized Roles</th>
+              </tr>
+            </thead>
+            <tbody id="securityTasksBody">
+              <tr><td colspan="2" style="color:var(--t402-muted);">Loading…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: Events Hub & Carpool Overrides -->
+    <section class="admin-tab-panel" id="tab-events">
+      <div class="t402-card" style="margin-bottom:1rem;">
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;margin-bottom:0.7rem;">
+          <div>
+            <h2 style="margin:0;font-size:1rem;">🧪 Past Event Test Links (Complex Carpool Datasets)</h2>
+            <div style="font-size:0.8rem;color:var(--t402-muted);">Quick access to historical campouts with rich multi-driver carpool data for testing.</div>
+          </div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.75rem;">
+          <div style="flex:1;min-width:260px;padding:0.75rem 0.9rem;border:1px solid var(--t402-border);border-radius:10px;background:var(--t402-bg);">
+            <div style="font-weight:800;font-size:0.9rem;margin-bottom:0.45rem;">🦭 Año Nuevo Campout <span class="mono-sm" style="color:var(--t402-muted);">#1985</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;">
+              <a href="/driver.html?id=1985" class="t402-btn t402-btn-positive" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">🚗 My Car</a>
+              <a href="/carpool.html?id=1985" class="t402-btn t402-btn-primary" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">Event Carpool Report</a>
+              <a href="/coordinator.html?id=1985" class="t402-btn t402-btn-secondary" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">Coordinator</a>
+            </div>
+          </div>
+          <div style="flex:1;min-width:260px;padding:0.75rem 0.9rem;border:1px solid var(--t402-border);border-radius:10px;background:var(--t402-bg);">
+            <div style="font-weight:800;font-size:0.9rem;margin-bottom:0.45rem;">🌋 Lassen Campout <span class="mono-sm" style="color:var(--t402-muted);">#1957</span></div>
+            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;">
+              <a href="/driver.html?id=1957" class="t402-btn t402-btn-positive" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">🚗 My Car</a>
+              <a href="/carpool.html?id=1957" class="t402-btn t402-btn-primary" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">Event Carpool Report</a>
+              <a href="/coordinator.html?id=1957" class="t402-btn t402-btn-secondary" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">Coordinator</a>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="t402-card">
+        <div class="admin-toolbar">
+          <div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;">
+            <div class="t402-filter-pills" id="adminEventFilterPills">
+              <button type="button" class="t402-filter-pill active" data-filter="carpool">🏕️ Carpool Events (<span id="adminCarpoolCnt">0</span>)</button>
+              <button type="button" class="t402-filter-pill" data-filter="all">📋 All Events (<span id="adminAllCnt">0</span>)</button>
+            </div>
+            <input type="search" id="adminEventSearch" class="t402-input" style="min-height:40px;width:240px;" placeholder="Filter events…">
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="t402-btn t402-btn-secondary" id="refreshEventsBtn">🔄 Refresh Events</button>
+            <button type="button" class="t402-btn t402-btn-danger" id="pruneOverridesBtn">🧹 Prune Past Overrides</button>
+          </div>
+        </div>
+
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Event</th>
+                <th>Dates</th>
+                <th>Carpool Status</th>
+                <th style="text-align:right;">Tools &amp; Override</th>
+              </tr>
+            </thead>
+            <tbody id="adminEventsBody">
+              <tr><td colspan="4" style="color:var(--t402-muted);">Loading events…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: Cross-Event Audit Log Viewer -->
+    <section class="admin-tab-panel" id="tab-audit">
+      <div class="t402-card">
+        <div class="admin-toolbar">
+          <div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;flex:1;">
+            <select id="auditFileSelect" class="t402-select" style="min-height:40px;width:auto;min-width:250px;"></select>
+            <select id="auditTypeSelect" class="t402-select" style="min-height:40px;width:auto;">
+              <option value="">All Entry Types</option>
+              <option value="change">App Changes</option>
+              <option value="state_snapshot">TWH Snapshots</option>
+              <option value="setting">Event Settings</option>
+              <option value="prune">Prune Actions</option>
+            </select>
+            <input type="search" id="auditQueryInput" class="t402-input" style="min-height:40px;width:210px;" placeholder="Search actor / driver…">
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="t402-btn t402-btn-secondary" id="reloadAuditBtn">🔄 Reload</button>
+            <a id="downloadAuditBtn" href="#" class="t402-btn t402-btn-primary">⬇️ Download JSONL</a>
+          </div>
+        </div>
+
+        <div id="adminAuditMeta" style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.75rem;"></div>
+        <div id="adminAuditFeed" class="t402-audit-feed">
+          <div style="color:var(--t402-muted);font-size:0.88rem;">Select an audit file to inspect entries.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: Notifications -->
+    <section class="admin-tab-panel" id="tab-notifications">
+      <div class="t402-card">
+        <h2 style="margin:0 0 0.35rem;font-size:1.08rem;">Conflict &amp; Coordinator Email Notifications</h2>
+        <p style="margin:0 0 1rem;font-size:0.86rem;color:var(--t402-muted);">
+          Supports <strong>Resend</strong> (<code>RESEND_API_KEY</code>) and <strong>Gmail / SMTP</strong> (<code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> or <code>SMTP_HOST</code>/<code>SMTP_USER</code>/<code>SMTP_PASS</code>). When unset, conflict alerts cleanly fall back to the in-app Audit Log.
+        </p>
+
+        <div id="notifDetailsBox" class="t402-banner info" style="margin-bottom:1rem;"></div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:0.65rem;align-items:flex-end;">
+          <div class="t402-field" style="margin-bottom:0;flex:1;min-width:240px;">
+            <label class="t402-label" for="testEmailInput">Optional Test Recipient Email (defaults to NOTIFY_COORDINATOR_EMAILS)</label>
+            <input type="email" id="testEmailInput" class="t402-input" placeholder="coordinator@example.com">
+          </div>
+          <button type="button" class="t402-btn t402-btn-primary" id="sendTestEmailBtn">📨 Send Test Email</button>
+        </div>
+
+        <div id="testEmailResult" style="margin-top:0.85rem;"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script>
+    (function () {
+      const esc = (s) => window.TroopUtils.escapeHtml(s);
+      const alertBanner = document.getElementById('adminAlertBanner');
+
+      let overviewData = null;
+      let allEvents = [];
+      let eventFilter = 'carpool';
+
+      function showAlert(type, html) {
+        alertBanner.className = `t402-banner ${type}`;
+        alertBanner.innerHTML = `<div>${html}</div>`;
+        alertBanner.style.display = 'flex';
+      }
+
+      function fmtTime(ts) {
+        if (!ts) return 'Never';
+        try {
+          return new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        } catch {
+          return String(ts);
+        }
+      }
+
+      function fmtBytes(b) {
+        const n = Number(b) || 0;
+        if (n < 1024) return `${n} B`;
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+        return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+      }
+
+      // Tabs
+      document.querySelectorAll('#adminTabBar .t402-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const target = btn.getAttribute('data-tab');
+          document.querySelectorAll('#adminTabBar .t402-tab-btn').forEach((b) => b.classList.remove('active'));
+          document.querySelectorAll('.admin-tab-panel').forEach((p) => p.classList.remove('active'));
+          btn.classList.add('active');
+          document.getElementById(`tab-${target}`)?.classList.add('active');
+          if (target === 'audit') loadAuditLog();
+        });
+      });
+
+      function renderOverview(data) {
+        overviewData = data;
+        const st = data.storage || {};
+        const rc = data.rosterCache || {};
+        const es = data.eventSettings || {};
+        const nf = data.notifications || {};
+
+        // Top KPIs
+        document.getElementById('kpiStorageMode').textContent = st.mode || '—';
+        document.getElementById('kpiStorageRepo').textContent = st.githubRepo ? `${st.githubRepo} (${st.githubBranch})` : (st.dataDir || 'Memory only');
+        document.getElementById('kpiMembers').textContent = rc.totalMembers ?? '—';
+        document.getElementById('kpiRolesBreakdown').textContent = rc.roleCounts
+          ? `${rc.roleCounts.admin} Adm · ${rc.roleCounts.coordinator} Coord · ${rc.roleCounts.driver} Drv · ${rc.roleCounts.viewer} Sct`
+          : '—';
+        document.getElementById('kpiOverrides').textContent = es.totalOverrides ?? 0;
+        document.getElementById('kpiPrunable').textContent = `${es.prunableCount ?? 0} past / prunable`;
+        const auditFiles = data.files?.audit || [];
+        document.getElementById('kpiAuditFiles').textContent = auditFiles.length;
+        document.getElementById('kpiEmailProvider').textContent = nf.provider || 'in-app';
+        document.getElementById('kpiEmailSub').textContent = nf.emailEnabled
+          ? `${nf.coordinatorRecipientCount || 0} coordinator recipient(s)`
+          : 'In-app audit fallback';
+
+        // Tab 1: Storage
+        document.getElementById('storageSyncMeta').textContent = `Mode: ${st.mode} · Last Pull: ${fmtTime(st.lastPulledAt)} · Last Push: ${fmtTime(st.lastPushedAt)}`;
+        document.getElementById('pullGithubBtn').disabled = !(st.hasFs && st.hasGithub);
+
+        const allFiles = [
+          ...(data.files?.cache || []).map((f) => ({ ...f, cat: 'Cache' })),
+          ...(data.files?.events || []).map((f) => ({ ...f, cat: 'Events' })),
+          ...(data.files?.audit || []).map((f) => ({ ...f, cat: 'Audit' })),
+        ];
+        const trackedMap = new Map((st.trackedFiles || []).map((t) => [t.path, t]));
+        const body = document.getElementById('storageFilesBody');
+        if (!allFiles.length) {
+          body.innerHTML = '<tr><td colspan="5" style="color:var(--t402-muted);">No persisted files found yet.</td></tr>';
+        } else {
+          body.innerHTML = allFiles.map((f) => {
+            const trk = trackedMap.get(f.path);
+            const pushBtn = (st.hasFs && st.hasGithub && f.source === 'local')
+              ? `<button type="button" class="t402-btn t402-btn-secondary" style="min-height:32px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-push-file="${esc(f.path)}">⬆️ Push</button>`
+              : `<span class="admin-badge">${esc(f.source || 'remote')}</span>`;
+            return `
+              <tr>
+                <td class="mono-sm">${esc(f.path)}</td>
+                <td><span class="admin-badge blue">${esc(f.cat)}</span></td>
+                <td>${fmtBytes(f.bytes)}</td>
+                <td style="font-size:0.78rem;color:var(--t402-muted);">${trk ? `Synced ${fmtTime(trk.syncedAt)}` : esc(f.source || '—')}</td>
+                <td style="text-align:right;">${pushBtn}</td>
+              </tr>
+            `;
+          }).join('');
+
+          body.querySelectorAll('[data-push-file]').forEach((btn) => {
+            btn.addEventListener('click', () => pushFile(btn.getAttribute('data-push-file'), false));
+          });
+        }
+
+        // Tab 2: Roster & Cache Inspector
+        const ageMin = rc.ageMs != null ? Math.round(rc.ageMs / 60000) : null;
+        document.getElementById('rosterCacheMeta').textContent = rc.cachedAt
+          ? `Cached at ${fmtTime(rc.cachedAt)} (${ageMin}m ago · TTL ${Math.round((rc.ttlMs || 0) / 3600000)}h)`
+          : 'Not yet hydrated in memory.';
+
+        document.getElementById('rosterHealthGrid').innerHTML = [
+          { label: 'Scouts / Adults', value: `${rc.scoutsCount || 0} / ${rc.adultsCount || 0}`, sub: 'Active roster members' },
+          { label: 'Linked TWH Logins', value: rc.linkedTwhUsers || 0, sub: `${rc.securityUsersCount || 0} in 45973 map` },
+          { label: 'Security Tasks', value: rc.securityTasksCount || 0, sub: 'TWH 46073 task map' },
+          { label: 'Missing Phone', value: rc.missingPhone || 0, sub: 'Phone login unavailable' },
+          { label: 'Missing Email', value: rc.missingEmail || 0, sub: 'Email alerts unavailable' },
+        ].map((c) => `
+          <div class="t402-stat-card">
+            <div class="t402-stat-label">${esc(c.label)}</div>
+            <div class="t402-stat-value" style="font-size:1.25rem;">${esc(c.value)}</div>
+            <div class="t402-stat-sub">${esc(c.sub)}</div>
+          </div>
+        `).join('');
+
+        const taskBody = document.getElementById('securityTasksBody');
+        const tasks = rc.taskSample || [];
+        taskBody.innerHTML = tasks.length
+          ? tasks.map((t) => `
+              <tr>
+                <td><strong>${esc(t.task)}</strong></td>
+                <td>${(t.roles || []).map((r) => `<span class="admin-badge" style="margin:0.1rem;">${esc(r)}</span>`).join('')}</td>
+              </tr>
+            `).join('')
+          : '<tr><td colspan="2" style="color:var(--t402-muted);">No 46073 security tasks hydrated yet. Click Force Roster Sync.</td></tr>';
+
+        // Tab 4: Populate Audit File Select
+        const auditSel = document.getElementById('auditFileSelect');
+        const prevSel = auditSel.value;
+        auditSel.innerHTML = auditFiles.length
+          ? auditFiles.map((f) => `<option value="${esc(f.path)}">${esc(f.path)} (${fmtBytes(f.bytes)})</option>`).join('')
+          : '<option value="">No audit files yet</option>';
+        if (prevSel && auditFiles.some((f) => f.path === prevSel)) {
+          auditSel.value = prevSel;
+        }
+
+        // Tab 5: Notifications
+        const notifBox = document.getElementById('notifDetailsBox');
+        notifBox.className = `t402-banner ${nf.emailEnabled ? 'success' : 'info'}`;
+        notifBox.innerHTML = `
+          <div>
+            <strong>Active Provider:</strong> <code>${esc(nf.provider || 'in-app')}</code>
+            ${nf.from ? ` · <strong>From:</strong> <code>${esc(nf.from)}</code>` : ''}
+            ${nf.smtpHost ? ` · <strong>SMTP Host:</strong> <code>${esc(nf.smtpHost)}</code>` : ''}
+            · <strong>Coordinator Recipients:</strong> ${nf.coordinatorRecipientCount || 0}
+            ${nf.lastDelivery ? `<div style="margin-top:0.35rem;font-size:0.8rem;">Last delivery (${fmtTime(nf.lastDelivery.at)}): ${nf.lastDelivery.delivered ? '✓ Sent' : esc(nf.lastDelivery.error || nf.lastDelivery.skippedReason || 'Skipped')}</div>` : ''}
+          </div>
+        `;
+      }
+
+      async function pushFile(relPath, force) {
+        const conflictEl = document.getElementById('storageConflictBanner');
+        conflictEl.style.display = 'none';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/storage/push', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: relPath, force }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 409 && data.conflict) {
+            conflictEl.style.display = 'flex';
+            conflictEl.innerHTML = `
+              <div style="flex:1;">
+                <strong>⚠️ SHA Conflict on <code>${esc(relPath)}</code>:</strong> ${esc(data.message)}
+                <div style="margin-top:0.5rem;display:flex;gap:0.5rem;">
+                  <button type="button" class="t402-btn t402-btn-danger" id="forcePushConflictBtn" style="min-height:34px;font-size:0.8rem;">Force Overwrite Remote</button>
+                </div>
+              </div>
+            `;
+            document.getElementById('forcePushConflictBtn')?.addEventListener('click', () => pushFile(relPath, true));
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          showAlert('success', `<strong>✓ Pushed <code>${esc(relPath)}</code></strong> to GitHub (SHA <code>${esc((data.sha || '').slice(0, 7))}</code>).`);
+          loadOverview();
+        } catch (err) {
+          showAlert('danger', `Push failed: ${esc(err.message || err)}`);
+        }
+      }
+
+      function renderEvents() {
+        const q = (document.getElementById('adminEventSearch').value || '').trim().toLowerCase();
+        const carpoolEvents = allEvents.filter((e) => e.isCarpoolCandidate);
+        document.getElementById('adminCarpoolCnt').textContent = carpoolEvents.length;
+        document.getElementById('adminAllCnt').textContent = allEvents.length;
+
+        const list = (eventFilter === 'carpool' ? carpoolEvents : allEvents).filter((e) => {
+          if (!q) return true;
+          return `${e.title || ''} ${e.location || ''} ${e.id || ''}`.toLowerCase().includes(q);
+        });
+
+        const body = document.getElementById('adminEventsBody');
+        if (!list.length) {
+          body.innerHTML = '<tr><td colspan="4" style="color:var(--t402-muted);">No matching events.</td></tr>';
+          return;
+        }
+
+        body.innerHTML = list.map((ev) => {
+          const id = encodeURIComponent(ev.id);
+          const hasCarpool = Boolean(ev.isCarpoolCandidate);
+          const statusBadge = hasCarpool
+            ? `<span class="admin-badge green">Carpool Enabled</span>`
+            : `<span class="admin-badge amber">No Carpool</span>`;
+          const overrideTag = ev.carpoolOverride !== null && ev.carpoolOverride !== undefined
+            ? ` <span class="admin-badge blue">Manual Override</span>`
+            : '';
+          const toggleNext = hasCarpool ? 'false' : (ev.isCarpoolHeuristic ? 'auto' : 'true');
+          const toggleBtn = hasCarpool
+            ? `<button type="button" class="t402-btn t402-btn-danger" style="min-height:34px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-ev-toggle="${id}" data-next="false">🚫 No Carpool</button>`
+            : `<button type="button" class="t402-btn t402-btn-positive" style="min-height:34px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-ev-toggle="${id}" data-next="${toggleNext}">+ Add Carpool</button>`;
+          const tools = hasCarpool
+            ? `
+              <a href="/carpool.html?id=${id}" class="t402-btn t402-btn-primary" style="min-height:34px;padding:0.25rem 0.6rem;font-size:0.78rem;">Carpool</a>
+              <a href="/coordinator.html?id=${id}" class="t402-btn t402-btn-secondary" style="min-height:34px;padding:0.25rem 0.6rem;font-size:0.78rem;">Coordinator</a>
+              <a href="/api/events/${id}/carpool.xlsx" class="t402-btn t402-btn-ghost" style="min-height:34px;padding:0.25rem 0.55rem;font-size:0.78rem;">📥 .xlsx</a>
+            `
+            : '';
+
+          return `
+            <tr class="${hasCarpool ? '' : 'admin-event-row-disabled'}">
+              <td>
+                <strong>${esc(ev.title || `Event #${ev.id}`)}</strong>
+                <div style="font-size:0.76rem;color:var(--t402-muted);">#${esc(ev.id)}${ev.location ? ` · ${esc(ev.location)}` : ''}</div>
+              </td>
+              <td style="white-space:nowrap;font-size:0.8rem;">${esc(ev.start || '—')}</td>
+              <td>${statusBadge}${overrideTag}</td>
+              <td style="text-align:right;">
+                <div style="display:inline-flex;gap:0.35rem;flex-wrap:wrap;justify-content:flex-end;">
+                  ${tools}
+                  ${toggleBtn}
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+        body.querySelectorAll('[data-ev-toggle]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const evId = btn.getAttribute('data-ev-toggle');
+            const nextRaw = btn.getAttribute('data-next');
+            const carpoolEnabled = nextRaw === 'auto' ? null : (nextRaw === 'true');
+            btn.disabled = true;
+            try {
+              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(evId)}/carpool-setting`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ carpoolEnabled }),
+              });
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const target = allEvents.find((e) => String(e.id) === String(evId));
+              if (target) {
+                target.carpoolOverride = carpoolEnabled;
+                target.isCarpoolCandidate = carpoolEnabled !== null ? carpoolEnabled : Boolean(target.isCarpoolHeuristic);
+              }
+              renderEvents();
+              loadOverview();
+            } catch (err) {
+              btn.disabled = false;
+              showAlert('danger', `Failed to update override: ${esc(err.message || err)}`);
+            }
+          });
+        });
+      }
+
+      async function loadAuditLog() {
+        const file = document.getElementById('auditFileSelect').value;
+        const entryType = document.getElementById('auditTypeSelect').value;
+        const q = document.getElementById('auditQueryInput').value.trim();
+        const feed = document.getElementById('adminAuditFeed');
+        const meta = document.getElementById('adminAuditMeta');
+        const dlBtn = document.getElementById('downloadAuditBtn');
+
+        if (!file) {
+          feed.innerHTML = '<div style="color:var(--t402-muted);">No audit files available yet.</div>';
+          dlBtn.href = '#';
+          return;
+        }
+
+        const qs = new URLSearchParams({ file, limit: '150' });
+        if (entryType) qs.set('entryType', entryType);
+        if (q) qs.set('q', q);
+        dlBtn.href = `/api/admin/audit?file=${encodeURIComponent(file)}&download=1`;
+
+        feed.innerHTML = '<div style="color:var(--t402-muted);">Loading audit entries…</div>';
+        try {
+          const res = await window.TroopAuth.apiFetch(`/api/admin/audit?${qs.toString()}`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          meta.textContent = `Showing ${data.count} entry(ies) from ${data.selectedFile}`;
+          if (!data.entries?.length) {
+            feed.innerHTML = '<div style="color:var(--t402-muted);">No matching audit entries.</div>';
+            return;
+          }
+          feed.innerHTML = data.entries.map((e) => {
+            const isSnap = e.entryType === 'state_snapshot';
+            const hasConf = Array.isArray(e.conflicts) && e.conflicts.length > 0;
+            const cls = ['t402-audit-item', isSnap ? 'snapshot' : '', hasConf ? 'conflict' : ''].filter(Boolean).join(' ');
+            const actorLabel = e.actor?.name || e.actor?.userId || (isSnap ? 'TWH Snapshot' : 'System');
+            const summary = isSnap
+              ? `Snapshot (${e.reason || 'sync'}): ${e.driverCount ?? 0} drivers`
+              : (e.driver?.name ? `Driver: ${e.driver.name}` : (e.eventId ? `Event #${e.eventId}` : e.entryType));
+            return `
+              <div class="${cls}">
+                <div class="t402-audit-meta">
+                  <strong>${esc(e.entryType || 'event')} • ${esc(actorLabel)}</strong>
+                  <span>${esc(fmtTime(e.timestamp))}</span>
+                </div>
+                <div>${esc(summary)}</div>
+                <div class="t402-audit-diff">${esc(JSON.stringify(e.changes || e.conflicts || e.prunedEventIds || e, null, 0).slice(0, 320))}</div>
+              </div>
+            `;
+          }).join('');
+        } catch (err) {
+          feed.innerHTML = `<div class="t402-banner danger">Failed to load audit log: ${esc(err.message || err)}</div>`;
+        }
+      }
+
+      async function loadOverview() {
+        const res = await window.TroopAuth.apiFetch('/api/admin/overview');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        renderOverview(data);
+      }
+
+      async function loadEvents(forceRefresh = false) {
+        const res = await window.TroopAuth.apiFetch(`/api/events${forceRefresh ? '?forceRefresh=true' : ''}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        allEvents = data.events || [];
+        renderEvents();
+      }
+
+      // Wire Controls
+      document.getElementById('refreshAllAdminBtn').addEventListener('click', () => {
+        window.TroopAuth.trackSync('Refreshing admin console…', async () => {
+          await Promise.all([loadOverview(), loadEvents(false)]);
+        });
+      });
+
+      document.getElementById('pullGithubBtn').addEventListener('click', async () => {
+        try {
+          const data = await window.TroopAuth.trackSync('Pulling from GitHub…', async () => {
+            const res = await window.TroopAuth.apiFetch('/api/storage/pull', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+            return json;
+          });
+          showAlert('success', `<strong>✓ Pulled ${data.pulled?.length || 0} file(s)</strong> from GitHub.`);
+          await loadOverview();
+        } catch (err) {
+          showAlert('danger', `Pull failed: ${esc(err.message || err)}`);
+        }
+      });
+
+      document.getElementById('forceRosterSyncBtn').addEventListener('click', async () => {
+        try {
+          await window.TroopAuth.trackSync('Syncing roster & security maps…', async () => {
+            const res = await window.TroopAuth.apiFetch('/api/roster/summary?forceRefresh=true');
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          });
+          showAlert('success', '<strong>✓ Roster & TWH 45973/46073 security maps refreshed.</strong>');
+          await loadOverview();
+        } catch (err) {
+          showAlert('danger', `Roster sync failed: ${esc(err.message || err)}`);
+        }
+      });
+
+      document.getElementById('refreshEventsBtn').addEventListener('click', () => {
+        window.TroopAuth.trackSync('Refreshing events…', () => loadEvents(true));
+      });
+
+      document.getElementById('pruneOverridesBtn').addEventListener('click', async () => {
+        if (!confirm('Remove manual carpool overrides for past events no longer on the upcoming calendar?')) return;
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/event-settings/prune', { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          showAlert('success', `<strong>✓ Pruned ${data.prunedCount} past override(s).</strong> ${data.remainingCount} active override(s) retained.`);
+          await loadOverview();
+        } catch (err) {
+          showAlert('danger', `Prune failed: ${esc(err.message || err)}`);
+        }
+      });
+
+      document.querySelectorAll('#adminEventFilterPills .t402-filter-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#adminEventFilterPills .t402-filter-pill').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          eventFilter = btn.getAttribute('data-filter');
+          renderEvents();
+        });
+      });
+      document.getElementById('adminEventSearch').addEventListener('input', renderEvents);
+
+      document.getElementById('auditFileSelect').addEventListener('change', loadAuditLog);
+      document.getElementById('auditTypeSelect').addEventListener('change', loadAuditLog);
+      document.getElementById('auditQueryInput').addEventListener('input', loadAuditLog);
+      document.getElementById('reloadAuditBtn').addEventListener('click', loadAuditLog);
+
+      document.getElementById('sendTestEmailBtn').addEventListener('click', async () => {
+        const to = document.getElementById('testEmailInput').value.trim();
+        const out = document.getElementById('testEmailResult');
+        out.innerHTML = '<div class="t402-banner info">Sending test email…</div>';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/notifications/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: to || undefined }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          const r = data.result || {};
+          if (r.delivered) {
+            out.innerHTML = `<div class="t402-banner success"><strong>✓ Test email sent</strong> via <code>${esc(r.provider)}</code> to ${esc((r.recipients || []).join(', '))}.</div>`;
+          } else {
+            out.innerHTML = `<div class="t402-banner warning"><strong>Not emailed (${esc(r.provider)}):</strong> ${esc(r.error || r.skippedReason || 'Check env vars')}</div>`;
+          }
+          await loadOverview();
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">Test failed: ${esc(err.message || err)}</div>`;
+        }
+      });
+
+      async function init() {
+        const user = await window.TroopAuth.ready();
+        if (!user) return;
+        await window.TroopAuth.trackSync('Loading admin console…', async () => {
+          await Promise.all([loadOverview(), loadEvents(false)]);
+        });
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
