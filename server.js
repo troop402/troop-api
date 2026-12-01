@@ -1391,12 +1391,18 @@ async function hydrateRosterFromStorage() {
 }
 
 async function getRosterData(forceRefresh = false) {
-  if (!forceRefresh && isRosterCacheFresh() && cache.rosterSummary) {
+  // Stale-While-Revalidate: if rosterSummary is already in RAM and forceRefresh is false,
+  // return it immediately (<5ms) even if a background TWH refresh is currently in flight.
+  if (!forceRefresh && cache.rosterSummary) {
+    const fresh = isRosterCacheFresh();
+    if (!fresh && !activeRosterPromise) {
+      getRosterData(true).catch(() => {});
+    }
     return {
       buffer: cache.rosterBuffer,
       summary: cache.rosterSummary,
       cachedAt: new Date(cache.rosterTimestamp).toISOString(),
-      fresh: true,
+      fresh,
     };
   }
 
@@ -1405,7 +1411,7 @@ async function getRosterData(forceRefresh = false) {
   if (!forceRefresh && !cache.rosterSummary) {
     const hydrated = await hydrateRosterFromStorage();
     if (hydrated) {
-      if (!isRosterCacheFresh()) {
+      if (!isRosterCacheFresh() && !activeRosterPromise) {
         // Trigger non-blocking background refresh (never blocks caller or crashes if TWH is down)
         getRosterData(true).catch(() => {});
       }
