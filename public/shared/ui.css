@@ -535,11 +535,11 @@
 }
 
 .t402-card-interactive {
-  transition: transform 0.12s, box-shadow 0.12s;
+  transition: box-shadow 0.15s, border-color 0.15s;
 }
 
 .t402-card-interactive:hover {
-  transform: translateY(-1px);
+  border-color: var(--t402-border-strong);
   box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
 }
 

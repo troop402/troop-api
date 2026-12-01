@@ -100,10 +100,10 @@
       justify-content: space-between;
       gap: 0.85rem;
       box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
-      transition: transform 0.12s, box-shadow 0.12s;
+      transition: box-shadow 0.15s, border-color 0.15s;
     }
-    .event-card:hover {
-      transform: translateY(-1px);
+    .event-card:not(.t402-card-disabled):hover {
+      border-color: #cbd5e1;
       box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
     }
     .event-type {
