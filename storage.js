@@ -497,8 +497,56 @@ export function createStorage(options = {}) {
     return { ok: true, path: clean, sha: putRes.sha, lastPushedAt: meta.lastPushedAt };
   }
 
+  async function listFiles(dirPrefix = '') {
+    const cleanDir = normalizeRelPath(dirPrefix);
+    const results = new Map();
+
+    if (mode === 'memory') {
+      for (const [k, v] of memFiles.entries()) {
+        if (!cleanDir || k.startsWith(`${cleanDir}/`) || k === cleanDir) {
+          results.set(k, { path: k, bytes: typeof v === 'string' ? v.length : 0, source: 'memory' });
+        }
+      }
+      return Array.from(results.values()).sort((a, b) => a.path.localeCompare(b.path));
+    }
+
+    if (hasFs) {
+      const targetDir = cleanDir ? resolveLocalPath(cleanDir) : dataDir;
+      if (fs.existsSync(targetDir) && fs.statSync(targetDir).isDirectory()) {
+        const entries = fs.readdirSync(targetDir, { withFileTypes: true });
+        for (const ent of entries) {
+          if (!ent.isFile() || ent.name.startsWith('.')) continue;
+          const rel = cleanDir ? `${cleanDir}/${ent.name}` : ent.name;
+          const stat = fs.statSync(path.join(targetDir, ent.name));
+          results.set(rel, {
+            path: rel,
+            bytes: stat.size,
+            updatedAt: stat.mtime.toISOString(),
+            source: 'local',
+          });
+        }
+      }
+    }
+
+    if (mode === 'github' || (mode === 'hybrid' && results.size === 0)) {
+      try {
+        const remoteFiles = await githubListDir(cleanDir);
+        for (const rf of remoteFiles) {
+          if (!results.has(rf.path)) {
+            results.set(rf.path, { path: rf.path, sha: rf.sha, bytes: rf.size || 0, source: 'github' });
+          }
+        }
+      } catch (err) {
+        console.warn(`[Storage] listFiles(${cleanDir}) GitHub warning:`, err.message);
+      }
+    }
+
+    return Array.from(results.values()).sort((a, b) => a.path.localeCompare(b.path));
+  }
+
   function getStatus() {
     const meta = readSyncMeta();
+    const filesObj = meta.files || {};
     return {
       mode,
       hasFs,
@@ -506,7 +554,12 @@ export function createStorage(options = {}) {
       dataDir: hasFs ? dataDir : null,
       githubRepo: hasGithub ? githubRepo : null,
       githubBranch: hasGithub ? githubBranch : null,
-      trackedSyncFiles: Object.keys(meta.files || {}).length,
+      trackedSyncFiles: Object.keys(filesObj).length,
+      trackedFiles: Object.entries(filesObj).map(([filePath, info]) => ({
+        path: filePath,
+        sha: info?.sha || null,
+        syncedAt: info?.syncedAt || null,
+      })),
       lastPulledAt: meta.lastPulledAt,
       lastPushedAt: meta.lastPushedAt,
     };
@@ -515,6 +568,7 @@ export function createStorage(options = {}) {
   return {
     mode,
     getStatus,
+    listFiles,
     readText,
     writeText,
     readJson,

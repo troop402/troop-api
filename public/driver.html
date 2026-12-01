@@ -1,0 +1,1530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>My Car — Troop 402</title>
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #eef2f7;
+      color: var(--t402-text);
+      margin: 0;
+      padding: 0;
+      line-height: 1.45;
+    }
+
+    .drv-top-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.65rem;
+    }
+
+    .drv-event-chip {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: var(--t402-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .drv-step-kicker {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--t402-primary);
+      margin-bottom: 0.2rem;
+    }
+
+    .drv-step-title {
+      margin: 0 0 0.25rem;
+      font-size: 1.35rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.2;
+    }
+
+    .drv-step-sub {
+      margin: 0 0 1rem;
+      font-size: 0.86rem;
+      color: var(--t402-muted);
+    }
+
+    .drv-choice-title {
+      font-size: 0.96rem;
+      font-weight: 800;
+      line-height: 1.25;
+    }
+
+    .drv-choice-desc {
+      font-size: 0.79rem;
+      color: var(--t402-muted);
+      margin-top: 0.1rem;
+    }
+
+    .drv-step-pane { display: none; }
+    .drv-step-pane.active { display: block; }
+
+    .drv-twh-preview {
+      background: var(--t402-surface-subtle);
+      border: 1px solid var(--t402-border-strong);
+      border-radius: 9px;
+      padding: 0.6rem 0.8rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.8rem;
+      word-break: break-word;
+    }
+
+    .drv-ticket-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 0.45rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="t402-wizard-shell">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.55rem;">
+      <a href="/" style="font-size:0.84rem;font-weight:700;color:var(--t402-primary);text-decoration:none;">← Back to Events</a>
+      <a id="fullCarpoolLink" href="/carpool.html" style="font-size:0.82rem;font-weight:700;color:var(--t402-muted);text-decoration:none;">Event Carpool Report ↗</a>
+    </div>
+
+    <!-- Clear Loading Splash Screen while TWH signup & carpool hydrate -->
+    <div id="drvLoadingCard" class="t402-loading-card">
+      <div class="t402-spinner" aria-hidden="true"></div>
+      <div style="font-size:1.05rem;font-weight:800;margin-bottom:0.25rem;">Loading your carpool signup…</div>
+      <div style="font-size:0.84rem;color:var(--t402-muted);">Checking TroopWebHost for your current seats, riders, and event schedule.</div>
+    </div>
+
+    <div id="drvErrorBox" class="t402-banner danger" style="display:none;margin-bottom:1rem;"></div>
+
+    <div id="drvWizardBody" style="display:none;">
+      <div class="drv-top-row">
+        <div class="drv-event-chip" id="drvEventTitle">My Car</div>
+        <button type="button" class="t402-btn t402-btn-secondary" id="openAllCarsBtn" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">🚗🚗 All Cars</button>
+      </div>
+
+      <div class="t402-progress" id="drvProgress"></div>
+
+      <div id="statusBanner" class="t402-banner info" style="display:none;margin-bottom:0.85rem;"></div>
+
+      <!-- STEP 1: Driving Plan -->
+      <section class="drv-step-pane active" id="step-1">
+        <div class="drv-step-kicker">Step 1 of 4</div>
+        <h1 class="drv-step-title">Are you driving for this trip?</h1>
+        <p class="drv-step-sub" id="step1StatusText">Signed in as —</p>
+
+        <div id="currentSignupBanner" class="t402-banner info" style="display:none;margin-bottom:0.85rem;"></div>
+
+        <div class="t402-choice-grid" id="planChoices">
+          <button type="button" class="t402-choice-card" data-plan="To and From">
+            <div class="t402-choice-icon">🚗</div>
+            <div>
+              <div class="drv-choice-title">Driving Both Ways</div>
+              <div class="drv-choice-desc">Take scouts to the event and bring scouts home</div>
+            </div>
+          </button>
+          <button type="button" class="t402-choice-card" data-plan="To Only">
+            <div class="t402-choice-icon">➡️</div>
+            <div>
+              <div class="drv-choice-title">Driving TO Event Only</div>
+              <div class="drv-choice-desc">Drop-off / outbound leg only</div>
+            </div>
+          </button>
+          <button type="button" class="t402-choice-card" data-plan="From Only">
+            <div class="t402-choice-icon">⬅️</div>
+            <div>
+              <div class="drv-choice-title">Driving FROM Event Only</div>
+              <div class="drv-choice-desc">Pick-up / return leg only</div>
+            </div>
+          </button>
+          <button type="button" class="t402-choice-card" data-plan="Not Driving">
+            <div class="t402-choice-icon">🚫</div>
+            <div>
+              <div class="drv-choice-title">Not Driving</div>
+              <div class="drv-choice-desc">Update attendance only — no vehicle needed</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="t402-card" style="margin-top:0.85rem;padding:0.85rem 1rem;">
+          <div class="t402-label" style="margin-bottom:0.4rem;">Are you personally attending the event?</div>
+          <div class="t402-seg-group t402-seg-group-full" id="attendingSeg" role="radiogroup" aria-label="Attending">
+            <button type="button" class="t402-seg-btn" data-att="Y">✓ Yes, Attending</button>
+            <button type="button" class="t402-seg-btn" data-att="N">✕ Not Attending</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- STEP 2: Outbound Leg (TO) -->
+      <section class="drv-step-pane" id="step-2">
+        <div class="drv-step-kicker">Step 2 of 4 · Outbound Leg</div>
+        <h1 class="drv-step-title">Trip TO the Event</h1>
+        <p class="drv-step-sub">Tap any deviation below if your outbound departure differs from the troop plan, then confirm seats and riders.</p>
+
+        <div class="t402-route-card">
+          <div class="t402-route-stops">
+            <div class="t402-stop">
+              <div class="t402-stop-label">Pickup · Departure</div>
+              <div class="t402-stop-val" id="toPickupSummary">Scout Cabin</div>
+            </div>
+            <div class="t402-stop dest">
+              <div class="t402-stop-label">Destination</div>
+              <div class="t402-stop-val" id="toDestSummary">Event Location</div>
+            </div>
+          </div>
+          <div class="t402-timeline-riders" id="toTimelineRiders"></div>
+        </div>
+
+        <div class="t402-jogger-grid" id="toJoggerGrid">
+          <button type="button" class="t402-jogger-pill" data-tojog="time">
+            <span>🕐 Different departure time</span>
+            <span class="t402-jogger-sub">Leaving earlier or later than the troop</span>
+          </button>
+          <button type="button" class="t402-jogger-pill" data-tojog="place">
+            <span>📍 Different pickup spot</span>
+            <span class="t402-jogger-sub">Not meeting at the Scout Cabin</span>
+          </button>
+        </div>
+
+        <div class="t402-route-card" id="toTimePlaceEditor" style="display:none;">
+          <div class="t402-label" style="margin-bottom:0.5rem;">Outbound Schedule &amp; Pickup</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.55rem;" id="toTimeFields">
+            <div class="t402-field" style="margin-bottom:0.5rem;">
+              <label class="t402-label" for="toDepDate">Departure Date</label>
+              <input type="text" id="toDepDate" class="t402-input" placeholder="e.g., Fri Oct 10">
+            </div>
+            <div class="t402-field" style="margin-bottom:0.5rem;">
+              <label class="t402-label" for="toDepTime">Departure Time</label>
+              <input type="text" id="toDepTime" class="t402-input" placeholder="e.g., 6:30 PM">
+            </div>
+          </div>
+          <div class="t402-field" id="toPlaceField" style="margin-bottom:0;">
+            <label class="t402-label" for="toDepPlace">Pickup Location</label>
+            <input type="text" id="toDepPlace" class="t402-input" value="Scout Cabin" placeholder="Scout Cabin or custom pickup spot">
+          </div>
+        </div>
+
+        <div class="t402-stepper-card">
+          <div class="t402-stepper-cap" aria-hidden="true">💺</div>
+          <div class="t402-stepper-body">
+            <div>
+              <div style="font-size:0.92rem;font-weight:800;">Passenger Seats TO</div>
+              <div style="font-size:0.74rem;color:var(--t402-muted);">Excluding the driver seat</div>
+            </div>
+            <div class="t402-stepper-controls">
+              <button type="button" class="t402-step-circle" id="toSeatsMinus" aria-label="Decrease TO seats">−</button>
+              <div class="t402-seat-num" id="toSeatsNum">3</div>
+              <button type="button" class="t402-step-circle" id="toSeatsPlus" aria-label="Increase TO seats">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="t402-card" style="padding:0.95rem 1rem;">
+          <div class="t402-label" style="margin-bottom:0.45rem;">Who is riding TO with you?</div>
+          <div id="toMyScoutsWrap" style="margin-bottom:0.65rem;display:none;">
+            <div style="font-size:0.74rem;font-weight:700;color:var(--t402-muted);margin-bottom:0.35rem;">⭐ MY SCOUTS</div>
+            <div class="t402-chip-list" id="toMyScoutsChips"></div>
+          </div>
+          <input type="search" id="toRiderSearch" class="t402-input" style="margin-bottom:0.6rem;" placeholder="Search scouts or adults (including non-attending)…">
+          <div class="t402-chip-list" id="toRiderChips" style="max-height:200px;overflow-y:auto;"></div>
+          <div id="toWarnBox" style="margin-top:0.7rem;"></div>
+        </div>
+      </section>
+
+      <!-- STEP 3: Return Leg (FROM) -->
+      <section class="drv-step-pane" id="step-3">
+        <div class="drv-step-kicker">Step 3 of 4 · Return Leg</div>
+        <h1 class="drv-step-title" id="step3Title">Anything different for the return trip?</h1>
+        <p class="drv-step-sub" id="step3Sub">Tap any deviation below that changes on the drive home. Otherwise tap the button below to keep the exact same return.</p>
+
+        <div id="returnPrefillBanner" class="t402-banner info" style="display:none;margin-bottom:0.8rem;"></div>
+
+        <div class="t402-route-card">
+          <div class="t402-route-stops">
+            <div class="t402-stop">
+              <div class="t402-stop-label">Leaving Camp</div>
+              <div class="t402-stop-val" id="fromOriginSummary">Event Location</div>
+            </div>
+            <div class="t402-stop dest">
+              <div class="t402-stop-label">Drop-off</div>
+              <div class="t402-stop-val" id="fromDropoffSummary">Scout Cabin</div>
+            </div>
+          </div>
+          <div class="t402-timeline-riders" id="fromTimelineRiders"></div>
+        </div>
+
+        <div class="t402-jogger-grid" id="returnJoggerGrid">
+          <button type="button" class="t402-jogger-pill" data-jog="time">
+            <span>🕐 Different return time</span>
+            <span class="t402-jogger-sub">Leaving camp early or later than the troop</span>
+          </button>
+          <button type="button" class="t402-jogger-pill" data-jog="place">
+            <span>📍 Different drop-off</span>
+            <span class="t402-jogger-sub">Not dropping off at the Scout Cabin</span>
+          </button>
+          <button type="button" class="t402-jogger-pill" data-jog="seats">
+            <span>💺 Different # of seats</span>
+            <span class="t402-jogger-sub">e.g. extra open seat on the way home</span>
+          </button>
+          <button type="button" class="t402-jogger-pill" data-jog="riders">
+            <span>🎒 Different riders</span>
+            <span class="t402-jogger-sub">Adding or dropping a scout on return</span>
+          </button>
+        </div>
+
+        <div class="t402-route-card" id="fromTimePlaceEditor" style="display:none;">
+          <div class="t402-label" style="margin-bottom:0.5rem;">Return Schedule &amp; Drop-off</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.55rem;" id="fromTimeFields">
+            <div class="t402-field" style="margin-bottom:0.5rem;">
+              <label class="t402-label" for="fromDepDate">Return Date</label>
+              <input type="text" id="fromDepDate" class="t402-input" placeholder="e.g., Sun Oct 12">
+            </div>
+            <div class="t402-field" style="margin-bottom:0.5rem;">
+              <label class="t402-label" for="fromDepTime">Leave Camp Time</label>
+              <input type="text" id="fromDepTime" class="t402-input" placeholder="e.g., 9:00 AM (early)">
+            </div>
+          </div>
+          <div class="t402-field" id="fromPlaceField" style="margin-bottom:0;">
+            <label class="t402-label" for="fromDepPlace">Drop-off Location</label>
+            <input type="text" id="fromDepPlace" class="t402-input" value="Scout Cabin" placeholder="Scout Cabin or Home drop-off">
+          </div>
+        </div>
+
+        <div class="t402-stepper-card" id="fromSeatsEditor" style="display:none;">
+          <div class="t402-stepper-cap" aria-hidden="true">💺</div>
+          <div class="t402-stepper-body">
+            <div>
+              <div style="font-size:0.92rem;font-weight:800;">Passenger Seats FROM</div>
+              <div style="font-size:0.74rem;color:var(--t402-muted);">Excluding the driver seat</div>
+            </div>
+            <div class="t402-stepper-controls">
+              <button type="button" class="t402-step-circle" id="fromSeatsMinus" aria-label="Decrease FROM seats">−</button>
+              <div class="t402-seat-num" id="fromSeatsNum">3</div>
+              <button type="button" class="t402-step-circle" id="fromSeatsPlus" aria-label="Increase FROM seats">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="t402-card" id="fromRidersEditor" style="display:none;padding:0.95rem 1rem;">
+          <div class="t402-label" style="margin-bottom:0.45rem;">Who is riding FROM camp with you?</div>
+          <input type="search" id="fromRiderSearch" class="t402-input" style="margin-bottom:0.6rem;" placeholder="Search scouts or adults (including non-attending)…">
+          <div class="t402-chip-list" id="fromRiderChips" style="max-height:200px;overflow-y:auto;"></div>
+          <div id="fromWarnBox" style="margin-top:0.7rem;"></div>
+        </div>
+      </section>
+
+      <!-- STEP 4: Boarding Pass Review & Confirm -->
+      <section class="drv-step-pane" id="step-4">
+        <div class="drv-step-kicker">Step 4 of 4 · Review &amp; Save</div>
+        <h1 class="drv-step-title">Confirm My Car</h1>
+        <p class="drv-step-sub">Review your carpool plan before saving to TroopWebHost.</p>
+
+        <div class="t402-ticket" id="reviewTicket"></div>
+
+        <div class="t402-card" id="reviewExtrasCard" style="padding:0.95rem 1rem;margin-bottom:0.85rem;">
+          <div class="t402-field" style="margin-bottom:0.75rem;">
+            <label class="t402-label" for="cargoNotes">🎒 Gear / Cargo Space (optional)</label>
+            <input type="text" id="cargoNotes" class="t402-input" maxlength="140" placeholder="e.g., Roof rack + room for 4 backpacks">
+          </div>
+          <div class="t402-field" style="margin-bottom:0;">
+            <label class="t402-label" for="driverNote">💬 Notes (optional)</label>
+            <input type="text" id="driverNote" class="t402-input" maxlength="100" placeholder="Keep it brief — e.g., leaving 5:30pm, car seat space">
+            <div id="twhFitNotice" class="t402-banner warning" style="display:none;margin-top:0.55rem;padding:0.6rem 0.75rem;font-size:0.8rem;"></div>
+          </div>
+        </div>
+
+        <div id="reviewConflictBanner" class="t402-banner danger" style="display:none;margin-bottom:0.85rem;"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Sticky Bottom Wizard Navigation (hidden while loading) -->
+  <div class="t402-bottom-nav" id="drvBottomNav" style="display:none;">
+    <div class="t402-bottom-inner">
+      <button type="button" class="t402-btn t402-btn-secondary" id="drvBackBtn" style="display:none;">← Back</button>
+      <button type="button" class="t402-btn t402-btn-primary" id="drvNextBtn" style="flex:1;">Continue →</button>
+    </div>
+  </div>
+
+  <!-- Slide-Over Drawer / Mobile Bottom Sheet: All Cars (with Clickable Person Popovers) -->
+  <div class="t402-drawer-backdrop" id="carpoolPeekBackdrop" role="dialog" aria-modal="true" aria-labelledby="carpoolPeekTitle">
+    <div class="t402-drawer">
+      <div class="t402-drawer-handle"></div>
+      <div class="t402-drawer-header">
+        <h3 class="t402-drawer-title" id="carpoolPeekTitle">🚗🚗 All Cars</h3>
+        <button type="button" class="t402-btn t402-btn-ghost" id="closePeekBtn" aria-label="Close All Cars drawer">✕</button>
+      </div>
+      <div class="t402-drawer-body" id="carpoolPeekBody"></div>
+      <div class="t402-drawer-footer">
+        <a id="peekFullPageLink" href="/carpool.html" class="t402-btn t402-btn-secondary">Event Carpool Report ↗</a>
+        <button type="button" class="t402-btn t402-btn-primary" id="closePeekFooterBtn">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Person Contact Popover -->
+  <div class="t402-person-pop" id="driverPersonPop" role="dialog" aria-hidden="true">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;margin-bottom:0.35rem;">
+      <div>
+        <strong id="dpPopName" style="font-size:0.94rem;"></strong>
+        <div id="dpPopRole" style="font-size:0.74rem;color:var(--t402-muted);"></div>
+      </div>
+      <button type="button" class="t402-btn t402-btn-ghost" id="dpPopClose" style="min-height:28px;padding:0 0.4rem;" aria-label="Close contact card">✕</button>
+    </div>
+    <div id="dpPopBody"></div>
+  </div>
+
+  <!-- Serious Reassignment Confirmation Modal -->
+  <div class="t402-modal-backdrop" id="conflictModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="conflictModalTitle">
+    <div class="t402-modal t402-modal-danger">
+      <div class="t402-modal-header">
+        <h3 class="t402-modal-title" id="conflictModalTitle">⚠️ Reassigning Scout from Another Driver</h3>
+        <button type="button" class="t402-btn t402-btn-ghost" id="closeConflictModalBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="t402-modal-body">
+        <div class="t402-banner danger" style="margin-bottom:0.85rem;">
+          <div id="conflictModalList"></div>
+        </div>
+        <p style="margin:0 0 0.65rem;">
+          You are claiming scout(s) already listed in another driver's vehicle.
+          <strong>You MUST notify the other driver and the scout's parent directly</strong> so nobody is left behind or double-booked at departure.
+        </p>
+        <p style="margin:0;font-size:0.84rem;color:var(--t402-muted);">
+          When you confirm, the Troop Carpool Coordinator will also be automatically notified of this reassignment.
+        </p>
+      </div>
+      <div class="t402-modal-footer">
+        <button type="button" class="t402-btn t402-btn-secondary" id="modalPeekCarpoolBtn">🚗🚗 All Cars</button>
+        <button type="button" class="t402-btn t402-btn-secondary" id="cancelConflictModalBtn">Cancel</button>
+        <button type="button" class="t402-btn t402-btn-danger" id="confirmConflictModalBtn">I Understand — Save &amp; Notify Coordinator</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script src="/shared/all-cars-drawer.js"></script>
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const eventId = params.get('id');
+      const esc = (s) => window.TroopUtils.escapeHtml(s);
+
+      // Historical fallbacks only used when a past event has rolled off TWH's upcoming calendar
+      const HISTORICAL_FALLBACK_META = {
+        '1957': { title: 'Lassen Volcanic Campout', location: 'Lassen Volcanic National Park', start: 'Fri Oct 10, 5:00 PM', end: 'Sun Oct 12, 2:00 PM' },
+        '1985': { title: 'Año Nuevo Campout', location: 'Año Nuevo State Park', start: 'Fri Nov 7, 5:00 PM', end: 'Sun Nov 9, 1:00 PM' },
+      };
+
+      const loadingCard = document.getElementById('drvLoadingCard');
+      const errorBox = document.getElementById('drvErrorBox');
+      const wizardBody = document.getElementById('drvWizardBody');
+      const bottomNav = document.getElementById('drvBottomNav');
+      const statusBanner = document.getElementById('statusBanner');
+      const currentSignupBanner = document.getElementById('currentSignupBanner');
+      const peekBackdrop = document.getElementById('carpoolPeekBackdrop');
+      const peekBody = document.getElementById('carpoolPeekBody');
+      const conflictModalBackdrop = document.getElementById('conflictModalBackdrop');
+      const conflictModalList = document.getElementById('conflictModalList');
+      const personPop = document.getElementById('driverPersonPop');
+
+      let currentUser = null;
+      let carpoolData = null;
+      let eventInfo = { title: '', location: '', start: '', end: '' };
+      let peekFilter = 'all';
+
+      const wiz = {
+        step: 1,
+        plan: '',
+        attending: 'N',
+        toSeats: 0,
+        fromSeats: 0,
+        toRiders: new Set(),
+        fromRiders: new Set(),
+        toJoggers: new Set(),
+        returnJoggers: new Set(),
+        prefilledSplitReasons: [],
+        baselineComment: undefined,
+      };
+
+      function normName(n) { return String(n || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+      function samePerson(a, b) {
+        if (!a || !b) return false;
+        if (normName(a) === normName(b)) return true;
+        const split = (raw) => {
+          const s = String(raw || '').trim();
+          if (s.includes(',')) {
+            const [l, f] = s.split(',').map((x) => x.trim());
+            return { first: (f || '').split(/\s+/)[0] || '', last: l || '' };
+          }
+          const p = s.split(/\s+/);
+          return { first: p[0] || '', last: p.length > 1 ? p[p.length - 1] : '' };
+        };
+        const pa = split(a); const pb = split(b);
+        return pa.first && pb.first && pa.last && pb.last
+          && pa.first.toLowerCase() === pb.first.toLowerCase()
+          && pa.last.toLowerCase() === pb.last.toLowerCase();
+      }
+
+      function canonicalizeRider(nm) {
+        const clean = String(nm || '').trim();
+        if (!clean) return '';
+        const sc = (carpoolData?.scouts || []).find((s) => samePerson(s.name, clean));
+        if (sc) return sc.name;
+        const ad = (carpoolData?.adults || []).find((a) => samePerson(a.name, clean));
+        if (ad) return ad.name;
+        const rm = (carpoolData?.roster || []).find((r) => samePerson(r.name, clean));
+        if (rm) return rm.name;
+        return clean;
+      }
+
+      function hasRider(set, nm) {
+        for (const x of set) {
+          if (samePerson(x, nm)) return true;
+        }
+        return false;
+      }
+
+      function toggleRiderInSet(set, nm) {
+        const canon = canonicalizeRider(nm);
+        for (const x of Array.from(set)) {
+          if (samePerson(x, canon)) { set.delete(x); return false; }
+        }
+        set.add(canon);
+        return true;
+      }
+
+      function isAttendingEvent(nm) {
+        return (carpoolData?.scouts || []).some((s) => samePerson(s.name, nm))
+          || (carpoolData?.adults || []).some((a) => samePerson(a.name, nm));
+      }
+
+      function shortRiderLabel(fullName, useInitial) {
+        const canon = canonicalizeRider(fullName);
+        const raw = String(canon || fullName || '').trim();
+        if (!raw) return '';
+        let first = ''; let last = '';
+        if (raw.includes(',')) {
+          const [l, f] = raw.split(',').map((s) => s.trim());
+          first = (f || '').split(/\s+/)[0] || '';
+          last = l || '';
+        } else {
+          const parts = raw.split(/\s+/);
+          first = parts[0] || '';
+          last = parts.length > 1 ? parts[parts.length - 1] : '';
+        }
+        if (!first) return raw;
+        if (!last) return first;
+        return useInitial ? `${first} ${last[0]}.` : `${first} ${last}`;
+      }
+
+      function compactName(fullName) {
+        if (!fullName) return '';
+        const canon = canonicalizeRider(fullName);
+        const nm = carpoolData?.nameMap?.[canon] || carpoolData?.nameMap?.[fullName];
+        if (typeof nm === 'string' && nm.trim()) return nm.trim();
+        if (nm && typeof nm === 'object') {
+          const s = nm.compact || nm.short || nm.shortName || nm.display || nm.displayName || '';
+          if (typeof s === 'string' && s.trim()) return s.trim();
+        }
+        return shortRiderLabel(canon, true);
+      }
+
+      function splitTileName(fullName) {
+        const compact = compactName(fullName);
+        const parts = compact.split(/\s+/);
+        if (parts.length <= 1) return { top: compact, bottom: '' };
+        return { top: parts[0], bottom: parts.slice(1).join(' ') };
+      }
+
+      function getDriverLegRiders(drv, leg) {
+        if (!drv) return [];
+        const raw = leg === 'FROM'
+          ? (drv.claimedRidersFrom || drv.claimedScoutsFrom || drv.assignedScoutsFrom || [])
+          : (drv.claimedRidersTo || drv.claimedScoutsTo || drv.assignedScoutsTo || []);
+        return raw.map((s) => canonicalizeRider(typeof s === 'string' ? s : (s?.name || s?.matchedName || ''))).filter(Boolean);
+      }
+
+      function getDriverPassengerSeats(drv) {
+        if (!drv) return 0;
+        const maxLeg = Math.max(Number(drv.toSeats) || 0, Number(drv.fromSeats) || 0);
+        if (maxLeg > 0) return maxLeg;
+        if (Number(drv.passengerCapacity) > 0) return Number(drv.passengerCapacity);
+        if (Number(drv.seats) > 0) return Number(drv.seats);
+        return 0;
+      }
+
+      function getOtherDriverAssignments() {
+        const toMap = new Map();
+        const fromMap = new Map();
+        const me = currentUser?.name || '';
+        for (const drv of (carpoolData?.drivers || [])) {
+          if (!drv.name || samePerson(drv.name, me)) continue;
+          for (const nm of getDriverLegRiders(drv, 'TO')) toMap.set(normName(nm), drv.name);
+          for (const nm of getDriverLegRiders(drv, 'FROM')) fromMap.set(normName(nm), drv.name);
+        }
+        return { toMap, fromMap };
+      }
+
+      function getEffectivePlanState() {
+        const isNotDriving = wiz.plan === 'Not Driving';
+        const isToOnly = wiz.plan === 'To Only';
+        const isFromOnly = wiz.plan === 'From Only';
+        const effToSeats = (isNotDriving || isFromOnly) ? 0 : wiz.toSeats;
+        const effFromSeats = (isNotDriving || isToOnly)
+          ? 0
+          : ((!isFromOnly && !wiz.returnJoggers.has('seats')) ? wiz.toSeats : wiz.fromSeats);
+        const effToRiders = (isNotDriving || isFromOnly) ? [] : Array.from(wiz.toRiders);
+        const effFromRiders = (isNotDriving || isToOnly)
+          ? []
+          : Array.from((!isFromOnly && !wiz.returnJoggers.has('riders')) ? wiz.toRiders : wiz.fromRiders);
+        return { effToSeats, effFromSeats, maxSeats: Math.max(effToSeats, effFromSeats), effToRiders, effFromRiders };
+      }
+
+      function findSelectedConflicts() {
+        const { toMap, fromMap } = getOtherDriverAssignments();
+        const { effToRiders, effFromRiders } = getEffectivePlanState();
+        const conflicts = [];
+        for (const r of effToRiders) {
+          const prev = toMap.get(normName(r));
+          if (prev) conflicts.push({ riderName: r, leg: 'TO', previousDriver: prev });
+        }
+        for (const r of effFromRiders) {
+          const prev = fromMap.get(normName(r));
+          if (prev) conflicts.push({ riderName: r, leg: 'FROM', previousDriver: prev });
+        }
+        return conflicts;
+      }
+
+      function buildTwhPreviewComment() {
+        const cleanNote = String(document.getElementById('driverNote')?.value || '').replace(/\s+/g, ' ').trim();
+        if (wiz.plan === 'Not Driving') {
+          return { finalComment: cleanNote.slice(0, 100), noteTruncated: cleanNote.length > 100 };
+        }
+        const { effToSeats, effFromSeats, effToRiders, effFromRiders } = getEffectivePlanState();
+        const isToOnly = wiz.plan === 'To Only';
+        const isFromOnly = wiz.plan === 'From Only';
+        const hasSplitSeats = !isToOnly && !isFromOnly && effToSeats !== effFromSeats;
+        const sameLegs = !isToOnly && !isFromOnly && !hasSplitSeats
+          && effToRiders.length === effFromRiders.length
+          && effToRiders.every((n, i) => samePerson(n, effFromRiders[i]));
+
+        const build = (useInit) => {
+          const fmt = (arr) => arr.map((n) => shortRiderLabel(n, useInit)).join(', ');
+          if (isToOnly) return fmt(effToRiders);
+          if (isFromOnly) return fmt(effFromRiders);
+          if (sameLegs) return fmt(effToRiders);
+          if (hasSplitSeats) {
+            return `TO (${effToSeats}): ${fmt(effToRiders) || 'Open'}. FROM (${effFromSeats}): ${fmt(effFromRiders) || 'Open'}.`;
+          }
+          const parts = [];
+          if (effToRiders.length) parts.push(`TO: ${fmt(effToRiders)}`);
+          if (effFromRiders.length) parts.push(`FROM: ${fmt(effFromRiders)}`);
+          return parts.join(' | ');
+        };
+
+        const fullBody = build(false);
+        const compactBody = build(true);
+        const sepFor = (b) => (b.endsWith('.') ? ' ' : ' - ');
+        const fullCombined = cleanNote ? (fullBody ? `${fullBody}${sepFor(fullBody)}${cleanNote}` : cleanNote) : fullBody;
+        const compactCombined = cleanNote ? (compactBody ? `${compactBody}${sepFor(compactBody)}${cleanNote}` : cleanNote) : compactBody;
+
+        const chosenBody = fullCombined.length <= 100 ? fullBody : compactBody;
+        const sep = sepFor(chosenBody);
+        let finalComment = chosenBody.slice(0, 100).trim();
+        if (cleanNote) {
+          const cand = chosenBody ? `${chosenBody}${sep}${cleanNote}` : cleanNote;
+          if (cand.length <= 100) {
+            finalComment = cand;
+          } else if (chosenBody.length <= 96) {
+            const avail = 100 - chosenBody.length - sep.length;
+            finalComment = avail > 3 ? `${chosenBody}${sep}${cleanNote.slice(0, avail)}` : chosenBody;
+          }
+        }
+        const rawNoteLen = String(document.getElementById('driverNote')?.value || '').length;
+        // Monotonic: stays visible once compact rider summary + note exceeds 100 chars OR field reaches 100-char cap
+        return {
+          finalComment,
+          noteTruncated: Boolean(cleanNote && compactCombined.length > 100),
+          hitFieldLimit: rawNoteLen >= 100,
+        };
+      }
+
+      function updateNoteFitNotice() {
+        const noticeEl = document.getElementById('twhFitNotice');
+        if (!noticeEl) return;
+        const { noteTruncated, hitFieldLimit } = buildTwhPreviewComment();
+        if (noteTruncated) {
+          noticeEl.style.display = 'flex';
+          noticeEl.innerHTML = '<div><strong>Heads up:</strong> With your riders included, this note exceeds TroopWebHost\'s 100-character website comment limit. Your full note will still be saved in the Carpool app, and a trimmed version will sync to the website.</div>';
+        } else if (hitFieldLimit) {
+          noticeEl.style.display = 'flex';
+          noticeEl.innerHTML = '<div><strong>100-character limit reached:</strong> Keep notes brief so they fit cleanly in TroopWebHost\'s website comment field.</div>';
+        } else {
+          noticeEl.style.display = 'none';
+        }
+      }
+
+      function getOutboundPlaceLabel() {
+        if (!wiz.toJoggers.has('place')) return 'Scout Cabin';
+        return document.getElementById('toDepPlace').value.trim() || 'Custom pickup';
+      }
+
+      function getOutboundWhenLabel() {
+        if (!wiz.toJoggers.has('time')) return eventInfo.start || 'Event Departure';
+        return [document.getElementById('toDepDate').value.trim(), document.getElementById('toDepTime').value.trim()].filter(Boolean).join(' · ') || eventInfo.start || 'Custom time';
+      }
+
+      function getReturnPlaceLabel() {
+        if (!wiz.returnJoggers.has('place')) return 'Scout Cabin';
+        return document.getElementById('fromDepPlace').value.trim() || 'Scout Cabin';
+      }
+
+      function getReturnWhenLabel() {
+        if (!wiz.returnJoggers.has('time')) return eventInfo.end || 'Event End';
+        return [document.getElementById('fromDepDate').value.trim(), document.getElementById('fromDepTime').value.trim()].filter(Boolean).join(' · ') || eventInfo.end || 'Custom return';
+      }
+
+      function renderTimelineRidersHtml(ridersSet, seatsCount, label) {
+        const riders = Array.from(ridersSet || []);
+        const openSeats = Math.max(0, (Number(seatsCount) || 0) - riders.length);
+        const tiles = riders.map((r) => {
+          const att = isAttendingEvent(r);
+          const { top, bottom } = splitTileName(r);
+          const cls = att ? 't402-timeline-pill' : 't402-timeline-pill t402-timeline-pill-warn';
+          const sub = !att ? '⚠ Not Att.' : bottom;
+          return `<span class="${cls}">${esc(top)}${sub ? `<span class="t402-timeline-pill-sub">${esc(sub)}</span>` : ''}</span>`;
+        });
+        if (openSeats > 0) {
+          tiles.push(`<span class="t402-timeline-pill-open">+${openSeats}<span class="t402-timeline-pill-sub">open</span></span>`);
+        }
+        if (!tiles.length) {
+          tiles.push('<span style="font-size:0.84rem;color:var(--t402-muted);font-style:italic;">No riders assigned yet</span>');
+        }
+        return `
+          <div class="t402-timeline-riders-head">
+            <span>${esc(label)}</span>
+            <span>${riders.length} / ${Number(seatsCount) || 0} seats filled</span>
+          </div>
+          <div class="t402-timeline-pills">${tiles.join('')}</div>
+        `;
+      }
+
+      function renderLegWarnings(leg, warnEl) {
+        const set = leg === 'TO' ? wiz.toRiders : wiz.fromRiders;
+        const seats = leg === 'TO' ? wiz.toSeats : wiz.fromSeats;
+        const { toMap, fromMap } = getOtherDriverAssignments();
+        const cmap = leg === 'TO' ? toMap : fromMap;
+        const alerts = [];
+        if (set.size > seats) {
+          alerts.push(`<div class="t402-banner warning" style="margin-bottom:0.45rem;"><div><strong>Capacity notice:</strong> ${set.size} rider(s) selected for ${seats} seat(s).</div></div>`);
+        }
+        const nonAtt = Array.from(set).filter((r) => !isAttendingEvent(r));
+        if (nonAtt.length) {
+          alerts.push(`<div class="t402-banner warning" style="margin-bottom:0.45rem;"><div><strong>⚠️ Not Signed Up Yet:</strong> ${nonAtt.map((n) => esc(compactName(n))).join(', ')} — not currently marked attending on TroopWebHost.</div></div>`);
+        }
+        const confs = Array.from(set).filter((r) => cmap.has(normName(r)));
+        if (confs.length) {
+          alerts.push(`<div class="t402-banner danger"><div><strong>⚠️ Reassignment Notice:</strong> ${confs.map((r) => `<strong>${esc(compactName(r))}</strong> (with ${esc(compactName(cmap.get(normName(r))))})`).join(', ')}. Saving requires confirmation.</div></div>`);
+        }
+        warnEl.innerHTML = alerts.join('');
+      }
+
+      function renderRiderChipsFor(leg, containerEl, searchVal) {
+        const set = leg === 'TO' ? wiz.toRiders : wiz.fromRiders;
+        const { toMap, fromMap } = getOtherDriverAssignments();
+        const cmap = leg === 'TO' ? toMap : fromMap;
+        const q = (searchVal || '').trim().toLowerCase();
+        const me = currentUser?.name || '';
+
+        const items = [];
+        const seen = [];
+        const add = (nm, attending, isAdult) => {
+          const canon = canonicalizeRider(nm);
+          if (!canon || samePerson(canon, me)) return;
+          if (seen.some((x) => samePerson(x, canon))) return;
+          seen.push(canon);
+          items.push({ name: canon, attending, isAdult });
+        };
+
+        // Always keep currently selected riders visible
+        set.forEach((r) => {
+          const rm = (carpoolData?.roster || []).find((m) => samePerson(m.name, r));
+          add(r, isAttendingEvent(r), Boolean(rm?.isAdult));
+        });
+
+        // Default view (before typing): ONLY attending scouts who still need a ride on this leg
+        // When typing a search: include ALL attending scouts (even those in other cars), adults, and non-attending roster members
+        (carpoolData?.scouts || []).forEach((s) => {
+          if (s.attending === 'N') return;
+          const alreadyInOtherCar = cmap.has(normName(s.name));
+          if (!q) {
+            if (!alreadyInOtherCar) add(s.name, true, false);
+          } else if (s.name.toLowerCase().includes(q) || compactName(s.name).toLowerCase().includes(q)) {
+            add(s.name, true, false);
+          }
+        });
+
+        if (q) {
+          (carpoolData?.adults || []).forEach((a) => {
+            if (a.name && (a.name.toLowerCase().includes(q) || compactName(a.name).toLowerCase().includes(q))) {
+              add(a.name, true, true);
+            }
+          });
+          (carpoolData?.roster || []).forEach((m) => {
+            if (m.name && (m.name.toLowerCase().includes(q) || compactName(m.name).toLowerCase().includes(q))) {
+              add(m.name, isAttendingEvent(m.name), Boolean(m.isAdult));
+            }
+          });
+        }
+
+        containerEl.innerHTML = items.length
+          ? items.map((p) => {
+            const sel = hasRider(set, p.name);
+            const otherDrv = cmap.get(normName(p.name));
+            const isWarn = Boolean(otherDrv) || !p.attending;
+            const cls = ['t402-chip', sel ? 'selected' : '', isWarn ? 'conflict' : ''].filter(Boolean).join(' ');
+            const icon = sel ? '✓ ' : (isWarn ? '⚠️ ' : '');
+            const badges = [];
+            if (otherDrv) badges.push(`<span class="t402-chip-badge">With ${esc(compactName(otherDrv))}</span>`);
+            if (p.isAdult && p.attending) badges.push('<span class="t402-chip-badge">Adult</span>');
+            if (!p.attending) badges.push(`<span class="t402-chip-badge">${p.isAdult ? 'Adult · ' : ''}Not Attending</span>`);
+            return `<button type="button" class="${cls}" data-r="${esc(p.name)}">${icon}${esc(compactName(p.name))} ${badges.join(' ')}</button>`;
+          }).join('')
+          : (!q
+            ? '<span style="font-size:0.84rem;color:var(--t402-muted);">All attending scouts currently have rides. Type above to search any scout or adult.</span>'
+            : '<span style="font-size:0.84rem;color:var(--t402-muted);">No matching scouts or adults found.</span>');
+
+        containerEl.querySelectorAll('[data-r]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            toggleRiderInSet(set, btn.getAttribute('data-r'));
+            renderRiderChipsFor(leg, containerEl, searchVal);
+            if (leg === 'TO') {
+              renderMyScoutsOutbound();
+              document.getElementById('toTimelineRiders').innerHTML = renderTimelineRidersHtml(wiz.toRiders, wiz.toSeats, 'In Your Car (TO)');
+              renderLegWarnings('TO', document.getElementById('toWarnBox'));
+            } else {
+              updateReturnTimelineRiders();
+              renderLegWarnings('FROM', document.getElementById('fromWarnBox'));
+            }
+          });
+        });
+      }
+
+      function renderMyScoutsOutbound() {
+        const rawRel = Array.isArray(currentUser?.relatedScouts) ? currentUser.relatedScouts : [];
+        const names = rawRel.map((r) => canonicalizeRider(typeof r === 'string' ? r : (r?.name || r?.displayName || ''))).filter(Boolean);
+        const wrap = document.getElementById('toMyScoutsWrap');
+        const box = document.getElementById('toMyScoutsChips');
+        if (!names.length) { wrap.style.display = 'none'; return; }
+        wrap.style.display = '';
+        box.innerHTML = names.map((canon) => {
+          const att = isAttendingEvent(canon);
+          const sel = hasRider(wiz.toRiders, canon);
+          const cls = ['t402-chip', sel ? 'selected' : '', !att ? 'conflict' : ''].filter(Boolean).join(' ');
+          return `<button type="button" class="${cls}" data-my="${esc(canon)}">${sel ? '✓ ' : '⭐ '}${esc(compactName(canon))}${!att ? ' <span class="t402-chip-badge">Not Attending</span>' : ''}</button>`;
+        }).join('');
+        box.querySelectorAll('[data-my]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            toggleRiderInSet(wiz.toRiders, btn.getAttribute('data-my'));
+            renderMyScoutsOutbound();
+            renderRiderChipsFor('TO', document.getElementById('toRiderChips'), document.getElementById('toRiderSearch').value);
+            document.getElementById('toTimelineRiders').innerHTML = renderTimelineRidersHtml(wiz.toRiders, wiz.toSeats, 'In Your Car (TO)');
+            renderLegWarnings('TO', document.getElementById('toWarnBox'));
+          });
+        });
+      }
+
+      function updateReturnTimelineRiders() {
+        const isFromOnly = wiz.plan === 'From Only';
+        const effectiveSeats = (!isFromOnly && !wiz.returnJoggers.has('seats')) ? wiz.toSeats : wiz.fromSeats;
+        const effectiveRiders = (!isFromOnly && !wiz.returnJoggers.has('riders')) ? wiz.toRiders : wiz.fromRiders;
+        document.getElementById('fromTimelineRiders').innerHTML = renderTimelineRidersHtml(effectiveRiders, effectiveSeats, 'In Your Car (FROM)');
+      }
+
+      function renderOutboundStep() {
+        document.getElementById('toPickupSummary').textContent = `${getOutboundPlaceLabel()} · ${getOutboundWhenLabel()}`;
+        document.getElementById('toDestSummary').textContent = eventInfo.location || eventInfo.title;
+        document.querySelectorAll('#toJoggerGrid .t402-jogger-pill').forEach((p) => {
+          p.classList.toggle('active', wiz.toJoggers.has(p.getAttribute('data-tojog')));
+        });
+        const showTime = wiz.toJoggers.has('time');
+        const showPlace = wiz.toJoggers.has('place');
+        document.getElementById('toTimePlaceEditor').style.display = (showTime || showPlace) ? 'block' : 'none';
+        document.getElementById('toTimeFields').style.display = showTime ? 'grid' : 'none';
+        document.getElementById('toPlaceField').style.display = showPlace ? 'block' : 'none';
+        document.getElementById('toSeatsNum').textContent = wiz.toSeats;
+        document.getElementById('toTimelineRiders').innerHTML = renderTimelineRidersHtml(wiz.toRiders, wiz.toSeats, 'In Your Car (TO)');
+        renderMyScoutsOutbound();
+        renderRiderChipsFor('TO', document.getElementById('toRiderChips'), document.getElementById('toRiderSearch').value);
+        renderLegWarnings('TO', document.getElementById('toWarnBox'));
+      }
+
+      function renderReturnStep() {
+        const isFromOnly = wiz.plan === 'From Only';
+        document.getElementById('step3Title').textContent = isFromOnly ? 'Trip FROM the Event' : 'Anything different for the return trip?';
+        document.getElementById('step3Sub').textContent = isFromOnly
+          ? 'Tap any deviation below if your return schedule differs from the troop plan, then confirm seats and riders.'
+          : 'Tap any deviation below that changes on the drive home. Otherwise tap the button below to keep the exact same return.';
+
+        document.querySelectorAll('#returnJoggerGrid .t402-jogger-pill').forEach((p) => {
+          const jog = p.getAttribute('data-jog');
+          const hideForFromOnly = isFromOnly && (jog === 'seats' || jog === 'riders');
+          p.style.display = hideForFromOnly ? 'none' : 'flex';
+          p.classList.toggle('active', wiz.returnJoggers.has(jog));
+        });
+
+        const preBanner = document.getElementById('returnPrefillBanner');
+        if (!isFromOnly && wiz.prefilledSplitReasons.length > 0 && wiz.returnJoggers.size > 0) {
+          preBanner.style.display = 'flex';
+          preBanner.innerHTML = `<div><strong>Pre-filled from TroopWebHost:</strong> Your current signup has different return ${esc(wiz.prefilledSplitReasons.join(' & '))} — already highlighted below.</div>`;
+        } else {
+          preBanner.style.display = 'none';
+        }
+
+        const showTime = wiz.returnJoggers.has('time');
+        const showPlace = wiz.returnJoggers.has('place');
+        const showSeats = isFromOnly || wiz.returnJoggers.has('seats');
+        const showRiders = isFromOnly || wiz.returnJoggers.has('riders');
+
+        document.getElementById('fromOriginSummary').textContent = `${eventInfo.location || eventInfo.title} · ${getReturnWhenLabel()}`;
+        document.getElementById('fromDropoffSummary').textContent = getReturnPlaceLabel();
+        updateReturnTimelineRiders();
+
+        document.getElementById('fromTimePlaceEditor').style.display = (showTime || showPlace) ? 'block' : 'none';
+        document.getElementById('fromTimeFields').style.display = showTime ? 'grid' : 'none';
+        document.getElementById('fromPlaceField').style.display = showPlace ? 'block' : 'none';
+        document.getElementById('fromSeatsEditor').style.display = showSeats ? 'flex' : 'none';
+        document.getElementById('fromRidersEditor').style.display = showRiders ? 'block' : 'none';
+        document.getElementById('fromSeatsNum').textContent = wiz.fromSeats;
+
+        if (showRiders) {
+          renderRiderChipsFor('FROM', document.getElementById('fromRiderChips'), document.getElementById('fromRiderSearch').value);
+          renderLegWarnings('FROM', document.getElementById('fromWarnBox'));
+        }
+      }
+
+      function renderReviewStep() {
+        const el = document.getElementById('reviewTicket');
+        const extrasCard = document.getElementById('reviewExtrasCard');
+        const isNotDriving = wiz.plan === 'Not Driving';
+        extrasCard.style.display = isNotDriving ? 'none' : 'block';
+
+        if (isNotDriving) {
+          el.innerHTML = `
+            <div class="t402-ticket-leg">
+              <div class="drv-ticket-head">
+                <strong>🚫 Not Driving</strong>
+                <span class="t402-car-seat-pill">${wiz.attending === 'Y' ? 'Attending' : 'Not Attending'}</span>
+              </div>
+              <div style="font-size:0.84rem;color:var(--t402-muted);">No carpool seats offered for this event.</div>
+            </div>
+          `;
+        } else {
+          const { effToSeats, effFromSeats, effToRiders, effFromRiders } = getEffectivePlanState();
+          const legs = [];
+          if (wiz.plan !== 'From Only') {
+            legs.push(`
+              <div class="t402-ticket-leg">
+                <div class="drv-ticket-head"><strong>➡️ Outbound (TO)</strong></div>
+                <div style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.5rem;">📍 ${esc(getOutboundPlaceLabel())} → ${esc(eventInfo.location || eventInfo.title)} · 🕐 ${esc(getOutboundWhenLabel())}</div>
+                ${renderTimelineRidersHtml(effToRiders, effToSeats, 'Outbound Car')}
+              </div>
+            `);
+          }
+          if (wiz.plan !== 'To Only') {
+            legs.push(`
+              <div class="t402-ticket-leg">
+                <div class="drv-ticket-head"><strong>⬅️ Return (FROM)</strong></div>
+                <div style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.5rem;">📍 ${esc(eventInfo.location || eventInfo.title)} → ${esc(getReturnPlaceLabel())} · 🕐 ${esc(getReturnWhenLabel())}</div>
+                ${renderTimelineRidersHtml(effFromRiders, effFromSeats, 'Return Car')}
+              </div>
+            `);
+          }
+          el.innerHTML = legs.join('');
+          updateNoteFitNotice();
+        }
+
+        const conflicts = findSelectedConflicts();
+        const confBanner = document.getElementById('reviewConflictBanner');
+        if (conflicts.length > 0) {
+          confBanner.style.display = 'flex';
+          confBanner.innerHTML = `<div><strong>⚠️ Reassignment Notice (${conflicts.length}):</strong> ${conflicts.map((c) => `<strong>${esc(compactName(c.riderName))}</strong> (${c.leg} with ${esc(compactName(c.previousDriver))})`).join(', ')}. Saving will prompt for confirmation and notify the coordinator.</div>`;
+        } else {
+          confBanner.style.display = 'none';
+        }
+      }
+
+      function getFlowSteps() {
+        if (wiz.plan === 'Not Driving') return [1, 4];
+        if (wiz.plan === 'To Only') return [1, 2, 4];
+        if (wiz.plan === 'From Only') return [1, 3, 4];
+        return [1, 2, 3, 4];
+      }
+
+      function maybeAutoSeedSeats() {
+        if (wiz.plan === 'Not Driving') return;
+        if (wiz.toSeats > 0 || wiz.fromSeats > 0) return;
+        const rosterSeats = parseInt(currentUser?.seatBelts, 10) || 0;
+        const seeded = rosterSeats > 0 ? Math.max(1, rosterSeats - 1) : 3;
+        wiz.toSeats = seeded;
+        wiz.fromSeats = seeded;
+      }
+
+      function renderStep() {
+        const flow = getFlowSteps();
+        const idx = Math.max(0, flow.indexOf(wiz.step));
+        document.getElementById('drvProgress').innerHTML = flow.map((s, i) => {
+          const cls = i < idx ? 'done' : (i === idx ? 'active' : '');
+          return `<div class="t402-prog-seg ${cls}"></div>`;
+        }).join('');
+
+        document.querySelectorAll('.drv-step-pane').forEach((p) => p.classList.remove('active'));
+        document.getElementById(`step-${wiz.step}`)?.classList.add('active');
+
+        const backBtn = document.getElementById('drvBackBtn');
+        const nextBtn = document.getElementById('drvNextBtn');
+        backBtn.style.display = idx > 0 ? '' : 'none';
+
+        if (wiz.step === 1) {
+          const notAttBtn = document.querySelector('#attendingSeg [data-att="N"]');
+          if (notAttBtn) {
+            notAttBtn.textContent = wiz.plan === 'Not Driving' ? '✕ Not Attending' : '✕ Driving Only (Not Staying)';
+          }
+          nextBtn.textContent = wiz.plan === 'Not Driving' ? 'Review Status →' : 'Continue →';
+          nextBtn.disabled = !wiz.plan;
+        } else if (wiz.step === 2) {
+          renderOutboundStep();
+          nextBtn.textContent = wiz.plan === 'To Only' ? 'Review & Save →' : 'Next: Return Trip →';
+          nextBtn.disabled = false;
+        } else if (wiz.step === 3) {
+          renderReturnStep();
+          if (wiz.plan === 'From Only') nextBtn.textContent = 'Review & Save →';
+          else if (wiz.returnJoggers.size === 0) nextBtn.textContent = '✓ No Changes — Exact Same Return →';
+          else nextBtn.textContent = 'Review Return Changes →';
+          nextBtn.disabled = false;
+        } else if (wiz.step === 4) {
+          renderReviewStep();
+          nextBtn.textContent = '💾 Save My Car';
+          nextBtn.disabled = false;
+        }
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+
+      // --- All Cars Drawer + Clickable Person Contact Popover ---
+      function closePersonPop() {
+        if (personPop) {
+          personPop.classList.remove('open');
+          personPop.setAttribute('aria-hidden', 'true');
+        }
+      }
+      document.getElementById('dpPopClose')?.addEventListener('click', closePersonPop);
+      document.addEventListener('click', (e) => {
+        if (personPop && personPop.classList.contains('open') && !personPop.contains(e.target) && !e.target.closest('[data-pop-person]')) {
+          closePersonPop();
+        }
+      });
+
+      function findPersonDetails(name, kindHint) {
+        const drv = (carpoolData?.drivers || []).find((d) => samePerson(d.name, name));
+        const sc = (carpoolData?.scouts || []).find((s) => samePerson(s.name, name));
+        const ad = (carpoolData?.adults || []).find((a) => samePerson(a.name, name));
+
+        if (kindHint === 'driver' && drv) {
+          const phones = [drv.cellPhone, drv.homePhone, drv.phone].filter(Boolean);
+          return {
+            name: drv.name,
+            role: `Driver${drv.attending === 'N' ? ' • Not Attending' : ' • Adult'}`,
+            phones: Array.from(new Set(phones)),
+            email: drv.email || '',
+            extra: [drv.vehicle ? `🚗 ${drv.vehicle}` : '', drv.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
+          };
+        }
+        if (sc) {
+          const phones = [sc.parentPhone, sc.cellPhone, sc.phone].filter(Boolean);
+          return {
+            name: sc.name,
+            role: `Scout${sc.patrol ? ` • ${sc.patrol}` : ''}`,
+            phones: Array.from(new Set(phones)),
+            email: sc.parentEmail || sc.email || '',
+            extra: [
+              sc.parentNames ? `👨‍👩‍👧 Parent: ${sc.parentNames}` : '',
+              sc.rideStatus === 'unassigned' ? '⚠️ Needs a ride' : (sc.assignedDriver ? `🚗 With ${sc.assignedDriver}` : ''),
+            ].filter(Boolean),
+          };
+        }
+        if (drv || ad) {
+          const p = drv || ad;
+          const phones = [p.cellPhone, p.homePhone, p.phone].filter(Boolean);
+          return {
+            name: p.name,
+            role: drv ? 'Driver • Adult' : 'Adult',
+            phones: Array.from(new Set(phones)),
+            email: p.email || '',
+            extra: p.vehicle ? [`🚗 ${p.vehicle}`] : [],
+          };
+        }
+        return { name, role: 'Member', phones: [], email: '', extra: [] };
+      }
+
+      function openPersonPop(targetEl, name, kindHint) {
+        const info = findPersonDetails(name, kindHint);
+        document.getElementById('dpPopName').textContent = info.name;
+        document.getElementById('dpPopRole').textContent = info.role;
+        const lines = [];
+        if (info.phones.length) {
+          lines.push(info.phones.map((ph) => `<div>📞 <a href="tel:${esc(ph.replace(/[^0-9+]/g, ''))}" style="color:var(--t402-primary);text-decoration:none;font-weight:600;">${esc(ph)}</a></div>`).join(''));
+        }
+        if (info.email) {
+          lines.push(`<div>✉️ <a href="mailto:${esc(info.email)}" style="color:var(--t402-primary);text-decoration:none;font-weight:600;word-break:break-all;">${esc(info.email)}</a></div>`);
+        }
+        if (!info.phones.length && !info.email) {
+          lines.push('<div style="color:var(--t402-muted);font-style:italic;">No phone or email on file.</div>');
+        }
+        if (info.extra.length) {
+          lines.push(`<div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--t402-border);font-size:0.78rem;color:#334155;">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
+        }
+        document.getElementById('dpPopBody').innerHTML = lines.join('');
+
+        const rect = targetEl.getBoundingClientRect();
+        personPop.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 292))}px`;
+        personPop.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 190))}px`;
+        personPop.classList.add('open');
+        personPop.setAttribute('aria-hidden', 'false');
+      }
+
+      function renderRiderPillsHtml(names, openCount) {
+        const pills = names.map((nm) => `<button type="button" class="t402-rider-pill" data-pop-person="${esc(nm)}" data-pop-kind="rider">${esc(compactName(nm))}</button>`);
+        if (openCount > 0) pills.push(`<span class="t402-rider-pill-open">+${openCount} open</span>`);
+        if (!pills.length) return '<span style="font-size:0.78rem;color:var(--t402-muted);font-style:italic;">No riders assigned</span>';
+        return pills.join('');
+      }
+
+      function renderAllCarsDrawer() {
+        const drivers = carpoolData?.drivers || [];
+        const scouts = carpoolData?.scouts || [];
+        const me = currentUser?.name || '';
+        const needsRide = scouts.filter((s) => s.attending !== 'N' && (s.rideStatus === 'unassigned' || !s.assignedDriverTo || !s.assignedDriverFrom));
+        const openDrivers = drivers.filter((d) => {
+          const seats = getDriverPassengerSeats(d);
+          const oTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - getDriverLegRiders(d, 'TO').length);
+          const oFrom = d.openSeatsFrom !== undefined ? d.openSeatsFrom : Math.max(0, seats - getDriverLegRiders(d, 'FROM').length);
+          return oTo > 0 || oFrom > 0;
+        });
+
+        const filterBar = `
+          <div class="t402-seg-group t402-seg-group-full" id="peekFilterSeg" style="margin-bottom:0.85rem;">
+            <button type="button" class="t402-seg-btn ${peekFilter === 'all' ? 'active' : ''}" data-pfilter="all">🚘 All (${drivers.length})</button>
+            <button type="button" class="t402-seg-btn ${peekFilter === 'open' ? 'active' : ''}" data-pfilter="open">🟢 Open (${openDrivers.length})</button>
+            <button type="button" class="t402-seg-btn ${peekFilter === 'needs' ? 'active' : ''}" data-pfilter="needs">⚠️ Needs Ride (${needsRide.length})</button>
+          </div>
+        `;
+
+        let bodyHtml = '';
+        if (peekFilter === 'needs') {
+          bodyHtml = !needsRide.length
+            ? '<div class="t402-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
+            : `<div style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.6rem;">Tap any scout for parent contact info:</div>
+               <div class="t402-rider-pills">${needsRide.map((s) => {
+                 const tag = (!s.assignedDriverTo && !s.assignedDriverFrom) ? '' : (!s.assignedDriverTo ? ' (TO)' : ' (FROM)');
+                 return `<button type="button" class="t402-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name))}${esc(tag)}</button>`;
+               }).join('')}</div>`;
+        } else {
+          const visible = peekFilter === 'open' ? openDrivers : drivers;
+          bodyHtml = !visible.length
+            ? '<div style="color:var(--t402-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
+            : visible.map((d) => {
+              const isMe = samePerson(d.name, me);
+              const toN = getDriverLegRiders(d, 'TO');
+              const fromN = getDriverLegRiders(d, 'FROM');
+              const seats = getDriverPassengerSeats(d);
+              const openTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - toN.length);
+              const openFrom = d.openSeatsFrom !== undefined ? d.openSeatsFrom : Math.max(0, seats - fromN.length);
+              const dir = d.drivingToFrom || 'To and From';
+              const isToOnly = /^to(\s*only)?$/i.test(dir);
+              const isFromOnly = /^from(\s*only)?$/i.test(dir);
+              const same = !isToOnly && !isFromOnly && toN.length === fromN.length && toN.every((n, i) => samePerson(n, fromN[i])) && openTo === openFrom;
+              const icon = isToOnly ? '➡️' : (isFromOnly ? '⬅️' : '🚗');
+              const cardCls = ['t402-car-card', isMe ? 'is-me' : '', !same ? 't402-car-card-split' : ''].filter(Boolean).join(' ');
+              const pill = isToOnly
+                ? '<span class="t402-car-seat-pill is-split">➡️ To Only</span>'
+                : (isFromOnly
+                  ? '<span class="t402-car-seat-pill is-split">⬅️ From Only</span>'
+                  : (!same
+                    ? '<span class="t402-car-seat-pill is-split">⇄ Split</span>'
+                    : (openTo > 0 ? `<span class="t402-car-seat-pill has-open">${openTo} open</span>` : '<span class="t402-car-seat-pill">Full</span>')));
+
+              return `
+                <div class="${cardCls}">
+                  <div class="t402-car-cap" aria-hidden="true">${icon}</div>
+                  <div class="t402-car-main">
+                    <div class="t402-car-head">
+                      <div class="t402-car-driver">
+                        <button type="button" class="t402-person-btn" data-pop-person="${esc(d.name)}" data-pop-kind="driver">${esc(compactName(d.name))}${isMe ? ' (You)' : ''}</button>
+                      </div>
+                      ${pill}
+                    </div>
+                    ${same
+                      ? `<div class="t402-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div>`
+                      : `<div class="t402-leg-rows">
+                           ${!isFromOnly ? `<div class="t402-leg-row"><span class="t402-leg-tag to">TO</span><div class="t402-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div></div>` : ''}
+                           ${!isToOnly ? `<div class="t402-leg-row"><span class="t402-leg-tag from">FROM</span><div class="t402-rider-pills">${renderRiderPillsHtml(fromN, openFrom)}</div></div>` : ''}
+                         </div>`
+                    }
+                  </div>
+                </div>
+              `;
+            }).join('');
+        }
+
+        peekBody.innerHTML = filterBar + bodyHtml;
+        peekBody.querySelectorAll('#peekFilterSeg .t402-seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            peekFilter = btn.getAttribute('data-pfilter') || 'all';
+            closePersonPop();
+            renderAllCarsDrawer();
+          });
+        });
+        peekBody.querySelectorAll('[data-pop-person]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openPersonPop(btn, btn.getAttribute('data-pop-person'), btn.getAttribute('data-pop-kind'));
+          });
+        });
+      }
+
+      function openPeekDrawer() {
+        if (window.TroopAllCarsDrawer) {
+          window.TroopAllCarsDrawer.open({ eventId, eventTitle: eventInfo.title, carpoolData, currentUser });
+          return;
+        }
+        closePersonPop();
+        renderAllCarsDrawer();
+        peekBackdrop.classList.add('open');
+      }
+      function closePeekDrawer() {
+        if (window.TroopAllCarsDrawer) window.TroopAllCarsDrawer.close();
+        closePersonPop();
+        peekBackdrop.classList.remove('open');
+      }
+
+      function openConflictModal(conflicts) {
+        conflictModalList.innerHTML = `
+          <strong>Reassignment Conflict (${conflicts.length}):</strong>
+          <ul style="margin:0.35rem 0 0;padding-left:1.2rem;">
+            ${conflicts.map((c) => `<li><strong>${esc(compactName(c.riderName))}</strong> (${esc(c.leg)}) is already riding with <strong>${esc(compactName(c.previousDriver))}</strong></li>`).join('')}
+          </ul>
+        `;
+        conflictModalBackdrop.classList.add('open');
+      }
+      function closeConflictModal() { conflictModalBackdrop.classList.remove('open'); }
+
+      async function submitDriverUpdate(confirmReassignment = false) {
+        const nextBtn = document.getElementById('drvNextBtn');
+        nextBtn.disabled = true;
+        nextBtn.textContent = '⏳ Saving to TroopWebHost…';
+        statusBanner.style.display = 'none';
+
+        const isNotDriving = wiz.plan === 'Not Driving';
+        const { effToSeats, effFromSeats, maxSeats, effToRiders, effFromRiders } = getEffectivePlanState();
+        const payload = {
+          attending: wiz.attending,
+          drivingToFrom: wiz.plan,
+          passengerSeats: isNotDriving ? 0 : maxSeats,
+          toSeats: effToSeats,
+          fromSeats: effFromSeats,
+          toRiders: effToRiders,
+          fromRiders: effFromRiders,
+          departureToTime: isNotDriving ? '' : getOutboundWhenLabel(),
+          departureToPlace: isNotDriving ? '' : getOutboundPlaceLabel(),
+          departureFromTime: isNotDriving ? '' : getReturnWhenLabel(),
+          departureFromPlace: isNotDriving ? '' : getReturnPlaceLabel(),
+          cargoNotes: isNotDriving ? '' : document.getElementById('cargoNotes').value,
+          extendedNotes: isNotDriving ? '' : document.getElementById('driverNote').value,
+          shortNote: isNotDriving ? '' : document.getElementById('driverNote').value,
+          baselineComment: wiz.baselineComment,
+          confirmReassignment,
+        };
+
+        let didRedirect = false;
+        try {
+          const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/my-driver-update`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.status === 409 && data.requiresConfirmation) {
+            openConflictModal(data.conflicts || []);
+            return;
+          }
+          if (!res.ok) throw new Error(data.error || `Save failed (HTTP ${res.status})`);
+
+          closeConflictModal();
+          wiz.baselineComment = data.updatedComment;
+
+          const notifNote = data.conflicts?.length
+            ? (data.notification?.delivered ? ' Coordinator notified via email.' : ' Conflict logged in Coordinator History.')
+            : '';
+          const toastMsg = `${eventInfo.title || `Event #${eventId}`} — ${data.drivingToFrom || wiz.plan}${notifNote}`;
+          try {
+            sessionStorage.setItem('t402_toast', JSON.stringify({
+              title: '✓ My Car Saved',
+              message: toastMsg,
+              tone: data.conflicts?.length ? 'warning' : 'success',
+            }));
+          } catch {}
+
+          // Optimistically update local Events home summary cache so the dark card is immediately fresh on return
+          try {
+            const sumCacheKey = 'twh_my_event_summaries';
+            const existing = JSON.parse(localStorage.getItem(sumCacheKey) || '{}') || {};
+            const isToOnly = wiz.plan === 'To Only';
+            const isFromOnly = wiz.plan === 'From Only';
+            const toRidersObjs = effToRiders.map((n) => ({ name: n, compact: compactName(n) }));
+            const fromRidersObjs = effFromRiders.map((n) => ({ name: n, compact: compactName(n) }));
+            const openSeatsTo = isNotDriving || isFromOnly ? 0 : Math.max(0, effToSeats - effToRiders.length);
+            const openSeatsFrom = isNotDriving || isToOnly ? 0 : Math.max(0, effFromSeats - effFromRiders.length);
+            const sameLegs = !isNotDriving && !isToOnly && !isFromOnly
+              && effToSeats === effFromSeats
+              && effToRiders.length === effFromRiders.length
+              && effToRiders.every((n, i) => samePerson(n, effFromRiders[i]))
+              && !wiz.toJoggers.size && !wiz.returnJoggers.size;
+            existing[String(eventId)] = {
+              ...(existing[String(eventId)] || {}),
+              isSignedUp: Boolean(!isNotDriving || wiz.attending === 'Y' || (existing[String(eventId)]?.myScouts?.length > 0)),
+              isDriving: !isNotDriving,
+              myCar: {
+                drivingToFrom: data.drivingToFrom || wiz.plan,
+                attending: wiz.attending,
+                toSeats: effToSeats,
+                fromSeats: effFromSeats,
+                toRiders: toRidersObjs,
+                fromRiders: fromRidersObjs,
+                openSeatsTo,
+                openSeatsFrom,
+                departureToTime: wiz.toJoggers.has('time') ? getOutboundWhenLabel() : '',
+                departureToPlace: wiz.toJoggers.has('place') ? getOutboundPlaceLabel() : '',
+                departureFromTime: wiz.returnJoggers.has('time') ? getReturnWhenLabel() : '',
+                departureFromPlace: wiz.returnJoggers.has('place') ? getReturnPlaceLabel() : '',
+                cargoNotes: payload.cargoNotes || '',
+                note: payload.extendedNotes || '',
+                sameLegs,
+              },
+            };
+            localStorage.setItem(sumCacheKey, JSON.stringify(existing));
+          } catch {}
+
+          didRedirect = true;
+          nextBtn.textContent = '✓ Saved — Returning to Events…';
+          window.location.href = '/';
+        } catch (err) {
+          statusBanner.className = 't402-banner danger';
+          statusBanner.style.display = 'flex';
+          statusBanner.innerHTML = `<div><strong>Save failed:</strong> ${esc(err.message || err)}</div>`;
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } finally {
+          if (!didRedirect) {
+            nextBtn.disabled = false;
+            nextBtn.textContent = '💾 Save My Car';
+          }
+        }
+      }
+
+      // Wire Step 1
+      document.querySelectorAll('#planChoices .t402-choice-card').forEach((card) => {
+        card.addEventListener('click', () => {
+          wiz.plan = card.getAttribute('data-plan');
+          document.querySelectorAll('#planChoices .t402-choice-card').forEach((c) => c.classList.toggle('selected', c === card));
+          maybeAutoSeedSeats();
+          renderStep();
+        });
+      });
+      document.querySelectorAll('#attendingSeg .t402-seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          wiz.attending = btn.getAttribute('data-att');
+          document.querySelectorAll('#attendingSeg .t402-seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      // Wire Step 2
+      document.querySelectorAll('#toJoggerGrid .t402-jogger-pill').forEach((pill) => {
+        pill.addEventListener('click', () => {
+          const jog = pill.getAttribute('data-tojog');
+          if (wiz.toJoggers.has(jog)) wiz.toJoggers.delete(jog);
+          else wiz.toJoggers.add(jog);
+          renderOutboundStep();
+        });
+      });
+      ['toDepDate', 'toDepTime', 'toDepPlace'].forEach((id) => document.getElementById(id).addEventListener('input', renderOutboundStep));
+      document.getElementById('toSeatsMinus').addEventListener('click', () => { wiz.toSeats = Math.max(0, wiz.toSeats - 1); renderOutboundStep(); });
+      document.getElementById('toSeatsPlus').addEventListener('click', () => { wiz.toSeats = Math.min(15, wiz.toSeats + 1); renderOutboundStep(); });
+      document.getElementById('toRiderSearch').addEventListener('input', (e) => renderRiderChipsFor('TO', document.getElementById('toRiderChips'), e.target.value));
+
+      // Wire Step 3
+      document.querySelectorAll('#returnJoggerGrid .t402-jogger-pill').forEach((pill) => {
+        pill.addEventListener('click', () => {
+          const jog = pill.getAttribute('data-jog');
+          if (wiz.returnJoggers.has(jog)) wiz.returnJoggers.delete(jog);
+          else {
+            wiz.returnJoggers.add(jog);
+            if (jog === 'riders' && wiz.fromRiders.size === 0) wiz.fromRiders = new Set(wiz.toRiders);
+          }
+          renderStep();
+        });
+      });
+      ['fromDepDate', 'fromDepTime', 'fromDepPlace'].forEach((id) => document.getElementById(id).addEventListener('input', renderReturnStep));
+      document.getElementById('fromSeatsMinus').addEventListener('click', () => { wiz.fromSeats = Math.max(0, wiz.fromSeats - 1); renderReturnStep(); });
+      document.getElementById('fromSeatsPlus').addEventListener('click', () => { wiz.fromSeats = Math.min(15, wiz.fromSeats + 1); renderReturnStep(); });
+      document.getElementById('fromRiderSearch').addEventListener('input', (e) => renderRiderChipsFor('FROM', document.getElementById('fromRiderChips'), e.target.value));
+
+      // Wire Step 4
+      document.getElementById('driverNote').addEventListener('input', updateNoteFitNotice);
+
+      // Wire Bottom Nav
+      document.getElementById('drvBackBtn').addEventListener('click', () => {
+        const flow = getFlowSteps();
+        const idx = flow.indexOf(wiz.step);
+        if (idx > 0) { wiz.step = flow[idx - 1]; renderStep(); }
+      });
+      document.getElementById('drvNextBtn').addEventListener('click', () => {
+        const flow = getFlowSteps();
+        const idx = flow.indexOf(wiz.step);
+        if (wiz.step === 4) {
+          const conflicts = findSelectedConflicts();
+          if (conflicts.length > 0) { openConflictModal(conflicts); return; }
+          submitDriverUpdate(false);
+          return;
+        }
+        if (idx >= 0 && idx < flow.length - 1) { wiz.step = flow[idx + 1]; renderStep(); }
+      });
+
+      // Wire Drawer & Modal
+      document.getElementById('openAllCarsBtn').addEventListener('click', openPeekDrawer);
+      document.getElementById('closePeekBtn').addEventListener('click', closePeekDrawer);
+      document.getElementById('closePeekFooterBtn').addEventListener('click', closePeekDrawer);
+      peekBackdrop.addEventListener('click', (e) => { if (e.target === peekBackdrop) closePeekDrawer(); });
+      document.getElementById('closeConflictModalBtn').addEventListener('click', closeConflictModal);
+      document.getElementById('cancelConflictModalBtn').addEventListener('click', closeConflictModal);
+      document.getElementById('modalPeekCarpoolBtn').addEventListener('click', () => { closeConflictModal(); openPeekDrawer(); });
+      document.getElementById('confirmConflictModalBtn').addEventListener('click', () => submitDriverUpdate(true));
+      conflictModalBackdrop.addEventListener('click', (e) => { if (e.target === conflictModalBackdrop) closeConflictModal(); });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePeekDrawer(); closeConflictModal(); closePersonPop(); } });
+
+      async function init() {
+        currentUser = await window.TroopAuth.ready();
+        if (!currentUser) return;
+
+        if (!eventId || !/^\d+$/.test(eventId)) {
+          loadingCard.style.display = 'none';
+          errorBox.style.display = 'flex';
+          errorBox.innerHTML = '<div><strong>Missing Event ID.</strong> Please select an event from the <a href="/">Events Home</a> page.</div>';
+          return;
+        }
+
+        document.getElementById('fullCarpoolLink').href = `/carpool.html?id=${encodeURIComponent(eventId)}`;
+        document.getElementById('peekFullPageLink').href = `/carpool.html?id=${encodeURIComponent(eventId)}`;
+
+        try {
+          const data = await window.TroopAuth.trackSync('Loading carpool…', async () => {
+            const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/carpool`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+          });
+          carpoolData = data;
+
+          const meta = data.meta || {};
+          const fb = HISTORICAL_FALLBACK_META[String(eventId)] || {};
+          eventInfo = {
+            title: (meta.title && !/^Event #\d+$/.test(meta.title)) ? meta.title : (fb.title || meta.title || `Event #${eventId}`),
+            location: meta.location || fb.location || '',
+            start: meta.start || fb.start || '',
+            end: meta.end || fb.end || '',
+          };
+          document.getElementById('drvEventTitle').textContent = eventInfo.title;
+          document.title = `My Car — ${eventInfo.title} — Troop 402`;
+          document.getElementById('step1StatusText').textContent = `Signed in as ${currentUser.name || currentUser.displayName || 'Driver'}. Updates apply only to your own signup.`;
+
+          const myDrv = (data.drivers || []).find((d) => samePerson(d.name, currentUser.name)) || null;
+          const myAdult = (data.adults || []).find((a) => samePerson(a.name, currentUser.name)) || null;
+          const sidecarDrivers = data.sidecar?.drivers || {};
+          const sidecarKey = Object.keys(sidecarDrivers).find((k) => samePerson(k, currentUser.name));
+          const mySidecar = sidecarKey ? sidecarDrivers[sidecarKey] : null;
+
+          if (myDrv) {
+            wiz.baselineComment = myDrv.comment || '';
+            const isAtt = myDrv.attending !== undefined
+              ? (String(myDrv.attending).toLowerCase() !== 'no' && String(myDrv.attending).toLowerCase() !== 'n' && myDrv.attending !== false)
+              : Boolean(myAdult);
+            wiz.attending = isAtt ? 'Y' : 'N';
+            const dir = myDrv.drivingToFrom || 'To and From';
+            wiz.plan = /^to(\s*only)?$/i.test(dir) ? 'To Only' : (/^from(\s*only)?$/i.test(dir) ? 'From Only' : 'To and From');
+            const maxS = getDriverPassengerSeats(myDrv);
+            wiz.toSeats = myDrv.toSeats !== undefined ? Number(myDrv.toSeats) : maxS;
+            wiz.fromSeats = myDrv.fromSeats !== undefined ? Number(myDrv.fromSeats) : maxS;
+            getDriverLegRiders(myDrv, 'TO').forEach((n) => wiz.toRiders.add(n));
+            getDriverLegRiders(myDrv, 'FROM').forEach((n) => wiz.fromRiders.add(n));
+
+            if (wiz.plan === 'To and From') {
+              if (wiz.toSeats !== wiz.fromSeats) {
+                wiz.returnJoggers.add('seats');
+                wiz.prefilledSplitReasons.push(`seats (TO: ${wiz.toSeats} vs FROM: ${wiz.fromSeats})`);
+              }
+              const toArr = Array.from(wiz.toRiders);
+              const fromArr = Array.from(wiz.fromRiders);
+              if (toArr.length !== fromArr.length || toArr.some((x) => !hasRider(wiz.fromRiders, x))) {
+                wiz.returnJoggers.add('riders');
+                wiz.prefilledSplitReasons.push('riders');
+              }
+            }
+            const seatSummary = wiz.toSeats !== wiz.fromSeats
+              ? `<strong>TO: ${wiz.toSeats}</strong> / <strong>FROM: ${wiz.fromSeats}</strong> seat(s)`
+              : `<strong>${maxS}</strong> passenger seat(s)`;
+            currentSignupBanner.className = 't402-banner success';
+            currentSignupBanner.style.display = 'flex';
+            currentSignupBanner.innerHTML = `<div><strong>Current Status on TroopWebHost:</strong> Driving (${esc(wiz.plan)}, ${seatSummary}, Attending: <strong>${wiz.attending === 'Y' ? 'Yes' : 'No'}</strong>).</div>`;
+          } else if (myAdult) {
+            wiz.attending = 'Y';
+            wiz.plan = 'Not Driving';
+            currentSignupBanner.className = 't402-banner info';
+            currentSignupBanner.style.display = 'flex';
+            currentSignupBanner.innerHTML = '<div><strong>Current Status on TroopWebHost:</strong> Signed up as <strong>Attending (Not Driving)</strong>.</div>';
+          } else {
+            wiz.attending = 'N';
+            wiz.plan = 'Not Driving';
+            currentSignupBanner.className = 't402-banner warning';
+            currentSignupBanner.style.display = 'flex';
+            currentSignupBanner.innerHTML = '<div><strong>Current Status on TroopWebHost:</strong> Not currently signed up for this event.</div>';
+          }
+
+          if (mySidecar) {
+            document.getElementById('cargoNotes').value = mySidecar.cargoNotes || '';
+            document.getElementById('driverNote').value = mySidecar.extendedNotes || mySidecar.shortNote || '';
+          }
+
+          document.querySelectorAll('#planChoices .t402-choice-card').forEach((c) => c.classList.toggle('selected', c.getAttribute('data-plan') === wiz.plan));
+          document.querySelectorAll('#attendingSeg .t402-seg-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-att') === wiz.attending));
+
+          loadingCard.style.display = 'none';
+          wizardBody.style.display = 'block';
+          bottomNav.style.display = 'block';
+          renderStep();
+        } catch (err) {
+          loadingCard.style.display = 'none';
+          errorBox.style.display = 'flex';
+          errorBox.innerHTML = `<div><strong>Could not load carpool data:</strong> ${esc(err.message || err)}</div>`;
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
