@@ -260,7 +260,14 @@ describe('API smoke tests', () => {
   });
 
   it('ensures all HTML frontend scripts compile with zero syntax errors', () => {
-    const htmlFiles = ['public/manager.html', 'public/coordinator.html', 'public/carpool.html'];
+    const htmlFiles = [
+      'public/index.html',
+      'public/login.html',
+      'public/style-guide.html',
+      'public/manager.html',
+      'public/coordinator.html',
+      'public/carpool.html',
+    ];
     for (const relPath of htmlFiles) {
       const fullPath = path.join(__dirname, '..', relPath);
       const content = fs.readFileSync(fullPath, 'utf8');
@@ -271,6 +278,14 @@ describe('API smoke tests', () => {
           new Function(code);
         }, `Syntax error in ${relPath} script tag #${idx}`);
       });
+    }
+    const jsFiles = ['public/shared/person-utils.js', 'public/shared/auth.js'];
+    for (const relPath of jsFiles) {
+      const fullPath = path.join(__dirname, '..', relPath);
+      const code = fs.readFileSync(fullPath, 'utf8');
+      assert.doesNotThrow(() => {
+        new Function(code);
+      }, `Syntax error in ${relPath}`);
     }
   });
 });
@@ -2458,5 +2473,577 @@ describe('Tabular Cartesian Excel export unit test', () => {
       assert.ok(!ur.rider.includes('Lavrinets'), 'Assigned scout Anya Lavrinets must NOT appear in unassigned rows');
       assert.ok(!ur.rider.includes('Adams'), 'Assigned scout Evelyn Adams must NOT appear in unassigned rows');
     });
+  });
+});
+
+describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit logging', () => {
+  it('supports fs, memory, github (with SHA conflict retry), and hybrid bootstrap + Pull/Push conflict detection in storage.js', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { createStorage } = await import('../storage.js');
+
+    // 1. Memory (stateless fallback) mode
+    const memStore = createStorage({ dataDir: '', githubRepo: '', githubToken: '' });
+    assert.equal(memStore.mode, 'memory');
+    await memStore.setCache('roster-bundle', { cachedAt: '2026-11-30T00:00:00Z', count: 42 });
+    const memCached = await memStore.getCache('roster-bundle');
+    assert.equal(memCached.count, 42);
+    await memStore.appendAuditEntry('1985', { entryType: 'change', summary: 'Test change' });
+    const memAudit = await memStore.getAuditEntries('1985');
+    assert.equal(memAudit.length, 1);
+    assert.equal(memStore.getAuditPath('1985'), 'audit/audit-event-1985.jsonl');
+    assert.equal(memStore.getEventStatePath('1985'), 'events/event-1985-state.json');
+
+    // 2. Local Disk (fs) mode
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-storage-test-'));
+    try {
+      const fsStore = createStorage({ dataDir: tmpDir, githubRepo: '', githubToken: '' });
+      assert.equal(fsStore.mode, 'fs');
+      await fsStore.setCache('roster-bundle', { hello: 'disk' });
+      await fsStore.saveEventState('1985', { drivers: { 'Tsukroff, Brandon': { gearCapacity: 'Large' } } });
+      await fsStore.appendAuditEntry('1985', {
+        entryType: 'change',
+        actor: { userId: 'KMcguire', displayName: 'Kim McGuire' },
+        driver: { name: 'Tsukroff, Brandon', displayName: 'Brandon Tsukroff' },
+        summary: 'Updated seats',
+      });
+      await fsStore.appendAuditEntry('1985', {
+        entryType: 'state_snapshot',
+        reason: 'baseline',
+        drivers: {},
+      });
+
+      assert.ok(fs.existsSync(path.join(tmpDir, 'cache/roster-bundle.json')));
+      assert.ok(fs.existsSync(path.join(tmpDir, 'events/event-1985-state.json')));
+      assert.ok(fs.existsSync(path.join(tmpDir, 'audit/audit-event-1985.jsonl')));
+
+      const evState = await fsStore.getEventState('1985');
+      assert.equal(evState.drivers['Tsukroff, Brandon'].gearCapacity, 'Large');
+
+      const allAudit = await fsStore.getAuditEntries('1985');
+      assert.equal(allAudit.length, 2);
+      const onlyChanges = await fsStore.getAuditEntries('1985', { entryType: 'change' });
+      assert.equal(onlyChanges.length, 1);
+      assert.equal(onlyChanges[0].actor.userId, 'KMcguire');
+
+      // 3. Mocked GitHub mode with 409 SHA conflict retry on concurrent append
+      const remoteFiles = new Map();
+      let shaCounter = 1;
+      let forceFirstPutConflict = true;
+
+      const mockFetch = async (url, init = {}) => {
+        const u = new URL(url);
+        const match = u.pathname.match(/\/repos\/[^/]+\/[^/]+\/contents\/(.*)$/);
+        const relPath = decodeURIComponent(match[1]);
+
+        if ((init.method || 'GET') === 'GET') {
+          // Directory listing for cache / events / audit
+          if (!relPath.includes('.')) {
+            const list = [];
+            for (const [k, v] of remoteFiles.entries()) {
+              if (k.startsWith(`${relPath}/`)) {
+                list.push({ type: 'file', path: k, name: path.basename(k), sha: v.sha });
+              }
+            }
+            return {
+              ok: true,
+              status: 200,
+              json: async () => list,
+              text: async () => JSON.stringify(list),
+            };
+          }
+          const found = remoteFiles.get(relPath);
+          if (!found) {
+            return { ok: false, status: 404, text: async () => 'Not Found' };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              sha: found.sha,
+              content: Buffer.from(found.content, 'utf8').toString('base64'),
+            }),
+            text: async () => '',
+          };
+        }
+
+        if (init.method === 'PUT') {
+          const body = JSON.parse(init.body);
+          const decoded = Buffer.from(body.content, 'base64').toString('utf8');
+          if (forceFirstPutConflict && relPath.includes('audit-event-1985.jsonl')) {
+            forceFirstPutConflict = false;
+            // Simulate another coordinator writing concurrently right before our PUT
+            remoteFiles.set(relPath, {
+              sha: `sha_${++shaCounter}`,
+              content: `${JSON.stringify({ id: 'concurrent_1', entryType: 'change', summary: 'Other coordinator edit' })}\n`,
+            });
+            return { ok: false, status: 409, text: async () => 'SHA mismatch' };
+          }
+          const newSha = `sha_${++shaCounter}`;
+          remoteFiles.set(relPath, { sha: newSha, content: decoded });
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ content: { sha: newSha } }),
+            text: async () => '',
+          };
+        }
+
+        return { ok: false, status: 500, text: async () => 'Unexpected' };
+      };
+
+      const ghStore = createStorage({
+        dataDir: '',
+        githubRepo: 'troop402/troop-api-data',
+        githubToken: 'test-token',
+        fetchImpl: mockFetch,
+      });
+      assert.equal(ghStore.mode, 'github');
+
+      await ghStore.appendAuditEntry('1985', { entryType: 'change', summary: 'Our edit after retry' });
+      const ghEntries = await ghStore.getAuditEntries('1985');
+      assert.equal(ghEntries.length, 2, 'Concurrent audit entry must be preserved after 409 SHA retry');
+      assert.equal(ghEntries[0].summary, 'Other coordinator edit');
+      assert.equal(ghEntries[1].summary, 'Our edit after retry');
+
+      // 4. Hybrid mode: auto-bootstrap + Pull + Push SHA conflict detection
+      const hybridDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-hybrid-test-'));
+      try {
+        const hybridStore = createStorage({
+          dataDir: hybridDir,
+          githubRepo: 'troop402/troop-api-data',
+          githubToken: 'test-token',
+          fetchImpl: mockFetch,
+        });
+        assert.equal(hybridStore.mode, 'hybrid');
+
+        // Auto-bootstrap when local folder is empty
+        const bootstrapped = await hybridStore.getAuditEntries('1985');
+        assert.equal(bootstrapped.length, 2, 'Hybrid mode should bootstrap missing file from GitHub');
+
+        // Explicit pull records remote SHA
+        const pullRes = await hybridStore.pullFromGithub();
+        assert.equal(pullRes.ok, true);
+        assert.equal(pullRes.pulled.length, 1);
+
+        // Clean push succeeds
+        await hybridStore.appendAuditEntry('1985', { entryType: 'change', summary: 'Local dev edit' });
+        const pushOk = await hybridStore.pushToGithub('audit/audit-event-1985.jsonl');
+        assert.equal(pushOk.ok, true);
+
+        // Simulate remote edit on production after our last sync -> push MUST detect SHA conflict
+        const curRemote = remoteFiles.get('audit/audit-event-1985.jsonl');
+        remoteFiles.set('audit/audit-event-1985.jsonl', {
+          sha: 'sha_remote_changed_999',
+          content: `${curRemote.content}{"entryType":"change","summary":"Live prod edit"}\n`,
+        });
+
+        const pushConflict = await hybridStore.pushToGithub('audit/audit-event-1985.jsonl');
+        assert.equal(pushConflict.ok, false);
+        assert.equal(pushConflict.conflict, true);
+        assert.equal(pushConflict.remoteSha, 'sha_remote_changed_999');
+
+        // Force push overrides conflict when explicitly requested
+        const pushForced = await hybridStore.pushToGithub('audit/audit-event-1985.jsonl', { force: true });
+        assert.equal(pushForced.ok, true);
+      } finally {
+        fs.rmSync(hybridDir, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('ingests TWH 45973 & 46073 CSVs, resolves quoted nicknames, and enforces Maintain Events capability gating', async () => {
+    const { computeRosterSummary, resolveUserCapabilities } = await import('../server.js');
+
+    const rosterCsv = [
+      'Adult,Name,Cell Phone,Home Phone,Email,Leadership,Patrol',
+      'Y,"McGuire, Kim",(925) 555-1001,,kim@example.com,Committee Member,',
+      'Y,"Renno, Amanda",(925) 555-1002,,amanda@example.com,,',
+      'Y,"Shafer, Cindy",(925) 555-1003,,cindy@example.com,ASM,',
+      'Y,"Bronson, Darren",,(415) 555-2000,darren@example.com,,',
+      'Y,"Bronson, Jacqueline",,(415) 555-2000,jackie@example.com,,',
+      'N,"Renno, Mackenzie",(925) 555-1002,,mac@example.com,,Falcon',
+      'Y,"Admin, Super",(925) 555-9999,,admin@example.com,,',
+    ].join('\n');
+
+    const userPerm45973Csv = [
+      'User Name,User ID,Role,Role Description',
+      '"McGuire, Kim",KMcguire,Adult,A parent or adult leader',
+      '"McGuire, Kim",KMcguire,Adult Leader,An adult in a leadership position',
+      '"McGuire, Kim",KMcguire,Event Planner,Create and maintain upcoming events',
+      '"Renno, Amanda",ARenno,Adult,A parent or adult leader',
+      '"Renno, Amanda",ARenno,Event Planner,Create and maintain upcoming events',
+      '"Shafer, Cynthia ""Cindy""",CShafer,Adult,A parent or adult leader',
+      '"Shafer, Cynthia ""Cindy""",CShafer,ASM Leader,Access to all tasks',
+      '"Bronson, Darren",DBronson,Adult,A parent or adult leader',
+      '"Bronson, Jacqueline",JBronson,Adult,A parent or adult leader',
+      '"Renno, Mackenzie",MRenno,Scout,A Boy Scout',
+      '"Renno, Mackenzie",MRenno,Scout Leader,Leader of scouts',
+      '"Admin, Super",SAdmin,Adult,A parent or adult leader',
+      '"Admin, Super",SAdmin,Site Administrator,Sets security for the web site',
+    ].join('\n');
+
+    const taskRole46073Csv = [
+      'Authorized Task,Task Description,Role,Role Description',
+      'Maintain Events,Maintain troop events,ASM Leader,Access to all tasks',
+      'Maintain Events,Maintain troop events,Event Planner,Create and maintain upcoming events',
+      'Sign Myself Up For Events,Sign self up,Adult,A parent or adult leader',
+      'Sign Myself Up For Events,Sign self up,ASM Leader,Access to all tasks',
+      'Sign Myself Up For Events,Sign self up,Scout,A Boy Scout',
+      'Sign Myself Up For Events,Sign self up,Scout Leader,Leader of scouts',
+    ].join('\n');
+
+    const summary = computeRosterSummary(
+      Buffer.from(rosterCsv, 'utf8'),
+      null,
+      null,
+      Buffer.from(userPerm45973Csv, 'utf8'),
+      Buffer.from(taskRole46073Csv, 'utf8'),
+    );
+
+    const { security } = summary;
+    assert.ok(security, 'summary.security must be present');
+
+    // Quoted nickname user links cleanly to roster record "Shafer, Cindy"
+    const cindy = security.usersByUserId.get('cshafer');
+    assert.ok(cindy);
+    assert.equal(cindy.linkedToRoster, true);
+    assert.equal(cindy.name, 'Shafer, Cindy');
+    assert.deepEqual(cindy.phones, ['9255551003']);
+
+    // Shared home phone indexes both spouses cleanly
+    const bronsonMatches = security.usersByPhone.get('4155552000');
+    assert.equal(bronsonMatches.length, 2);
+
+    // Capability checks strictly driven by TWH Task "Maintain Events"
+    const kimCaps = resolveUserCapabilities(security.usersByUserId.get('kmcguire'), security);
+    assert.deepEqual(kimCaps, { canView: true, canDrive: true, canCoordinate: true, canAdmin: false });
+
+    const amandaCaps = resolveUserCapabilities(security.usersByUserId.get('arenno'), security);
+    assert.deepEqual(amandaCaps, { canView: true, canDrive: true, canCoordinate: true, canAdmin: false });
+
+    const cindyCaps = resolveUserCapabilities(cindy, security);
+    assert.deepEqual(cindyCaps, { canView: true, canDrive: true, canCoordinate: true, canAdmin: false });
+
+    const darrenCaps = resolveUserCapabilities(security.usersByUserId.get('dbronson'), security);
+    assert.deepEqual(darrenCaps, { canView: true, canDrive: true, canCoordinate: false, canAdmin: false });
+
+    const macCaps = resolveUserCapabilities(security.usersByUserId.get('mrenno'), security);
+    assert.deepEqual(macCaps, { canView: true, canDrive: false, canCoordinate: false, canAdmin: false });
+
+    const adminCaps = resolveUserCapabilities(security.usersByUserId.get('sadmin'), security);
+    assert.deepEqual(adminCaps, { canView: true, canDrive: true, canCoordinate: false, canAdmin: true });
+  });
+
+  it('builds structured audit change entries and records deduplicated state_snapshot checkpoints', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { createStorage } = await import('../storage.js');
+    const { buildDriverAuditChangeEntry, maybeRecordEventStateSnapshot } = await import('../server.js');
+
+    const entry = buildDriverAuditChangeEntry({
+      eventId: '1985',
+      actor: { userId: 'KMcguire', name: 'McGuire, Kim', displayName: 'Kim McGuire' },
+      driverName: 'Tsukroff, Brandon',
+      before: { comment: 'Driving Piper', seats: 4, drivingToFrom: 'Both' },
+      after: { comment: 'Driving Piper & Maddie', seats: 5, drivingToFrom: 'Both' },
+      source: 'coordinator',
+    });
+
+    assert.equal(entry.entryType, 'change');
+    assert.equal(entry.actor.userId, 'KMcguire');
+    assert.equal(entry.driver.displayName, 'Brandon Tsukroff');
+    assert.equal(entry.changes.length, 2);
+    assert.ok(entry.summary.includes('Kim McGuire'));
+    assert.equal(entry.snapshot.before.comment, 'Driving Piper');
+    assert.equal(entry.snapshot.after.comment, 'Driving Piper & Maddie');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-audit-test-'));
+    try {
+      const store = createStorage({ dataDir: tmpDir, githubRepo: '', githubToken: '' });
+      const driversV1 = [
+        { name: 'Tsukroff, Brandon', comment: 'Driving Piper', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+      ];
+      const snap1 = await maybeRecordEventStateSnapshot('9991', driversV1, null, store);
+      assert.ok(snap1);
+      assert.equal(snap1.entryType, 'state_snapshot');
+      assert.equal(snap1.reason, 'baseline');
+
+      // Identical state must NOT write duplicate snapshot
+      const snapDup = await maybeRecordEventStateSnapshot('9991', driversV1, null, store);
+      assert.equal(snapDup, null);
+
+      // Changed TWH state writes external_twh_change snapshot
+      const driversV2 = [
+        { name: 'Tsukroff, Brandon', comment: 'Driving Piper & Maddie', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+      ];
+      const snap2 = await maybeRecordEventStateSnapshot('9991', driversV2, null, store);
+      assert.ok(snap2);
+      assert.equal(snap2.reason, 'external_twh_change');
+
+      const all = await store.getAuditEntries('9991');
+      assert.equal(all.length, 2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & capability enforcement', () => {
+  let server;
+  let baseUrl;
+  const origDemoFlag = process.env.ENABLE_DEMO_LOGIN;
+
+  before(async () => {
+    const { app } = await import('../server.js');
+    server = app.listen(0);
+    await new Promise((resolve) => server.once('listening', resolve));
+    const { port } = server.address();
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  after(async () => {
+    if (origDemoFlag === undefined) delete process.env.ENABLE_DEMO_LOGIN;
+    else process.env.ENABLE_DEMO_LOGIN = origDemoFlag;
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  it('redirects unauthenticated HTML requests to /login with returnTo while allowing /healthz, /login, and /shared/*', async () => {
+    const health = await fetch(`${baseUrl}/healthz`);
+    assert.equal(health.status, 200);
+
+    const loginPage = await fetch(`${baseUrl}/login`);
+    assert.equal(loginPage.status, 200);
+
+    const sharedJs = await fetch(`${baseUrl}/shared/auth.js`);
+    assert.equal(sharedJs.status, 200);
+
+    const rootRes = await fetch(`${baseUrl}/`, { redirect: 'manual' });
+    assert.equal(rootRes.status, 302);
+    assert.equal(rootRes.headers.get('location'), '/login?returnTo=%2F');
+
+    const carpoolRes = await fetch(`${baseUrl}/carpool.html?id=1985`, { redirect: 'manual' });
+    assert.equal(carpoolRes.status, 302);
+    assert.equal(carpoolRes.headers.get('location'), '/login?returnTo=%2Fcarpool.html%3Fid%3D1985');
+
+    const apiMe = await fetch(`${baseUrl}/api/auth/me`);
+    assert.equal(apiMe.status, 401);
+  });
+
+  it('enforces ENABLE_DEMO_LOGIN flag, issues HttpOnly cookie, enforces 403 Access Denied for scouts, and allows coordinators', async () => {
+    delete process.env.ENABLE_DEMO_LOGIN;
+    const disabledRes = await fetch(`${baseUrl}/api/auth/login/demo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preset: 'coordinator' }),
+    });
+    assert.equal(disabledRes.status, 403);
+
+    process.env.ENABLE_DEMO_LOGIN = 'true';
+
+    // 1. Login as Demo Scout (canView only)
+    const scoutLogin = await fetch(`${baseUrl}/api/auth/login/demo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preset: 'scout' }),
+    });
+    assert.equal(scoutLogin.status, 200);
+    const scoutSetCookie = scoutLogin.headers.get('set-cookie') || '';
+    assert.ok(scoutSetCookie.includes('twh_session='), 'Must set twh_session cookie');
+    assert.ok(scoutSetCookie.includes('HttpOnly'), 'Cookie must be HttpOnly');
+    const scoutCookie = scoutSetCookie.split(';')[0];
+
+    // Scout can view / and /carpool.html, but gets clean 403 on /coordinator.html, /manager.html, and /api/storage/status
+    const scoutHome = await fetch(`${baseUrl}/`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    assert.equal(scoutHome.status, 200);
+
+    const scoutCarpool = await fetch(`${baseUrl}/carpool.html?id=1985`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    assert.equal(scoutCarpool.status, 200);
+
+    const scoutCoord = await fetch(`${baseUrl}/coordinator.html?id=1985`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    assert.equal(scoutCoord.status, 403);
+    const deniedHtml = await scoutCoord.text();
+    assert.ok(deniedHtml.includes('Access Denied') && deniedHtml.includes('/shared/auth.js'));
+
+    const scoutMgr = await fetch(`${baseUrl}/manager.html`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    assert.equal(scoutMgr.status, 403);
+
+    const scoutStorageApi = await fetch(`${baseUrl}/api/storage/status`, { headers: { Cookie: scoutCookie } });
+    assert.equal(scoutStorageApi.status, 403);
+
+    // 2. Login as Demo Coordinator (canCoordinate)
+    const coordLogin = await fetch(`${baseUrl}/api/auth/login/demo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preset: 'coordinator' }),
+    });
+    assert.equal(coordLogin.status, 200);
+    const coordCookie = (coordLogin.headers.get('set-cookie') || '').split(';')[0];
+
+    const meRes = await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: coordCookie } });
+    assert.equal(meRes.status, 200);
+    const meJson = await meRes.json();
+    assert.equal(meJson.authenticated, true);
+    assert.equal(meJson.user.displayName, 'Demo Coordinator');
+    assert.equal(meJson.user.capabilities.canCoordinate, true);
+
+    const coordPage = await fetch(`${baseUrl}/coordinator.html?id=1985`, { headers: { Cookie: coordCookie }, redirect: 'manual' });
+    assert.equal(coordPage.status, 200);
+
+    const coordStorage = await fetch(`${baseUrl}/api/storage/status`, { headers: { Cookie: coordCookie } });
+    assert.equal(coordStorage.status, 200);
+
+    // 3. Logout clears HttpOnly cookie
+    const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { Cookie: coordCookie } });
+    assert.equal(logoutRes.status, 200);
+    const clearedCookie = logoutRes.headers.get('set-cookie') || '';
+    assert.ok(clearedCookie.includes('Max-Age=0'));
+  });
+
+  it('supports Site Admin View-As role preview and coordinator persistent event carpool-setting overrides', async () => {
+    process.env.ENABLE_DEMO_LOGIN = 'true';
+
+    // Login as Demo Admin
+    const adminLogin = await fetch(`${baseUrl}/api/auth/login/demo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ preset: 'admin' }),
+    });
+    assert.equal(adminLogin.status, 200);
+    const adminCookie = (adminLogin.headers.get('set-cookie') || '').split(';')[0];
+
+    // Switch preview role to General User (viewer)
+    const switchRes = await fetch(`${baseUrl}/api/auth/preview-role`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+      body: JSON.stringify({ role: 'viewer' }),
+    });
+    assert.equal(switchRes.status, 200);
+    const previewCookie = (switchRes.headers.get('set-cookie') || '').split(';')[0];
+
+    // While previewing as viewer, /coordinator.html returns 403 and /api/events/999999/carpool-setting returns 403
+    const previewCoordPage = await fetch(`${baseUrl}/coordinator.html?id=1985`, { headers: { Cookie: previewCookie }, redirect: 'manual' });
+    assert.equal(previewCoordPage.status, 403);
+    const previewToggle = await fetch(`${baseUrl}/api/events/999999/carpool-setting`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: previewCookie },
+      body: JSON.stringify({ carpoolEnabled: false }),
+    });
+    assert.equal(previewToggle.status, 403);
+
+    // /api/auth/me still reports isRealAdmin=true & previewRole='viewer' so Exit Preview works
+    const previewMe = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: previewCookie } })).json();
+    assert.equal(previewMe.user.isRealAdmin, true);
+    assert.equal(previewMe.user.previewRole, 'viewer');
+    assert.equal(previewMe.user.capabilities.canCoordinate, false);
+
+    // Exit preview back to Site Admin
+    const exitRes = await fetch(`${baseUrl}/api/auth/preview-role`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: previewCookie },
+      body: JSON.stringify({ role: 'admin' }),
+    });
+    assert.equal(exitRes.status, 200);
+    const restoredCookie = (exitRes.headers.get('set-cookie') || '').split(';')[0];
+
+    // Now carpool-setting persists cleanly (false then reset to null so we leave storage clean)
+    const disableRes = await fetch(`${baseUrl}/api/events/999999/carpool-setting`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: restoredCookie },
+      body: JSON.stringify({ carpoolEnabled: false }),
+    });
+    assert.equal(disableRes.status, 200);
+    const disableJson = await disableRes.json();
+    assert.equal(disableJson.carpoolOverride, false);
+
+    const resetRes = await fetch(`${baseUrl}/api/events/999999/carpool-setting`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: restoredCookie },
+      body: JSON.stringify({ carpoolEnabled: null }),
+    });
+    assert.equal(resetRes.status, 200);
+    const resetJson = await resetRes.json();
+    assert.equal(resetJson.carpoolOverride, null);
+  });
+});
+
+describe('Style Guide & Section 12 Contract Guardrails', () => {
+  const publicDir = path.join(__dirname, '..', 'public');
+  const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
+  const styleGuideHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
+  const allHtmlFiles = fs.readdirSync(publicDir).filter((f) => f.endsWith('.html') && f !== 'wireframe.html');
+  const authenticatedHtmlFiles = allHtmlFiles.filter((f) => f !== 'login.html');
+
+  it('requires every authenticated HTML page to load the shared shell and contain zero hardcoded app keys', () => {
+    for (const file of authenticatedHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(content.includes('/shared/ui.css'), `${file} must include /shared/ui.css`);
+      assert.ok(content.includes('/shared/person-utils.js'), `${file} must include /shared/person-utils.js`);
+      assert.ok(content.includes('/shared/auth.js'), `${file} must include /shared/auth.js`);
+      assert.ok(!content.includes('DEFAULT_TROOP_APP_KEY'), `${file} must not hardcode DEFAULT_TROOP_APP_KEY`);
+    }
+  });
+
+  it('prevents unscoped bare header { CSS rules that could bleed into #t402GlobalAuthBar', () => {
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const styleBlocks = [...content.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join('\n');
+      for (const line of styleBlocks.split('\n')) {
+        const trimmed = line.trim();
+        assert.ok(
+          !/^header\s*\{/.test(trimmed),
+          `${file} contains bare "header {" CSS rule that collides with #t402GlobalAuthBar — use "header:not(.t402-auth-bar) {" or a class`,
+        );
+      }
+    }
+  });
+
+  it('enforces Style-Guide-First parity: every .t402-btn-* and .t402-card-* class used on app pages must exist in ui.css and style-guide.html', () => {
+    for (const file of authenticatedHtmlFiles) {
+      if (file === 'style-guide.html') continue;
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const matches = new Set(content.match(/\bt402-(?:btn|card)-[a-z0-9-]+\b/g) || []);
+      for (const cls of matches) {
+        assert.ok(
+          uiCss.includes(`.${cls}`),
+          `${file} uses .${cls} which is not defined in public/shared/ui.css`,
+        );
+        assert.ok(
+          styleGuideHtml.includes(cls),
+          `${file} uses .${cls} which is not showcased in public/style-guide.html (Style-Guide-First Rule 12.1.4)`,
+        );
+      }
+    }
+  });
+
+  it('forbids hover-blocking inline background/color styles on .t402-btn elements', () => {
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const tags = content.match(/<(?:button|a)\b[^>]*\bt402-btn\b[^>]*>/gi) || [];
+      for (const tag of tags) {
+        const styleMatch = tag.match(/\bstyle\s*=\s*"([^"]*)"/i);
+        if (styleMatch) {
+          const styleVal = styleMatch[1];
+          assert.ok(
+            !/(?:^|;)\s*(?:background|background-color|color)\s*:/i.test(styleVal),
+            `${file} has inline color/background style on a .t402-btn element (blocks :hover): ${tag}`,
+          );
+        }
+      }
+    }
+  });
+
+  it('enforces canonical server-computed isCarpoolCandidate filtering on event list pages', () => {
+    for (const file of ['index.html', 'manager.html']) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(
+        content.includes('isCarpoolCandidate'),
+        `${file} must filter carpool events using server-computed isCarpoolCandidate`,
+      );
+    }
   });
 });

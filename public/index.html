@@ -1,134 +1,389 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Troop 402 API &amp; Services</title>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Upcoming Events — Troop 402 Carpool</title>
+  <link rel="stylesheet" href="/shared/ui.css">
   <style>
-    :root {
-      --bg: #0f172a;
-      --card: #1e293b;
-      --border: #334155;
-      --text: #f8fafc;
-      --text-muted: #94a3b8;
-      --accent: #38bdf8;
-      --success: #34d399;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      min-height: 100vh;
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .home-wrap {
+      max-width: 1060px;
+      margin: 0 auto;
+      padding: 1.25rem 1rem 3rem;
+    }
+    .home-head {
       display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      padding: 1.5rem;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
     }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 2rem;
-      max-width: 480px;
-      width: 100%;
-      text-align: center;
-      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.4);
-    }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.4rem;
-      background: rgba(52, 211, 153, 0.15);
-      color: var(--success);
-      border: 1px solid rgba(52, 211, 153, 0.3);
-      padding: 0.25rem 0.75rem;
-      border-radius: 9999px;
-      font-size: 0.8rem;
-      font-weight: 600;
-      margin-bottom: 1.25rem;
-    }
-    .badge-dot {
-      width: 8px;
-      height: 8px;
-      background: var(--success);
-      border-radius: 50%;
-      box-shadow: 0 0 8px var(--success);
-    }
-    h1 {
-      font-size: 1.6rem;
+    .home-head h1 {
+      margin: 0;
+      font-size: 1.5rem;
       font-weight: 800;
       letter-spacing: -0.02em;
-      margin-bottom: 0.5rem;
     }
-    p {
-      color: var(--text-muted);
-      font-size: 0.95rem;
-      line-height: 1.6;
-      margin-bottom: 1.5rem;
-    }
-    .endpoints {
-      background: rgba(15, 23, 42, 0.6);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 0.75rem 1rem;
-      text-align: left;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      font-size: 0.8rem;
-      color: #cbd5e1;
-      margin-bottom: 1.5rem;
-    }
-    .endpoints div {
-      padding: 0.25rem 0;
-      display: flex;
-      justify-content: space-between;
-    }
-    .endpoints a {
-      color: var(--accent);
-      text-decoration: none;
-    }
-    .endpoints a:hover {
-      text-decoration: underline;
-    }
-    .footer-link {
+    .home-head p {
+      margin: 0.25rem 0 0;
+      font-size: 0.9rem;
       color: #64748b;
-      font-size: 0.8rem;
-      text-decoration: none;
-      transition: color 0.15s ease;
     }
-    .footer-link:hover {
-      color: var(--text-muted);
+    .controls {
+      display: flex;
+      gap: 0.65rem;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 1.15rem;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 210px;
+      padding: 0.65rem 0.85rem;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      background: #ffffff;
+    }
+    .search-input:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+    .filter-pills {
+      display: inline-flex;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+    .filter-pill {
+      padding: 0.55rem 0.9rem;
+      border-radius: 999px;
+      border: 1.5px solid #cbd5e1;
+      background: #ffffff;
+      color: #475569;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .filter-pill:hover {
+      border-color: #94a3b8;
+      color: #0f172a;
+    }
+    .filter-pill.active {
+      background: #2563eb;
+      border-color: #2563eb;
+      color: #ffffff;
+      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
+    }
+    .event-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+      gap: 1rem;
+    }
+    .event-card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 1.2rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.85rem;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+      transition: box-shadow 0.15s, border-color 0.15s;
+    }
+    .event-card:not(.t402-card-disabled):hover {
+      border-color: #cbd5e1;
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+    }
+    .event-type {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #1d4ed8;
+      background: #eff6ff;
+      padding: 0.18rem 0.5rem;
+      border-radius: 999px;
+      margin-bottom: 0.45rem;
+    }
+    .event-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: #0f172a;
+      line-height: 1.3;
+    }
+    .event-meta {
+      margin-top: 0.45rem;
+      font-size: 0.85rem;
+      color: #475569;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .card-actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      padding-top: 0.5rem;
+      border-top: 1px solid #f1f5f9;
+    }
+    .btn {
+      flex: 1;
+      text-align: center;
+      text-decoration: none;
+      padding: 0.62rem 0.8rem;
+      border-radius: 9px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      transition: background 0.15s;
+      white-space: nowrap;
+    }
+    .btn-primary {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .btn-primary:hover {
+      background: #1d4ed8;
+    }
+    .btn-coord {
+      background: #f1f5f9;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+    }
+    .btn-coord:hover {
+      background: #e2e8f0;
+    }
+    .status-box {
+      text-align: center;
+      padding: 2.5rem 1rem;
+      color: #64748b;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
     }
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="badge">
-      <span class="badge-dot"></span>
-      <span>API Services Operational</span>
-    </div>
-    <h1>Troop 402 API</h1>
-    <p>Integration and data services for Boy Scout Troop 402 of Lafayette, CA.</p>
-
-    <div class="endpoints">
+  <main class="home-wrap">
+    <div class="home-head">
       <div>
-        <span>Health Status</span>
-        <a href="/api/health">/api/health</a>
-      </div>
-      <div>
-        <span>Service Probe</span>
-        <a href="/healthz">/healthz</a>
-      </div>
-      <div>
-        <span>OpenAPI 3.0</span>
-        <a href="/openapi.yaml" style="color:#a78bfa;">/openapi.yaml</a>
+        <h1>Upcoming Troop 402 Outings</h1>
+        <p id="welcomeSubtitle">Select an event to view carpool assignments.</p>
       </div>
     </div>
 
-    <div>
-      <a href="/manager.html" class="footer-link">Manager Console &rarr;</a>
+    <div class="controls">
+      <div class="filter-pills" role="tablist" aria-label="Event filter">
+        <button type="button" id="filterCarpoolBtn" class="filter-pill active" aria-selected="true">
+          🏕️ Carpool Events (<span id="carpoolEventsCount">…</span>)
+        </button>
+        <button type="button" id="filterAllBtn" class="filter-pill" aria-selected="false">
+          📋 All Events (<span id="allEventsCount">…</span>)
+        </button>
+      </div>
+      <input id="eventSearch" class="search-input" type="search" placeholder="Search events by title or location..." aria-label="Search events">
     </div>
-  </div>
+
+    <div id="eventsContainer" class="status-box">Loading upcoming events...</div>
+  </main>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script>
+    (function () {
+      const container = document.getElementById('eventsContainer');
+      const searchInput = document.getElementById('eventSearch');
+      const filterCarpoolBtn = document.getElementById('filterCarpoolBtn');
+      const filterAllBtn = document.getElementById('filterAllBtn');
+      const carpoolCountEl = document.getElementById('carpoolEventsCount');
+      const allCountEl = document.getElementById('allEventsCount');
+      const subtitleEl = document.getElementById('welcomeSubtitle');
+
+      let allEvents = [];
+      let currentFilter = 'carpool'; // 'carpool' | 'all' — matches manager.html
+      let currentUser = null;
+
+      function updateCounts() {
+        const carpoolCount = allEvents.filter((ev) => Boolean(ev.isCarpoolCandidate)).length;
+        if (carpoolCountEl) carpoolCountEl.textContent = String(carpoolCount);
+        if (allCountEl) allCountEl.textContent = String(allEvents.length);
+      }
+
+      function setFilter(nextFilter) {
+        currentFilter = nextFilter;
+        filterCarpoolBtn.classList.toggle('active', nextFilter === 'carpool');
+        filterCarpoolBtn.setAttribute('aria-selected', String(nextFilter === 'carpool'));
+        filterAllBtn.classList.toggle('active', nextFilter === 'all');
+        filterAllBtn.setAttribute('aria-selected', String(nextFilter === 'all'));
+        renderEvents();
+      }
+
+      function renderEvents() {
+        updateCounts();
+        const q = (searchInput.value || '').trim().toLowerCase();
+        const caps = currentUser?.capabilities || {};
+
+        const filtered = allEvents.filter((ev) => {
+          if (currentFilter === 'carpool' && !ev.isCarpoolCandidate) return false;
+          if (!q) return true;
+          return `${ev.title || ''} ${ev.location || ''} ${ev.eventType || ''}`.toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+          container.className = 'status-box';
+          container.textContent = allEvents.length === 0
+            ? 'No upcoming events found.'
+            : 'No events match your filter. Try switching to "All Events".';
+          return;
+        }
+
+        container.className = 'event-grid';
+        container.innerHTML = filtered.map((ev) => {
+          const id = encodeURIComponent(ev.id);
+          const hasCarpool = Boolean(ev.isCarpoolCandidate);
+          const cardCls = hasCarpool ? 'event-card' : 'event-card t402-card-disabled';
+          const noCarpoolBadge = !hasCarpool
+            ? `<span class="event-type" style="background:#f1f5f9;color:#475569;margin-left:0.3rem;">No Troop Carpool</span>`
+            : '';
+
+          let actionsHtml = '';
+          if (hasCarpool) {
+            const coordBtn = caps.canCoordinate
+              ? `<a href="/coordinator.html?id=${id}" class="t402-btn t402-btn-secondary" style="flex:1;">Coordinator</a>`
+              : '';
+            const disableBtn = caps.canCoordinate
+              ? `<button type="button" class="t402-btn t402-btn-danger" style="flex:0 0 auto;font-size:0.8rem;padding:0.45rem 0.7rem;" data-carpool-toggle="${id}" data-next-enabled="false" title="Mark this event as not providing troop carpool">🚫 No Carpool</button>`
+              : '';
+            actionsHtml = `
+              <a href="/carpool.html?id=${id}" class="t402-btn t402-btn-primary" style="flex:1;">View Carpool</a>
+              ${coordBtn}
+              ${disableBtn}
+            `;
+          } else if (caps.canCoordinate) {
+            const nextVal = ev.isCarpoolHeuristic ? 'auto' : 'true';
+            actionsHtml = `
+              <button type="button" class="t402-btn t402-btn-positive" style="flex:1;" data-carpool-toggle="${id}" data-next-enabled="${nextVal}" title="Enable troop carpool for this event">+ Add Carpool</button>
+            `;
+          } else {
+            actionsHtml = `<span style="font-size:0.8rem;color:#64748b;font-style:italic;">No troop carpool organized for this event</span>`;
+          }
+
+          return `
+            <article class="${cardCls}">
+              <div class="t402-card-body">
+                <div>
+                  <span class="event-type">${window.TroopUtils.escapeHtml(ev.eventType || 'Troop Event')}</span>
+                  ${noCarpoolBadge}
+                </div>
+                <h2 class="event-title">${window.TroopUtils.escapeHtml(ev.title || `Event #${ev.id}`)}</h2>
+                <div class="event-meta">
+                  ${ev.start ? `<span>📅 ${window.TroopUtils.escapeHtml(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${window.TroopUtils.escapeHtml(ev.end)}` : ''}</span>` : ''}
+                  ${ev.location ? `<span>📍 ${window.TroopUtils.escapeHtml(ev.location)}</span>` : ''}
+                </div>
+              </div>
+              <div class="card-actions">
+                ${actionsHtml}
+              </div>
+            </article>
+          `;
+        }).join('');
+
+        container.querySelectorAll('[data-carpool-toggle]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const eventId = btn.getAttribute('data-carpool-toggle');
+            const nextRaw = btn.getAttribute('data-next-enabled');
+            const carpoolEnabled = nextRaw === 'auto' ? null : (nextRaw === 'true');
+            btn.disabled = true;
+            try {
+              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ carpoolEnabled }),
+              });
+              if (!res.ok) throw new Error('Failed to save carpool setting');
+              const target = allEvents.find((e) => String(e.id) === String(eventId));
+              if (target) {
+                target.carpoolOverride = carpoolEnabled;
+                target.isCarpoolCandidate = carpoolEnabled !== null ? carpoolEnabled : Boolean(target.isCarpoolHeuristic);
+              }
+              try { localStorage.setItem('twh_manager_events_cache', JSON.stringify(allEvents)); } catch {}
+              renderEvents();
+            } catch (err) {
+              btn.disabled = false;
+              alert('Could not update event carpool setting: ' + (err.message || err));
+            }
+          });
+        });
+      }
+
+      searchInput.addEventListener('input', renderEvents);
+      filterCarpoolBtn.addEventListener('click', () => setFilter('carpool'));
+      filterAllBtn.addEventListener('click', () => setFilter('all'));
+
+      async function init() {
+        currentUser = await window.TroopAuth.ready();
+        if (!currentUser) return;
+        const caps = currentUser.capabilities || {};
+        if (caps.canCoordinate) {
+          subtitleEl.textContent = 'Select an outing to view carpools or open the Coordinator Worksheet.';
+        } else {
+          subtitleEl.textContent = 'Select an outing to view carpool assignments and driver details.';
+        }
+
+        const cacheKey = 'twh_manager_events_cache';
+        const prevCachedStr = localStorage.getItem(cacheKey) || '';
+        let renderedFromCache = false;
+        if (prevCachedStr) {
+          try {
+            const cached = JSON.parse(prevCachedStr);
+            if (Array.isArray(cached) && cached.length > 0) {
+              allEvents = cached;
+              renderEvents();
+              renderedFromCache = true;
+            }
+          } catch {}
+        }
+
+        const syncFn = async () => {
+          const res = await window.TroopAuth.apiFetch('/api/events');
+          if (!res.ok) throw new Error('Failed to load events');
+          const data = await res.json();
+          allEvents = Array.isArray(data.events) ? data.events : [];
+          const nextStr = JSON.stringify(allEvents);
+          try { localStorage.setItem(cacheKey, nextStr); } catch {}
+          renderEvents();
+          return { updated: Boolean(renderedFromCache && prevCachedStr !== nextStr) };
+        };
+
+        try {
+          if (window.TroopAuth && window.TroopAuth.trackSync) {
+            await window.TroopAuth.trackSync('Syncing events…', syncFn);
+          } else {
+            await syncFn();
+          }
+        } catch (err) {
+          if (!renderedFromCache) {
+            container.className = 'status-box';
+            container.textContent = 'Could not load upcoming events from TroopWebHost. Please refresh in a moment.';
+          }
+        }
+      }
+
+      init();
+    })();
+  </script>
 </body>
 </html>

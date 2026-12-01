@@ -38,7 +38,7 @@
       margin: 0 auto;
     }
 
-    header {
+    header:not(.t402-auth-bar) {
       margin-bottom: 2rem;
       border-bottom: 1px solid var(--border);
       padding-bottom: 1.25rem;
@@ -384,6 +384,9 @@
       background: rgba(255, 255, 255, 0.35);
     }
   </style>
+  <link rel="stylesheet" href="/shared/ui.css">
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
 </head>
 <body>
   <div class="container">
@@ -391,12 +394,6 @@
       <div class="title-area">
         <h1>Troop 402 Manager Console</h1>
         <p>Operational control, website roster cache, and event carpool hub.</p>
-      </div>
-      <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-        <button id="btnHeaderCoordAuth" class="btn" onclick="toggleCoordinatorAuthModal()" style="font-size: 0.8rem; display: inline-flex; align-items: center; gap: 0.35rem;">
-          <span id="coordAuthStatusIcon">🔒</span> <span id="coordAuthStatusText">Coordinator Login</span>
-        </button>
-        <a href="/" class="btn" style="font-size: 0.8rem;">Public Status &rarr;</a>
       </div>
     </header>
 
@@ -480,6 +477,9 @@
           </button>
           <button id="downloadExcelBtn" type="button" class="btn" style="font-size: 0.95rem; padding: 0.65rem 1rem;" onclick="downloadCarpoolExcel()">
             📥 Legacy Spreadsheet (.xlsx)
+          </button>
+          <button id="toggleCarpoolSettingBtn" type="button" class="btn" style="font-size: 0.9rem; padding: 0.65rem 0.95rem;" onclick="toggleSelectedEventCarpool()">
+            🚫 No Carpool
           </button>
         </div>
       </div>
@@ -596,439 +596,32 @@
   <script>
     let allEvents = [];
     let currentFilter = 'carpool'; // 'carpool' or 'all'
-    let pendingAuthResolvers = [];
-    let sessionExpiryTimeout = null;
-
-    const DEFAULT_TROOP_APP_KEY = 'troop402-app-access';
-    function getTroopAppKey() {
-      const urlKey = new URLSearchParams(window.location.search).get('key');
-      if (urlKey) {
-        localStorage.setItem('twh_troop_app_key', urlKey);
-        return urlKey;
-      }
-      return localStorage.getItem('twh_troop_app_key') || DEFAULT_TROOP_APP_KEY;
-    }
-
-    function getCoordinatorToken() {
-      const token = localStorage.getItem('twh_coordinator_token') || sessionStorage.getItem('twh_coordinator_token');
-      const expiresAt = parseInt(localStorage.getItem('twh_coordinator_expires_at') || sessionStorage.getItem('twh_coordinator_expires_at') || '0', 10);
-      if (token && (!expiresAt || Date.now() < expiresAt)) {
-        return token;
-      }
-      if (token && expiresAt && Date.now() >= expiresAt) {
-        lockCoordinatorSession('Coordinator session expired due to inactivity. Please enter password again.', true);
-      }
-      return null;
-    }
-
+    // Authentication & Session Management (delegated to global HttpOnly session cookie via /shared/auth.js)
     function getAuthHeaders(extraHeaders = {}) {
-      const headers = {
-        'x-troop-key': getTroopAppKey(),
-        ...extraHeaders,
-      };
-      const coordToken = getCoordinatorToken();
-      if (coordToken) {
-        headers['Authorization'] = `Bearer ${coordToken}`;
-      }
-      return headers;
+      return { ...extraHeaders };
     }
 
-    let lastUserActivity = Date.now();
-    function recordUserActivity() {
-      const now = Date.now();
-      if (now - lastUserActivity > 2000) {
-        lastUserActivity = now;
-        maybeRefreshCoordinatorSession();
-      }
+    function updateHeaderAuthUI() {
+      const btn = document.getElementById("btnHeaderCoordAuth");
+      if (btn) btn.style.display = "none";
     }
 
-    ['mousedown', 'keydown', 'touchstart', 'scroll'].forEach((evt) => {
-      window.addEventListener(evt, recordUserActivity, { passive: true });
-    });
-
-    // Proactive check when switching back to tab
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        const token = getCoordinatorToken();
-        if (token) {
-          const expiresAt = parseInt(localStorage.getItem('twh_coordinator_expires_at') || sessionStorage.getItem('twh_coordinator_expires_at') || '0', 10);
-          const now = Date.now();
-          if (expiresAt && now >= expiresAt) {
-            lockCoordinatorSession('Coordinator session expired due to inactivity. Please enter password again.', true);
-          } else {
-            if (expiresAt) scheduleSessionExpiry(expiresAt);
-            maybeRefreshCoordinatorSession();
-          }
-        }
-        updateCoordAuthUi();
-        const label = document.getElementById('cacheLabel')?.textContent || '';
-        if (label.includes('Sync Failed') || document.getElementById('totalMembers')?.textContent === '-') {
-          fetchRosterSummary(false);
-        }
-      }
-    });
-
-    window.addEventListener('focus', () => {
-      const token = getCoordinatorToken();
-      if (token) {
-        const expiresAt = parseInt(localStorage.getItem('twh_coordinator_expires_at') || sessionStorage.getItem('twh_coordinator_expires_at') || '0', 10);
-        const now = Date.now();
-        if (expiresAt && now >= expiresAt) {
-          lockCoordinatorSession('Coordinator session expired due to inactivity. Please enter password again.', true);
-        } else if (expiresAt) {
-          scheduleSessionExpiry(expiresAt);
-        }
-      }
-      updateCoordAuthUi();
-      const label = document.getElementById('cacheLabel')?.textContent || '';
-      if (label.includes('Sync Failed') || document.getElementById('totalMembers')?.textContent === '-') {
-        fetchRosterSummary(false);
-      }
-    });
-
-    // Cross-tab synchronization via storage event
-    window.addEventListener('storage', (e) => {
-      if (e.key === 'twh_coordinator_token' || e.key === 'twh_coordinator_expires_at') {
-        const token = getCoordinatorToken();
-        const expiresAt = parseInt(localStorage.getItem('twh_coordinator_expires_at') || '0', 10);
-        updateCoordAuthUi();
-        if (token && expiresAt && Date.now() < expiresAt) {
-          const overlay = document.getElementById('coordinatorLockOverlay');
-          if (overlay && overlay.style.display !== 'none') {
-            overlay.style.display = 'none';
-            const resolvers = [...pendingAuthResolvers];
-            pendingAuthResolvers = [];
-            resolvers.forEach(({ resolve }) => resolve(token));
-          }
-          scheduleSessionExpiry(expiresAt);
-        } else if (!token) {
-          lockCoordinatorSession('', false);
-        }
-      }
-    });
-
-    let refreshPromise = null;
-    async function refreshCoordinatorSession() {
-      if (refreshPromise) return refreshPromise;
-      const currentToken = getCoordinatorToken();
-      if (!currentToken) return false;
-
-      refreshPromise = (async () => {
-        try {
-          const res = await fetch('/api/auth/refresh', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': `Bearer ${currentToken}`,
-              'x-troop-key': getTroopAppKey(),
-            },
-          });
-
-          if (!res.ok) {
-            let errMsg = 'Coordinator session expired. Please enter password.';
-            try {
-              const errData = await res.json();
-              if (errData && errData.error) errMsg = errData.error;
-            } catch {}
-            lockCoordinatorSession(errMsg, true);
-            return false;
-          }
-
-          const data = await res.json();
-          if (!data || !data.token) {
-            lockCoordinatorSession('Failed to refresh coordinator session.', true);
-            return false;
-          }
-
-          localStorage.setItem('twh_coordinator_token', data.token);
-          localStorage.setItem('twh_coordinator_expires_at', String(data.expiresAt));
-          if (data.authAt) localStorage.setItem('twh_coordinator_auth_at', String(data.authAt));
-          if (data.idleTimeoutMs) localStorage.setItem('twh_coordinator_idle_ms', String(data.idleTimeoutMs));
-          if (data.maxSessionMs) localStorage.setItem('twh_coordinator_max_ms', String(data.maxSessionMs));
-
-          sessionStorage.removeItem('twh_coordinator_token');
-          sessionStorage.removeItem('twh_coordinator_expires_at');
-          sessionStorage.removeItem('twh_coordinator_auth_at');
-          sessionStorage.removeItem('twh_coordinator_idle_ms');
-          sessionStorage.removeItem('twh_coordinator_max_ms');
-
-          updateCoordAuthUi();
-          scheduleSessionExpiry(data.expiresAt);
-          return true;
-        } catch (err) {
-          console.warn('Network error while refreshing coordinator session:', err);
-          return false;
-        } finally {
-          refreshPromise = null;
-        }
-      })();
-
-      return refreshPromise;
-    }
-
-    async function maybeRefreshCoordinatorSession(force = false) {
-      const token = getCoordinatorToken();
-      if (!token) return false;
-
-      const expiresAt = parseInt(localStorage.getItem('twh_coordinator_expires_at') || sessionStorage.getItem('twh_coordinator_expires_at') || '0', 10);
-      const idleMs = parseInt(localStorage.getItem('twh_coordinator_idle_ms') || sessionStorage.getItem('twh_coordinator_idle_ms') || '1500000', 10);
-      const authAt = parseInt(localStorage.getItem('twh_coordinator_auth_at') || sessionStorage.getItem('twh_coordinator_auth_at') || '0', 10);
-      const maxMs = parseInt(localStorage.getItem('twh_coordinator_max_ms') || sessionStorage.getItem('twh_coordinator_max_ms') || '86400000', 10);
-
-      const now = Date.now();
-      if (authAt && (now - authAt > maxMs)) {
-        lockCoordinatorSession('Coordinator session reached maximum duration (24 hours). Please enter password again to continue.', true);
-        return false;
-      }
-
-      if (now >= expiresAt) {
-        lockCoordinatorSession('Coordinator session expired due to inactivity. Please enter password again to continue.', true);
-        return false;
-      }
-
-      const remainingMs = expiresAt - now;
-      const isUserActive = (now - lastUserActivity) < idleMs;
-      if (force || (isUserActive && remainingMs < (idleMs * 0.6))) {
-        return await refreshCoordinatorSession();
-      }
-      return true;
-    }
-
-    function updateCoordAuthUi() {
-      const token = getCoordinatorToken();
-      const icon = document.getElementById('coordAuthStatusIcon');
-      const text = document.getElementById('coordAuthStatusText');
-      const btn = document.getElementById('btnHeaderCoordAuth');
-      if (!icon || !text || !btn) return;
-
-      if (token) {
-        icon.textContent = '🔓';
-        const exp = parseInt(localStorage.getItem('twh_coordinator_expires_at') || sessionStorage.getItem('twh_coordinator_expires_at') || '0', 10);
-        const remMin = exp ? Math.max(1, Math.round((exp - Date.now()) / 60000)) : null;
-        text.textContent = remMin ? `Coordinator Active (${remMin}m)` : 'Coordinator Active';
-        btn.classList.add('btn-coord-active');
-        btn.title = 'Coordinator authenticated. Click to manage session.';
-      } else {
-        icon.textContent = '🔒';
-        text.textContent = 'Coordinator Login';
-        btn.classList.remove('btn-coord-active');
-        btn.title = 'Click to log in with coordinator password.';
-      }
-    }
-
-    function scheduleSessionExpiry(expiresAt) {
-      if (sessionExpiryTimeout) clearTimeout(sessionExpiryTimeout);
-      const remainingMs = expiresAt - Date.now();
-      if (remainingMs <= 0) {
-        lockCoordinatorSession('Coordinator session expired due to inactivity. Please enter password again.', true);
-        return;
-      }
-      const checkDelayMs = remainingMs > 5000 ? remainingMs - 5000 : remainingMs;
-      sessionExpiryTimeout = setTimeout(async () => {
-        const idleMs = parseInt(localStorage.getItem('twh_coordinator_idle_ms') || sessionStorage.getItem('twh_coordinator_idle_ms') || '1500000', 10);
-        const timeSinceActivity = Date.now() - lastUserActivity;
-        if (timeSinceActivity < idleMs) {
-          const ok = await refreshCoordinatorSession();
-          if (!ok) {
-            lockCoordinatorSession('Coordinator session expired due to inactivity. Please enter password again.', true);
-          }
-        } else {
-          lockCoordinatorSession('Coordinator session expired due to inactivity. Please enter password again.', true);
-        }
-      }, checkDelayMs);
-    }
-
-    function lockCoordinatorSession(reasonMsg = '', broadcast = true) {
-      if (sessionExpiryTimeout) clearTimeout(sessionExpiryTimeout);
-      if (broadcast) {
-        localStorage.removeItem('twh_coordinator_token');
-        localStorage.removeItem('twh_coordinator_expires_at');
-        localStorage.removeItem('twh_coordinator_auth_at');
-        localStorage.removeItem('twh_coordinator_idle_ms');
-        localStorage.removeItem('twh_coordinator_max_ms');
-      }
-      sessionStorage.removeItem('twh_coordinator_token');
-      sessionStorage.removeItem('twh_coordinator_expires_at');
-      sessionStorage.removeItem('twh_coordinator_auth_at');
-      sessionStorage.removeItem('twh_coordinator_idle_ms');
-      sessionStorage.removeItem('twh_coordinator_max_ms');
-      updateCoordAuthUi();
-
-      if (reasonMsg) {
-        promptCoordinatorPassword(reasonMsg);
-      }
-    }
-
-    function toggleCoordinatorAuthModal() {
-      const token = getCoordinatorToken();
-      if (token) {
-        if (confirm('Coordinator session is currently active. Would you like to lock/log out now?')) {
-          lockCoordinatorSession();
-        }
-      } else {
-        promptCoordinatorPassword('Enter coordinator password to unlock coordinator operations.');
-      }
-    }
-
-    function promptCoordinatorPassword(reasonMsg = 'Please enter coordinator password to continue.') {
-      return new Promise((resolve, reject) => {
-        pendingAuthResolvers.push({ resolve, reject });
-
-        const overlay = document.getElementById('coordinatorLockOverlay');
-        const subtitleEl = document.getElementById('coordLockSubtitle');
-        const errEl = document.getElementById('coordLoginError');
-        const passInput = document.getElementById('coordPasswordInput');
-
-        if (subtitleEl) {
-          subtitleEl.innerHTML = `<span style="display:inline-block; background:#eff6ff; color:#1d4ed8; border:1px solid #bfdbfe; padding:0.5rem 0.75rem; border-radius:6px; font-weight:600; font-size:0.84rem; width:100%; box-sizing:border-box;">🔒 ${escapeHtml(reasonMsg)}</span>`;
-        }
-        if (errEl) {
-          errEl.textContent = '';
-          errEl.style.display = 'none';
-        }
-        if (passInput) {
-          passInput.value = '';
-        }
-        if (overlay) overlay.style.display = 'flex';
-        setTimeout(() => { if (passInput) passInput.focus(); }, 100);
-      });
-    }
-
-    function cancelCoordinatorAuthPrompt() {
-      const overlay = document.getElementById('coordinatorLockOverlay');
-      if (overlay) overlay.style.display = 'none';
-      const resolvers = [...pendingAuthResolvers];
-      pendingAuthResolvers = [];
-      const err = new Error('Coordinator authentication cancelled.');
-      err.isAuthChallenge = true;
-      resolvers.forEach(({ reject }) => reject(err));
-    }
-
-    async function handleCoordinatorLogin(e) {
-      if (e) e.preventDefault();
-      const passInput = document.getElementById('coordPasswordInput');
-      const btn = document.getElementById('btnUnlockConsole');
-      const errEl = document.getElementById('coordLoginError');
-      const password = passInput ? passInput.value : '';
-
-      if (!password) return;
-
-      btn.disabled = true;
-      btn.innerHTML = '<span class="toast-spin" style="display:inline-block; margin-right:0.35rem;">⏳</span> Verifying...';
-      if (errEl) errEl.style.display = 'none';
-
-      const spinNotice = document.getElementById('coordSpinNotice');
-      const spinNoticeText = document.getElementById('coordSpinNoticeText');
-      if (spinNotice) spinNotice.style.display = 'none';
-
-      const wakeTimer1 = setTimeout(() => {
-        if (spinNotice && btn.disabled) {
-          if (spinNoticeText) spinNoticeText.textContent = 'Connecting to server / waking up service... (Render instances may take 20–40s to wake from idle)';
-          spinNotice.style.display = 'block';
-        }
-      }, 2500);
-
-      const wakeTimer2 = setTimeout(() => {
-        if (spinNotice && btn.disabled) {
-          if (spinNoticeText) spinNoticeText.textContent = 'Still connecting to server... Almost ready, please wait.';
-        }
-      }, 15000);
-
-      try {
-        const res = await fetch('/api/auth/token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ password }),
-        });
-
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || 'Incorrect password.');
-        }
-
-        localStorage.setItem('twh_coordinator_token', data.token);
-        localStorage.setItem('twh_coordinator_expires_at', String(data.expiresAt));
-        if (data.authAt) localStorage.setItem('twh_coordinator_auth_at', String(data.authAt));
-        if (data.idleTimeoutMs) localStorage.setItem('twh_coordinator_idle_ms', String(data.idleTimeoutMs));
-        if (data.maxSessionMs) localStorage.setItem('twh_coordinator_max_ms', String(data.maxSessionMs));
-
-        sessionStorage.removeItem('twh_coordinator_token');
-        sessionStorage.removeItem('twh_coordinator_expires_at');
-        sessionStorage.removeItem('twh_coordinator_auth_at');
-        sessionStorage.removeItem('twh_coordinator_idle_ms');
-        sessionStorage.removeItem('twh_coordinator_max_ms');
-
-        lastUserActivity = Date.now();
-
-        updateCoordAuthUi();
-        scheduleSessionExpiry(data.expiresAt);
-
-        const overlay = document.getElementById('coordinatorLockOverlay');
-        if (overlay) overlay.style.display = 'none';
-
-        const resolvers = [...pendingAuthResolvers];
-        pendingAuthResolvers = [];
-        resolvers.forEach(({ resolve }) => resolve(data.token));
-
-        // Re-sync data now that we have elevated auth
-        fetchRosterSummary();
-        loadEvents();
-      } catch (err) {
-        if (errEl) {
-          errEl.textContent = err.message;
-          errEl.style.display = 'block';
-        }
-        if (passInput) passInput.select();
-      } finally {
-        clearTimeout(wakeTimer1);
-        clearTimeout(wakeTimer2);
-        if (spinNotice) spinNotice.style.display = 'none';
-        if (btn) {
-          btn.disabled = false;
-          btn.innerHTML = 'Unlock Console';
-        }
-      }
-    }
+    function handleHeaderAuthClick() {}
+    function cancelCoordinatorAuthPrompt() {}
+    async function handleCoordinatorLogin(e) { if (e) e.preventDefault(); }
+    function lockCoordinatorSession() { if (window.TroopAuth) window.TroopAuth.logout(); }
 
     async function managerFetch(url, options = {}, isRetry = false) {
-      const isAuthEndpoint = url.includes('/api/auth/coordinator-login') || url.includes('/api/auth/refresh');
       const headers = getAuthHeaders(options.headers || {});
-      const fetchOpts = { ...options, headers };
-
-      let res;
       try {
-        res = await fetch(url, fetchOpts);
+        return await window.TroopAuth.apiFetch(url, { ...options, headers });
       } catch (networkErr) {
-        if (!isRetry && !isAuthEndpoint) {
-          console.warn(`Network error on ${url}, retrying once in 2.5s (server may be waking up)...`, networkErr);
+        if (!isRetry && !String(networkErr.message || "").includes("Authentication required")) {
           await new Promise(r => setTimeout(r, 2500));
           return managerFetch(url, options, true);
         }
         throw networkErr;
       }
-
-      if (res.status === 401 || res.status === 403) {
-        if (options.requireCoordinator) {
-          lockCoordinatorSession('', true);
-          let errorMsg = 'Session expired or coordinator authorization required.';
-          try {
-            const data = await res.clone().json();
-            if (data && data.error) errorMsg = data.error;
-          } catch {}
-
-          if (!isRetry) {
-            await promptCoordinatorPassword(errorMsg);
-            return managerFetch(url, options, true);
-          }
-
-          const authErr = new Error(errorMsg);
-          authErr.status = res.status;
-          authErr.isAuthChallenge = true;
-          throw authErr;
-        }
-      }
-
-      return res;
     }
 
     function renderRosterSummary(data, isCached = false) {
@@ -1069,7 +662,8 @@
       } catch (e) {}
 
       // 2. Opportunistically fetch fresh copy and update seamlessly
-      try {
+      const syncFn = async () => {
+        const prevSig = localStorage.getItem('twh_manager_roster_summary') || '';
         const url = `/api/roster/summary${forceRefresh ? '?forceRefresh=true' : ''}`;
         let res = await managerFetch(url);
         if (!res.ok && res.status === 404) {
@@ -1077,10 +671,18 @@
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-
-        localStorage.setItem('twh_manager_roster_summary', JSON.stringify(data));
+        const nextStr = JSON.stringify(data);
+        localStorage.setItem('twh_manager_roster_summary', nextStr);
         renderRosterSummary(data, false);
         rosterFetchRetries = 0;
+        return { updated: Boolean(prevSig && prevSig !== nextStr) };
+      };
+      try {
+        if (window.TroopAuth && window.TroopAuth.trackSync) {
+          await window.TroopAuth.trackSync('Syncing roster…', syncFn);
+        } else {
+          await syncFn();
+        }
       } catch (err) {
         console.warn('Roster summary background fetch:', err);
         const cachedStr = localStorage.getItem('twh_manager_roster_summary');
@@ -1129,10 +731,10 @@
 
     async function loadEvents() {
       // 1. Immediate render from localStorage cache (0ms instant display)
+      const prevCachedStr = localStorage.getItem('twh_manager_events_cache') || '';
       try {
-        const cachedStr = localStorage.getItem('twh_manager_events_cache');
-        if (cachedStr && allEvents.length === 0) {
-          const cached = JSON.parse(cachedStr);
+        if (prevCachedStr && allEvents.length === 0) {
+          const cached = JSON.parse(prevCachedStr);
           if (Array.isArray(cached) && cached.length > 0) {
             allEvents = cached;
             updateEventCounts();
@@ -1149,14 +751,23 @@
       }
 
       // 2. Opportunistically fetch fresh copy and update seamlessly
-      try {
+      const syncEventsFn = async () => {
         const res = await managerFetch('/api/events');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         allEvents = data.events || [];
-        localStorage.setItem('twh_manager_events_cache', JSON.stringify(allEvents));
+        const nextStr = JSON.stringify(allEvents);
+        localStorage.setItem('twh_manager_events_cache', nextStr);
         updateEventCounts();
         renderEventSelect();
+        return { updated: Boolean(prevCachedStr && prevCachedStr !== nextStr) };
+      };
+      try {
+        if (window.TroopAuth && window.TroopAuth.trackSync) {
+          await window.TroopAuth.trackSync('Syncing events…', syncEventsFn);
+        } else {
+          await syncEventsFn();
+        }
       } catch (err) {
         console.warn('Events loading error:', err);
         if (allEvents.length === 0) {
@@ -1212,6 +823,58 @@
       }
     }
 
+    function updateToggleCarpoolBtn(ev) {
+      const btn = document.getElementById('toggleCarpoolSettingBtn');
+      const hasCarpool = Boolean(ev?.isCarpoolCandidate);
+      ['openCarpoolLink', 'openCoordinatorLink', 'tabularExportBtn', 'downloadExcelBtn'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.style.opacity = hasCarpool ? '' : '0.4';
+        el.style.pointerEvents = hasCarpool ? '' : 'none';
+        if (el.tagName === 'BUTTON') el.disabled = !hasCarpool;
+      });
+      if (!btn || !ev) return;
+      if (hasCarpool) {
+        btn.className = 't402-btn t402-btn-danger';
+        btn.textContent = '🚫 No Carpool';
+        btn.title = 'Mark this event as not providing troop carpool';
+      } else {
+        btn.className = 't402-btn t402-btn-positive';
+        btn.textContent = '+ Add Carpool';
+        btn.title = 'Enable troop carpool for this event';
+      }
+    }
+
+    async function toggleSelectedEventCarpool() {
+      const select = document.getElementById('eventSelect');
+      const eventId = select?.value;
+      if (!eventId) return;
+      const ev = allEvents.find(e => String(e.id) === String(eventId));
+      if (!ev) return;
+      const btn = document.getElementById('toggleCarpoolSettingBtn');
+      const nextEnabled = ev.isCarpoolCandidate
+        ? false
+        : (ev.isCarpoolHeuristic ? null : true);
+      if (btn) btn.disabled = true;
+      try {
+        const res = await managerFetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ carpoolEnabled: nextEnabled }),
+        });
+        if (!res.ok) throw new Error('Failed to save carpool setting');
+        ev.carpoolOverride = nextEnabled;
+        ev.isCarpoolCandidate = nextEnabled !== null ? nextEnabled : Boolean(ev.isCarpoolHeuristic);
+        try { localStorage.setItem('twh_manager_events_cache', JSON.stringify(allEvents)); } catch {}
+        updateEventCounts();
+        renderEventSelect();
+      } catch (err) {
+        alert('Could not update event carpool setting: ' + (err.message || err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     async function onEventSelected() {
       const select = document.getElementById('eventSelect');
       const eventId = select.value;
@@ -1235,6 +898,7 @@
       const carpoolUrl = `/carpool.html?id=${eventId}`;
       document.getElementById('openCarpoolLink').href = carpoolUrl;
       document.getElementById('openCoordinatorLink').href = `/coordinator.html?id=${eventId}`;
+      updateToggleCarpoolBtn(ev);
       box.style.display = 'block';
 
       // Quick preview of capacity
@@ -1655,8 +1319,8 @@
       }
     });
 
-    // Initialize UI and load data
-    updateCoordAuthUi();
+    // Initialize UI and load data immediately (cache + background sync)
+    updateHeaderAuthUI();
     fetchRosterSummary();
     loadEvents();
   </script>
