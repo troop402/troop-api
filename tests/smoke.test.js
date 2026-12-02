@@ -3348,4 +3348,63 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(d3.toSeats, 0, 'From must set TO seats to 0');
     assert.equal(d3.fromSeats, 4, 'From must preserve FROM seats');
   });
+
+  it('serializes TWH-only driver data and TWH + default sidecar into identical canonical myCar objects', async () => {
+    const { buildCanonicalMyCarSummary } = await import('../server.js');
+    const eventMeta = { start: '01/16/27 5:30 PM', end: '01/16/27 11:59 PM' };
+    const nameMap = { 'Simone, Elianna': { compact: 'Elianna S.' } };
+    const twhDriver = {
+      name: 'Simone, Jason',
+      attending: 'Y',
+      drivingToFrom: 'Both',
+      seats: 4,
+      toSeats: 3,
+      fromSeats: 3,
+      claimedRidersTo: [{ name: 'Simone, Elianna', type: 'scout' }],
+      claimedRidersFrom: [{ name: 'Simone, Elianna', type: 'scout' }],
+      openSeatsTo: 2,
+      openSeatsFrom: 2,
+      cleanNote: 'Leaving right on time',
+    };
+    const defaultSidecar = {
+      driverName: 'Simone, Jason',
+      attending: 'Y',
+      drivingToFrom: 'To and From',
+      toSeats: 3,
+      fromSeats: 3,
+      toRiders: ['Simone, Elianna'],
+      fromRiders: ['Simone, Elianna'],
+      departureToTime: '01/16/27 5:30 PM',
+      departureToPlace: 'Scout Cabin',
+      departureFromTime: '01/16/27 11:59 PM',
+      departureFromPlace: 'Scout Cabin',
+      cargoNotes: '',
+      extendedNotes: 'Leaving right on time',
+    };
+
+    const fromTwhOnly = buildCanonicalMyCarSummary({
+      myDriver: twhDriver,
+      myAdult: null,
+      mySidecar: null,
+      eventMeta,
+      nameMap,
+    });
+    const fromTwhPlusDefaultSidecar = buildCanonicalMyCarSummary({
+      myDriver: twhDriver,
+      myAdult: null,
+      mySidecar: defaultSidecar,
+      eventMeta,
+      nameMap,
+    });
+
+    assert.deepStrictEqual(
+      fromTwhOnly,
+      fromTwhPlusDefaultSidecar,
+      'TWH-only and TWH + default sidecar must serialize to identical canonical myCar objects',
+    );
+    assert.equal(fromTwhOnly.myCar.departureToTime, '01/16/27 5:30 PM');
+    assert.equal(fromTwhOnly.myCar.departureFromTime, '01/16/27 11:59 PM');
+    assert.equal(fromTwhOnly.myCar.departureToPlace, 'Scout Cabin');
+    assert.equal(fromTwhOnly.myCar.departureFromPlace, 'Scout Cabin');
+  });
 });

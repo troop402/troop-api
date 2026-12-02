@@ -692,9 +692,23 @@
         return [document.getElementById('fromDepDate').value.trim(), document.getElementById('fromDepTime').value.trim()].filter(Boolean).join(' · ') || eventInfo.end || 'Custom return';
       }
 
-      function renderTimelineRidersHtml(ridersSet, seatsCount, label) {
+      function renderTimelineRidersHtml(ridersSet, seatsCount, label, interactiveLeg = null) {
         const riders = Array.from(ridersSet || []);
-        const openSeats = Math.max(0, (Number(seatsCount) || 0) - riders.length);
+        const totalSeats = Number(seatsCount) || 0;
+        const openSeats = Math.max(0, totalSeats - riders.length);
+        const overBy = Math.max(0, riders.length - totalSeats);
+
+        let statusHtml = '';
+        if (overBy > 0) {
+          statusHtml = `<span style="color:var(--t402-danger);">⚠️ Over by ${overBy}</span>`;
+        } else if (openSeats > 0) {
+          statusHtml = `<span style="color:#047857;">${openSeats} open seat${openSeats === 1 ? '' : 's'}</span>`;
+        } else if (totalSeats > 0) {
+          statusHtml = '<span>Car full</span>';
+        } else {
+          statusHtml = '<span>0 seats</span>';
+        }
+
         const tiles = riders.map((r) => {
           const att = isAttendingEvent(r);
           const { top, bottom } = splitTileName(r);
@@ -702,19 +716,74 @@
           const sub = !att ? '⚠ Not Att.' : bottom;
           return `<span class="${cls}">${esc(top)}${sub ? `<span class="t402-timeline-pill-sub">${esc(sub)}</span>` : ''}</span>`;
         });
-        if (openSeats > 0) {
-          tiles.push(`<span class="t402-timeline-pill-open">+${openSeats}<span class="t402-timeline-pill-sub">open</span></span>`);
+        for (let i = 0; i < openSeats; i += 1) {
+          if (interactiveLeg) {
+            tiles.push(`<button type="button" class="t402-timeline-pill-open" data-open-seat-leg="${esc(interactiveLeg)}" title="Tap to add a rider to this open seat">+<span class="t402-timeline-pill-sub">Open</span></button>`);
+          } else {
+            tiles.push('<span class="t402-timeline-pill-open">+<span class="t402-timeline-pill-sub">Open</span></span>');
+          }
         }
         if (!tiles.length) {
-          tiles.push('<span style="font-size:0.84rem;color:var(--t402-muted);font-style:italic;">No riders assigned yet</span>');
+          tiles.push('<span style="font-size:0.84rem;color:var(--t402-muted);font-style:italic;">No seats configured</span>');
         }
         return `
           <div class="t402-timeline-riders-head">
             <span>${esc(label)}</span>
-            <span>${riders.length} / ${Number(seatsCount) || 0} seats filled</span>
+            ${statusHtml}
           </div>
           <div class="t402-timeline-pills">${tiles.join('')}</div>
+          <div class="t402-timeline-scroll-track" aria-hidden="true"><div class="t402-timeline-scroll-thumb"></div></div>
         `;
+      }
+
+      function snapToRiderPicker(leg) {
+        if (leg === 'FROM') {
+          if (wiz.plan === 'To and From' && !wiz.returnJoggers.has('riders')) {
+            if (!wiz.fromRiders.size && wiz.toRiders.size) {
+              wiz.toRiders.forEach((n) => wiz.fromRiders.add(n));
+            }
+            wiz.returnJoggers.add('riders');
+            renderReturnStep();
+          }
+          const card = document.getElementById('fromRidersEditor');
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } else {
+          const search = document.getElementById('toRiderSearch');
+          const card = search?.closest('.t402-card') || search;
+          if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+
+      function wireTimelineStrips(rootEl) {
+        if (!rootEl) return;
+        rootEl.querySelectorAll('[data-open-seat-leg]').forEach((btn) => {
+          btn.addEventListener('click', () => snapToRiderPicker(btn.getAttribute('data-open-seat-leg')));
+        });
+        rootEl.querySelectorAll('.t402-timeline-pills').forEach((strip) => {
+          const track = strip.nextElementSibling?.classList?.contains('t402-timeline-scroll-track')
+            ? strip.nextElementSibling
+            : null;
+          const thumb = track?.querySelector('.t402-timeline-scroll-thumb') || null;
+          const sync = () => {
+            const maxScroll = strip.scrollWidth - strip.clientWidth;
+            const overflows = maxScroll > 2;
+            strip.classList.toggle('has-fade-left', overflows && strip.scrollLeft > 3);
+            strip.classList.toggle('has-fade-right', overflows && strip.scrollLeft < maxScroll - 3);
+            if (track && thumb) {
+              track.classList.toggle('visible', overflows);
+              if (overflows) {
+                const ratio = Math.max(0.18, strip.clientWidth / strip.scrollWidth);
+                const thumbPct = ratio * 100;
+                const progress = maxScroll > 0 ? (strip.scrollLeft / maxScroll) : 0;
+                const travelPct = (100 - thumbPct) * progress;
+                thumb.style.width = `${thumbPct.toFixed(2)}%`;
+                thumb.style.transform = `translateX(${(travelPct / thumbPct * 100).toFixed(2)}%)`;
+              }
+            }
+          };
+          strip.addEventListener('scroll', sync, { passive: true });
+          requestAnimationFrame(sync);
+        });
       }
 
       function renderLegWarnings(leg, warnEl) {
@@ -808,7 +877,7 @@
             renderRiderChipsFor(leg, containerEl, searchVal);
             if (leg === 'TO') {
               renderMyScoutsOutbound();
-              document.getElementById('toTimelineRiders').innerHTML = renderTimelineRidersHtml(wiz.toRiders, wiz.toSeats, 'In Your Car (TO)');
+              updateOutboundTimelineRiders();
               renderLegWarnings('TO', document.getElementById('toWarnBox'));
             } else {
               updateReturnTimelineRiders();
@@ -816,6 +885,12 @@
             }
           });
         });
+      }
+
+      function updateOutboundTimelineRiders() {
+        const box = document.getElementById('toTimelineRiders');
+        box.innerHTML = renderTimelineRidersHtml(wiz.toRiders, wiz.toSeats, 'In Your Car (TO)', 'TO');
+        wireTimelineStrips(box);
       }
 
       function renderMyScoutsOutbound() {
@@ -836,7 +911,7 @@
             toggleRiderInSet(wiz.toRiders, btn.getAttribute('data-my'));
             renderMyScoutsOutbound();
             renderRiderChipsFor('TO', document.getElementById('toRiderChips'), document.getElementById('toRiderSearch').value);
-            document.getElementById('toTimelineRiders').innerHTML = renderTimelineRidersHtml(wiz.toRiders, wiz.toSeats, 'In Your Car (TO)');
+            updateOutboundTimelineRiders();
             renderLegWarnings('TO', document.getElementById('toWarnBox'));
           });
         });
@@ -846,7 +921,9 @@
         const isFromOnly = wiz.plan === 'From Only';
         const effectiveSeats = (!isFromOnly && !wiz.returnJoggers.has('seats')) ? wiz.toSeats : wiz.fromSeats;
         const effectiveRiders = (!isFromOnly && !wiz.returnJoggers.has('riders')) ? wiz.toRiders : wiz.fromRiders;
-        document.getElementById('fromTimelineRiders').innerHTML = renderTimelineRidersHtml(effectiveRiders, effectiveSeats, 'In Your Car (FROM)');
+        const box = document.getElementById('fromTimelineRiders');
+        box.innerHTML = renderTimelineRidersHtml(effectiveRiders, effectiveSeats, 'In Your Car (FROM)', 'FROM');
+        wireTimelineStrips(box);
       }
 
       function renderOutboundStep() {
@@ -861,7 +938,7 @@
         document.getElementById('toTimeFields').style.display = showTime ? 'grid' : 'none';
         document.getElementById('toPlaceField').style.display = showPlace ? 'block' : 'none';
         document.getElementById('toSeatsNum').textContent = wiz.toSeats;
-        document.getElementById('toTimelineRiders').innerHTML = renderTimelineRidersHtml(wiz.toRiders, wiz.toSeats, 'In Your Car (TO)');
+        updateOutboundTimelineRiders();
         renderMyScoutsOutbound();
         renderRiderChipsFor('TO', document.getElementById('toRiderChips'), document.getElementById('toRiderSearch').value);
         renderLegWarnings('TO', document.getElementById('toWarnBox'));
@@ -949,6 +1026,7 @@
             `);
           }
           el.innerHTML = legs.join('');
+          wireTimelineStrips(el);
           updateNoteFitNotice();
         }
 
@@ -1242,10 +1320,10 @@
           fromSeats: effFromSeats,
           toRiders: effToRiders,
           fromRiders: effFromRiders,
-          departureToTime: isNotDriving ? '' : getOutboundWhenLabel(),
-          departureToPlace: isNotDriving ? '' : getOutboundPlaceLabel(),
-          departureFromTime: isNotDriving ? '' : getReturnWhenLabel(),
-          departureFromPlace: isNotDriving ? '' : getReturnPlaceLabel(),
+          departureToTime: (!isNotDriving && wiz.toJoggers.has('time')) ? getOutboundWhenLabel() : '',
+          departureToPlace: (!isNotDriving && wiz.toJoggers.has('place')) ? getOutboundPlaceLabel() : '',
+          departureFromTime: (!isNotDriving && wiz.returnJoggers.has('time')) ? getReturnWhenLabel() : '',
+          departureFromPlace: (!isNotDriving && wiz.returnJoggers.has('place')) ? getReturnPlaceLabel() : '',
           cargoNotes: isNotDriving ? '' : document.getElementById('cargoNotes').value,
           extendedNotes: isNotDriving ? '' : document.getElementById('driverNote').value,
           shortNote: isNotDriving ? '' : document.getElementById('driverNote').value,
@@ -1282,7 +1360,7 @@
             }));
           } catch {}
 
-          // Optimistically update local Events home summary cache so the dark card is immediately fresh on return
+          // Optimistically update local Events home summary cache with canonical defaults matching server buildCanonicalMyCarSummary
           try {
             const sumCacheKey = 'twh_my_event_summaries';
             const existing = JSON.parse(localStorage.getItem(sumCacheKey) || '{}') || {};
@@ -1292,11 +1370,6 @@
             const fromRidersObjs = effFromRiders.map((n) => ({ name: n, compact: compactName(n) }));
             const openSeatsTo = isNotDriving || isFromOnly ? 0 : Math.max(0, effToSeats - effToRiders.length);
             const openSeatsFrom = isNotDriving || isToOnly ? 0 : Math.max(0, effFromSeats - effFromRiders.length);
-            const sameLegs = !isNotDriving && !isToOnly && !isFromOnly
-              && effToSeats === effFromSeats
-              && effToRiders.length === effFromRiders.length
-              && effToRiders.every((n, i) => samePerson(n, effFromRiders[i]))
-              && !wiz.toJoggers.size && !wiz.returnJoggers.size;
             existing[String(eventId)] = {
               ...(existing[String(eventId)] || {}),
               isSignedUp: Boolean(!isNotDriving || wiz.attending === 'Y' || (existing[String(eventId)]?.myScouts?.length > 0)),
@@ -1310,13 +1383,12 @@
                 fromRiders: fromRidersObjs,
                 openSeatsTo,
                 openSeatsFrom,
-                departureToTime: wiz.toJoggers.has('time') ? getOutboundWhenLabel() : '',
-                departureToPlace: wiz.toJoggers.has('place') ? getOutboundPlaceLabel() : '',
-                departureFromTime: wiz.returnJoggers.has('time') ? getReturnWhenLabel() : '',
-                departureFromPlace: wiz.returnJoggers.has('place') ? getReturnPlaceLabel() : '',
+                departureToTime: payload.departureToTime || eventInfo.start || '',
+                departureToPlace: payload.departureToPlace || 'Scout Cabin',
+                departureFromTime: payload.departureFromTime || eventInfo.end || '',
+                departureFromPlace: payload.departureFromPlace || 'Scout Cabin',
                 cargoNotes: payload.cargoNotes || '',
                 note: payload.extendedNotes || '',
-                sameLegs,
               },
             };
             localStorage.setItem(sumCacheKey, JSON.stringify(existing));

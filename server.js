@@ -4386,6 +4386,96 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
   }
 });
 
+function buildCanonicalMyCarSummary({
+  myDriver = null,
+  myAdult = null,
+  mySidecar = null,
+  eventMeta = null,
+  nameMap = {},
+} = {}) {
+  if (!myDriver && !mySidecar) {
+    return { myCar: null, isDriving: false };
+  }
+
+  const compactLabel = (fullName) => {
+    const raw = String(fullName || '').trim();
+    if (!raw) return '';
+    const mapped = nameMap?.[raw];
+    if (typeof mapped === 'string' && mapped.trim()) return mapped.trim();
+    if (mapped && typeof mapped === 'object') {
+      const s = mapped.compact || mapped.short || mapped.shortName || mapped.display || '';
+      if (typeof s === 'string' && s.trim()) return s.trim();
+    }
+    if (raw.includes(',')) {
+      const [l, f] = raw.split(',').map((x) => x.trim());
+      const first = (f || '').split(/\s+/)[0] || '';
+      return first && l ? `${first} ${l[0]}.` : raw;
+    }
+    const parts = raw.split(/\s+/);
+    return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : raw;
+  };
+
+  const rawPlan = String(mySidecar?.drivingToFrom || myDriver?.drivingToFrom || 'To and From').trim();
+  const isNotDriving = /^not\s*driving$/i.test(rawPlan);
+  const isToOnly = /^to(\s*only)?$/i.test(rawPlan);
+  const isFromOnly = /^from(\s*only)?$/i.test(rawPlan);
+  const canonicalPlan = isNotDriving
+    ? 'Not Driving'
+    : (isToOnly ? 'To Only' : (isFromOnly ? 'From Only' : 'To and From'));
+  const isDriving = !isNotDriving;
+
+  const rawAtt = mySidecar?.attending ?? myDriver?.attending ?? myAdult?.attending ?? 'Y';
+  const attending = String(rawAtt).toUpperCase() === 'N' ? 'N' : 'Y';
+
+  const unwrapRiderName = (r) => (typeof r === 'string' ? r : (r?.name || r?.originalName || r?.matchedName || '')).trim();
+  const toRidersRaw = (isNotDriving || isFromOnly
+    ? []
+    : (myDriver?.claimedRidersTo || myDriver?.claimedScoutsTo || myDriver?.assignedScoutsTo || mySidecar?.toRiders || [])
+  ).map(unwrapRiderName).filter(Boolean);
+  const fromRidersRaw = (isNotDriving || isToOnly
+    ? []
+    : (myDriver?.claimedRidersFrom || myDriver?.claimedScoutsFrom || myDriver?.assignedScoutsFrom || mySidecar?.fromRiders || [])
+  ).map(unwrapRiderName).filter(Boolean);
+
+  const baseSeats = myDriver ? Math.max(0, (parseInt(myDriver.seatBelts, 10) || parseInt(myDriver.seats, 10) || 0) - 1) : 0;
+  const toSeats = isNotDriving || isFromOnly
+    ? 0
+    : (Number.isFinite(mySidecar?.toSeats) ? mySidecar.toSeats : (Number.isFinite(myDriver?.toSeats) ? myDriver.toSeats : baseSeats));
+  const fromSeats = isNotDriving || isToOnly
+    ? 0
+    : (Number.isFinite(mySidecar?.fromSeats) ? mySidecar.fromSeats : (Number.isFinite(myDriver?.fromSeats) ? myDriver.fromSeats : baseSeats));
+
+  const openSeatsTo = isNotDriving || isFromOnly ? 0 : Math.max(0, toSeats - toRidersRaw.length);
+  const openSeatsFrom = isNotDriving || isToOnly ? 0 : Math.max(0, fromSeats - fromRidersRaw.length);
+
+  const defaultStart = String(eventMeta?.start || '').trim();
+  const defaultEnd = String(eventMeta?.end || '').trim();
+  const departureToPlace = String(mySidecar?.departureToPlace || '').trim() || 'Scout Cabin';
+  const departureFromPlace = String(mySidecar?.departureFromPlace || '').trim() || 'Scout Cabin';
+  const departureToTime = String(mySidecar?.departureToTime || '').trim() || defaultStart;
+  const departureFromTime = String(mySidecar?.departureFromTime || '').trim() || defaultEnd;
+
+  return {
+    isDriving,
+    myCar: {
+      drivingToFrom: canonicalPlan,
+      attending,
+      toSeats,
+      fromSeats,
+      toRiders: toRidersRaw.map((n) => ({ name: n, compact: compactLabel(n) })),
+      fromRiders: fromRidersRaw.map((n) => ({ name: n, compact: compactLabel(n) })),
+      openSeatsTo,
+      openSeatsFrom,
+      departureToTime,
+      departureToPlace,
+      departureFromTime,
+      departureFromPlace,
+      cargoNotes: String(mySidecar?.cargoNotes || '').trim(),
+      note: String(mySidecar?.extendedNotes || myDriver?.cleanNote || '').trim(),
+    },
+  };
+}
+
 app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
   const rawIds = String(req.query.ids || '').split(',').map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
   const ids = Array.from(new Set(rawIds)).slice(0, 15);
@@ -4460,70 +4550,13 @@ app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
             assignedDriverFrom: s.assignedDriverFrom ? compactLabel(s.assignedDriverFrom, nameMap) : '',
           }));
 
-        let myCar = null;
-        let isDriving = false;
-        if (myDriver || mySidecar) {
-          const plan = mySidecar?.drivingToFrom || myDriver?.drivingToFrom || 'To and From';
-          const attending = mySidecar?.attending || myDriver?.attending || myAdult?.attending || 'Y';
-          const isNotDriving = /^not\s*driving$/i.test(plan);
-          const isToOnly = /^to(\s*only)?$/i.test(plan);
-          const isFromOnly = /^from(\s*only)?$/i.test(plan);
-          isDriving = !isNotDriving;
-
-          const unwrapRiderName = (r) => (typeof r === 'string' ? r : (r?.name || r?.originalName || r?.matchedName || '')).trim();
-          const toRidersRaw = (isNotDriving || isFromOnly
-            ? []
-            : (myDriver?.claimedRidersTo || myDriver?.claimedScoutsTo || myDriver?.assignedScoutsTo || [])
-          ).map(unwrapRiderName).filter(Boolean);
-          const fromRidersRaw = (isNotDriving || isToOnly
-            ? []
-            : (myDriver?.claimedRidersFrom || myDriver?.claimedScoutsFrom || myDriver?.assignedScoutsFrom || [])
-          ).map(unwrapRiderName).filter(Boolean);
-
-          const baseSeats = myDriver ? Math.max(0, (parseInt(myDriver.seatBelts, 10) || parseInt(myDriver.seats, 10) || 0) - 1) : 0;
-          const toSeats = isNotDriving || isFromOnly
-            ? 0
-            : (Number.isFinite(mySidecar?.toSeats) ? mySidecar.toSeats : (Number.isFinite(myDriver?.toSeats) ? myDriver.toSeats : baseSeats));
-          const fromSeats = isNotDriving || isToOnly
-            ? 0
-            : (Number.isFinite(mySidecar?.fromSeats) ? mySidecar.fromSeats : (Number.isFinite(myDriver?.fromSeats) ? myDriver.fromSeats : baseSeats));
-
-          const openSeatsTo = isNotDriving || isFromOnly
-            ? 0
-            : (myDriver?.openSeatsTo !== undefined && !Number.isFinite(mySidecar?.toSeats)
-              ? myDriver.openSeatsTo
-              : Math.max(0, toSeats - toRidersRaw.length));
-          const openSeatsFrom = isNotDriving || isToOnly
-            ? 0
-            : (myDriver?.openSeatsFrom !== undefined && !Number.isFinite(mySidecar?.fromSeats)
-              ? myDriver.openSeatsFrom
-              : Math.max(0, fromSeats - fromRidersRaw.length));
-
-          const sameLegs = !isNotDriving && !isToOnly && !isFromOnly
-            && toSeats === fromSeats
-            && toRidersRaw.length === fromRidersRaw.length
-            && toRidersRaw.every((n, i) => areExactSamePersonName(n, fromRidersRaw[i]))
-            && (mySidecar?.departureToPlace || 'Scout Cabin') === (mySidecar?.departureFromPlace || 'Scout Cabin')
-            && !mySidecar?.departureToTime && !mySidecar?.departureFromTime;
-
-          myCar = {
-            drivingToFrom: plan,
-            attending,
-            toSeats,
-            fromSeats,
-            toRiders: toRidersRaw.map((n) => ({ name: n, compact: compactLabel(n, nameMap) })),
-            fromRiders: fromRidersRaw.map((n) => ({ name: n, compact: compactLabel(n, nameMap) })),
-            openSeatsTo,
-            openSeatsFrom,
-            departureToTime: mySidecar?.departureToTime || '',
-            departureToPlace: mySidecar?.departureToPlace || '',
-            departureFromTime: mySidecar?.departureFromTime || '',
-            departureFromPlace: mySidecar?.departureFromPlace || '',
-            cargoNotes: mySidecar?.cargoNotes || '',
-            note: mySidecar?.extendedNotes || myDriver?.cleanNote || '',
-            sameLegs,
-          };
-        }
+        const { myCar, isDriving } = buildCanonicalMyCarSummary({
+          myDriver,
+          myAdult,
+          mySidecar,
+          eventMeta: carpool.meta || null,
+          nameMap,
+        });
 
         const isAdultAttending = Boolean(myAdult && myAdult.attending !== 'N');
         const isSignedUp = Boolean(isDriving || isAdultAttending || myScouts.length > 0 || (myCar && myCar.attending === 'Y'));
@@ -6128,6 +6161,7 @@ export {
   EVENT_FORM_TTL_MS,
   cleanAndDedupePhones,
   areExactSamePersonName,
+  buildCanonicalMyCarSummary,
 };
 
 const isMainModule = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;

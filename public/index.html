@@ -312,17 +312,6 @@
                 </div>
               </div>
             `);
-          } else if (car.sameLegs) {
-            const subParts = [car.departureToPlace && car.departureToPlace !== 'Scout Cabin' ? car.departureToPlace : '', car.departureToTime || ''].filter(Boolean);
-            blocks.push(`
-              <div class="t402-mycar-leg">
-                <div class="t402-mycar-leg-head">
-                  <span class="t402-mycar-leg-title">🚗 Round Trip (TO &amp; FROM)</span>
-                  <span class="t402-mycar-leg-sub">${esc(subParts.join(' · ') || 'Standard Scout Cabin departure & return')}</span>
-                </div>
-                <div class="t402-mycar-pills">${renderCompactPills(car.toRiders, car.openSeatsTo)}</div>
-              </div>
-            `);
           } else {
             if (!isFromOnly) {
               const toSub = [car.departureToPlace || 'Scout Cabin', car.departureToTime || 'Standard departure'].filter(Boolean).join(' · ');
