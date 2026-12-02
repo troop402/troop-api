@@ -1242,10 +1242,10 @@
           fromSeats: effFromSeats,
           toRiders: effToRiders,
           fromRiders: effFromRiders,
-          departureToTime: isNotDriving ? '' : getOutboundWhenLabel(),
-          departureToPlace: isNotDriving ? '' : getOutboundPlaceLabel(),
-          departureFromTime: isNotDriving ? '' : getReturnWhenLabel(),
-          departureFromPlace: isNotDriving ? '' : getReturnPlaceLabel(),
+          departureToTime: (!isNotDriving && wiz.toJoggers.has('time')) ? getOutboundWhenLabel() : '',
+          departureToPlace: (!isNotDriving && wiz.toJoggers.has('place')) ? getOutboundPlaceLabel() : '',
+          departureFromTime: (!isNotDriving && wiz.returnJoggers.has('time')) ? getReturnWhenLabel() : '',
+          departureFromPlace: (!isNotDriving && wiz.returnJoggers.has('place')) ? getReturnPlaceLabel() : '',
           cargoNotes: isNotDriving ? '' : document.getElementById('cargoNotes').value,
           extendedNotes: isNotDriving ? '' : document.getElementById('driverNote').value,
           shortNote: isNotDriving ? '' : document.getElementById('driverNote').value,
@@ -1282,7 +1282,7 @@
             }));
           } catch {}
 
-          // Optimistically update local Events home summary cache so the dark card is immediately fresh on return
+          // Optimistically update local Events home summary cache with canonical defaults matching server buildCanonicalMyCarSummary
           try {
             const sumCacheKey = 'twh_my_event_summaries';
             const existing = JSON.parse(localStorage.getItem(sumCacheKey) || '{}') || {};
@@ -1292,11 +1292,6 @@
             const fromRidersObjs = effFromRiders.map((n) => ({ name: n, compact: compactName(n) }));
             const openSeatsTo = isNotDriving || isFromOnly ? 0 : Math.max(0, effToSeats - effToRiders.length);
             const openSeatsFrom = isNotDriving || isToOnly ? 0 : Math.max(0, effFromSeats - effFromRiders.length);
-            const sameLegs = !isNotDriving && !isToOnly && !isFromOnly
-              && effToSeats === effFromSeats
-              && effToRiders.length === effFromRiders.length
-              && effToRiders.every((n, i) => samePerson(n, effFromRiders[i]))
-              && !wiz.toJoggers.size && !wiz.returnJoggers.size;
             existing[String(eventId)] = {
               ...(existing[String(eventId)] || {}),
               isSignedUp: Boolean(!isNotDriving || wiz.attending === 'Y' || (existing[String(eventId)]?.myScouts?.length > 0)),
@@ -1310,13 +1305,12 @@
                 fromRiders: fromRidersObjs,
                 openSeatsTo,
                 openSeatsFrom,
-                departureToTime: wiz.toJoggers.has('time') ? getOutboundWhenLabel() : '',
-                departureToPlace: wiz.toJoggers.has('place') ? getOutboundPlaceLabel() : '',
-                departureFromTime: wiz.returnJoggers.has('time') ? getReturnWhenLabel() : '',
-                departureFromPlace: wiz.returnJoggers.has('place') ? getReturnPlaceLabel() : '',
+                departureToTime: payload.departureToTime || eventInfo.start || '',
+                departureToPlace: payload.departureToPlace || 'Scout Cabin',
+                departureFromTime: payload.departureFromTime || eventInfo.end || '',
+                departureFromPlace: payload.departureFromPlace || 'Scout Cabin',
                 cargoNotes: payload.cargoNotes || '',
                 note: payload.extendedNotes || '',
-                sameLegs,
               },
             };
             localStorage.setItem(sumCacheKey, JSON.stringify(existing));
