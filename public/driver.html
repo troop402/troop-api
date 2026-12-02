@@ -746,14 +746,11 @@
             renderReturnStep();
           }
           const card = document.getElementById('fromRidersEditor');
-          const search = document.getElementById('fromRiderSearch');
           if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          if (search) setTimeout(() => search.focus({ preventScroll: true }), 320);
         } else {
           const search = document.getElementById('toRiderSearch');
           const card = search?.closest('.t402-card') || search;
           if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          if (search) setTimeout(() => search.focus({ preventScroll: true }), 320);
         }
       }
 

@@ -2199,6 +2199,58 @@ button.t402-timeline-pill-open:active {
   margin: 0.2rem 0.35rem;
 }
 
+/* Eliminate sticky tap focus rings while preserving keyboard :focus-visible */
+button:focus:not(:focus-visible),
+a:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Eliminate sticky "half-selected" :hover states on touch devices (preserve desktop mouse hover) */
+@media (hover: none), (pointer: coarse) {
+  .t402-jogger-pill:not(.active):hover {
+    border-color: var(--t402-border-strong);
+    background: var(--t402-surface);
+  }
+  .t402-choice-card:not(.selected):hover {
+    border-color: var(--t402-border-strong);
+    background: var(--t402-surface);
+  }
+  .t402-chip:not(.selected):not(.conflict):hover {
+    border-color: var(--t402-border-strong);
+    background: var(--t402-surface);
+  }
+  .t402-seg-btn:not(.active):hover {
+    color: var(--t402-muted);
+    background: transparent;
+  }
+  .t402-step-circle:hover {
+    background: var(--t402-bg);
+    border-color: var(--t402-border-strong);
+  }
+  button.t402-timeline-pill-open:hover {
+    background: #ecfdf5;
+    border-color: #34d399;
+  }
+  .t402-btn-card-dismiss:hover {
+    background: rgba(255, 255, 255, 0.8);
+    border-color: #cbd5e1;
+    color: #64748b;
+  }
+  .t402-btn-secondary:hover:not(:disabled) {
+    background: var(--t402-surface);
+    border-color: var(--t402-border-strong);
+  }
+  .t402-btn-ghost:hover:not(:disabled) {
+    background: transparent;
+  }
+}
+
 
 
 
