@@ -1605,11 +1605,56 @@
 
 .t402-timeline-pills {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 0.45rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 0;
+}
+
+.t402-timeline-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.t402-timeline-pills.has-fade-right {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+}
+
+.t402-timeline-pills.has-fade-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 28px);
+  mask-image: linear-gradient(to right, transparent 0%, #000 28px);
+}
+
+.t402-timeline-pills.has-fade-left.has-fade-right {
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, transparent 0%, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}
+
+.t402-timeline-scroll-track {
+  display: none;
+  height: 2px;
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 999px;
+  margin-top: 0.45rem;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.t402-timeline-scroll-track.visible {
+  display: block;
+}
+
+.t402-timeline-scroll-thumb {
+  height: 100%;
+  background: #3b82f6;
+  border-radius: 999px;
+  will-change: transform, width;
 }
 
 .t402-timeline-pill {
+  flex: 0 0 auto;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -1639,6 +1684,7 @@
 }
 
 .t402-timeline-pill-open {
+  flex: 0 0 auto;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
@@ -1654,6 +1700,21 @@
   font-weight: 800;
   line-height: 1.15;
   text-align: center;
+  font-family: inherit;
+}
+
+button.t402-timeline-pill-open {
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, transform 0.12s;
+}
+
+button.t402-timeline-pill-open:hover {
+  background: #d1fae5;
+  border-color: #10b981;
+}
+
+button.t402-timeline-pill-open:active {
+  transform: scale(0.96);
 }
 
 /* Flush-Left Full-Height Segmented-Cap Seat Stepper */
