@@ -293,3 +293,6 @@ K.6 Does not require prior authentication or application key.
 12.5 Persistent Storage & Audit File Naming Consistency:
 12.5.1 Collision-Free Paths: Persistent data files MUST strictly adhere to the canonical storage layout: `cache/roster-bundle.json`, `events/event-settings.json` (top-level per-event carpool overrides), `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl` (top-level event setting changes), and `audit/audit-event-<id>.jsonl`.
 12.5.2 Dual Audit Entries: Event audit logs (`audit/audit-event-<id>.jsonl`) MUST record both timestamped, actor-attributed app mutations (`entryType: "change"`) and deduplicated point-in-time TWH state captures (`entryType: "state_snapshot"`).
+12.6 Local Dev Server Restart After Git Branch / Merge Operations:
+12.6.1 `node --watch` Inode Guardrail: Because `npm run dev` (`node --watch server.js`) watches a single file inode, `gh pr merge`, `git checkout`, or `git pull` can atomically replace `server.js` and leave the background dev server running a stale commit. After any merge, pull, or branch switch that updates `server.js`, developers and agents MUST restart `npm run dev` cleanly and verify a current API route (not just `/healthz`) returns the expected status.
+
