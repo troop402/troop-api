@@ -425,12 +425,13 @@ export function createStorage(options = {}) {
 
     let targets = Array.isArray(relPaths) && relPaths.length > 0 ? relPaths.map(normalizeRelPath) : null;
     if (!targets) {
-      const [cacheFiles, eventFiles, auditFiles] = await Promise.all([
+      const [cacheFiles, eventFiles, auditFiles, configFiles] = await Promise.all([
         githubListDir('cache'),
         githubListDir('events'),
         githubListDir('audit'),
+        githubListDir('config'),
       ]);
-      targets = [...cacheFiles, ...eventFiles, ...auditFiles].map((f) => f.path);
+      targets = [...cacheFiles, ...eventFiles, ...auditFiles, ...configFiles].map((f) => f.path);
     }
 
     const meta = readSyncMeta();
@@ -544,6 +545,16 @@ export function createStorage(options = {}) {
     return Array.from(results.values()).sort((a, b) => a.path.localeCompare(b.path));
   }
 
+  async function listEventStateIds() {
+    const files = await listFiles('events');
+    const ids = new Set();
+    for (const f of files) {
+      const m = String(f.path || '').match(/^events\/event-(\d+)-state\.json$/);
+      if (m) ids.add(m[1]);
+    }
+    return ids;
+  }
+
   function getStatus() {
     const meta = readSyncMeta();
     const filesObj = meta.files || {};
@@ -569,6 +580,7 @@ export function createStorage(options = {}) {
     mode,
     getStatus,
     listFiles,
+    listEventStateIds,
     readText,
     writeText,
     readJson,

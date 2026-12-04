@@ -136,11 +136,22 @@
     .card-actions {
       display: flex;
       gap: 0.5rem;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
     }
     .card-actions > .t402-btn,
     .card-actions > .t402-dropdown {
-      flex: 1;
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    @media (max-width: 480px) {
+      .card-actions {
+        gap: 0.38rem;
+      }
+      .card-actions .t402-btn {
+        padding: 0 0.42rem;
+        font-size: 0.78rem;
+        gap: 0.25rem;
+      }
     }
     .btn {
       flex: 1;
@@ -199,6 +210,8 @@
       <input id="eventSearch" class="search-input" type="search" placeholder="Search events by title or location..." aria-label="Search events">
     </div>
 
+    <div id="ridesSyncNote" class="t402-inline-sync" style="display:none;" role="status" aria-live="polite"></div>
+
     <div id="eventsContainer" class="status-box">Loading upcoming events...</div>
   </main>
 
@@ -217,6 +230,7 @@
   <script>
     (function () {
       const container = document.getElementById('eventsContainer');
+      const ridesSyncNoteEl = document.getElementById('ridesSyncNote');
       const searchInput = document.getElementById('eventSearch');
       const filterCarpoolBtn = document.getElementById('filterCarpoolBtn');
       const filterAllBtn = document.getElementById('filterAllBtn');
@@ -236,6 +250,18 @@
       let currentUser = null;
 
       const esc = (s) => window.TroopUtils.escapeHtml(String(s ?? ''));
+
+      function showInlineSync(text) {
+        if (!ridesSyncNoteEl) return;
+        ridesSyncNoteEl.innerHTML = `<span class="t402-spinner-sm" aria-hidden="true"></span><span>${esc(text)}</span>`;
+        ridesSyncNoteEl.style.display = 'flex';
+      }
+
+      function hideInlineSync() {
+        if (!ridesSyncNoteEl) return;
+        ridesSyncNoteEl.style.display = 'none';
+        ridesSyncNoteEl.innerHTML = '';
+      }
 
       function hideToast() {
         if (!toastEl) return;
@@ -345,7 +371,7 @@
           }
         } else if (scouts.length > 0) {
           const scoutPills = scouts.map((s) => {
-            let rideTxt = 'Needs ride';
+            let rideTxt = (summary.preliminary && !s.assignedDriverTo && !s.assignedDriverFrom) ? 'Checking ride…' : 'Needs ride';
             if (s.assignedDriverTo && s.assignedDriverFrom) {
               rideTxt = s.assignedDriverTo === s.assignedDriverFrom ? `w/ ${s.assignedDriverTo}` : `TO ${s.assignedDriverTo} / FROM ${s.assignedDriverFrom}`;
             } else if (s.assignedDriverTo) {
@@ -355,12 +381,24 @@
             }
             return `<span class="t402-mycar-pill">${esc(s.compact)} · ${esc(rideTxt)}</span>`;
           }).join('');
+          const spinnerHtml = summary.preliminary ? '<span class="t402-spinner-sm" aria-hidden="true"></span>' : '';
           blocks.push(`
             <div class="t402-mycar-leg">
               <div class="t402-mycar-leg-head">
-                <span class="t402-mycar-leg-title">🎒 Signed-Up Scout${scouts.length > 1 ? 's' : ''}</span>
+                <span class="t402-mycar-leg-title" style="display:inline-flex;align-items:center;gap:0.4rem;">${spinnerHtml}🎒 Signed-Up Scout${scouts.length > 1 ? 's' : ''}</span>
               </div>
               <div class="t402-mycar-pills">${scoutPills}</div>
+            </div>
+          `);
+        } else if (summary.preliminary) {
+          blocks.push(`
+            <div class="t402-mycar-leg">
+              <div class="t402-mycar-leg-head" style="margin-bottom:0;">
+                <span class="t402-mycar-leg-title" style="display:inline-flex;align-items:center;gap:0.4rem;">
+                  <span class="t402-spinner-sm" aria-hidden="true"></span>
+                  Checking carpool details…
+                </span>
+              </div>
             </div>
           `);
         }
@@ -404,7 +442,7 @@
           const isMine = Boolean(summary?.isSignedUp);
 
           const disableCornerBtn = (hasCarpool && caps.canCoordinate)
-            ? `<button type="button" class="t402-btn-card-dismiss" data-carpool-toggle="${id}" data-next-enabled="false" title="Mark this event as not providing troop carpool">🚫 No Carpool</button>`
+            ? `<button type="button" class="t402-btn-card-dismiss" data-carpool-toggle="${id}" data-next-enabled="false" title="Remove troop carpool from this event">🗑️ No Carpool</button>`
             : '';
 
           let actionsHtml = '';
@@ -618,22 +656,100 @@
       });
 
       async function syncMySummaries() {
-        const carpoolIds = allEvents
-          .filter((ev) => Boolean(ev.isCarpoolCandidate))
-          .map((ev) => String(ev.id))
-          .slice(0, 15);
-        if (!carpoolIds.length) return;
+        const prevSummariesStr = JSON.stringify(mySummaries);
+        const carpoolEvents = allEvents.filter((ev) => Boolean(ev.isCarpoolCandidate));
+        if (!carpoolEvents.length) return false;
+
         try {
-          const res = await window.TroopAuth.apiFetch(`/api/events/my-summary?ids=${encodeURIComponent(carpoolIds.join(','))}`);
-          if (!res.ok) return;
-          const data = await res.json();
-          if (data && data.summaries && typeof data.summaries === 'object') {
-            mySummaries = data.summaries;
+          window.TroopAuth?.setSyncState?.('syncing', 'Rides…');
+          showInlineSync('Checking TroopWebHost for your rides…');
+
+          let matchedIds = [];
+          let discoverySource = 'fallback';
+          try {
+            const sigRes = await window.TroopAuth.apiFetch('/api/events/my-signups');
+            if (sigRes.ok) {
+              const sigData = await sigRes.json();
+              matchedIds = Array.isArray(sigData.matchedEventIds) ? sigData.matchedEventIds.map(String) : [];
+              discoverySource = sigData.discoverySource || 'fallback';
+              if (discoverySource === 'twh_59976') {
+                const matchedSet = new Set(matchedIds);
+                for (const k of Object.keys(mySummaries)) {
+                  if (!matchedSet.has(k)) {
+                    delete mySummaries[k];
+                  }
+                }
+                const prelimMap = (sigData.preliminarySummaries && typeof sigData.preliminarySummaries === 'object')
+                  ? sigData.preliminarySummaries
+                  : {};
+                for (const [evId, prelim] of Object.entries(prelimMap)) {
+                  if (!mySummaries[evId]) {
+                    mySummaries[evId] = prelim;
+                  } else if (
+                    mySummaries[evId].fromSidecar
+                    && Array.isArray(prelim?.myScouts)
+                    && prelim.myScouts.length > 0
+                    && (!Array.isArray(mySummaries[evId].myScouts) || mySummaries[evId].myScouts.length === 0)
+                  ) {
+                    mySummaries[evId] = {
+                      ...mySummaries[evId],
+                      myScouts: prelim.myScouts,
+                    };
+                  }
+                }
+                renderEvents();
+              }
+            } else {
+              matchedIds = carpoolEvents.map((ev) => String(ev.id)).slice(0, 15);
+            }
+          } catch {
+            matchedIds = carpoolEvents.map((ev) => String(ev.id)).slice(0, 15);
+          }
+
+          if (matchedIds.length === 0) {
             try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
             renderEvents();
+          } else {
+            const BATCH_SIZE = 3;
+            const batches = [];
+            for (let i = 0; i < matchedIds.length; i += BATCH_SIZE) {
+              batches.push(matchedIds.slice(i, i + BATCH_SIZE));
+            }
+            const totalBatches = batches.length;
+            for (let b = 0; b < totalBatches; b++) {
+              const batch = batches[b];
+              const batchNum = b + 1;
+              if (totalBatches > 1) {
+                window.TroopAuth?.setSyncState?.('syncing', `Rides ${batchNum}/${totalBatches}`);
+                showInlineSync(`Loading ride details (${batchNum}/${totalBatches})…`);
+              } else {
+                showInlineSync('Loading your ride details…');
+              }
+
+              const res = await window.TroopAuth.apiFetch(`/api/events/my-summary?ids=${encodeURIComponent(batch.join(','))}`);
+              if (!res.ok) continue;
+              const batchData = await res.json();
+              const batchSummaries = (batchData && batchData.summaries && typeof batchData.summaries === 'object')
+                ? batchData.summaries
+                : {};
+              for (const id of batch) {
+                if (batchSummaries[id]) {
+                  mySummaries[id] = batchSummaries[id];
+                } else {
+                  delete mySummaries[id];
+                }
+              }
+              try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+              renderEvents();
+            }
           }
+
+          return JSON.stringify(mySummaries) !== prevSummariesStr;
         } catch {
           // Non-fatal; standard cards remain visible
+          return false;
+        } finally {
+          hideInlineSync();
         }
       }
 
@@ -679,18 +795,36 @@
           allEvents = Array.isArray(data.events) ? data.events : [];
           const nextStr = JSON.stringify(allEvents);
           try { localStorage.setItem(cacheKey, nextStr); } catch {}
+          const eventsChanged = Boolean(renderedFromCache && prevCachedStr !== nextStr);
+
+          if (data && data.sidecarSummaries && typeof data.sidecarSummaries === 'object') {
+            for (const [evId, scSummary] of Object.entries(data.sidecarSummaries)) {
+              if (!scSummary || typeof scSummary !== 'object') continue;
+              const existing = mySummaries[evId];
+              const mergedScouts = (Array.isArray(scSummary.myScouts) && scSummary.myScouts.length > 0)
+                ? scSummary.myScouts
+                : (Array.isArray(existing?.myScouts) ? existing.myScouts : []);
+              mySummaries[evId] = {
+                ...scSummary,
+                myScouts: mergedScouts,
+              };
+            }
+            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+          }
+
           renderEvents();
-          return { updated: Boolean(renderedFromCache && prevCachedStr !== nextStr) };
+
+          // Stage 2: progressive TWH signup discovery & ride hydration inside same trackSync
+          const ridesChanged = await syncMySummaries();
+          return { updated: Boolean(eventsChanged || ridesChanged) };
         };
 
         try {
           if (window.TroopAuth && window.TroopAuth.trackSync) {
-            await window.TroopAuth.trackSync('Syncing events…', syncFn);
+            await window.TroopAuth.trackSync('Events…', syncFn);
           } else {
             await syncFn();
           }
-          // Background-fetch personal signup & My Car summaries for carpool events
-          syncMySummaries();
         } catch (err) {
           if (!renderedFromCache) {
             container.className = 'status-box';

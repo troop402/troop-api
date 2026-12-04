@@ -90,8 +90,20 @@ export function createNotifier(env = process.env, deps = {}) {
     };
   }
 
-  function getStatus() {
+  function normalizeEmailList(input) {
+    if (!input) return [];
+    if (Array.isArray(input)) {
+      return input.flatMap((item) => parseEmailList(String(item || '')));
+    }
+    return parseEmailList(String(input));
+  }
+
+  function getStatus(extraRecipients = []) {
     const cfg = resolveConfig();
+    const mergedRecipients = Array.from(new Set([
+      ...cfg.coordinatorEmails,
+      ...normalizeEmailList(extraRecipients),
+    ]));
     return {
       provider: cfg.provider,
       emailEnabled: cfg.provider === 'resend' || cfg.provider === 'smtp',
@@ -101,7 +113,8 @@ export function createNotifier(env = process.env, deps = {}) {
       },
       from: cfg.provider !== 'in-app' ? cfg.from : null,
       smtpHost: cfg.provider === 'smtp' ? cfg.smtpHost : null,
-      coordinatorRecipientCount: cfg.coordinatorEmails.length,
+      coordinatorRecipientCount: mergedRecipients.length,
+      coordinatorRecipients: mergedRecipients,
       lastDelivery,
     };
   }
@@ -211,7 +224,7 @@ export function createNotifier(env = process.env, deps = {}) {
     appBaseUrl = '',
   }) {
     const cfg = resolveConfig();
-    const to = Array.from(new Set([...cfg.coordinatorEmails, ...extraRecipients.filter((e) => e && e.includes('@'))]));
+    const to = Array.from(new Set([...cfg.coordinatorEmails, ...normalizeEmailList(extraRecipients)]));
     const evLabel = eventTitle ? `${eventTitle} (#${eventId})` : `Event #${eventId}`;
     const actorName = actor.name || driverName || 'A driver';
 

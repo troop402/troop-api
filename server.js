@@ -353,6 +353,26 @@ const ROSTER_CACHE_TTL_MS = process.env.ROSTER_CACHE_TTL_MS !== undefined
   ? Math.max(0, parseInt(process.env.ROSTER_CACHE_TTL_MS, 10) || 0)
   : 12 * 60 * 60 * 1000; // default 12 hours
 
+const APP_SETTINGS_PATH = 'config/app-settings.json';
+const DEFAULT_APP_SETTINGS = {
+  eventHorizonDays: 180,
+  pastEventGraceHours: 24,
+  defaultDepartureLocation: 'Scout Cabin',
+  coordinatorNotifyEmails: '',
+  eventsCacheTtlMinutes: 120,
+  rosterCacheTtlHours: 12,
+  adultTrainingCacheTtlMinutes: 120,
+  eventFormWarmupTtlMinutes: 3,
+  twhSessionTtlMinutes: 20,
+  futureParticipationMenuItemId: 59976,
+};
+
+let runtimePastEventGraceHours = DEFAULT_APP_SETTINGS.pastEventGraceHours;
+let TWH_SESSION_TTL_MS = DEFAULT_APP_SETTINGS.twhSessionTtlMinutes * 60 * 1000; // configurable via app-settings
+let EVENT_FORM_TTL_MS = DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes * 60 * 1000; // configurable via app-settings
+let cachedAppSettings = null;
+let activeAppSettingsPromise = null;
+
 const cache = {
   rosterBuffer: null,
   rosterSummary: null,
@@ -374,7 +394,119 @@ const cache = {
 let activeRosterPromise = null;
 let activeAdultTrainingPromise = null;
 let activeEventsPromise = null;
+let activeParticipationPromise = null;
 const activeCarpoolPromises = new Map();
+
+function clampIntSetting(val, fallback, min, max) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function normalizeAppSettings(raw = {}) {
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const depLoc = src.defaultDepartureLocation !== undefined
+    ? String(src.defaultDepartureLocation || '').trim().slice(0, 80)
+    : DEFAULT_APP_SETTINGS.defaultDepartureLocation;
+  return {
+    eventHorizonDays: clampIntSetting(src.eventHorizonDays, DEFAULT_APP_SETTINGS.eventHorizonDays, 14, 365),
+    pastEventGraceHours: clampIntSetting(src.pastEventGraceHours, DEFAULT_APP_SETTINGS.pastEventGraceHours, 0, 168),
+    defaultDepartureLocation: depLoc || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
+    coordinatorNotifyEmails: String(src.coordinatorNotifyEmails ?? DEFAULT_APP_SETTINGS.coordinatorNotifyEmails).trim().slice(0, 500),
+    eventsCacheTtlMinutes: clampIntSetting(src.eventsCacheTtlMinutes, DEFAULT_APP_SETTINGS.eventsCacheTtlMinutes, 5, 1440),
+    rosterCacheTtlHours: clampIntSetting(src.rosterCacheTtlHours, DEFAULT_APP_SETTINGS.rosterCacheTtlHours, 1, 168),
+    adultTrainingCacheTtlMinutes: clampIntSetting(src.adultTrainingCacheTtlMinutes, DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes, 5, 1440),
+    eventFormWarmupTtlMinutes: clampIntSetting(src.eventFormWarmupTtlMinutes, DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes, 1, 30),
+    twhSessionTtlMinutes: clampIntSetting(src.twhSessionTtlMinutes, DEFAULT_APP_SETTINGS.twhSessionTtlMinutes, 5, 60),
+    futureParticipationMenuItemId: clampIntSetting(src.futureParticipationMenuItemId, DEFAULT_APP_SETTINGS.futureParticipationMenuItemId, 1, 9999999),
+  };
+}
+
+function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {}) {
+  const norm = normalizeAppSettings(settings);
+  runtimePastEventGraceHours = norm.pastEventGraceHours;
+  cache.eventsTtlMs = norm.eventsCacheTtlMinutes * 60 * 1000;
+  cache.adultTrainingTtlMs = norm.adultTrainingCacheTtlMinutes * 60 * 1000;
+  if (overrideRosterEnv || process.env.ROSTER_CACHE_TTL_MS === undefined) {
+    cache.rosterTtlMs = norm.rosterCacheTtlHours * 3600 * 1000;
+  }
+  EVENT_FORM_TTL_MS = norm.eventFormWarmupTtlMinutes * 60 * 1000;
+  TWH_SESSION_TTL_MS = norm.twhSessionTtlMinutes * 60 * 1000;
+  return norm;
+}
+
+function resetAppSettingsCache() {
+  cachedAppSettings = null;
+  activeAppSettingsPromise = null;
+}
+
+async function getAppSettings({ forceRefresh = false } = {}) {
+  if (!forceRefresh && cachedAppSettings) {
+    return cachedAppSettings;
+  }
+  if (!forceRefresh && activeAppSettingsPromise) {
+    return activeAppSettingsPromise;
+  }
+  activeAppSettingsPromise = (async () => {
+    try {
+      const stored = await storage.readJson(APP_SETTINGS_PATH);
+      const norm = normalizeAppSettings(stored || {});
+      cachedAppSettings = norm;
+      applyAppSettingsToRuntime(norm);
+      return norm;
+    } catch {
+      const fallback = normalizeAppSettings(DEFAULT_APP_SETTINGS);
+      cachedAppSettings = fallback;
+      applyAppSettingsToRuntime(fallback);
+      return fallback;
+    } finally {
+      activeAppSettingsPromise = null;
+    }
+  })();
+  return activeAppSettingsPromise;
+}
+
+async function saveAppSettings(patch = {}, actor = {}) {
+  const prev = await getAppSettings();
+  const merged = normalizeAppSettings({ ...prev, ...(patch || {}) });
+  const nowIso = new Date().toISOString();
+  const actorMeta = {
+    userId: actor?.userId || null,
+    displayName: actor?.displayName || actor?.name || 'Site Admin',
+    authMethod: actor?.authMethod || 'session',
+  };
+  await storage.writeJson(
+    APP_SETTINGS_PATH,
+    {
+      ...merged,
+      updatedAt: nowIso,
+      updatedBy: actorMeta,
+    },
+    `config: update app settings by ${actorMeta.displayName}`,
+  );
+  cachedAppSettings = merged;
+  applyAppSettingsToRuntime(merged, { overrideRosterEnv: true });
+
+  const changes = [];
+  for (const key of Object.keys(DEFAULT_APP_SETTINGS)) {
+    if (prev[key] !== merged[key]) {
+      changes.push({ field: key, from: prev[key], to: merged[key] });
+    }
+  }
+  if (changes.length > 0) {
+    storage.appendAuditEntry('event-settings', {
+      eventId: 'app-settings',
+      entryType: 'setting',
+      action: 'app_settings_update',
+      timestamp: nowIso,
+      actor: actorMeta,
+      changes,
+      summary: `${actorMeta.displayName} updated ${changes.length} app setting(s): ${changes.map((c) => c.field).join(', ')}`,
+    }).catch(() => {});
+  }
+
+  return merged;
+}
 
 app.use(express.json());
 app.use(globalPageAuthMiddleware);
@@ -507,7 +639,6 @@ function getTroopWebHostRootUrl(troopUrl) {
 let cachedTwhSession = null;
 let cachedTwhSessionExpiresAt = 0;
 let cachedTwhSessionKey = '';
-const TWH_SESSION_TTL_MS = 20 * 60 * 1000; // 20 minutes
 
 let twhKeepAliveInterval = null;
 
@@ -1402,6 +1533,7 @@ async function hydrateRosterFromStorage() {
 }
 
 async function getRosterData(forceRefresh = false) {
+  if (!cachedAppSettings) await getAppSettings().catch(() => null);
   // Stale-While-Revalidate: if rosterSummary is already in RAM and forceRefresh is false,
   // return it immediately (<5ms) even if a background TWH refresh is currently in flight.
   if (!forceRefresh && cache.rosterSummary) {
@@ -1499,6 +1631,7 @@ function evaluateStateTrainingStatus(trainingInfo) {
 }
 
 async function getAdultTrainingData(forceRefresh = false) {
+  await getAppSettings().catch(() => null);
   const isTrainingFresh =
     Boolean(cache.adultTrainingMap) &&
     Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs;
@@ -1615,15 +1748,17 @@ function parseEventDate(dateStr) {
   return new Date(year, month, day, hour, min);
 }
 
-async function fetchUpcomingEvents({ days = 90, forceRefresh = false } = {}) {
+async function fetchUpcomingEvents({ days = DEFAULT_APP_SETTINGS.eventHorizonDays, forceRefresh = false, pastEventGraceHours } = {}) {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const effectiveGrace = pastEventGraceHours !== undefined ? pastEventGraceHours : appSettings.pastEventGraceHours;
   const isEventsFresh = Boolean(cache.events) && Date.now() - cache.eventsTimestamp < cache.eventsTtlMs;
   if (!forceRefresh && isEventsFresh) {
-    return filterEventsByDays(cache.events, days);
+    return filterEventsByDays(cache.events, days, effectiveGrace);
   }
 
   if (activeEventsPromise) {
     const events = await activeEventsPromise;
-    return filterEventsByDays(events, days);
+    return filterEventsByDays(events, days, effectiveGrace);
   }
 
   activeEventsPromise = (async () => {
@@ -1717,18 +1852,21 @@ async function fetchUpcomingEvents({ days = 90, forceRefresh = false } = {}) {
 
   try {
     const events = await activeEventsPromise;
-    return filterEventsByDays(events, days);
+    return filterEventsByDays(events, days, effectiveGrace);
   } finally {
     activeEventsPromise = null;
   }
 }
 
-function filterEventsByDays(events, days) {
+function filterEventsByDays(events, days, pastEventGraceHours = 24) {
   if (!days || days <= 0) return events;
   const now = new Date();
-  // Retain events in progress and through at least the day after their end date
-  const cutoffDate = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-  cutoffDate.setHours(0, 0, 0, 0);
+  const graceHours = Number.isFinite(Number(pastEventGraceHours)) ? Math.max(0, Number(pastEventGraceHours)) : 24;
+  // Retain events in progress and through configurable grace hours after their end date
+  const cutoffDate = new Date(now.getTime() - graceHours * 60 * 60 * 1000);
+  if (graceHours >= 24) {
+    cutoffDate.setHours(0, 0, 0, 0);
+  }
 
   const maxFuture = new Date(now.getTime() + days * 24 * 60 * 60 * 1000);
   maxFuture.setHours(23, 59, 59, 999);
@@ -1741,6 +1879,120 @@ function filterEventsByDays(events, days) {
       return endOrStart >= cutoffDate && startOrEnd <= maxFuture;
     })
     .map(({ startDateObj, endDateObj, ...rest }) => rest);
+}
+
+function normShortParticipationDate(dateStr) {
+  const m = String(dateStr || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/);
+  if (!m) return '';
+  return `${String(parseInt(m[1], 10)).padStart(2, '0')}/${String(parseInt(m[2], 10)).padStart(2, '0')}/${m[3].slice(-2)}`;
+}
+
+function normParticipationTitle(titleStr, stripPunct = false) {
+  const base = String(titleStr || '').toLowerCase().trim();
+  if (!stripPunct) return base.replace(/\s+/g, ' ').trim();
+  return base.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function parsePlannedParticipationCsv(csvText, eventsList = []) {
+  const records = parseCsv(String(csvText || ''));
+  const byExact = new Map();
+  const byAlnum = new Map();
+  const uniqueExactTitleCounts = new Map();
+  const uniqueAlnumTitleCounts = new Map();
+  const byUniqueExactTitle = new Map();
+  const byUniqueAlnumTitle = new Map();
+
+  for (const ev of (Array.isArray(eventsList) ? eventsList : [])) {
+    const id = String(ev?.id || '').trim();
+    if (!id) continue;
+    const d = normShortParticipationDate(ev.start);
+    const tExact = normParticipationTitle(ev.title, false);
+    const tAlnum = normParticipationTitle(ev.title, true);
+
+    if (d && tExact) {
+      const k = `${d}|${tExact}`;
+      if (!byExact.has(k)) byExact.set(k, []);
+      byExact.get(k).push(id);
+    }
+    if (d && tAlnum) {
+      const k = `${d}|${tAlnum}`;
+      if (!byAlnum.has(k)) byAlnum.set(k, []);
+      byAlnum.get(k).push(id);
+    }
+    if (tExact) {
+      uniqueExactTitleCounts.set(tExact, (uniqueExactTitleCounts.get(tExact) || 0) + 1);
+      byUniqueExactTitle.set(tExact, id);
+    }
+    if (tAlnum) {
+      uniqueAlnumTitleCounts.set(tAlnum, (uniqueAlnumTitleCounts.get(tAlnum) || 0) + 1);
+      byUniqueAlnumTitle.set(tAlnum, id);
+    }
+  }
+
+  const rows = [];
+  for (const rec of records) {
+    const kind = String(rec[''] || rec.Type || rec.Role || '').trim();
+    const participant = String(rec.Participant || rec.Name || '').trim();
+    const date = String(rec.Date || '').trim();
+    const title = String(rec.Event || '').trim();
+    if (!participant || !title) continue;
+
+    const d = normShortParticipationDate(date);
+    const tExact = normParticipationTitle(title, false);
+    const tAlnum = normParticipationTitle(title, true);
+
+    let eventIds = [];
+    if (d && tExact && byExact.has(`${d}|${tExact}`)) {
+      eventIds = byExact.get(`${d}|${tExact}`).slice();
+    } else if (d && tAlnum && byAlnum.has(`${d}|${tAlnum}`)) {
+      eventIds = byAlnum.get(`${d}|${tAlnum}`).slice();
+    } else if (tExact && uniqueExactTitleCounts.get(tExact) === 1) {
+      eventIds = [byUniqueExactTitle.get(tExact)];
+    } else if (tAlnum && uniqueAlnumTitleCounts.get(tAlnum) === 1) {
+      eventIds = [byUniqueAlnumTitle.get(tAlnum)];
+    }
+
+    rows.push({
+      kind,
+      participant,
+      date,
+      title,
+      eventIds,
+    });
+  }
+
+  return { ok: true, rows };
+}
+
+async function fetchPlannedFutureParticipation({ eventsList = [], menuItemId } = {}) {
+  const settings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const targetMenuId = clampIntSetting(menuItemId, settings.futureParticipationMenuItemId || 59976, 1, 9999999);
+
+  if (!activeParticipationPromise) {
+    activeParticipationPromise = (async () => {
+      const config = getTroopWebHostConfig();
+      let session = await authenticateTroopWebHost(config);
+      let buf = await downloadReportExport(session, targetMenuId);
+      if (!buf) {
+        invalidateTwhSession();
+        session = await authenticateTroopWebHost(config, true);
+        buf = await downloadReportExport(session, targetMenuId);
+      }
+      if (!buf) {
+        throw new Error(`TroopWebHost report Menu_Item_ID=${targetMenuId} could not be retrieved.`);
+      }
+      return buf.toString('utf8');
+    })();
+  }
+
+  try {
+    const csvText = await activeParticipationPromise;
+    return parsePlannedParticipationCsv(csvText, eventsList);
+  } catch (error) {
+    return { ok: false, rows: [], error: error.message || 'Failed to load planned participation.' };
+  } finally {
+    activeParticipationPromise = null;
+  }
 }
 
 function firstMatches(token, candidateFirst) {
@@ -3384,7 +3636,7 @@ function parseDriverComments(drivers, scouts, adults, rosterMembers = [], existi
   };
 }
 
-async function fetchEventSectionCsv({ client, loginUrl, rootUrl, eventId, sectionId }) {
+async function fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId }) {
   const url = new URL(
     `/FormReport.aspx?Menu_Item_ID=45931&Form_ID=259&ID=${eventId}&Stack=2&SectionID=${sectionId}&ReportFormat=CSV`,
     loginUrl,
@@ -3397,26 +3649,34 @@ async function fetchEventSectionCsv({ client, loginUrl, rootUrl, eventId, sectio
       timeout: { request: 15000 },
     });
 
-    const ctype = String(res.headers['content-type'] || '');
+    const ctype = String(res.headers['content-type'] || '').toLowerCase();
     if (res.statusCode >= 200 && res.statusCode < 300 && !ctype.includes('text/html')) {
-      return res.body.toString('utf8');
+      return { text: res.body.toString('utf8'), authExpired: false };
     }
-  } catch (err) {
-    // Fallback: ignore or log
+    return { text: '', authExpired: ctype.includes('text/html') || res.statusCode === 302 || res.statusCode === 401 || res.statusCode === 403 };
+  } catch {
+    return { text: '', authExpired: true };
   }
-  return '';
 }
 
-async function fetchEventCarpoolDetails({ eventId, forceRefresh = false }) {
+async function fetchEventSectionCsv(opts) {
+  const res = await fetchEventSectionCsvWithStatus(opts);
+  return res.text;
+}
+
+async function fetchEventCarpoolDetails({ eventId, forceRefresh = false, skipTraining = false }) {
   if (!eventId) {
     throw new Error('Event ID is required.');
   }
 
   // Note: Server-side carpool memory caching is shelved due to container lifecycle / spin-up characteristics on Render.
   // Every request fetches live from TroopWebHost, retaining activeCarpoolPromises to deduplicate concurrent in-flight requests.
-
-  if (activeCarpoolPromises.has(eventId)) {
-    return activeCarpoolPromises.get(eventId);
+  const inFlightKey = skipTraining ? `${eventId}:summary` : String(eventId);
+  if (activeCarpoolPromises.has(inFlightKey)) {
+    return activeCarpoolPromises.get(inFlightKey);
+  }
+  if (skipTraining && activeCarpoolPromises.has(String(eventId))) {
+    return activeCarpoolPromises.get(String(eventId));
   }
 
   const fetchPromise = (async () => {
@@ -3424,25 +3684,31 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false }) {
     const session = await authenticateTroopWebHost(config);
     const { client, loginUrl, rootUrl } = session;
 
-    // Fetch drivers (38199), adults (730), scouts (967), and adult training (1243) in parallel
-    let [driversCsv, adultsCsv, scoutsCsv, adultTrainingMap] = await Promise.all([
-      fetchEventSectionCsv({ client, loginUrl, rootUrl, eventId, sectionId: 38199 }),
-      fetchEventSectionCsv({ client, loginUrl, rootUrl, eventId, sectionId: 730 }),
-      fetchEventSectionCsv({ client, loginUrl, rootUrl, eventId, sectionId: 967 }),
-      getAdultTrainingData(forceRefresh),
+    // Fetch drivers (38199), adults (730), scouts (967), and optionally adult training in parallel
+    let [driversRes, adultsRes, scoutsRes, adultTrainingMap] = await Promise.all([
+      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId: 38199 }),
+      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId: 730 }),
+      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId: 967 }),
+      skipTraining ? Promise.resolve(cache.adultTrainingMap || new Map()) : getAdultTrainingData(forceRefresh),
     ]);
 
-    // If all CSV reports are empty, session may have expired on TWH. Re-authenticate fresh and retry once
-    if (!driversCsv && !adultsCsv && !scoutsCsv) {
+    // Only re-authenticate if TWH actually indicated expired session (HTML login page / HTTP auth error),
+    // NOT merely because an upcoming event legitimately has 0 signups yet.
+    const authExpired = driversRes.authExpired || adultsRes.authExpired || scoutsRes.authExpired;
+    if (authExpired) {
       invalidateTwhSession();
       const freshSession = await authenticateTroopWebHost(config, true);
-      [driversCsv, adultsCsv, scoutsCsv, adultTrainingMap] = await Promise.all([
-        fetchEventSectionCsv({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 38199 }),
-        fetchEventSectionCsv({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 730 }),
-        fetchEventSectionCsv({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 967 }),
-        getAdultTrainingData(true),
+      [driversRes, adultsRes, scoutsRes, adultTrainingMap] = await Promise.all([
+        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 38199 }),
+        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 730 }),
+        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 967 }),
+        skipTraining ? Promise.resolve(cache.adultTrainingMap || new Map()) : getAdultTrainingData(true),
       ]);
     }
+
+    const driversCsv = driversRes.text;
+    const adultsCsv = adultsRes.text;
+    const scoutsCsv = scoutsRes.text;
 
     const rawDrivers = parseCsv(driversCsv);
     const rawAdults = parseCsv(adultsCsv);
@@ -3806,11 +4072,11 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false }) {
     return result;
   })();
 
-  activeCarpoolPromises.set(eventId, fetchPromise);
+  activeCarpoolPromises.set(inFlightKey, fetchPromise);
   try {
     return await fetchPromise;
   } finally {
-    activeCarpoolPromises.delete(eventId);
+    activeCarpoolPromises.delete(inFlightKey);
   }
 }
 
@@ -4352,8 +4618,57 @@ async function readEventSettings() {
   }
 }
 
+function formatCompactDisplayName(fullName, nameMap = {}) {
+  const raw = String(fullName || '').trim();
+  if (!raw) return '';
+  const mapped = nameMap?.[raw];
+  if (typeof mapped === 'string' && mapped.trim()) return mapped.trim();
+  if (mapped && typeof mapped === 'object') {
+    const s = mapped.compact || mapped.short || mapped.shortName || mapped.display || '';
+    if (typeof s === 'string' && s.trim()) return s.trim();
+  }
+  if (raw.includes(',')) {
+    const [l, f] = raw.split(',').map((x) => x.trim());
+    const first = (f || '').split(/\s+/)[0] || '';
+    return first && l ? `${first} ${l[0]}.` : raw;
+  }
+  const parts = raw.split(/\s+/);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : raw;
+}
+
+function getUserMatchIdentity(user) {
+  const myName = String(user?.name || user?.displayName || '').trim();
+  const relatedNames = (Array.isArray(user?.relatedScouts) ? user.relatedScouts : [])
+    .map((r) => (typeof r === 'string' ? r : (r?.name || r?.displayName || '')))
+    .filter(Boolean);
+  return { myName, relatedNames };
+}
+
+function enrichEventsWithCarpoolSettings(rawEvents, settings = {}) {
+  return (Array.isArray(rawEvents) ? rawEvents : []).map((ev) => {
+    const setting = settings[String(ev.id)];
+    const isCarpoolHeuristic = Boolean(ev.isCarpoolCandidate);
+    const carpoolOverride = typeof setting?.carpoolEnabled === 'boolean' ? setting.carpoolEnabled : null;
+    return {
+      ...ev,
+      isCarpoolHeuristic,
+      carpoolOverride,
+      isCarpoolCandidate: carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic,
+      carpoolUpdatedAt: setting?.updatedAt || null,
+      carpoolUpdatedBy: setting?.updatedBy || null,
+    };
+  });
+}
+
+function findMatchingDriverSidecar(eventState, myName) {
+  if (!myName || !eventState?.drivers) return null;
+  const key = Object.keys(eventState.drivers).find((k) => areExactSamePersonName(k, myName));
+  return key ? eventState.drivers[key] : null;
+}
+
 app.get('/api/events', requireAppAuth, async (req, res) => {
-  const days = req.query.days ? parseInt(req.query.days, 10) : 90;
+  const appSettings = await getAppSettings();
+  const days = req.query.days ? parseInt(req.query.days, 10) : appSettings.eventHorizonDays;
   const forceRefresh = req.query.forceRefresh === 'true';
 
   try {
@@ -4363,24 +4678,51 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
   }
 
   try {
-    const [rawEvents, settings] = await Promise.all([
-      fetchUpcomingEvents({ days, forceRefresh }),
+    const [rawEvents, settings, existingSidecarIds] = await Promise.all([
+      fetchUpcomingEvents({ days, forceRefresh, pastEventGraceHours: appSettings.pastEventGraceHours }),
       readEventSettings(),
+      storage.listEventStateIds().catch(() => new Set()),
     ]);
-    const events = rawEvents.map((ev) => {
-      const setting = settings[String(ev.id)];
-      const isCarpoolHeuristic = Boolean(ev.isCarpoolCandidate);
-      const carpoolOverride = typeof setting?.carpoolEnabled === 'boolean' ? setting.carpoolEnabled : null;
-      return {
-        ...ev,
-        isCarpoolHeuristic,
-        carpoolOverride,
-        isCarpoolCandidate: carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic,
-        carpoolUpdatedAt: setting?.updatedAt || null,
-        carpoolUpdatedBy: setting?.updatedBy || null,
-      };
+    const events = enrichEventsWithCarpoolSettings(rawEvents, settings);
+
+    // Stage 1 Instant Sidecar Pass: immediately hydrate saved My Car cards for events that have sidecars on disk
+    const { myName } = getUserMatchIdentity(req.user);
+    const sidecarSummaries = {};
+    if (myName && existingSidecarIds.size > 0) {
+      const candidateSidecars = events.filter((ev) => ev.isCarpoolCandidate && existingSidecarIds.has(String(ev.id)));
+      await Promise.all(candidateSidecars.map(async (ev) => {
+        try {
+          const eventState = await storage.getEventState(ev.id);
+          const mySidecar = findMatchingDriverSidecar(eventState, myName);
+          if (!mySidecar) return;
+          const { myCar, isDriving } = buildCanonicalMyCarSummary({
+            myDriver: null,
+            myAdult: null,
+            mySidecar,
+            eventMeta: ev,
+            nameMap: {},
+            defaultDepartureLocation: appSettings.defaultDepartureLocation,
+          });
+          if (myCar) {
+            sidecarSummaries[String(ev.id)] = {
+              isSignedUp: Boolean(isDriving || myCar.attending === 'Y'),
+              isDriving,
+              fromSidecar: true,
+              myCar,
+              myScouts: [],
+            };
+          }
+        } catch {
+          // Non-fatal
+        }
+      }));
+    }
+
+    return res.status(200).json({
+      events,
+      sidecarSummaries,
+      eventHorizonDays: days,
     });
-    return res.status(200).json({ events });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to retrieve upcoming events.' });
   }
@@ -4392,29 +4734,13 @@ function buildCanonicalMyCarSummary({
   mySidecar = null,
   eventMeta = null,
   nameMap = {},
+  defaultDepartureLocation = DEFAULT_APP_SETTINGS.defaultDepartureLocation,
 } = {}) {
   if (!myDriver && !mySidecar) {
     return { myCar: null, isDriving: false };
   }
 
-  const compactLabel = (fullName) => {
-    const raw = String(fullName || '').trim();
-    if (!raw) return '';
-    const mapped = nameMap?.[raw];
-    if (typeof mapped === 'string' && mapped.trim()) return mapped.trim();
-    if (mapped && typeof mapped === 'object') {
-      const s = mapped.compact || mapped.short || mapped.shortName || mapped.display || '';
-      if (typeof s === 'string' && s.trim()) return s.trim();
-    }
-    if (raw.includes(',')) {
-      const [l, f] = raw.split(',').map((x) => x.trim());
-      const first = (f || '').split(/\s+/)[0] || '';
-      return first && l ? `${first} ${l[0]}.` : raw;
-    }
-    const parts = raw.split(/\s+/);
-    return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : raw;
-  };
-
+  const fallbackPlace = String(defaultDepartureLocation || DEFAULT_APP_SETTINGS.defaultDepartureLocation).trim() || 'Scout Cabin';
   const rawPlan = String(mySidecar?.drivingToFrom || myDriver?.drivingToFrom || 'To and From').trim();
   const isNotDriving = /^not\s*driving$/i.test(rawPlan);
   const isToOnly = /^to(\s*only)?$/i.test(rawPlan);
@@ -4450,8 +4776,8 @@ function buildCanonicalMyCarSummary({
 
   const defaultStart = String(eventMeta?.start || '').trim();
   const defaultEnd = String(eventMeta?.end || '').trim();
-  const departureToPlace = String(mySidecar?.departureToPlace || '').trim() || 'Scout Cabin';
-  const departureFromPlace = String(mySidecar?.departureFromPlace || '').trim() || 'Scout Cabin';
+  const departureToPlace = String(mySidecar?.departureToPlace || '').trim() || fallbackPlace;
+  const departureFromPlace = String(mySidecar?.departureFromPlace || '').trim() || fallbackPlace;
   const departureToTime = String(mySidecar?.departureToTime || '').trim() || defaultStart;
   const departureFromTime = String(mySidecar?.departureFromTime || '').trim() || defaultEnd;
 
@@ -4462,8 +4788,8 @@ function buildCanonicalMyCarSummary({
       attending,
       toSeats,
       fromSeats,
-      toRiders: toRidersRaw.map((n) => ({ name: n, compact: compactLabel(n) })),
-      fromRiders: fromRidersRaw.map((n) => ({ name: n, compact: compactLabel(n) })),
+      toRiders: toRidersRaw.map((n) => ({ name: n, compact: formatCompactDisplayName(n, nameMap) })),
+      fromRiders: fromRidersRaw.map((n) => ({ name: n, compact: formatCompactDisplayName(n, nameMap) })),
       openSeatsTo,
       openSeatsFrom,
       departureToTime,
@@ -4476,9 +4802,129 @@ function buildCanonicalMyCarSummary({
   };
 }
 
+app.get('/api/events/my-signups', requireAppAuth, async (req, res) => {
+  const appSettings = await getAppSettings();
+  const days = req.query.days ? parseInt(req.query.days, 10) : appSettings.eventHorizonDays;
+
+  try {
+    getTroopWebHostConfig();
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
+  }
+
+  try {
+    const [rawEvents, eventSettings, existingSidecarIds] = await Promise.all([
+      fetchUpcomingEvents({ days, forceRefresh: false, pastEventGraceHours: appSettings.pastEventGraceHours }),
+      readEventSettings(),
+      storage.listEventStateIds().catch(() => new Set()),
+    ]);
+    const events = enrichEventsWithCarpoolSettings(rawEvents, eventSettings);
+    const carpoolEvents = events.filter((ev) => ev.isCarpoolCandidate);
+    const carpoolById = new Map(carpoolEvents.map((ev) => [String(ev.id), ev]));
+    const carpoolEventIds = carpoolEvents.map((ev) => String(ev.id));
+
+    const { myName, relatedNames } = getUserMatchIdentity(req.user);
+    const participation = await fetchPlannedFutureParticipation({
+      eventsList: events,
+      menuItemId: appSettings.futureParticipationMenuItemId,
+    });
+
+    if (!participation.ok) {
+      return res.status(200).json({
+        discoverySource: 'fallback',
+        matchedEventIds: carpoolEventIds.slice(0, 15),
+        preliminarySummaries: {},
+        scannedCount: carpoolEventIds.length,
+      });
+    }
+
+    const matchedSet = new Set();
+    const scoutsByEvent = new Map();
+    const myAdultPresentByEvent = new Set();
+
+    for (const row of participation.rows) {
+      const isMe = Boolean(myName && areExactSamePersonName(row.participant, myName));
+      const isMyScout = relatedNames.some((rn) => areExactSamePersonName(row.participant, rn));
+      if (!isMe && !isMyScout) continue;
+
+      for (const rawEvId of row.eventIds) {
+        const evId = String(rawEvId);
+        if (!carpoolById.has(evId)) continue;
+        matchedSet.add(evId);
+
+        if (isMe && String(row.kind).toLowerCase() === 'adult') {
+          myAdultPresentByEvent.add(evId);
+        }
+        if (isMyScout || String(row.kind).toLowerCase() === 'scout') {
+          if (!scoutsByEvent.has(evId)) scoutsByEvent.set(evId, []);
+          const list = scoutsByEvent.get(evId);
+          if (!list.some((s) => areExactSamePersonName(s.name, row.participant))) {
+            list.push({
+              name: row.participant,
+              compact: formatCompactDisplayName(row.participant),
+              rideStatus: 'unassigned',
+              assignedDriverTo: '',
+              assignedDriverFrom: '',
+            });
+          }
+        }
+      }
+    }
+
+    // Also include any event where user has a saved sidecar (e.g., Driving Only with Attending=N)
+    const sidecarSummaryById = {};
+    if (myName && existingSidecarIds.size > 0) {
+      const sidecarCandidates = carpoolEventIds.filter((id) => existingSidecarIds.has(id));
+      await Promise.all(sidecarCandidates.map(async (evId) => {
+        try {
+          const eventState = await storage.getEventState(evId);
+          const mySidecar = findMatchingDriverSidecar(eventState, myName);
+          if (!mySidecar) return;
+          const { myCar, isDriving } = buildCanonicalMyCarSummary({
+            myDriver: null,
+            myAdult: null,
+            mySidecar,
+            eventMeta: carpoolById.get(evId) || null,
+            nameMap: {},
+            defaultDepartureLocation: appSettings.defaultDepartureLocation,
+          });
+          if (isDriving || (myCar && myCar.attending === 'Y')) {
+            matchedSet.add(evId);
+            sidecarSummaryById[evId] = { myCar, isDriving };
+          }
+        } catch {
+          // Non-fatal
+        }
+      }));
+    }
+
+    const matchedEventIds = carpoolEventIds.filter((id) => matchedSet.has(id));
+    const preliminarySummaries = {};
+    for (const evId of matchedEventIds) {
+      const sideInfo = sidecarSummaryById[evId] || null;
+      preliminarySummaries[evId] = {
+        isSignedUp: true,
+        isDriving: Boolean(sideInfo?.isDriving),
+        preliminary: true,
+        myCar: sideInfo?.myCar || null,
+        myScouts: scoutsByEvent.get(evId) || [],
+      };
+    }
+
+    return res.status(200).json({
+      discoverySource: 'twh_59976',
+      matchedEventIds,
+      preliminarySummaries,
+      scannedCount: carpoolEventIds.length,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to discover planned signups.' });
+  }
+});
+
 app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
   const rawIds = String(req.query.ids || '').split(',').map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
-  const ids = Array.from(new Set(rawIds)).slice(0, 15);
+  const ids = Array.from(new Set(rawIds)).slice(0, 30);
   if (!ids.length) {
     return res.status(200).json({ summaries: {} });
   }
@@ -4489,28 +4935,9 @@ app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
     return res.status(500).json({ error: error.message });
   }
 
-  const myName = String(req.user?.name || req.user?.displayName || '').trim();
-  const relatedNames = (Array.isArray(req.user?.relatedScouts) ? req.user.relatedScouts : [])
-    .map((r) => (typeof r === 'string' ? r : (r?.name || r?.displayName || '')))
-    .filter(Boolean);
-
-  const compactLabel = (fullName, nameMap) => {
-    const raw = String(fullName || '').trim();
-    if (!raw) return '';
-    const mapped = nameMap?.[raw];
-    if (typeof mapped === 'string' && mapped.trim()) return mapped.trim();
-    if (mapped && typeof mapped === 'object') {
-      const s = mapped.compact || mapped.short || mapped.shortName || mapped.display || '';
-      if (typeof s === 'string' && s.trim()) return s.trim();
-    }
-    if (raw.includes(',')) {
-      const [l, f] = raw.split(',').map((x) => x.trim());
-      const first = (f || '').split(/\s+/)[0] || '';
-      return first && l ? `${first} ${l[0]}.` : raw;
-    }
-    const parts = raw.split(/\s+/);
-    return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : raw;
-  };
+  const appSettings = await getAppSettings();
+  const existingSidecarIds = await storage.listEventStateIds().catch(() => new Set());
+  const { myName, relatedNames } = getUserMatchIdentity(req.user);
 
   const summaries = {};
   const CONCURRENCY = 3;
@@ -4521,8 +4948,10 @@ app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
       const eventId = ids[idx++];
       try {
         const [carpool, eventState] = await Promise.all([
-          fetchEventCarpoolDetails({ eventId, forceRefresh: false }),
-          storage.getEventState(eventId).catch(() => null),
+          fetchEventCarpoolDetails({ eventId, forceRefresh: false, skipTraining: true }),
+          existingSidecarIds.has(String(eventId))
+            ? storage.getEventState(eventId).catch(() => null)
+            : Promise.resolve(null),
         ]);
         const nameMap = carpool.nameMap || {};
         const drivers = Array.isArray(carpool.drivers) ? carpool.drivers : [];
@@ -4531,11 +4960,7 @@ app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
 
         const myDriver = myName ? drivers.find((d) => areExactSamePersonName(d.name, myName)) : null;
         const myAdult = myName ? adults.find((a) => areExactSamePersonName(a.name, myName)) : null;
-        const sidecarDrivers = eventState?.drivers || {};
-        const mySidecarKey = myName
-          ? Object.keys(sidecarDrivers).find((k) => areExactSamePersonName(k, myName))
-          : null;
-        const mySidecar = mySidecarKey ? sidecarDrivers[mySidecarKey] : null;
+        const mySidecar = findMatchingDriverSidecar(eventState, myName);
 
         const myScouts = scouts
           .filter((s) => s.attending !== 'N' && (
@@ -4544,10 +4969,10 @@ app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
           ))
           .map((s) => ({
             name: s.name,
-            compact: compactLabel(s.name, nameMap),
+            compact: formatCompactDisplayName(s.name, nameMap),
             rideStatus: s.rideStatus || 'unassigned',
-            assignedDriverTo: s.assignedDriverTo ? compactLabel(s.assignedDriverTo, nameMap) : '',
-            assignedDriverFrom: s.assignedDriverFrom ? compactLabel(s.assignedDriverFrom, nameMap) : '',
+            assignedDriverTo: s.assignedDriverTo ? formatCompactDisplayName(s.assignedDriverTo, nameMap) : '',
+            assignedDriverFrom: s.assignedDriverFrom ? formatCompactDisplayName(s.assignedDriverFrom, nameMap) : '',
           }));
 
         const { myCar, isDriving } = buildCanonicalMyCarSummary({
@@ -4556,6 +4981,7 @@ app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
           mySidecar,
           eventMeta: carpool.meta || null,
           nameMap,
+          defaultDepartureLocation: appSettings.defaultDepartureLocation,
         });
 
         const isAdultAttending = Boolean(myAdult && myAdult.attending !== 'N');
@@ -4876,9 +5302,9 @@ function areCommentsFunctionallyEquivalent(c1, c2) {
 
 const cachedEventForms = new Map(); // eventId -> { eventId, html, actionUrl, signupDetailUrl, fetchedAt, durationMs }
 const activeWarmupPromises = new Map(); // eventId -> Promise
-const EVENT_FORM_TTL_MS = 3 * 60 * 1000; // 3 minutes
 
 async function getWarmedEventForm(eventId, forceFresh = false) {
+  if (!cachedAppSettings) await getAppSettings().catch(() => null);
   const normId = String(eventId);
   const cached = cachedEventForms.get(normId);
   const now = Date.now();
@@ -5707,12 +6133,14 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
       const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
       const host = req.headers['x-forwarded-host'] || req.get('host') || '';
       const appBaseUrl = host ? `${protocol}://${host}` : '';
+      const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
       notification = await notifier.notifyConflict({
         eventId,
         eventTitle: carpool?.meta?.title || '',
         actor: user,
         driverName: canonicalDriverName,
         conflicts,
+        extraRecipients: appSettings.coordinatorNotifyEmails || '',
         appBaseUrl,
       });
     }
@@ -5764,11 +6192,13 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
 
 app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
   try {
-    const [cacheFiles, eventFiles, auditFiles, eventSettings] = await Promise.all([
+    const [cacheFiles, eventFiles, auditFiles, configFiles, eventSettings, appSettings] = await Promise.all([
       storage.listFiles('cache'),
       storage.listFiles('events'),
       storage.listFiles('audit'),
+      storage.listFiles('config'),
       readEventSettings(),
+      getAppSettings(),
     ]);
 
     const summary = cache.rosterSummary;
@@ -5815,7 +6245,9 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
         cache: cacheFiles,
         events: eventFiles,
         audit: auditFiles,
+        config: configFiles,
       },
+      appSettings,
       rosterCache: {
         hasInMemorySummary: Boolean(summary),
         cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
@@ -5837,7 +6269,7 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
         prunableCount: settingsEntries.filter((e) => e.isPastOrMissing).length,
         entries: settingsEntries,
       },
-      notifications: notifier.getStatus(),
+      notifications: notifier.getStatus(appSettings.coordinatorNotifyEmails),
     });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to load admin overview.' });
@@ -5961,18 +6393,46 @@ app.post('/api/admin/event-settings/prune', requireAdminAuth, async (req, res) =
   }
 });
 
+app.get('/api/admin/settings', requireAdminAuth, async (req, res) => {
+  try {
+    const settings = await getAppSettings();
+    return res.json({
+      settings,
+      defaults: DEFAULT_APP_SETTINGS,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to load app settings.' });
+  }
+});
+
+app.post('/api/admin/settings', requireAdminAuth, async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const patch = body.reset === true ? DEFAULT_APP_SETTINGS : (body.settings || body);
+    const settings = await saveAppSettings(patch, req.user);
+    return res.json({
+      ok: true,
+      settings,
+      defaults: DEFAULT_APP_SETTINGS,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to save app settings.' });
+  }
+});
+
 app.post('/api/admin/notifications/test', requireAdminAuth, async (req, res) => {
   try {
     const to = req.body?.to || undefined;
-    const status = notifier.getStatus();
-    const recipients = to || undefined;
+    const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const status = notifier.getStatus(appSettings.coordinatorNotifyEmails);
+    const recipients = to || (status.coordinatorRecipients?.length ? status.coordinatorRecipients : undefined);
     const result = await notifier.sendEmail({
       to: recipients || process.env.NOTIFY_COORDINATOR_EMAILS || '',
       subject: '[Troop 402 Carpool] Test Email Notification',
       text: `This is a test notification from Troop 402 Carpool Admin Console (provider: ${status.provider}).`,
       html: `<p>This is a <strong>test notification</strong> from Troop 402 Carpool Admin Console (provider: <code>${status.provider}</code>).</p>`,
     });
-    return res.json({ ok: result.delivered, status: notifier.getStatus(), result });
+    return res.json({ ok: result.delivered, status: notifier.getStatus(appSettings.coordinatorNotifyEmails), result });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to send test notification.' });
   }
@@ -6162,6 +6622,12 @@ export {
   cleanAndDedupePhones,
   areExactSamePersonName,
   buildCanonicalMyCarSummary,
+  parsePlannedParticipationCsv,
+  fetchEventSectionCsvWithStatus,
+  getAppSettings,
+  saveAppSettings,
+  resetAppSettingsCache,
+  DEFAULT_APP_SETTINGS,
 };
 
 const isMainModule = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
