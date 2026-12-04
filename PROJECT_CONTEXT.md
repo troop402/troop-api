@@ -15,13 +15,19 @@ The core vision established during early brainstorming:
   - **Local Development Policy ("dev" = Local Unraid):** The user is only ever running "dev" on local. When the user says "dev", that explicitly and exclusively means their local Unraid development environment running via npm (`npm run dev`). By default, all active iteration, commits, refactoring, and testing remain strictly local in this development environment on the local `main` branch. The AI MUST NOT push to GitHub (`origin/main`), open a PR, or deploy to live/production (Render) unless the user explicitly instructs to push to live.
   - **Summary URL Delivery:** Whenever changes are summarized, the AI assistant supplies clickable URLs to the relevant endpoints:
     - **Local dev** (Unraid box on **PORT 3080**, query parameter `?id=:id` required):
+      - Events Home: `http://unraid:3080/`
+      - My Car Wizard: `http://unraid:3080/driver.html?id=:id`
       - Coordinator: `http://unraid:3080/coordinator.html?id=:id`
       - Carpool View: `http://unraid:3080/carpool.html?id=:id`
-      - Manager Console: `http://unraid:3080/manager.html`
-    - **Live Render** (after PR merge):
+      - Site Admin Console (`/manager` redirects here): `http://unraid:3080/admin.html`
+      - Living Style Guide: `http://unraid:3080/style-guide.html`
+    - **Live Render** (after PR merge to `main`):
+      - Events Home: `https://troop402-api.onrender.com/`
+      - My Car Wizard: `https://troop402-api.onrender.com/driver.html?id=:id`
       - Coordinator: `https://troop402-api.onrender.com/coordinator.html?id=:id`
       - Carpool View: `https://troop402-api.onrender.com/carpool.html?id=:id`
-      - Manager Console: `https://troop402-api.onrender.com/manager.html`
+      - Site Admin Console: `https://troop402-api.onrender.com/admin.html`
+      - Living Style Guide: `https://troop402-api.onrender.com/style-guide.html`
 - **Alpha Framing:** The project is in active alpha development (`0.2.0-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
 
 ---
@@ -93,45 +99,29 @@ To prevent architectural drift and regressions across sessions, the repository m
 
 ## 5. Current State & Roadmap
 
-### Current Status: `0.3.0-alpha` (Branch `feat/security-auth`)
-* **Two-Tier Authentication Architecture**:
-  - **Tier 1 (Troop Application Key)**: Shared `x-troop-key` HTTP header (or `?key=` query param for direct browser file downloads) required across all read endpoints (`/api/roster/summary`, `/api/export-roster`, `/api/events`, `/api/events/:id/carpool`, `/api/events/:id/carpool.xlsx`, `/api/events/:id/tabular.xlsx`, `/api/events/:id/twh-status`). Dev fallback is `troop402-app-access`. Unauthenticated calls receive HTTP 401.
-  - **Tier 2 (Coordinator Password & Session Token)**: Write operations (`POST /api/events/:id/driver-update`) strictly require an `Authorization: Bearer <token>` signed HMAC session token issued by `POST /api/auth/coordinator-login` using the coordinator password (`COORDINATOR_PASSWORD=Riptide` in `.env`). Server strictly fails fast on boot without fallback if unset. Session tokens feature a configurable idle timeout defaulting to 25 minutes (1500 seconds / 1,500,000 ms; configurable via `COORDINATOR_IDLE_TIMEOUT_MINUTES` or `COORDINATOR_IDLE_TIMEOUT_MS`) and a configurable absolute session cap of 24 hours (`COORDINATOR_MAX_SESSION_HOURS` / `COORDINATOR_MAX_SESSION_MS`).
-  - **Visual Full-Page Lockout Overlay**: The Coordinator Worksheet (`/coordinator.html`) renders unauthenticated states with a full-page modal (`#coordinatorLockOverlay`) before any data loading indicator. Client utility `coordinatorFetch()` proactively checks session freshness, prompts with context-specific messages, and automatically retries upon authentication challenge.
-* **Shelved Server-Side In-Memory Carpool Cache**:
-  - Server in-memory carpool cache TTL set to 0 (`carpoolTtlMs: 0`). The Node server always queries TroopWebHost live on event carpool requests.
-  - Prominent floating refresh toast notification (`🔄 Checking...`, `✅ Up to date...`, `✨ Updated with latest...`, `⚠️ Error...`) provides continuous visual status feedback on both `carpool.html` and `coordinator.html`.
-* **UI Architecture Split**:
-  - `public/index.html`: Clean, minimal, neutral public status landing page with zero sensitive scout/roster data exposed.
-  - `public/manager.html`: Internal manager console with roster sync stats, raw CSV export downloads, and event carpool launcher with Carpool Candidates filtering.
-  - `public/carpool.html?id=:id`: Dedicated shareable event carpool and departure clipboard page. Clean URL `/carpool/:id` automatically redirects.
-  - `public/coordinator.html?id=:id`: Dedicated interactive Coordinator Worksheet replicating the traditional Lake Berryessa 1-9 scout slot grid with live in-browser reassignment and real-time capacity meters. Clean URL `/coordinator/:id` automatically redirects.
-  - `GET /api/events/:id/carpool.xlsx`: One-click pre-populated Excel spreadsheet generator replicating the Lake Berryessa coordinator workbook layout with locked, pristine formulas.
-* **Driver Safety & Youth Protection Compliance**:
-  - Drivers cross-referenced with the Attending Adults section to inspect `sytStatus` (SYT/YPT Youth Protection), `stateTraining` (California AB 506 mandated reporter training), and `bsaRegistered`.
-  - Visual status badges and warning highlights on drivers whose training is not 'Current'.
-  - Top-level alert banner if any registered driver is non-compliant (`nonCompliantDriversCount`).
-* **Driver Comment Intelligence & Name Collision Detection (`parseDriverComments`)**:
-  - Layered name resolution:
-    1. Full-name matches (e.g. "Maddie Curran", "Allison Annis") &rarr; `status: 'confirmed'`.
-    2. Family surname matches (e.g. driver Amanda Renno matching Mackenzie Renno) &rarr; `status: 'family_match'`.
-    3. Unique first-name matches (e.g. "Gwyneth", "Alina") &rarr; `status: 'unique_first'`.
-    4. Ambiguous first-name collisions (e.g. driver noting "Anya" or "Mila" when multiple attending scouts share that first name) &rarr; prevents blind assignment, flags the collision in `clarificationsNeeded`, generates an alert for leaders to clarify with the driver, and marks affected scouts as `rideStatus: 'ambiguous'`.
-  - Itemizes claimed scouts and adult passengers per car.
-  - Detects explicit open seat notes (e.g. `"and 2 more"`, `"space for 3"`).
-  - Calculates remaining open seats per vehicle.
-  - Maps each scout to their assigned driver (`🚗 Riding with...` vs `⚠️ Needs Ride` vs `⚠️ Mentioned in Note (Clarification Needed)`).
-* **Scout-Centric Ride Capacity**:
-  - Seat balance calculated strictly against attending scouts and adult ride-alongs: `totalSeatsOffered - (totalScouts + adultRidersCount)`.
-  - Non-driver adults assumed to drive themselves unless listed in a driver note.
-* **Event Lifecycle & Smart Filtering**:
-  - Events retained in calendar view while in progress and until at least 24 hours after their end date for return trip carpooling.
-  - `isCarpoolCandidate` boolean flags offsite trips and excludes routine `Location: CABIN` meetings and informational placeholders.
+### Current Status: `0.2.0-alpha` (`main` through PR #34 / `ee92c51`)
+* **4-Capability Global Auth & Persistent Cookie Sessions**:
+  - Users log in at `/login` using **TroopWebHost credentials** (`POST /api/auth/login/twh`), **Phone + Family Selector** (`POST /api/auth/login/phone/start` + `/select`), or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`).
+  - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are resolved dynamically from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster). Programmatic `x-troop-key` headers and coordinator Bearer tokens (`COORDINATOR_PASSWORD`) remain supported for backwards compatibility.
+  - Shared top bar (`public/shared/auth.js`, `public/shared/ui.css`, `public/shared/person-utils.js`) provides unified navigation, mobile drawer, top-bar sync status pill (`↻` / `✓` / `✨` / `⚠`), and Site Admin **View As Role** preview switching (`POST /api/auth/preview-role`).
+* **Pluggable Persistent Storage (`storage.js`)**:
+  - Supports `fs`, `github` (via private `troop-api-data` repo), `hybrid` (local disk + GitHub Pull/Push sync), and `memory` fallback across canonical paths: `config/app-settings.json`, `cache/roster-bundle.json`, `events/event-settings.json`, `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl`, and `audit/audit-event-<id>.jsonl`.
+* **Live-Query Freshness Policy + Progressive 6-Month Event & Signup Discovery**:
+  - Server-side carpool caching remains OFF (`carpoolTtlMs: 0`) so live user edits never suffer stale delays.
+  - Events Home (`/`, `public/index.html`) loads in 3 progressive stages inside one outer `trackSync`: (1) `localStorage` + Stage 1 server `sidecarSummaries` (`GET /api/events`, default `180`-day horizon), (2) Stage 2a live TWH `Menu_Item_ID=59976` (*Planned Participation In Future Events*) discovery + sidecar check (`GET /api/events/my-signups`), and (3) Stage 2b chunk-of-3 `/api/events/my-summary` hydration (`skipTraining: true`).
+* **Unified Mobile-First UI & Site Admin Console**:
+  - `/index.html`: Unified authenticated Events Home with `My Car` / `Signed-Up Scout` highlighted summary cards, `🚗🚗 All Cars` shared drawer (`all-cars-drawer.js`), `🚘 My Car` link, and `📊 Reports ▾` menu, using canonical server `ev.isCarpoolCandidate` + manual overrides.
+  - `/driver.html?id=:id`: Mobile-first 3-step `🚘 My Car` wizard strictly self-scoped via `POST /api/events/:id/my-driver-update`.
+  - `/carpool.html?id=:id`: Shareable event carpool view & sortable/searchable attending scouts waitlist table.
+  - `/coordinator.html?id=:id`: Desktop spreadsheet Coordinator Worksheet (`1-9` slots, optimistic concurrency, pre-warmed forms, `🕒 History` JSONL audit drawer, `.xlsx` exports).
+  - `/admin.html` (`/manager` redirects here): Site-Admin-only 6-tab console (**📦 Storage & Sync**, **👥 Roster & Cache**, **🏕️ Events & Overrides**, **📜 Audit Logs**, **✉️ Notifications**, and **⚙️ Settings** backed by `config/app-settings.json`).
+  - `/style-guide.html`: Living Visual Style Guide enforced by `tests/smoke.test.js` Style-Guide-First CI parity checks.
+* **Pluggable Conflict Email Notifications (`notifications.js`)**:
+  - Dispatches coordinator conflict emails on rider reassignment (and Admin test emails) via **Resend HTTPS API** or **Gmail / SMTP** (`nodemailer`), gracefully falling back to in-app JSONL audit logs when unconfigured.
 * **Hosting & Environment**:
   - Target Troop: `https://www.troopwebhost.org/Troop402lafayette/` (Troop 402 Lafayette, CA).
-  - Render URL Behavior: Render default `*.onrender.com` subdomains are permanently allocated at web service creation time and do not change when the service display name is edited. Render deployment active at `https://troop402-api.onrender.com`.
-  - Production secrets configured in Render environment.
-  - Smoke tests and live TWH integration tests passing.
+  - Live Render deployment: `https://troop402-api.onrender.com` (auto-deploys from `main` after GitHub Actions CI checks pass).
+  - Test suite: **89/89** deterministic smoke & contract guardrail tests passing + Redocly OpenAPI lint + live TWH integration tests.
 
 
 ---
@@ -587,4 +577,61 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - **Shared Surname Fallback**: If no candidate has an authoritative cross-reference link to the driver, the system safely falls back to matching driver surname, preserving 100% backward compatibility.
 * **Ambiguity Resolution Modal Enrichment (`coordinator.html`)**:
   - `buildAmbiguityCandidateList` now inspects the driver's `relatedScouts` in addition to surnames. Connected scouts with different surnames are tagged with `isFamily: true`, displayed with the `Family Match` badge, and sorted to the top (`priority: 1`).
+
+### 9.31 Milestones 1 & 2: Persistent Storage, TWH Security Maps & Global Auth (PR #30 & PR #31)
+* **Persistent Storage (`storage.js`, `docs/STORAGE_SETUP.md`)**:
+  - Pluggable storage supporting `fs`, `github` (private `troop-api-data` repo via GitHub Contents API with 409 SHA conflict retry on audit appends), `hybrid` (local disk + explicit Pull/Push conflict detection), and stateless `memory` fallback.
+  - Dual JSONL audit logging per event (`audit/audit-event-<id>.jsonl`): app mutations (`entryType: 'change'`) + deduplicated point-in-time TWH state snapshots (`entryType: 'state_snapshot'`).
+* **Global Auth & 45973/46073 Live Security Maps**:
+  - Ingests TWH `Menu_Item_ID=45973` (User Permissions) and `Menu_Item_ID=46073` (Task Roles) alongside `45897` (Roster) to derive `canView`, `canDrive` (`isAdult && Sign Myself Up For Events`), `canCoordinate` (`Maintain Events`), and `canAdmin` (`Site Administrator`).
+  - Global `HttpOnly`, `SameSite=Lax` 90-day `twh_session` cookie with TWH credential login, Phone + family-disambiguation login, and opt-in `ENABLE_DEMO_LOGIN=true` switcher.
+  - **Instant Stale-While-Revalidate Login (PR #31)**: Serves persisted `cache/roster-bundle.json` immediately on boot/login while refreshing stale roster data in the background, eliminating 15–20s blocking stalls during cold logins.
+* **Shared Shell & Living Style Guide**:
+  - Consolidated navigation, responsive hamburger menu, avatar popover, sync pill, and role preview into `public/shared/` (`auth.js`, `ui.css`, `person-utils.js`) and `public/style-guide.html`, enforced automatically by CI Style-Guide-First parity checks in `tests/smoke.test.js`.
+
+### 9.32 Milestone 3: My Car Wizard, All Cars Drawer, Notifications, History & Site Admin Console (PR #32)
+* **Mobile-First `🚘 My Car` Wizard (`/driver.html`)**:
+  - Strictly self-scoped via `POST /api/events/:id/my-driver-update` (cannot modify another driver's record). Lets adult drivers set driving status/plan (`To and From`, `To Only`, `From Only`, `Not Driving`), departure/return deviation times & places, capacity, riders, and cargo/driver notes.
+* **Shared `🚗🚗 All Cars` Drawer (`public/shared/all-cars-drawer.js`)**:
+  - Bottom-sheet/side drawer launched from Home cards showing full roster carpools, open seats, and departure times without leaving `/`.
+* **Pluggable Conflict Email Notifications (`notifications.js`, `docs/EMAIL_SETUP.md`)**:
+  - Auto-selects **Resend HTTPS API** (`RESEND_API_KEY` — external third-party service with free 3,000/mo tier; Render itself has no native transactional email product) or **Gmail / SMTP** via `nodemailer` (`GMAIL_USER` + `GMAIL_APP_PASSWORD` or `SMTP_HOST`/`PORT`/`USER`/`PASS`), falling back to in-app audit logs when unset.
+  - **Current Trigger Scope (Confirmed Status)**: Emails are currently sent **ONLY** to configured coordinators (`NOTIFY_COORDINATOR_EMAILS` + `appSettings.coordinatorNotifyEmails`) when a driver or coordinator reassignment creates a rider conflict (`notifyConflict`), plus Admin Console test emails (`POST /api/admin/notifications/test`). Automated driver-to-driver direct emails and reminder broadcasts are **not** yet implemented — `driver.html` shows an in-UI conflict banner instructing the driver to notify the other driver and parent directly.
+* **Coordinator `🕒 History` Drawer & Site Admin Console (`/admin.html`)**:
+  - Added slide-over audit history on `coordinator.html` and gated `/admin.html` (`/manager` redirects here) strictly to `canAdmin`.
+
+### 9.33 Canonical My Car Parity, Touch UX Polish & `node --watch` Restart Guardrail (PR #33)
+* **Canonical Serialization (`buildCanonicalMyCarSummary`) & Always-Split Legs**:
+  - Ensures TWH-only drivers and TWH + default-sidecar drivers serialize into identical `myCar` payloads (e.g., fallback departure time/location `'Scout Cabin'`). Home My Car cards and the All Cars drawer consistently render both Outbound (TO) and Return (FROM) legs separately when driving both directions.
+* **Mobile Touch Ergonomics**:
+  - Eliminated sticky "half-selected" `:hover` borders/backgrounds on touch devices via `@media (hover: none), (pointer: coarse)` rules in `ui.css` so un-tapping option buttons leaves clean unselected styling.
+  - Upgraded `driver.html` rider/seat selection to horizontal-scroll unstacked seat chips with edge fades and a 2px scroll progress bar, and ensured advancing to open seat slots scrolls smoothly without focusing the search input (preventing the mobile keyboard from popping up and hiding preselection pills).
+* **Admin Push All Local & Dev Server Guardrail**:
+  - Added `⬆️ Push All Local to GitHub` in `admin.html` and documented `PROJECT_CONTRACT.md` §12.6 requiring clean `npm run dev` restarts after git pull/merge because `node --watch server.js` tracks a single replaced file inode.
+
+### 9.34 Progressive 6-Month Event Loading (`59976`), Empty-CSV Session Safety & iPhone Card Polish (PR #34)
+* **Why Highlighted Cards Were Slow & Missing Far-Out Signups**:
+  - Previously `index.html` waited for `/api/events` (default `90`-day horizon) before calling `/api/events/my-summary` on only the first `15` carpool candidates in a single blocking batch — hitting TWH for 39+ CSVs even for empty events, plus wasted GitHub 404 misses on missing sidecars, and missing trips signed up 4–6 months ahead (e.g., Summer Camp).
+  - Worse, an old bug in `fetchEventCarpoolDetails` invalidated the shared TWH session whenever all three section CSVs (`drivers`, `adults`, `scouts`) came back empty (`""`) for an event that legitimately had 0 signups!
+* **Implemented 3-Stage Architecture**:
+  - **TWH `Menu_Item_ID=59976` (*Planned Participation In Future Events*)**: Probed live and verified as a single ~950ms UTF-8 CSV report covering 6+ months of Scout & Adult signups (`\uFEFF,Participant,Date,Event`, col 0 `Scout`/`Adult`). Integrated via `parsePlannedParticipationCsv` + `fetchPlannedFutureParticipation` and exposed via `GET /api/events/my-signups` (merged with `storage.listEventStateIds()` sidecars to catch `Driving Only` / `Attending=N` entries).
+  - **Stage 1 Instant Sidecars**: `GET /api/events` (default horizon now **180 days**) returns `sidecarSummaries` immediately using a single `storage.listEventStateIds()` call.
+  - **Stage 2a Preliminary Cards & Stage 2b Chunked Hydration**: `index.html` runs Stage 1 + Stage 2 inside ONE outer `trackSync('Events…', ...)` so the brief mobile top-bar sync pill stays accurate (`Events…` → `Rides…` → `Rides 1/2` → `✓ Up to date`/`✨ Updated` → `✓ Synced`) alongside `.t402-inline-sync`, and fetches `/api/events/my-summary` in chunks of 3 (`skipTraining: true`, cap 30).
+  - **Empty-CSV Session Fix**: Added `fetchEventSectionCsvWithStatus` checking `ctype.includes('text/html')` and HTTP 302/401/403 instead of empty CSV text.
+* **iPhone Card Polish**: Changed `🚫 No Carpool` corner dismiss button to `🗑️ No Carpool` and constrained `.card-actions` / `.t402-mine-actions` (`flex-wrap: nowrap; flex: 1 1 0; min-width: 0;`, compact `<=480px` styles) so all 3 buttons fit on a single row on narrow iPhones.
+
+### 9.35 Persistent App Settings (`config/app-settings.json`), Live-Cache Policy & Shelved Follow-Up Plan
+* **Persistent Admin Operational Settings (PR #34)**:
+  - Introduced `config/app-settings.json` (`GET`/`POST /api/admin/settings`, audited to `audit/audit-event-settings.jsonl`, synced via `config` dir in `storage.js`, editable in Admin **⚙️ Settings** tab): `eventHorizonDays` (180), `pastEventGraceHours` (24), `defaultDepartureLocation` (`Scout Cabin`), `coordinatorNotifyEmails` (merged with env), `eventsCacheTtlMinutes` (120), `rosterCacheTtlHours` (12), `adultTrainingCacheTtlMinutes` (120), `eventFormWarmupTtlMinutes` (3), `twhSessionTtlMinutes` (20), and `futureParticipationMenuItemId` (59976).
+* **Caching & Render Free-Tier Decision**:
+  - User explicitly reaffirmed keeping server-side carpool caching **OFF** (`carpoolTtlMs: 0`) so live user-entered edits remain immediately visible without stale delays. Also noted that background timer/worker loops keeping a Render free-tier web instance awake against idle spin-down policies are inappropriate/unnecessary now that `Menu_Item_ID=59976` delivers fast discovery on live data.
+* **📌 Shelved Follow-Up Plan — Remind User to Revisit Together Next Pass**:
+  1. **Encrypted Secrets at Rest in Persistent Storage (User-Proposed Pattern)**:
+     - Store a single master key in an env var (e.g., `APP_SECRETS_MASTER_KEY`) to perform **authenticated symmetric encryption (`AES-256-GCM` via Node `node:crypto`)** with per-save random 12-byte IV (`{ alg: 'aes-256-gcm', iv, tag, ciphertext }`) for secrets stored in `config/` (`SMTP_PASS`, `GMAIL_APP_PASSWORD`, `RESEND_API_KEY`).
+     - Must enforce: **write-only Admin UI** (GET returns presence/last-4 hint flags only, never plaintext secrets), **strict audit-log redaction** (no plaintext/ciphertext diffs in JSONL), and dev/prod awareness since `troop-api-data` is shared across environments.
+  2. **Admin Settings Tab Reorganization & Non-Secret Additions**:
+     - Split flat **⚙️ Settings** list into clearer sections: **General & Outings**, **Email & SMTP** (adding non-secret `emailProvider` selector, `emailFrom`, `smtpHost`, `smtpPort`, `smtpSecure`, `smtpUser` with env fallback), and a collapsed **🔧 Advanced / Cache & TWH IDs** section (with plain-English labels/tooltips).
+     - Make carpool auto-detection keywords (`CABIN`, `Information Only`, `Holiday`) configurable; wire `defaultDepartureLocation` into `public/driver.html` (currently hardcoded `'Scout Cabin'`); consider adding `SESSION_MAX_AGE_DAYS` and notification behavior toggles.
+  3. **Future Email Notifications Expansion**:
+     - Direct driver-to-driver conflict/change alerts and event-day reminder emails (beyond coordinator conflict alerts) when ready.
 
