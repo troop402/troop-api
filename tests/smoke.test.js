@@ -3408,3 +3408,186 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(fromTwhOnly.myCar.departureFromPlace, 'Scout Cabin');
   });
 });
+
+describe('Event loading (59976), empty-CSV session safety, and Admin App Settings', () => {
+  it('parsePlannedParticipationCsv handles UTF-8 BOM empty col-0, 6-month events, punctuation normalization, and avoids false matches on recurring events', async () => {
+    const { parsePlannedParticipationCsv } = await import('../server.js');
+    const csvText = [
+      '\uFEFF,Participant,Date,Event',
+      'Adult,"Simone, Jason",06/20/27,Summer Camp',
+      'Scout,"Simone, Elianna",06/20/27,Summer Camp',
+      'Adult,"Simone, Jason",01/16/27,"Rocknasium - Davis!"',
+      'Scout,"Simone, Elianna",03/10/27,"Troop Meeting"',
+      'Adult,"Simone, Jason",05/02/27,Unique Campout',
+    ].join('\r\n');
+
+    const eventsList = [
+      { id: '2300', title: 'Summer Camp', start: '06/20/27 8:00 AM' },
+      { id: '2175', title: 'Rocknasium Davis', start: '01/16/27 5:30 PM' },
+      { id: '2101', title: 'Troop Meeting', start: '02/03/27 7:00 PM' },
+      { id: '2102', title: 'Troop Meeting', start: '02/10/27 7:00 PM' },
+      { id: '2250', title: 'Unique Campout', start: '05/03/27 5:00 PM' },
+    ];
+
+    const parsed = parsePlannedParticipationCsv(csvText, eventsList);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.rows.length, 5);
+
+    const summerAdult = parsed.rows.find((r) => r.kind === 'Adult' && r.participant === 'Simone, Jason' && r.title === 'Summer Camp');
+    const summerScout = parsed.rows.find((r) => r.kind === 'Scout' && r.participant === 'Simone, Elianna' && r.title === 'Summer Camp');
+    assert.deepEqual(summerAdult?.eventIds, ['2300']);
+    assert.deepEqual(summerScout?.eventIds, ['2300']);
+
+    const rockRow = parsed.rows.find((r) => r.title === 'Rocknasium - Davis!');
+    assert.deepEqual(rockRow?.eventIds, ['2175']);
+
+    const meetingRow = parsed.rows.find((r) => r.title === 'Troop Meeting');
+    assert.deepEqual(meetingRow?.eventIds, [], 'Unmatched date for recurring title must not match other dates');
+
+    const uniqueRow = parsed.rows.find((r) => r.title === 'Unique Campout');
+    assert.deepEqual(uniqueRow?.eventIds, ['2250'], 'Unique event title should match even if date differs slightly');
+  });
+
+  it('enforces Site Admin RBAC on /api/admin/settings, clamps values, persists changes, writes audit log, and resets to defaults', async () => {
+    const http = await import('node:http');
+    const { app, storage, createSignedToken, resetAppSettingsCache, DEFAULT_APP_SETTINGS } = await import('../server.js');
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origAppendAudit = storage.appendAuditEntry;
+    const memJson = new Map();
+    const auditLogs = [];
+
+    storage.readJson = async (relPath) => (memJson.has(relPath) ? memJson.get(relPath) : null);
+    storage.writeJson = async (relPath, value) => {
+      memJson.set(relPath, JSON.parse(JSON.stringify(value)));
+      return { ok: true };
+    };
+    storage.appendAuditEntry = async (eventId, entry) => {
+      auditLogs.push({ eventId, ...entry });
+      return { ok: true, entry };
+    };
+    resetAppSettingsCache();
+
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const makeCookie = (payload) => `twh_session=${encodeURIComponent(createSignedToken(payload))}`;
+      const coordCookie = makeCookie({
+        userId: 'coord1',
+        name: 'Kim McGuire',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      });
+      const adminCookie = makeCookie({
+        userId: 'admin1',
+        name: 'Jason Simone',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+      });
+
+      // Coordinator must receive 403 on GET & POST /api/admin/settings
+      const coordGet = await fetch(`${baseUrl}/api/admin/settings`, { headers: { Cookie: coordCookie } });
+      assert.equal(coordGet.status, 403);
+      const coordPost = await fetch(`${baseUrl}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ settings: { eventHorizonDays: 90 } }),
+      });
+      assert.equal(coordPost.status, 403);
+
+      // Admin GET returns defaults initially
+      const getDefRes = await fetch(`${baseUrl}/api/admin/settings`, { headers: { Cookie: adminCookie } });
+      assert.equal(getDefRes.status, 200);
+      const getDefJson = await getDefRes.json();
+      assert.equal(getDefJson.settings.eventHorizonDays, 180);
+      assert.equal(getDefJson.settings.futureParticipationMenuItemId, 59976);
+
+      // Admin POST clamps out-of-bounds values, persists, and logs audit entry
+      const postRes = await fetch(`${baseUrl}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({
+          settings: {
+            eventHorizonDays: 999,
+            pastEventGraceHours: -5,
+            defaultDepartureLocation: 'Church Lot',
+            coordinatorNotifyEmails: 'coord@example.com',
+          },
+        }),
+      });
+      assert.equal(postRes.status, 200);
+      const postJson = await postRes.json();
+      assert.equal(postJson.settings.eventHorizonDays, 365);
+      assert.equal(postJson.settings.pastEventGraceHours, 0);
+      assert.equal(postJson.settings.defaultDepartureLocation, 'Church Lot');
+      assert.equal(postJson.settings.coordinatorNotifyEmails, 'coord@example.com');
+
+      // Force reload from mocked persistent storage to prove persistence across cache resets
+      resetAppSettingsCache();
+      const getPersistedRes = await fetch(`${baseUrl}/api/admin/settings`, { headers: { Cookie: adminCookie } });
+      assert.equal(getPersistedRes.status, 200);
+      const getPersistedJson = await getPersistedRes.json();
+      assert.equal(getPersistedJson.settings.eventHorizonDays, 365);
+      assert.equal(getPersistedJson.settings.defaultDepartureLocation, 'Church Lot');
+
+      const settingAudit = auditLogs.find((a) => a.action === 'app_settings_update');
+      assert.ok(settingAudit, 'Audit entry with action=app_settings_update must be recorded');
+      assert.equal(settingAudit.entryType, 'setting');
+
+      // Reset to defaults
+      const resetRes = await fetch(`${baseUrl}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ reset: true }),
+      });
+      assert.equal(resetRes.status, 200);
+      const resetJson = await resetRes.json();
+      assert.equal(resetJson.settings.eventHorizonDays, DEFAULT_APP_SETTINGS.eventHorizonDays);
+      assert.equal(resetJson.settings.defaultDepartureLocation, DEFAULT_APP_SETTINGS.defaultDepartureLocation);
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.appendAuditEntry = origAppendAudit;
+      resetAppSettingsCache();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('fetchEventSectionCsvWithStatus distinguishes empty 200 CSV from HTML auth-expired redirects', async () => {
+    const { fetchEventSectionCsvWithStatus } = await import('../server.js');
+
+    const emptyCsvRes = await fetchEventSectionCsvWithStatus({
+      client: {
+        get: async () => ({
+          statusCode: 200,
+          headers: { 'content-type': 'text/plain; charset=utf-8' },
+          body: Buffer.from(''),
+        }),
+      },
+      loginUrl: 'https://www.troopwebhost.org/FormLogin.aspx',
+      rootUrl: 'https://www.troopwebhost.org',
+      eventId: '2300',
+      sectionId: '1',
+    });
+    assert.deepEqual(emptyCsvRes, { text: '', authExpired: false });
+
+    const htmlAuthRes = await fetchEventSectionCsvWithStatus({
+      client: {
+        get: async () => ({
+          statusCode: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+          body: Buffer.from('<html>Login</html>'),
+        }),
+      },
+      loginUrl: 'https://www.troopwebhost.org/FormLogin.aspx',
+      rootUrl: 'https://www.troopwebhost.org',
+      eventId: '2300',
+      sectionId: '1',
+    });
+    assert.deepEqual(htmlAuthRes, { text: '', authExpired: true });
+  });
+});

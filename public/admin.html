@@ -115,6 +115,18 @@
       opacity: 0.65;
       background: var(--t402-bg);
     }
+
+    .admin-settings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.9rem 1.15rem;
+    }
+
+    .admin-settings-help {
+      font-size: 0.76rem;
+      color: var(--t402-muted);
+      margin-top: 0.25rem;
+    }
   </style>
 </head>
 <body>
@@ -168,6 +180,7 @@
       <button type="button" class="t402-tab-btn" data-tab="events" role="tab">🏕️ Events &amp; Overrides</button>
       <button type="button" class="t402-tab-btn" data-tab="audit" role="tab">📜 Audit Logs</button>
       <button type="button" class="t402-tab-btn" data-tab="notifications" role="tab">✉️ Notifications</button>
+      <button type="button" class="t402-tab-btn" data-tab="settings" role="tab">⚙️ Settings</button>
     </div>
 
     <!-- TAB 1: Storage & GitHub Sync -->
@@ -349,6 +362,91 @@
         <div id="testEmailResult" style="margin-top:0.85rem;"></div>
       </div>
     </section>
+
+    <!-- TAB 6: Operational App Settings -->
+    <section class="admin-tab-panel" id="tab-settings">
+      <div class="t402-card">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0 0 0.25rem;font-size:1.08rem;">⚙️ Operational App Settings</h2>
+            <p style="margin:0;font-size:0.84rem;color:var(--t402-muted);">
+              Persisted in <code>config/app-settings.json</code> and synced via GitHub storage without server restarts. Secrets (API keys, passwords) remain in environment variables.
+            </p>
+          </div>
+        </div>
+
+        <form id="adminSettingsForm">
+          <div class="admin-settings-grid">
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingEventHorizonDays">Event Horizon (Days)</label>
+              <input type="number" id="settingEventHorizonDays" class="t402-input" min="14" max="365" value="180" required>
+              <div class="admin-settings-help">Range: 14–365 days (default 180 / ~6 months).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingPastEventGraceHours">Past Event Grace Period (Hours)</label>
+              <input type="number" id="settingPastEventGraceHours" class="t402-input" min="0" max="168" value="24" required>
+              <div class="admin-settings-help">Range: 0–168 hours after start time (default 24).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingDefaultDepartureLocation">Default Departure Location</label>
+              <input type="text" id="settingDefaultDepartureLocation" class="t402-input" maxlength="80" value="Scout Cabin" required>
+              <div class="admin-settings-help">Fallback departure/return meeting point (max 80 chars).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingCoordinatorNotifyEmails">Coordinator Notification Emails</label>
+              <input type="text" id="settingCoordinatorNotifyEmails" class="t402-input" maxlength="500" placeholder="coord1@example.com, coord2@example.com">
+              <div class="admin-settings-help">Comma-separated; merged with <code>NOTIFY_COORDINATOR_EMAILS</code>.</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingEventsCacheTtlMinutes">Events Cache TTL (Minutes)</label>
+              <input type="number" id="settingEventsCacheTtlMinutes" class="t402-input" min="5" max="1440" value="120" required>
+              <div class="admin-settings-help">Range: 5–1440 min (default 120).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingRosterCacheTtlHours">Roster Cache TTL (Hours)</label>
+              <input type="number" id="settingRosterCacheTtlHours" class="t402-input" min="1" max="168" value="12" required>
+              <div class="admin-settings-help">Range: 1–168 hours (default 12).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingAdultTrainingCacheTtlMinutes">Adult Training Cache TTL (Minutes)</label>
+              <input type="number" id="settingAdultTrainingCacheTtlMinutes" class="t402-input" min="5" max="1440" value="120" required>
+              <div class="admin-settings-help">Range: 5–1440 min (default 120).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingEventFormWarmupTtlMinutes">Event Form Warmup TTL (Minutes)</label>
+              <input type="number" id="settingEventFormWarmupTtlMinutes" class="t402-input" min="1" max="30" value="3" required>
+              <div class="admin-settings-help">Range: 1–30 min (default 3).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingTwhSessionTtlMinutes">TWH Session TTL (Minutes)</label>
+              <input type="number" id="settingTwhSessionTtlMinutes" class="t402-input" min="5" max="60" value="20" required>
+              <div class="admin-settings-help">Range: 5–60 min (default 20).</div>
+            </div>
+
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="settingFutureParticipationMenuItemId">Future Participation Report Menu_Item_ID</label>
+              <input type="number" id="settingFutureParticipationMenuItemId" class="t402-input" min="1" max="9999999" value="59976" required>
+              <div class="admin-settings-help">TroopWebHost XLS/CSV report ID (default 59976).</div>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:0.65rem;flex-wrap:wrap;margin-top:1.15rem;">
+            <button type="submit" class="t402-btn t402-btn-positive" id="saveSettingsBtn">💾 Save Settings</button>
+            <button type="button" class="t402-btn t402-btn-secondary" id="resetSettingsBtn">↩️ Reset Defaults</button>
+          </div>
+        </form>
+
+        <div id="settingsResult" style="margin-top:0.85rem;"></div>
+      </div>
+    </section>
   </main>
 
   <script src="/shared/person-utils.js"></script>
@@ -393,6 +491,7 @@
           btn.classList.add('active');
           document.getElementById(`tab-${target}`)?.classList.add('active');
           if (target === 'audit') loadAuditLog();
+          if (target === 'settings' && !overviewData?.appSettings) loadSettings();
         });
       });
 
@@ -427,6 +526,7 @@
         if (pushAllBtn) pushAllBtn.disabled = !canSyncGithub;
 
         const allFiles = [
+          ...(data.files?.config || []).map((f) => ({ ...f, cat: 'Config' })),
           ...(data.files?.cache || []).map((f) => ({ ...f, cat: 'Cache' })),
           ...(data.files?.events || []).map((f) => ({ ...f, cat: 'Events' })),
           ...(data.files?.audit || []).map((f) => ({ ...f, cat: 'Audit' })),
@@ -510,6 +610,52 @@
             ${nf.lastDelivery ? `<div style="margin-top:0.35rem;font-size:0.8rem;">Last delivery (${fmtTime(nf.lastDelivery.at)}): ${nf.lastDelivery.delivered ? '✓ Sent' : esc(nf.lastDelivery.error || nf.lastDelivery.skippedReason || 'Skipped')}</div>` : ''}
           </div>
         `;
+
+        // Tab 6: Operational App Settings
+        if (data.appSettings) {
+          populateSettingsForm(data.appSettings);
+        }
+      }
+
+      function populateSettingsForm(settings = {}) {
+        const setVal = (id, val) => {
+          const el = document.getElementById(id);
+          if (el && val !== undefined && val !== null) el.value = String(val);
+        };
+        setVal('settingEventHorizonDays', settings.eventHorizonDays ?? 180);
+        setVal('settingPastEventGraceHours', settings.pastEventGraceHours ?? 24);
+        setVal('settingDefaultDepartureLocation', settings.defaultDepartureLocation ?? 'Scout Cabin');
+        setVal('settingCoordinatorNotifyEmails', settings.coordinatorNotifyEmails ?? '');
+        setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
+        setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
+        setVal('settingAdultTrainingCacheTtlMinutes', settings.adultTrainingCacheTtlMinutes ?? 120);
+        setVal('settingEventFormWarmupTtlMinutes', settings.eventFormWarmupTtlMinutes ?? 3);
+        setVal('settingTwhSessionTtlMinutes', settings.twhSessionTtlMinutes ?? 20);
+        setVal('settingFutureParticipationMenuItemId', settings.futureParticipationMenuItemId ?? 59976);
+      }
+
+      function readSettingsFormValues() {
+        return {
+          eventHorizonDays: Number(document.getElementById('settingEventHorizonDays').value),
+          pastEventGraceHours: Number(document.getElementById('settingPastEventGraceHours').value),
+          defaultDepartureLocation: document.getElementById('settingDefaultDepartureLocation').value.trim(),
+          coordinatorNotifyEmails: document.getElementById('settingCoordinatorNotifyEmails').value.trim(),
+          eventsCacheTtlMinutes: Number(document.getElementById('settingEventsCacheTtlMinutes').value),
+          rosterCacheTtlHours: Number(document.getElementById('settingRosterCacheTtlHours').value),
+          adultTrainingCacheTtlMinutes: Number(document.getElementById('settingAdultTrainingCacheTtlMinutes').value),
+          eventFormWarmupTtlMinutes: Number(document.getElementById('settingEventFormWarmupTtlMinutes').value),
+          twhSessionTtlMinutes: Number(document.getElementById('settingTwhSessionTtlMinutes').value),
+          futureParticipationMenuItemId: Number(document.getElementById('settingFutureParticipationMenuItemId').value),
+        };
+      }
+
+      async function loadSettings() {
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/settings');
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data?.settings) populateSettingsForm(data.settings);
+        } catch {}
       }
 
       async function pushFile(relPath, force) {
@@ -719,6 +865,7 @@
 
       document.getElementById('pushAllGithubBtn')?.addEventListener('click', async () => {
         const localFiles = [
+          ...(overviewData?.files?.config || []),
           ...(overviewData?.files?.events || []),
           ...(overviewData?.files?.audit || []),
           ...(overviewData?.files?.cache || []),
@@ -830,6 +977,54 @@
           await loadOverview();
         } catch (err) {
           out.innerHTML = `<div class="t402-banner danger">Test failed: ${esc(err.message || err)}</div>`;
+        }
+      });
+
+      document.getElementById('adminSettingsForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const saveBtn = document.getElementById('saveSettingsBtn');
+        const out = document.getElementById('settingsResult');
+        saveBtn.disabled = true;
+        out.innerHTML = '<div class="t402-banner info">Saving settings…</div>';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settings: readSettingsFormValues() }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          if (data.settings) populateSettingsForm(data.settings);
+          out.innerHTML = '<div class="t402-banner success"><strong>✓ App settings saved</strong> to <code>config/app-settings.json</code> and applied immediately.</div>';
+          await loadOverview();
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">Save failed: ${esc(err.message || err)}</div>`;
+        } finally {
+          saveBtn.disabled = false;
+        }
+      });
+
+      document.getElementById('resetSettingsBtn').addEventListener('click', async () => {
+        if (!confirm('Reset all operational app settings back to defaults?')) return;
+        const resetBtn = document.getElementById('resetSettingsBtn');
+        const out = document.getElementById('settingsResult');
+        resetBtn.disabled = true;
+        out.innerHTML = '<div class="t402-banner info">Resetting settings to defaults…</div>';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ reset: true }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          if (data.settings) populateSettingsForm(data.settings);
+          out.innerHTML = '<div class="t402-banner success"><strong>✓ App settings reset to defaults</strong> and applied immediately.</div>';
+          await loadOverview();
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">Reset failed: ${esc(err.message || err)}</div>`;
+        } finally {
+          resetBtn.disabled = false;
         }
       });
 

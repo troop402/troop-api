@@ -2130,12 +2130,24 @@ button.t402-timeline-pill-open:active {
 .t402-event-card-mine .t402-mine-actions {
   display: flex;
   gap: 0.5rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .t402-event-card-mine .t402-mine-actions > .t402-btn,
 .t402-event-card-mine .t402-mine-actions > .t402-dropdown {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .t402-event-card-mine .t402-mine-actions {
+    gap: 0.38rem;
+  }
+  .t402-event-card-mine .t402-mine-actions .t402-btn {
+    padding: 0 0.42rem;
+    font-size: 0.78rem;
+    gap: 0.25rem;
+  }
 }
 
 /* Compact Action Dropdown Menu */
@@ -2249,6 +2261,29 @@ a {
   .t402-btn-ghost:hover:not(:disabled) {
     background: transparent;
   }
+}
+
+/* Subtle Inline Non-Obscuring Sync Indicator */
+.t402-spinner-sm {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 2px solid #cbd5e1;
+  border-top-color: var(--t402-primary);
+  border-radius: 999px;
+  animation: t402Spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+
+.t402-inline-sync {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--t402-muted);
+  margin: -0.35rem 0 0.75rem;
+  padding: 0.2rem 0.1rem;
 }
 
 
