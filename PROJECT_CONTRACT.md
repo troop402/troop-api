@@ -31,10 +31,10 @@ This file is not meant to explain every implementation detail. It exists to be t
 3.7 The service should cache recent export data in memory to reduce redundant work.
 3.8 When the export fails, the service should return a clear error rather than silently succeeding.
 3.9 Missing server configuration should produce a predictable error with a clear response status.
-3.10 The service enforces a two-tier authentication architecture across all API endpoints:
-3.10.1 Tier 1 (Troop Application Key): All read endpoints require a valid shared troop application key supplied via `x-troop-key` HTTP header or `?key=` query parameter. Requests with missing or invalid keys are rejected with HTTP 401.
-3.10.2 Tier 2 (Coordinator Authorization): All coordinator mutation endpoints (such as `POST /api/events/:id/driver-update`) require a valid signed coordinator bearer token (`Authorization: Bearer <token>`) issued by `POST /api/auth/coordinator-login` using the coordinator password.
-3.10.3 The Coordinator Worksheet UI (`/coordinator.html`) presents a full-page lockout overlay requiring the coordinator password to access or edit carpool records, expiring after 5 minutes with a live countdown and manual lock control.
+3.10 The service enforces a 4-capability global authentication architecture:
+3.10.1 Session Cookie & Auth Flows: Users authenticate via `/login` (`POST /api/auth/login/twh`, `POST /api/auth/login/phone/start` + `/select`, or optional dev/testing `POST /api/auth/login/demo` when `ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed session cookie (`twh_session`).
+3.10.2 Capability Resolution (`canView`, `canDrive`, `canCoordinate`, `canAdmin`): Capabilities are derived live from TroopWebHost `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster), plus Site Admin `previewRole` inspection.
+3.10.3 Programmatic & Backward-Compatible Auth: Shared `x-troop-key` headers / `?key=` query parameters remain accepted for read-only viewer endpoints (`requireAppAuth`), and signed coordinator Bearer tokens (`POST /api/auth/coordinator-login` / `COORDINATOR_PASSWORD`) remain supported for API callers and legacy fallback.
 
 ## 4. Expected endpoint behaviors
 
@@ -62,10 +62,11 @@ C.4 It returns HTTP 500 if server credentials are not configured.
 
 ### D. GET /api/events
 D.1 This endpoint returns upcoming and in-progress troop events.
-D.2 It accepts an optional `days` query parameter (default 90 days) to filter events by date range.
-D.3 Events remain visible while in progress and until at least 24 hours after their end date for return trip carpooling.
-D.4 It returns an array of events: `id`, `title`, `eventType`, `location`, `start`, `end`, and `isCarpoolCandidate` (flagging offsite trips vs. CABIN or informational meetings).
-D.5 It caches the events list in memory to minimize load on TroopWebHost.
+D.2 It accepts an optional `days` query parameter defaulting to the configured `eventHorizonDays` (default `180` days / ~6 months) and optional `forceRefresh=true`.
+D.3 Events remain visible while in progress and until at least `pastEventGraceHours` (default `24` hours) after their start/end window for return trip carpooling.
+D.4 Each event includes `id`, `title`, `eventType`, `location`, `start`, `end`, heuristic `isCarpoolHeuristic`, manual `carpoolOverride` (`events/event-settings.json`), and effective `isCarpoolCandidate`.
+D.5 Stage 1 Instant Sidecars: Alongside `events`, the response includes `sidecarSummaries` (built from existing driver sidecars enumerated in 1 call via `storage.listEventStateIds()`) and `eventHorizonDays` so the home page highlights saved My Car cards on initial render without blocking on live TWH carpool scrapes.
+D.6 It caches the raw scraped calendar list in memory (`eventsCacheTtlMinutes`, default `120` min) while computing `sidecarSummaries` and overrides dynamically per request.
 
 ### E. GET /api/events/:id/carpool
 E.1 This endpoint returns combined carpool, attendance details, and comment intelligence for a specific event ID.
@@ -137,6 +138,35 @@ K.4 Returns HTTP 400 if password is missing or not a string.
 K.5 Returns HTTP 401 if password is incorrect.
 K.6 Does not require prior authentication or application key.
 
+### L. GET /api/events/my-signups
+L.1 Stage 2a live signup discovery: fetches TroopWebHost's *Planned Participation In Future Events* report (`Menu_Item_ID=59976`, configurable via App Settings; CSV header `\uFEFF,Participant,Date,Event`) in a single deduplicated live request (`fetchPlannedFutureParticipation`).
+L.2 Matches rows belonging to the authenticated user or their connected scouts across the configured `eventHorizonDays` (default 180 days) and merges any saved driver sidecars (`storage.listEventStateIds()`) so `Driving Only` (`Attending=N`) entries are never missed.
+L.3 Returns `{ discoverySource: 'twh_59976' | 'fallback', matchedEventIds, preliminarySummaries, scannedCount }` so the UI can reconcile stale local caches and render preliminary highlighted cards within ~1s before detailed carpool hydration completes.
+
+### M. GET /api/events/my-summary
+M.1 Stage 2b progressive ride hydration: accepts up to `30` deduplicated numeric event IDs via `?ids=...` and processes them with server concurrency `3`.
+M.2 Uses `skipTraining: true` on `fetchEventCarpoolDetails` (avoiding adult training overhead on summary cards) and consults `storage.listEventStateIds()` before reading sidecars to eliminate unnecessary GitHub 404 lookups.
+M.3 Serializes each carpool summary via `buildCanonicalMyCarSummary` so TWH-only and sidecar-backed drivers render identically.
+
+### N. POST /api/events/:id/my-driver-update
+N.1 Self-service driver writeback endpoint gated by `canDrive` (`requireDriverAuth`), strictly scoped to the authenticated adult driver (`403 Forbidden` if `driverName` targets a different member).
+N.2 Formats a compact <=100-character comment for TroopWebHost Form 3707, persists rich logistics (`departureToTime/Place`, `departureFromTime/Place`, `cargoNotes`, `extendedNotes`, split `toRiders`/`fromRiders`) into `events/event-<id>-state.json`, records an `entryType: 'change'` entry in `audit/audit-event-<id>.jsonl`, and detects TO/FROM rider conflicts.
+N.3 When rider reassignments conflict with another driver, dispatches coordinator email alerts via `notifications.js` (merging `NOTIFY_COORDINATOR_EMAILS` with `appSettings.coordinatorNotifyEmails`), falling back cleanly to in-app audit logging if no email transport is configured.
+
+### O. GET and POST /api/admin/settings
+O.1 Site-Admin-only (`canAdmin`, `requireAdminAuth`) endpoints managing operational configuration in `config/app-settings.json` (range-clamped and applied immediately in memory without restarts).
+O.2 Configurable keys cover `eventHorizonDays` (14–365, default 180), `pastEventGraceHours` (0–168, default 24), `defaultDepartureLocation`, `coordinatorNotifyEmails`, cache/warmup/session TTLs (`eventsCacheTtlMinutes`, `rosterCacheTtlHours`, `adultTrainingCacheTtlMinutes`, `eventFormWarmupTtlMinutes`, `twhSessionTtlMinutes`), and `futureParticipationMenuItemId` (default 59976).
+O.3 `POST /api/admin/settings` supports partial updates or `{ reset: true }` (restoring `DEFAULT_APP_SETTINGS`) and records `entryType: 'setting'`, `action: 'app_settings_update'` in `audit/audit-event-settings.jsonl`.
+
+### P. Admin, Storage, and Audit Endpoints
+P.1 Site Admin endpoints (`canAdmin`): `GET /api/admin/overview` (storage mode, file lists across `config`/`cache`/`events`/`audit`, `appSettings`, roster/security health, email status), `GET /api/admin/audit` (cross-file JSONL query & download), `POST /api/admin/event-settings/prune`, and `POST /api/admin/notifications/test`.
+P.2 Coordinator endpoints (`canCoordinate`): `POST /api/events/:id/carpool-setting` (manual `carpoolEnabled` overrides in `events/event-settings.json`), `GET /api/events/:id/audit`, `GET /api/storage/status`, `POST /api/storage/pull`, and `POST /api/storage/push` (with SHA conflict detection and `force` overwrite option).
+
+### Q. Global Authentication Endpoints
+Q.1 `GET /api/auth/config` reports public login feature flags (`enableDemoLogin`, `sessionMaxAgeDays`).
+Q.2 `GET /api/auth/me` returns the live capability-resolved session user and `previewRole` state (`401` if unauthenticated).
+Q.3 Login/session routes: `POST /api/auth/login/twh`, `POST /api/auth/login/phone/start`, `POST /api/auth/login/phone/select`, `POST /api/auth/login/demo` (only when `ENABLE_DEMO_LOGIN=true`), `POST /api/auth/preview-role` (`canAdmin`), and `POST /api/auth/logout`.
+
 
 
 
@@ -166,8 +196,8 @@ K.6 Does not require prior authentication or application key.
 8.4 Local Development Definition & Default: The term "dev" explicitly and exclusively refers to the user's local Unraid development environment currently running via npm (`npm run dev`). The user only ever runs dev locally. Unless the user explicitly requests to push to live or create a pull request, all active iteration, commits, and testing MUST remain strictly local in the development environment. AI assistants and contributors must NOT push commits to GitHub (`origin/main`) or trigger deployment to live/production (Render) without explicit user instruction.
 8.5 This file is a current promise list, not a historical document of every abandoned idea.
 8.6 Summary URL Delivery: When publishing changes or delivering summaries, the AI assistant MUST always supply direct, clickable URLs to the relevant endpoints:
-  - For local development iterations: provide links to local endpoints on the Unraid server (`http://unraid:3000/manager`, `http://unraid:3000/coordinator/1985`, `http://unraid:3000/carpool/1985`).
-  - When changes are merged or published live: provide links to the live Render deployment (`https://troop402-api.onrender.com/manager`, `https://troop402-api.onrender.com/coordinator/1985`, `https://troop402-api.onrender.com/carpool/1985`).
+  - For local development iterations (Unraid dev server on port 3080): provide links to local endpoints (`http://unraid:3080/`, `http://unraid:3080/admin.html`, `http://unraid:3080/driver.html?id=1985`, `http://unraid:3080/coordinator.html?id=1985`, `http://unraid:3080/carpool.html?id=1985`, `http://unraid:3080/style-guide.html`).
+  - When changes are merged or published live: provide links to the live Render deployment (`https://troop402-api.onrender.com/`, `https://troop402-api.onrender.com/admin.html`, `https://troop402-api.onrender.com/coordinator.html?id=1985`, `https://troop402-api.onrender.com/carpool.html?id=1985`, `https://troop402-api.onrender.com/style-guide.html`).
 
 ## 9. Reference summary
 9.1 This file is the current source of truth for what the project promises to do right now.
@@ -291,8 +321,13 @@ K.6 Does not require prior authentication or application key.
 12.4.1 Cache-First, Always-Refresh: Every data-driven page (`index.html`, `manager.html`, `carpool.html`, `coordinator.html`, and future Milestone 3 pages) MUST render cached `localStorage` data immediately (0ms) when available AND automatically initiate a live background sync on page load — never waiting for the user to press a manual refresh button.
 12.4.2 Visible Global Sync Status: All background refreshes MUST report their lifecycle through `window.TroopAuth.trackSync(...)` or `window.TroopAuth.setSyncState(...)`, displaying a consistent top-bar status pill (`↻ Syncing…` → `✨ Updated` / `✓ Up to date` → `✓ Synced HH:MM`, or `⚠ Cached` on error) and seamlessly updating the rendered DOM when fresh data arrives.
 12.5 Persistent Storage & Audit File Naming Consistency:
-12.5.1 Collision-Free Paths: Persistent data files MUST strictly adhere to the canonical storage layout: `cache/roster-bundle.json`, `events/event-settings.json` (top-level per-event carpool overrides), `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl` (top-level event setting changes), and `audit/audit-event-<id>.jsonl`.
+12.5.1 Collision-Free Paths: Persistent data files MUST strictly adhere to the canonical storage layout: `config/app-settings.json` (operational settings), `cache/roster-bundle.json`, `events/event-settings.json` (top-level per-event carpool overrides), `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl` (top-level event & app setting changes), and `audit/audit-event-<id>.jsonl`.
 12.5.2 Dual Audit Entries: Event audit logs (`audit/audit-event-<id>.jsonl`) MUST record both timestamped, actor-attributed app mutations (`entryType: "change"`) and deduplicated point-in-time TWH state captures (`entryType: "state_snapshot"`).
 12.6 Local Dev Server Restart After Git Branch / Merge Operations:
 12.6.1 `node --watch` Inode Guardrail: Because `npm run dev` (`node --watch server.js`) watches a single file inode, `gh pr merge`, `git checkout`, or `git pull` can atomically replace `server.js` and leave the background dev server running a stale commit. After any merge, pull, or branch switch that updates `server.js`, developers and agents MUST restart `npm run dev` cleanly and verify a current API route (not just `/healthz`) returns the expected status.
+12.7 Progressive Events Loading, Empty-CSV Session Safety, Canonical My Car Parity & Mobile Touch Polish:
+12.7.1 Three-Stage Progressive Home Sync (`index.html`): Events Home loads in three non-blocking stages inside a single outer `trackSync('Events…', ...)` lifecycle so the compact top-bar sync pill (`Events…` → `Rides…` → `Rides 1/2` → `✓ Up to date` / `✨ Updated` → `✓ Synced HH:MM`) and inline `.t402-inline-sync` note remain honest until all stages settle: (1) instant `localStorage` + Stage 1 server `sidecarSummaries`, (2) Stage 2a live `Menu_Item_ID=59976` signup discovery (`/api/events/my-signups`) rendering preliminary cards, and (3) Stage 2b chunk-of-3 `/api/events/my-summary` hydration persisting and re-rendering after each batch.
+12.7.2 Empty-CSV Session Safety (`fetchEventSectionCsvWithStatus`): An HTTP 200 non-HTML (`!ctype.includes('text/html')`) empty CSV response from TroopWebHost for an event with zero signups yet MUST return `{ text: '', authExpired: false }` and MUST NEVER invalidate the shared TWH session. Only HTML login pages or HTTP `302`/`401`/`403` indicate session expiration.
+12.7.3 Canonical My Car Parity & Always-Split Legs (`buildCanonicalMyCarSummary`): TWH-only drivers and TWH + default-sidecar drivers MUST serialize into identical canonical `myCar` objects, and both Home My Car cards and the All Cars drawer MUST display Outbound (TO) and Return (FROM) legs distinctly when driving both directions.
+12.7.4 Mobile Touch & Card Polish: Home card action rows (`.card-actions` / `.t402-mine-actions`) stay on one horizontal row (`flex-wrap: nowrap; flex: 1 1 0; min-width: 0;`) on narrow iPhone viewports; the coordinator card-dismiss button uses `🗑️ No Carpool`; `@media (hover: none), (pointer: coarse)` neutralizes sticky touch `:hover` borders/backgrounds; and the My Car wizard horizontal-scroll seat pills snap open seats into view without focusing the search `<input>` (avoiding unintended mobile keyboard popups).
 

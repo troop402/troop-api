@@ -3,10 +3,10 @@ info:
   title: troop-api
   version: 0.2.0-alpha
   description: |
-    Alpha API for troop data integration, TroopWebHost roster exports, upcoming events, and carpool intelligence.
-    Enforces a two-tier authentication architecture:
-    - Tier 1: Shared application key (`x-troop-key` header or `?key=` query param) for read-only troop endpoints.
-    - Tier 2: Signed coordinator session token (`Authorization: Bearer <token>`) for driver state mutations.
+    Alpha API for troop data integration, TroopWebHost roster exports, upcoming events, self-service driver updates, admin configuration, and carpool intelligence.
+    Enforces a 4-capability (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) authentication architecture:
+    - Primary browser session: `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`) issued via `/api/auth/login/*` and resolved against TWH 45973/46073 security maps.
+    - Programmatic / fallback auth: shared application key (`x-troop-key` header or `?key=` query param) for viewer endpoints and signed Bearer tokens (`Authorization: Bearer <token>`) for coordinator/driver API callers.
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -16,6 +16,7 @@ servers:
     description: Internal deployment URL
 
 security:
+  - CookieAuth: []
   - BearerAuth: []
   - TroopAppKeyHeader: []
   - TroopAppKeyQuery: []
@@ -298,20 +299,27 @@ paths:
   /api/events:
     get:
       operationId: getUpcomingEvents
-      summary: List upcoming troop events
-      description: Returns upcoming events within a given date window (default 90 days).
+      summary: List upcoming troop events and Stage 1 instant carpool sidecars
+      description: Returns upcoming events within the configured horizon (`eventHorizonDays`, default 180 days), server-computed `isCarpoolCandidate` heuristics/overrides, and Stage 1 `sidecarSummaries` for saved driver sidecars belonging to the signed-in user.
       parameters:
         - name: days
           in: query
           required: false
-          description: Number of days ahead to look for events
+          description: Number of days ahead to look for events (defaults to `appSettings.eventHorizonDays`, default 180)
           schema:
             type: integer
-            default: 90
-            example: 60
+            default: 180
+            example: 180
+        - name: forceRefresh
+          in: query
+          required: false
+          description: Bypass in-memory upcoming events cache and re-scrape TroopWebHost
+          schema:
+            type: boolean
+            default: false
       responses:
         '200':
-          description: List of upcoming events
+          description: List of upcoming events and Stage 1 sidecar summaries
           content:
             application/json:
               schema:
@@ -334,6 +342,11 @@ paths:
                         location:
                           type: string
                           example: Stove Pipe Wells Campground
+                        isCarpoolHeuristic:
+                          type: boolean
+                        carpoolOverride:
+                          type: boolean
+                          nullable: true
                         isCarpoolCandidate:
                           type: boolean
                           example: true
@@ -343,6 +356,14 @@ paths:
                         end:
                           type: string
                           example: 02/15/27
+                  sidecarSummaries:
+                    type: object
+                    additionalProperties:
+                      type: object
+                    description: Stage 1 personal My Car summaries keyed by eventId derived from saved driver sidecars
+                  eventHorizonDays:
+                    type: integer
+                    example: 180
         '400':
           description: Invalid query parameters
           content:
@@ -988,8 +1009,631 @@ paths:
                   error:
                     type: string
 
+  /api/auth/me:
+    get:
+      operationId: getCurrentAuthUser
+      summary: Get authenticated session user and live capabilities
+      description: Returns the current signed-in user resolved against TWH 45973/46073/45897 security maps, including `primaryRole`, `capabilities`, and optional Site Admin `previewRole`.
+      responses:
+        '200':
+          description: Current authenticated user session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    type: object
+        '401':
+          description: Authentication required
+
+  /api/auth/logout:
+    post:
+      operationId: logoutSession
+      summary: Clear browser session cookie
+      description: Clears the `twh_session` HttpOnly cookie.
+      security: []
+      responses:
+        '200':
+          description: Logged out
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          description: Invalid logout request
+
+  /api/auth/login/twh:
+    post:
+      operationId: loginWithTroopWebHost
+      summary: Authenticate with personal TroopWebHost credentials
+      description: Validates username and password against TroopWebHost, resolves troop identity/capabilities, and sets the `twh_session` HttpOnly cookie.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - username
+                - password
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  user:
+                    type: object
+        '400':
+          description: Missing credentials
+        '401':
+          description: Invalid TroopWebHost credentials
+
+  /api/auth/login/phone/start:
+    post:
+      operationId: startPhoneLogin
+      summary: Look up matching roster members by phone number
+      description: Matches normalized 10-digit phone number against the troop roster and returns either direct login or disambiguation candidates.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - phone
+              properties:
+                phone:
+                  type: string
+      responses:
+        '200':
+          description: Phone match result or candidate list
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Missing or invalid phone number
+        '404':
+          description: No matching member found
+
+  /api/auth/login/phone/select:
+    post:
+      operationId: completePhoneLoginSelection
+      summary: Complete phone login after selecting member or family candidate
+      description: Issues a `twh_session` HttpOnly cookie for the selected roster member associated with the supplied phone number.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - phone
+                - memberName
+              properties:
+                phone:
+                  type: string
+                memberName:
+                  type: string
+      responses:
+        '200':
+          description: Authenticated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Invalid selection payload
+        '401':
+          description: Phone verification mismatch
+
+  /api/auth/preview-role:
+    post:
+      operationId: setAdminPreviewRole
+      summary: Switch Site Admin effective preview role
+      description: Allows a real Site Administrator (`canAdmin`) to preview the app as `admin`, `coordinator`, `driver`, or `viewer` (`Scout`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - role
+              properties:
+                role:
+                  type: string
+                  enum: [admin, coordinator, driver, viewer]
+      responses:
+        '200':
+          description: Preview role updated
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/events/my-signups:
+    get:
+      operationId: getMyEventSignups
+      summary: Stage 2a live discovery of signed-up outings via TWH Menu_Item_ID=59976
+      description: Fetches TroopWebHost Planned Participation In Future Events (`Menu_Item_ID=59976` or configured setting) in one request, merges saved driver sidecars (`listEventStateIds`), and returns matched carpool event IDs plus preliminary card summaries across `eventHorizonDays`.
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: Optional horizon override in days
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Matched signed-up events and preliminary summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  discoverySource:
+                    type: string
+                    enum: [twh_59976, fallback]
+                  matchedEventIds:
+                    type: array
+                    items:
+                      type: string
+                  preliminarySummaries:
+                    type: object
+                  scannedCount:
+                    type: integer
+        '401':
+          description: Authentication required
+        '500':
+          description: Failed to query TroopWebHost signups
+
+  /api/events/my-summary:
+    get:
+      operationId: getMyEventSummaries
+      summary: Stage 2b canonical My Car and signed-up scout summaries for specific events
+      description: Queries live carpool details (`skipTraining=true`) and existing sidecars for up to 30 event IDs per request and returns canonical `buildCanonicalMyCarSummary` payloads.
+      parameters:
+        - name: ids
+          in: query
+          required: true
+          description: Comma-separated list of numeric event IDs (capped at 30 per call)
+          schema:
+            type: string
+            example: '2175,2300'
+      responses:
+        '200':
+          description: Summaries keyed by event ID
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  summaries:
+                    type: object
+        '401':
+          description: Authentication required
+        '500':
+          description: Failed to retrieve carpool summaries
+
+  /api/events/{id}/my-driver-update:
+    post:
+      operationId: updateMyDriverRegistration
+      summary: Self-service driver carpool update (driver capability)
+      description: Allows an adult driver (`canDrive`) to update strictly their own TWH driver registration (`Form 3707`), save rich leg/cargo/departure sidecar state, detect rider conflicts, record an audit entry, and notify coordinators on conflicts.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                driverName:
+                  type: string
+                attending:
+                  type: string
+                drivingToFrom:
+                  type: string
+                toSeats:
+                  type: integer
+                fromSeats:
+                  type: integer
+                toRiders:
+                  type: array
+                  items:
+                    type: string
+                fromRiders:
+                  type: array
+                  items:
+                    type: string
+                departureToTime:
+                  type: string
+                departureToPlace:
+                  type: string
+                departureFromTime:
+                  type: string
+                departureFromPlace:
+                  type: string
+                cargoNotes:
+                  type: string
+                extendedNotes:
+                  type: string
+      responses:
+        '200':
+          description: Driver registration and sidecar saved
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Invalid event ID, driver update parameters, or >100-char TWH comment
+        '401':
+          description: Authentication required
+        '403':
+          description: Driver privileges required or self-scoping violation
+        '409':
+          description: Optimistic concurrency conflict
+        '500':
+          description: TroopWebHost writeback failure
+
+  /api/events/{id}/carpool-setting:
+    post:
+      operationId: setEventCarpoolOverride
+      summary: Set manual carpool override for an event
+      description: Allows a coordinator (`canCoordinate`) to force-enable, disable, or reset auto-detection (`null`) for an event's carpool candidacy.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - carpoolEnabled
+              properties:
+                carpoolEnabled:
+                  type: boolean
+                  nullable: true
+      responses:
+        '200':
+          description: Event carpool setting saved
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Invalid event ID or payload
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+
+  /api/events/{id}/audit:
+    get:
+      operationId: getEventAuditEntries
+      summary: Read JSONL audit log entries for an event
+      description: Returns coordinator/driver changes and deduplicated TWH snapshots from `audit/audit-event-<id>.jsonl`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+        - name: entryType
+          in: query
+          required: false
+          description: Optional audit entryType filter
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: Maximum number of recent entries to return
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Audit log entries
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Invalid event ID
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+
+  /api/admin/overview:
+    get:
+      operationId: getAdminOverview
+      summary: Retrieve Site Admin storage, roster, settings, and email overview
+      description: Site-Admin-only (`canAdmin`) diagnostic snapshot across `config`, `cache`, `events`, and `audit` files, TWH security cache health, `appSettings`, and `notifications.js` transport status.
+      responses:
+        '200':
+          description: Admin console overview payload
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/admin/audit:
+    get:
+      operationId: getAdminAuditLog
+      summary: Inspect or download any audit log JSONL file
+      description: Site-Admin-only (`canAdmin`) cross-event audit log query and `.jsonl` download endpoint.
+      parameters:
+        - name: file
+          in: query
+          required: false
+          description: Relative audit file path (e.g. `audit/audit-event-settings.jsonl`)
+          schema:
+            type: string
+        - name: entryType
+          in: query
+          required: false
+          description: Optional entry type filter
+          schema:
+            type: string
+        - name: q
+          in: query
+          required: false
+          description: Optional case-insensitive text search
+          schema:
+            type: string
+        - name: download
+          in: query
+          required: false
+          description: Set to `1` to download raw JSONL file
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Audit log entries or raw JSONL download
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/admin/event-settings/prune:
+    post:
+      operationId: prunePastEventSettings
+      summary: Remove manual carpool overrides for past events
+      description: Prunes entries from `events/event-settings.json` whose IDs no longer appear on the upcoming events calendar.
+      responses:
+        '200':
+          description: Prune result counts
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Upcoming events not loaded yet
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/admin/settings:
+    get:
+      operationId: getAdminAppSettings
+      summary: Read persistent operational app settings
+      description: Returns current normalized settings from `config/app-settings.json` alongside `DEFAULT_APP_SETTINGS` (Site Admin only).
+      responses:
+        '200':
+          description: Current and default operational settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: object
+                  defaults:
+                    type: object
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+    post:
+      operationId: updateAdminAppSettings
+      summary: Update or reset persistent operational app settings
+      description: Validates and clamps operational settings, persists to `config/app-settings.json`, applies runtime TTLs immediately without restart, and logs `app_settings_update` to `audit/audit-event-settings.jsonl` (Site Admin only).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reset:
+                  type: boolean
+                  description: Set true to restore `DEFAULT_APP_SETTINGS`
+                settings:
+                  type: object
+                  description: Partial or full operational settings object
+      responses:
+        '200':
+          description: Updated settings object
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  settings:
+                    type: object
+                  defaults:
+                    type: object
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+        '500':
+          description: Failed to persist app settings
+
+  /api/admin/notifications/test:
+    post:
+      operationId: sendAdminTestEmail
+      summary: Send a test coordinator notification email
+      description: Dispatches a test email using the active transport (`resend`, `smtp`, or `in-app` fallback) to the supplied address or configured coordinator recipients (Site Admin only).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                to:
+                  type: string
+                  description: Optional override recipient email address
+      responses:
+        '200':
+          description: Delivery result and notification status
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/storage/status:
+    get:
+      operationId: getStorageStatus
+      summary: Inspect persistent storage sync state and cache metadata
+      description: Returns current storage backend mode (`fs`, `github`, `hybrid`, `memory`), tracked file SHAs, and roster cache timestamps (Coordinator or Admin).
+      responses:
+        '200':
+          description: Storage and cache status
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+
+  /api/storage/pull:
+    post:
+      operationId: pullStorageFromGithub
+      summary: Pull persisted files from private GitHub data repo to local disk
+      description: Syncs `config`, `cache`, `events`, and `audit` snapshots from `GITHUB_DATA_REPO` to `DATA_DIR` (Coordinator or Admin).
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                paths:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Pull summary
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: GitHub pull not configured or failed
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+
+  /api/storage/push:
+    post:
+      operationId: pushStorageToGithub
+      summary: Push a local data file to private GitHub data repo
+      description: Pushes a single file from `DATA_DIR` to `GITHUB_DATA_REPO`, detecting remote SHA conflicts unless `force` is true (Coordinator or Admin).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - path
+              properties:
+                path:
+                  type: string
+                force:
+                  type: boolean
+                message:
+                  type: string
+      responses:
+        '200':
+          description: File pushed to GitHub
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          description: Missing path or push error
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+        '409':
+          description: Remote GitHub SHA conflict detected
+
 components:
   securitySchemes:
+    CookieAuth:
+      type: apiKey
+      in: cookie
+      name: twh_session
+      description: Signed 90-day HttpOnly session cookie issued by /api/auth/login/* endpoints
     BearerAuth:
       type: http
       scheme: bearer
