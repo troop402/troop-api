@@ -281,6 +281,8 @@
           </div>
         </div>
 
+        <div id="storageDevConfigNotice" class="t402-banner info" style="display:none;margin-bottom:0.85rem;"></div>
+
         <div id="storageConflictBanner" class="t402-banner warning" style="display:none;margin-bottom:0.85rem;"></div>
 
         <div class="admin-table-wrap">
@@ -463,6 +465,8 @@
             <a href="/" class="t402-btn t402-btn-secondary">🏕️ Go to Events Home</a>
           </div>
         </div>
+
+        <div id="devConfigLocalBanner" class="t402-banner warning" style="display:none;margin-bottom:1rem;"></div>
 
         <div class="admin-toolbar">
           <div>
@@ -950,6 +954,17 @@
         const pushAllBtn = document.getElementById('pushAllGithubBtn');
         if (pushAllBtn) pushAllBtn.disabled = !canSyncGithub;
 
+        const devStorageBanner = document.getElementById('storageDevConfigNotice');
+        if (devStorageBanner) {
+          if (st.configLocalOnly) {
+            devStorageBanner.style.display = 'flex';
+            devStorageBanner.innerHTML = `<div><strong>🧪 Local Development Mode:</strong> Pull &amp; Push sync <code>events/</code>, <code>audit/</code>, and <code>cache/</code> with GitHub while keeping <code>config/*</code> (Admin Settings &amp; encrypted secrets) strictly local to <code>${esc(st.dataDir || './data')}</code> so dev never overwrites production.</div>`;
+          } else {
+            devStorageBanner.style.display = 'none';
+          }
+        }
+        renderDevConfigBanner(st);
+
         const allFiles = [
           ...(data.files?.config || []).map((f) => ({ ...f, cat: 'Config' })),
           ...(data.files?.cache || []).map((f) => ({ ...f, cat: 'Cache' })),
@@ -963,9 +978,12 @@
         } else {
           body.innerHTML = allFiles.map((f) => {
             const trk = trackedMap.get(f.path);
-            const pushBtn = (st.hasFs && st.hasGithub && f.source === 'local')
-              ? `<button type="button" class="t402-btn t402-btn-secondary" style="min-height:32px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-push-file="${esc(f.path)}">⬆️ Push</button>`
-              : `<span class="admin-badge">${esc(f.source || 'remote')}</span>`;
+            const isDevLocalConfig = Boolean(st.configLocalOnly && String(f.path || '').startsWith('config/'));
+            const pushBtn = isDevLocalConfig
+              ? '<span class="admin-badge amber">Local only (dev)</span>'
+              : (st.hasFs && st.hasGithub && f.source === 'local')
+                ? `<button type="button" class="t402-btn t402-btn-secondary" style="min-height:32px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-push-file="${esc(f.path)}">⬆️ Push</button>`
+                : `<span class="admin-badge">${esc(f.source || 'remote')}</span>`;
             return `
               <tr>
                 <td class="mono-sm">${esc(f.path)}</td>
@@ -1253,11 +1271,25 @@
         }
       }
 
+      function renderDevConfigBanner(storageStatus) {
+        const banner = document.getElementById('devConfigLocalBanner');
+        if (!banner) return;
+        if (storageStatus?.configLocalOnly) {
+          banner.style.display = 'flex';
+          banner.innerHTML = `<div><strong>🧪 Local Development Mode — Settings Are Local-Only:</strong> Changes saved here write only to local disk (<code>${esc(storageStatus.dataDir || './data')}/config/</code>) and are excluded from GitHub sync so they will not affect production (<code>${esc(storageStatus.githubRepo || 'GitHub')}</code>).</div>`;
+        } else {
+          banner.style.display = 'none';
+        }
+      }
+
       async function loadSettings() {
         try {
           const res = await window.TroopAuth.apiFetch('/api/admin/settings');
           if (!res.ok) return;
           const data = await res.json();
+          if (data?.storage) {
+            renderDevConfigBanner(data.storage);
+          }
           if (data?.docsBaseUrl || data?.hostEnvSummary) {
             updateDocsLinks(data.docsBaseUrl);
             renderHostEnvSummary(data.hostEnvSummary, data.docsBaseUrl);
@@ -1464,7 +1496,8 @@
             if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
             return json;
           });
-          showAlert('success', `<strong>✓ Pulled ${data.pulled?.length || 0} file(s)</strong> from GitHub.`);
+          const devNote = data.skippedConfig ? ' (<code>config/*</code> kept local in dev)' : '';
+          showAlert('success', `<strong>✓ Pulled ${data.pulled?.length || 0} file(s)</strong> from GitHub${devNote}.`);
           await loadOverview();
         } catch (err) {
           showAlert('danger', `Pull failed: ${esc(err.message || err)}`);
@@ -1472,17 +1505,21 @@
       });
 
       document.getElementById('pushAllGithubBtn')?.addEventListener('click', async () => {
+        const skipConfig = Boolean(overviewData?.storage?.configLocalOnly);
         const localFiles = [
-          ...(overviewData?.files?.config || []),
+          ...(skipConfig ? [] : (overviewData?.files?.config || [])),
           ...(overviewData?.files?.events || []),
           ...(overviewData?.files?.audit || []),
           ...(overviewData?.files?.cache || []),
         ].filter((f) => f.source === 'local');
         if (!localFiles.length) {
-          showAlert('info', 'No local files found to push.');
+          showAlert('info', skipConfig
+            ? 'No local events, audit, or cache files found to push (<code>config/*</code> is local-only in dev).'
+            : 'No local files found to push.');
           return;
         }
-        if (!confirm(`Push ${localFiles.length} local file(s) to GitHub?`)) return;
+        const confirmSuffix = skipConfig ? ' (config/* excluded — local only in dev)' : '';
+        if (!confirm(`Push ${localFiles.length} local file(s) to GitHub${confirmSuffix}?`)) return;
         let pushedCount = 0;
         try {
           await window.TroopAuth.trackSync(`Pushing ${localFiles.length} file(s) to GitHub…`, async () => {
@@ -1511,7 +1548,8 @@
               pushedCount += 1;
             }
           });
-          showAlert('success', `<strong>✓ Pushed ${pushedCount} local file(s)</strong> to GitHub.`);
+          const doneSuffix = skipConfig ? ' (<code>config/*</code> kept local in dev)' : '';
+          showAlert('success', `<strong>✓ Pushed ${pushedCount} local file(s)</strong> to GitHub${doneSuffix}.`);
           await loadOverview();
         } catch (err) {
           showAlert('warning', esc(err.message || err));

@@ -2653,6 +2653,78 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
       } finally {
         fs.rmSync(hybridDir, { recursive: true, force: true });
       }
+
+      // 5. Dev hybrid configLocalOnly isolation vs. Production validateVaultContent safeguard
+      remoteFiles.set('config/app-settings.json', {
+        sha: 'sha_cfg_1',
+        content: JSON.stringify({ eventHorizonDays: 99, twhUsername: 'prod_svc' }),
+      });
+      remoteFiles.set('config/secrets.enc.json', {
+        sha: 'sha_sec_1',
+        content: JSON.stringify({ secrets: { twhPassword: { alg: 'aes-256-gcm', iv: 'bad', tag: 'bad', ciphertext: 'bad' } } }),
+      });
+
+      const devDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-dev-iso-'));
+      try {
+        const devStore = createStorage({
+          dataDir: devDir,
+          githubRepo: 'troop402/troop-api-data',
+          githubToken: 'test-token',
+          isProduction: false,
+          fetchImpl: mockFetch,
+        });
+        assert.equal(devStore.getStatus().configLocalOnly, true);
+        assert.equal(await devStore.readJson('config/app-settings.json'), null, 'Dev hybrid must not bootstrap config from GitHub');
+
+        const devPull = await devStore.pullFromGithub();
+        assert.equal(devPull.ok, true);
+        assert.equal(devPull.skippedConfig, true);
+        assert.equal(devPull.pulled.some((p) => p.path.startsWith('config/')), false);
+        assert.equal(devPull.pulled.some((p) => p.path.startsWith('audit/')), true);
+
+        const explicitCfgPull = await devStore.pullFromGithub(['config/app-settings.json']);
+        assert.equal(explicitCfgPull.ok, false);
+        assert.equal(explicitCfgPull.configLocalOnly, true);
+
+        await devStore.writeJson('config/app-settings.json', { eventHorizonDays: 120 });
+        await devStore.writeJson('config/secrets.enc.json', { secrets: { twhPassword: { dummy: true } } });
+        const devPushCfg = await devStore.pushToGithub('config/app-settings.json');
+        const devPushSec = await devStore.pushToGithub('config/secrets.enc.json');
+        assert.equal(devPushCfg.ok, false);
+        assert.equal(devPushCfg.configLocalOnly, true);
+        assert.equal(devPushSec.ok, false);
+        assert.equal(devPushSec.configLocalOnly, true);
+
+        await devStore.appendAuditEntry('2026', { entryType: 'change', summary: 'Dev audit sync allowed' });
+        const devPushAudit = await devStore.pushToGithub('audit/audit-event-2026.jsonl');
+        assert.equal(devPushAudit.ok, true);
+      } finally {
+        fs.rmSync(devDir, { recursive: true, force: true });
+      }
+
+      const prodDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-prod-iso-'));
+      try {
+        const prodStore = createStorage({
+          dataDir: prodDir,
+          githubRepo: 'troop402/troop-api-data',
+          githubToken: 'test-token',
+          isProduction: true,
+          validateVaultContent: (raw) => !raw.includes('"bad"'),
+          fetchImpl: mockFetch,
+        });
+        assert.equal(prodStore.getStatus().configLocalOnly, false);
+        assert.equal(await prodStore.readJson('config/secrets.enc.json'), null, 'Mismatched-key remote vault must not overwrite local');
+        const prodCfg = await prodStore.readJson('config/app-settings.json');
+        assert.equal(prodCfg.twhUsername, 'prod_svc');
+
+        const prodPull = await prodStore.pullFromGithub();
+        assert.equal(prodPull.ok, true);
+        assert.equal(prodPull.skippedConfig, false);
+        assert.ok(prodPull.skipped.some((s) => s.path === 'config/secrets.enc.json' && s.reason === 'master_key_mismatch'));
+        assert.ok(prodPull.pulled.some((p) => p.path === 'config/app-settings.json'));
+      } finally {
+        fs.rmSync(prodDir, { recursive: true, force: true });
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -3220,7 +3292,52 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(capturedSmtpCfg.host, 'smtp.gmail.com');
     assert.equal(capturedSmtpCfg.port, 465);
     assert.equal(capturedSmtpCfg.secure, true);
+    assert.equal(capturedSmtpCfg.connectionTimeout, 10_000);
+    assert.equal(capturedSmtpCfg.greetingTimeout, 10_000);
+    assert.equal(capturedSmtpCfg.socketTimeout, 15_000);
     assert.ok(capturedMailOpts.text.includes('Penny Campos'));
+
+    // 4. verifyConnection() + fail-fast timeout hint for blocked SMTP ports
+    const smtpVerifyOk = await createNotifier(
+      { EMAIL_PROVIDER: 'smtp', GMAIL_USER: 'troop402@gmail.com', GMAIL_APP_PASSWORD: 'app-pw' },
+      { createTransport: () => ({ verify: async () => true, sendMail: async () => ({}) }) },
+    ).verifyConnection();
+    assert.equal(smtpVerifyOk.ok, true);
+    assert.equal(smtpVerifyOk.provider, 'smtp');
+
+    const timeoutNotifier = createNotifier(
+      { EMAIL_PROVIDER: 'smtp', GMAIL_USER: 'troop402@gmail.com', GMAIL_APP_PASSWORD: 'app-pw' },
+      {
+        createTransport: () => ({
+          verify: async () => {
+            const err = new Error('Connection timeout');
+            err.code = 'ETIMEDOUT';
+            throw err;
+          },
+          sendMail: async () => {
+            const err = new Error('Connection timeout');
+            err.code = 'ETIMEDOUT';
+            throw err;
+          },
+        }),
+      },
+    );
+    const smtpTimeoutVerify = await timeoutNotifier.verifyConnection();
+    assert.equal(smtpTimeoutVerify.ok, false);
+    assert.match(smtpTimeoutVerify.error, /port \(such as 2525\)|HTTPS email API/i);
+
+    const resendRestrictedVerify = await createNotifier(
+      { RESEND_API_KEY: 're_send_only' },
+      {
+        fetch: async () => ({
+          ok: false,
+          status: 401,
+          json: async () => ({ message: 'This API key is restricted to only send emails.' }),
+        }),
+      },
+    ).verifyConnection();
+    assert.equal(resendRestrictedVerify.ok, true);
+    assert.equal(resendRestrictedVerify.provider, 'resend');
   });
 
   it('enforces self-scoping on /api/events/:id/my-driver-update, gates /admin & /manager to Site Admin, and exposes admin overview/audit', async () => {
@@ -3713,6 +3830,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const origWriteJson = storage.writeJson;
     const origAppendAudit = storage.appendAuditEntry;
     const origSendEmail = notifier.sendEmail;
+    const origVerifyConn = notifier.verifyConnection;
     const memJson = new Map();
     const auditLogs = [];
     const sentEmails = [];
@@ -3730,6 +3848,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       sentEmails.push(opts);
       return { delivered: true, provider: 'resend', recipients: [opts.to] };
     };
+    notifier.verifyConnection = async () => ({ ok: true, provider: 'resend', message: 'Connected to Resend HTTPS API.' });
 
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -3767,6 +3886,9 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const apiBlockedJson = await apiBlocked.json();
       assert.equal(apiBlockedJson.setupRequired, true);
       assert.equal(apiBlockedJson.stage, 'phase1_env');
+
+      const emailTestPhase1 = await fetch(`${baseUrl}/api/setup/email/test`, { method: 'POST' });
+      assert.equal(emailTestPhase1.status, 400);
 
       const genRes = await fetch(`${baseUrl}/api/setup/generate-key`);
       assert.equal(genRes.status, 200);
@@ -3857,7 +3979,17 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       });
       assert.equal(unauthTwh.status, 401);
 
-      // 5. Phase 2.1: Mismatched email rejected (403); OWNER_EMAIL sends 6-digit code & verifies -> owner_email cookie
+      // 5. Phase 2.1: Test Email Connection succeeds/fails cleanly; mismatched email rejected (403); OWNER_EMAIL verifies
+      const emailTestOk = await fetch(`${baseUrl}/api/setup/email/test`, { method: 'POST' });
+      assert.equal(emailTestOk.status, 200);
+      assert.equal((await emailTestOk.json()).ok, true);
+
+      notifier.verifyConnection = async () => ({ ok: false, provider: 'smtp', error: 'Connection timeout' });
+      const emailTestFail = await fetch(`${baseUrl}/api/setup/email/test`, { method: 'POST' });
+      assert.equal(emailTestFail.status, 400);
+      assert.equal((await emailTestFail.json()).ok, false);
+      notifier.verifyConnection = async () => ({ ok: true, provider: 'resend', message: 'Connected' });
+
       const mismatchStart = await fetch(`${baseUrl}/api/setup/owner-email/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3947,6 +4079,8 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
         body: JSON.stringify({ value: 'secret', useServerKey: true }),
       });
       assert.equal(lockedEncrypt.status, 403);
+      const lockedEmailTest = await fetch(`${baseUrl}/api/setup/email/test`, { method: 'POST' });
+      assert.equal(lockedEmailTest.status, 403);
 
       const removedAdminLogin = await fetch(`${baseUrl}/api/auth/login/admin`, {
         method: 'POST',
@@ -3960,6 +4094,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       storage.writeJson = origWriteJson;
       storage.appendAuditEntry = origAppendAudit;
       notifier.sendEmail = origSendEmail;
+      notifier.verifyConnection = origVerifyConn;
       for (const [k, v] of Object.entries(origEnv)) {
         if (v === undefined) delete process.env[k];
         else process.env[k] = v;
@@ -4042,6 +4177,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       sentEmails.push(opts);
       return { delivered: true, provider: 'resend', recipients: [opts.to] };
     };
+    notifier.verifyConnection = async () => ({ ok: true, provider: 'resend', message: 'Connected to Resend HTTPS API.' });
     process.env.RESEND_API_KEY = encryptEnvValue('re_test_email_login_key', process.env.APP_SECRETS_MASTER_KEY);
     resetAppSettingsCache();
     resetAuthRateLimits();
@@ -4269,6 +4405,12 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     assert.ok(!adminHtml.includes('resetSettingsBtn'), 'admin.html must not render resetSettingsBtn');
     assert.ok(!adminHtml.includes('admin-settings-grid'), 'admin.html settings sections must stack one setting per line');
     assert.ok(adminHtml.includes('t402-info-btn') && adminHtml.includes('t402-tooltip'), 'admin.html settings must render (i) info tooltips');
+    assert.ok(adminHtml.includes('devConfigLocalBanner') && adminHtml.includes('storageDevConfigNotice') && adminHtml.includes('configLocalOnly'), 'admin.html must surface local-only config isolation notices in dev');
+    const setupHtml = fs.readFileSync(path.join(publicDir, 'setup.html'), 'utf8');
+    assert.ok(setupHtml.includes('id="testSetupEmailBtn"'), 'setup.html must provide Test Email Connection button');
+    const dockerfile = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
+    assert.ok(dockerfile.includes('ENV NODE_ENV=production') && dockerfile.includes('EXPOSE 8080'));
+    assert.ok(fs.existsSync(path.join(__dirname, '..', '.dockerignore')));
     for (const sec of ['general', 'auth', 'twh', 'email', 'advanced']) {
       assert.ok(adminHtml.includes(`data-save-section="${sec}"`), `admin.html missing save button for section "${sec}"`);
     }

@@ -29,6 +29,7 @@ export default defineConfig({
           items: [
             { label: 'Outbound Email Setup', slug: 'setup/email' },
             { label: 'Persistent Data Storage', slug: 'setup/storage' },
+            { label: 'Hosting & Email Options', slug: 'setup/hosting' },
           ],
         },
         {

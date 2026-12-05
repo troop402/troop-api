@@ -67,6 +67,7 @@ DATA_DIR=./data
 
 - **Used alone:** Ideal for self-hosted or offline environments with local filesystem backups.
 - **Used together with Option A (GitHub):** Combines fast local disk access with GitHub bootstrapping and manual Pull/Push backup sync inside **⚙️ Admin Console → Storage & Sync**.
+- **Dev Config Isolation (`NODE_ENV !== 'production'`):** Non-production instances using `DATA_DIR` + GitHub keep `config/*` (`app-settings.json` and `secrets.enc.json`) strictly local and exclude it from GitHub Pull/Push sync so dev settings and dev encryption keys cannot overwrite production.
 
 ---
 

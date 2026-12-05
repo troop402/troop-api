@@ -1,0 +1,11 @@
+node_modules
+.git
+.github
+.env
+.env.*
+data
+troop-api-data
+docs-site
+tests
+*.log
+.DS_Store
