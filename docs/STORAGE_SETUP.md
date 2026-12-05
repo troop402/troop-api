@@ -1,20 +1,31 @@
 # Persistent Data Storage Setup (`troop-api-data`)
 
-`troop-api` uses a pluggable, zero-dependency persistence layer (`storage.js`) that stores plain-text JSON and JSON Lines files. It supports four automatic modes based on environment variables:
+> 📚 **Public Docs:** Also published at [Troop 402 Carpool Docs — Storage Setup](https://troop402.github.io/troop-api/setup/storage/).
 
-| Mode | Required Env Vars | Intended Environment |
+`troop-api` uses a pluggable, zero-dependency persistence layer (`storage.js`) that stores plain-text JSON and JSON Lines files. Configure **either or both** persistent storage options below:
+
+| Storage Option | Environment Variables | Summary |
 | :--- | :--- | :--- |
-| **`github`** | `GITHUB_DATA_REPO`, `GITHUB_DATA_TOKEN` | **Render Free Tier (Production Mainline)** — zero extra vendors, survives Render restarts |
-| **`fs`** | `DATA_DIR` | **Local Dev (Unraid)** or **Paid Render Persistent Disk** (`/var/data`) |
-| **`hybrid`** | `DATA_DIR` + `GITHUB_DATA_REPO` + `GITHUB_DATA_TOKEN` | **Local Dev with Live Sync** — fast local disk + automatic GitHub bootstrap + in-app Pull/Push with SHA conflict protection |
-| **`memory`** | *(none)* | **Stateless Fallback** — runs cleanly in memory if storage is not configured |
+| **Private GitHub Repository *(Recommended)*** | `GITHUB_DATA_REPO`, `GITHUB_DATA_BRANCH`, encrypted `GITHUB_DATA_TOKEN` | Stores off-site versioned backups in GitHub — reduces risk of data loss from container restarts or disk failure |
+| **Local Disk Directory** | `DATA_DIR` | Reads and writes plain-text files directly to a host filesystem directory or attached persistent volume |
+| **Using Both Together** | `DATA_DIR` + `GITHUB_DATA_REPO` + encrypted `GITHUB_DATA_TOKEN` | Fast local disk reads/writes, automatic GitHub bootstrap, and in-app Pull/Push backup sync with SHA conflict detection |
+
+If neither option is set, the app falls back to in-memory storage, which is not permitted past initial setup Phase 1.
 
 ---
 
-## Setting Up the Private GitHub Data Repository (Mainline Free Tier)
+## Strict `enc:v1:...` Requirement on `GITHUB_DATA_TOKEN`
+
+Like email credentials, `GITHUB_DATA_TOKEN` in your host environment **must be encrypted** using your `APP_SECRETS_MASTER_KEY` (`enc:v1:<base64(iv|ciphertext|tag)>`). Plaintext `github_pat_...` values are rejected at runtime and flagged during `/setup` Phase 1 so `/setup` can encrypt them for you cleanly.
+
+---
+
+## Option A: Private GitHub Data Repository (Recommended)
 
 > [!CAUTION]
-> The data repository stores troop member names, phone numbers, emails, and carpool audit logs. **It MUST be a Private repository.** Never point `GITHUB_DATA_REPO` at a public repository.
+> The data repository stores troop member names, phone numbers, emails, encrypted app vault secrets (`config/secrets.enc.json`), and carpool audit logs. **It MUST be a Private repository.** Never point `GITHUB_DATA_REPO` at a public repository.
+
+Using a private GitHub repository is recommended even if you also mount local disk storage, because every config update and audit log has off-site commit history backups.
 
 ### Step 1: Create the Private Repository
 1. In your GitHub Organization (e.g., `troop402`), click **New repository**.
@@ -32,28 +43,30 @@
 1. In GitHub, go to **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
 2. **Token name:** `troop-api-data-storage`
 3. **Resource owner:** Your GitHub Organization (`troop402`)
-4. **Expiration:** Up to 1 year (set a calendar reminder to rotate annually).
-5. **Repository access:** Select **Only select repositories** → choose **`troop402/troop-api-data`** (do **not** grant access to `troop-api` code!).
-6. **Permissions → Repository permissions:**
+4. **Repository access:** Select **Only select repositories** → choose **`troop402/troop-api-data`** (do **not** grant access to `troop-api` code!).
+5. **Permissions → Repository permissions:**
    - **Contents:** `Read and write`
    - Leave all other permissions as `No access`.
-7. Click **Generate token** and copy the token (`github_pat_...`).
+6. Click **Generate token**, copy `github_pat_...`, and paste it into `/setup` Section 4 (Option A) to encrypt it into `enc:v1:...`:
 
-### Step 3: Configure Environment Variables
-- **On Render (Production — `github` mode):** Add to your Web Service's Environment tab (do **not** set `DATA_DIR` unless you attach a paid Render Persistent Disk):
-  ```env
-  GITHUB_DATA_REPO=troop402/troop-api-data
-  GITHUB_DATA_TOKEN=github_pat_...
-  GITHUB_DATA_BRANCH=main
-  ```
-- **On Local Unraid Dev (Recommended — `hybrid` mode):** Add all four to your local `.env` so local dev runs safely off `./data` while supporting automatic bootstrap and in-app Pull/Push sync with SHA conflict detection:
-  ```env
-  DATA_DIR=./data
-  GITHUB_DATA_REPO=troop402/troop-api-data
-  GITHUB_DATA_TOKEN=github_pat_...
-  GITHUB_DATA_BRANCH=main
-  ```
-  *(If you want 100% offline local dev without any GitHub connectivity, omit `GITHUB_DATA_REPO` and `GITHUB_DATA_TOKEN` and set only `DATA_DIR=./data` for `fs` mode.)*
+```env
+GITHUB_DATA_REPO=troop402/troop-api-data
+GITHUB_DATA_BRANCH=main
+GITHUB_DATA_TOKEN=enc:v1:...your-encrypted-github-pat...
+```
+
+---
+
+## Option B: Local Disk Directory (`DATA_DIR`)
+
+Set `DATA_DIR` to store JSON and JSONL files on a local directory or persistent volume:
+
+```env
+DATA_DIR=./data
+```
+
+- **Used alone:** Ideal for self-hosted or offline environments with local filesystem backups.
+- **Used together with Option A (GitHub):** Combines fast local disk access with GitHub bootstrapping and manual Pull/Push backup sync inside **⚙️ Admin Console → Storage & Sync**.
 
 ---
 
@@ -61,18 +74,13 @@
 
 ```text
 troop-api-data/
+├── config/
+│   ├── app-settings.json           # Admin Console operational settings
+│   └── secrets.enc.json            # AES-256-GCM encrypted TWH & override secrets
 ├── cache/
 │   └── roster-bundle.json          # Warm cache: Roster (45897), Cross-Ref (52053/52055), Security (45973/46073)
 ├── events/
 │   └── event-<id>-state.json       # Per-event rich sidecar metadata (TO/FROM times, locations, gear space, notes)
 └── audit/
-    └── audit-event-<id>.jsonl      # Append-only timestamped change log & TWH state snapshots (1 JSON line per entry)
+    └── audit-event-<id>.jsonl      # Append-only timestamped change log & TWH state snapshots
 ```
-
----
-
-## Upgrading Later to a Render Persistent Disk (Optional)
-If the troop later upgrades Render to a paid Starter service + Persistent Disk mounted at `/var/data`:
-1. Set `DATA_DIR=/var/data` in Render Environment Variables.
-2. On first boot, if `GITHUB_DATA_REPO` is still set, `storage.js` will automatically bootstrap `/var/data` from `troop-api-data`.
-3. Once bootstrapped, you may remove `GITHUB_DATA_TOKEN` if you no longer want GitHub storage.

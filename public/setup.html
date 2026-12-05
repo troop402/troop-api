@@ -1,0 +1,1722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Initial Setup — Troop 402 Carpool</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop 402">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      color: var(--t402-text);
+      padding: 1.25rem 1rem 3rem;
+    }
+    .setup-wrap {
+      max-width: 780px;
+      margin: 0 auto;
+    }
+    .setup-topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.85rem;
+      color: #e2e8f0;
+    }
+    .setup-brand {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-weight: 800;
+      font-size: 1.05rem;
+      color: #ffffff;
+    }
+    .setup-docs-top {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      color: #bfdbfe;
+      font-size: 0.86rem;
+      font-weight: 700;
+      text-decoration: none;
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .setup-docs-top:hover {
+      background: rgba(255, 255, 255, 0.2);
+      color: #ffffff;
+    }
+    .setup-hero {
+      text-align: center;
+      color: #ffffff;
+      margin-bottom: 1.1rem;
+    }
+    .setup-hero h1 {
+      margin: 0.15rem 0 0.35rem;
+      font-size: 1.55rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .setup-hero p {
+      margin: 0;
+      color: #cbd5e1;
+      font-size: 0.92rem;
+    }
+    .setup-stepper {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.65rem;
+      margin-bottom: 1rem;
+    }
+    .setup-phase-pill {
+      padding: 0.65rem 0.85rem;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      color: #cbd5e1;
+      font-size: 0.84rem;
+      font-weight: 700;
+    }
+    .setup-phase-pill.active {
+      background: #ffffff;
+      color: #1e3a8a;
+      border-color: #ffffff;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
+    }
+    .setup-phase-pill.done {
+      background: #dcfce7;
+      color: #166534;
+      border-color: #86efac;
+    }
+    .setup-step-card {
+      margin-bottom: 0.95rem;
+    }
+    .setup-accordion {
+      padding: 0;
+      overflow: hidden;
+    }
+    .setup-accordion-summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.95rem 1.15rem;
+      user-select: none;
+      flex-wrap: wrap;
+      transition: background 0.15s ease;
+    }
+    .setup-accordion-summary::-webkit-details-marker {
+      display: none;
+    }
+    .setup-accordion-summary:hover {
+      background: #f8fafc;
+    }
+    .setup-accordion-left {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      min-width: 0;
+    }
+    .setup-status-icon {
+      font-size: 1.05rem;
+      flex-shrink: 0;
+    }
+    .setup-step-title {
+      margin: 0;
+      font-size: 1.03rem;
+      font-weight: 800;
+      color: var(--t402-text);
+    }
+    .setup-accordion-right {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      flex-shrink: 0;
+    }
+    .setup-chevron {
+      display: inline-block;
+      font-size: 0.85rem;
+      color: var(--t402-muted);
+      transition: transform 0.15s ease;
+    }
+    .setup-accordion[open] .setup-chevron {
+      transform: rotate(90deg);
+    }
+    .setup-accordion-body {
+      padding: 0.9rem 1.15rem 1.15rem;
+      border-top: 1px solid var(--t402-border);
+    }
+    .setup-step-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-bottom: 0.65rem;
+      flex-wrap: wrap;
+    }
+    .setup-subcard {
+      border: 1px solid var(--t402-border);
+      border-radius: 10px;
+      padding: 0.9rem 1rem;
+      background: #f8fafc;
+      margin-top: 0.85rem;
+    }
+    .setup-subcard-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.45rem;
+    }
+    .setup-subcard-title {
+      margin: 0;
+      font-size: 0.96rem;
+      font-weight: 800;
+      color: var(--t402-text);
+    }
+    .setup-pill {
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 0.2rem 0.6rem;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+      white-space: nowrap;
+    }
+    .setup-pill.done {
+      background: #dcfce7;
+      color: #166534;
+    }
+    .setup-pill.warn {
+      background: #fef3c7;
+      color: #92400e;
+    }
+    .setup-pill.err {
+      background: #fee2e2;
+      color: #991b1b;
+    }
+    .setup-code-box {
+      background: #0f172a;
+      color: #e2e8f0;
+      border-radius: 10px;
+      padding: 0.8rem 0.95rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.81rem;
+      word-break: break-all;
+      white-space: pre-wrap;
+      line-height: 1.55;
+      border: 1px solid #334155;
+      margin: 0.55rem 0;
+    }
+    .setup-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 0.75rem 1rem;
+    }
+    .setup-help {
+      font-size: 0.79rem;
+      color: var(--t402-muted);
+      margin-top: 0.25rem;
+      line-height: 1.45;
+    }
+    .setup-doc-link {
+      font-size: 0.8rem;
+      font-weight: 700;
+      color: var(--t402-primary);
+      text-decoration: none;
+    }
+    .setup-doc-link:hover {
+      text-decoration: underline;
+    }
+    .code-input {
+      text-align: center;
+      font-size: 1.45rem !important;
+      font-weight: 800;
+      letter-spacing: 0.35em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .setup-copy-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+    }
+    .setup-copy-status {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.82rem;
+      font-weight: 700;
+      opacity: 0;
+      transition: opacity 0.15s ease;
+    }
+    .setup-copy-status.show {
+      opacity: 1;
+    }
+    .setup-copy-status.ok {
+      color: #15803d;
+    }
+    .setup-copy-status.warn {
+      color: #b45309;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .setup-copy-status {
+        transition: none;
+      }
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="setup-wrap">
+    <div class="setup-topbar">
+      <div class="setup-brand">🏕️ Troop 402 Carpool</div>
+      <a id="topDocsLink" class="setup-docs-top" href="https://troop402.github.io/troop-api/setup/first-run/" target="_blank" rel="noopener">📚 Setup Docs ↗</a>
+    </div>
+
+    <div class="setup-hero">
+      <h1>Initial Deployment Setup</h1>
+      <p>Configure required host environment variables, verify owner email access, and connect TroopWebHost.</p>
+    </div>
+
+    <div class="setup-stepper" aria-label="Setup phases">
+      <div id="stepperPhase1" class="setup-phase-pill active">Phase 1 · Host Environment Variables</div>
+      <div id="stepperPhase2" class="setup-phase-pill">Phase 2 · Verify Owner &amp; Configure App</div>
+    </div>
+
+    <div id="setupAlert" class="t402-banner info hidden" role="status" style="margin-bottom:1rem;"></div>
+
+    <!-- ========================================================== -->
+    <!-- PHASE 1: Accordion Sections with Per-Section Env Snippets  -->
+    <!-- ========================================================== -->
+    <div id="phase1Container" class="hidden">
+      <!-- 1. Master Key -->
+      <details id="accMasterKey" class="t402-card setup-step-card setup-accordion" open>
+        <summary class="setup-accordion-summary">
+          <div class="setup-accordion-left">
+            <span id="iconMasterKey" class="setup-status-icon">⬜</span>
+            <span class="setup-step-title">1. Master Encryption Key (<code>APP_SECRETS_MASTER_KEY</code>)</span>
+          </div>
+          <div class="setup-accordion-right">
+            <span id="badgeMasterKey" class="setup-pill">Required</span>
+            <span class="setup-chevron" aria-hidden="true">▸</span>
+          </div>
+        </summary>
+        <div class="setup-accordion-body">
+          <div id="masterKeyBanner" class="t402-banner info hidden" style="margin-bottom:0.75rem;"></div>
+
+          <div id="masterKeyDraftBox">
+            <label class="t402-label">Generated Master Key (kept in this browser only until the server detects it):</label>
+            <div id="generatedKeyDisplay" class="setup-code-box">Generating key…</div>
+            <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-top:0.5rem;">
+              <span class="setup-copy-inline">
+                <button type="button" class="t402-btn t402-btn-primary" id="copyMasterKeyBtn" data-copy-btn>📋 Copy Master Key Env Var</button>
+                <span class="setup-copy-status" role="status"></span>
+              </span>
+              <button type="button" class="t402-btn t402-btn-secondary" id="regenMasterKeyBtn">🔄 Generate New Key</button>
+            </div>
+            <div class="setup-help">
+              Add this to your host environment variables (or local <code>.env</code>). Every secret credential below is encrypted into an <code>enc:v1:...</code> string using this key.
+            </div>
+          </div>
+
+          <div id="masterKeyConfirmedBox" class="hidden">
+            <p style="margin:0 0 0.65rem;font-size:0.88rem;color:#166534;">
+              ✓ <code>APP_SECRETS_MASTER_KEY</code> is active on the server. Any draft key in browser storage has been cleared.
+            </p>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <button type="button" class="t402-btn t402-btn-secondary" id="rotateMasterKeyBtn">🔄 Generate Replacement Key (Warn &amp; Re-encrypt)</button>
+            </div>
+            <div id="replacementKeyWrap" class="hidden" style="margin-top:0.75rem;">
+              <div class="t402-banner warning" style="margin-bottom:0.5rem;">
+                <div><strong>Rotating Key:</strong> Update <code>APP_SECRETS_MASTER_KEY</code> AND re-encrypt every <code>enc:v1:...</code> env var (Email &amp; GitHub token) before restarting.</div>
+              </div>
+              <div id="replacementKeyDisplay" class="setup-code-box"></div>
+              <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-top:0.5rem;">
+                <span class="setup-copy-inline">
+                  <button type="button" class="t402-btn t402-btn-primary" id="copyReplacementKeyBtn" data-copy-btn>📋 Copy Replacement Key</button>
+                  <span class="setup-copy-status" role="status"></span>
+                </span>
+                <button type="button" class="t402-btn t402-btn-ghost" id="cancelRotateKeyBtn">Keep Current Server Key</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- 2. Owner Email -->
+      <details id="accOwnerEmail" class="t402-card setup-step-card setup-accordion" open>
+        <summary class="setup-accordion-summary">
+          <div class="setup-accordion-left">
+            <span id="iconOwnerEmail" class="setup-status-icon">⬜</span>
+            <span class="setup-step-title">2. Bootstrap Owner Email (<code>OWNER_EMAIL</code>)</span>
+          </div>
+          <div class="setup-accordion-right">
+            <span id="badgeOwnerEmail" class="setup-pill">Required</span>
+            <span class="setup-chevron" aria-hidden="true">▸</span>
+          </div>
+        </summary>
+        <div class="setup-accordion-body">
+          <div id="ownerEmailBanner" class="t402-banner hidden" style="margin-bottom:0.75rem;"></div>
+          <div class="t402-field" style="margin-bottom:0;">
+            <label class="t402-label" for="inputOwnerEmail">Owner / Recovery Admin Email Address</label>
+            <input type="email" id="inputOwnerEmail" class="t402-input" placeholder="carpool-admin@troop402.org" autocomplete="email">
+            <div class="setup-help">
+              Used in Phase 2 to verify ownership via a 6-digit code and acts as permanent Site Admin recovery if TroopWebHost is unreachable. Tip: a troop role email alias is easier to hand off than a personal address.
+            </div>
+          </div>
+          <pre id="ownerEnvBox" class="setup-code-box" style="margin-top:0.75rem;">OWNER_EMAIL=carpool-admin@troop402.org</pre>
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+            <span class="setup-copy-inline">
+              <button type="button" class="t402-btn t402-btn-primary" id="copyOwnerEnvBtn" data-copy-btn>📋 Copy Owner Email Env Var</button>
+              <span class="setup-copy-status" role="status"></span>
+            </span>
+          </div>
+        </div>
+      </details>
+
+      <!-- 3. Outbound Email Transport -->
+      <details id="accEmailEnv" class="t402-card setup-step-card setup-accordion" open>
+        <summary class="setup-accordion-summary">
+          <div class="setup-accordion-left">
+            <span id="iconEmailEnv" class="setup-status-icon">⬜</span>
+            <span class="setup-step-title">3. Outbound Email Transport (Encrypted <code>enc:v1:...</code>)</span>
+          </div>
+          <div class="setup-accordion-right">
+            <span id="badgeEmailEnv" class="setup-pill">Required</span>
+            <span class="setup-chevron" aria-hidden="true">▸</span>
+          </div>
+        </summary>
+        <div class="setup-accordion-body">
+          <div id="emailEnvBanner" class="t402-banner hidden" style="margin-bottom:0.75rem;"></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+            <span class="setup-help" style="margin:0;">Select your outbound email provider and enter credentials below to generate encrypted environment variables.</span>
+            <a id="emailDocLink" class="setup-doc-link" href="https://troop402.github.io/troop-api/setup/email/" target="_blank" rel="noopener">Full Email Setup Guide ↗</a>
+          </div>
+
+          <div class="setup-grid">
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="p1EmailProvider">Email Provider</label>
+              <select id="p1EmailProvider" class="t402-select">
+                <option value="resend">Resend HTTPS API</option>
+                <option value="gmail">Gmail / Google Workspace App Password</option>
+                <option value="smtp">Custom SMTP Server</option>
+              </select>
+            </div>
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="p1EmailFrom">From Address (Optional)</label>
+              <input type="text" id="p1EmailFrom" class="t402-input" placeholder="Troop 402 Carpool <carpool@example.org>">
+            </div>
+          </div>
+
+          <div id="p1ResendBox" style="margin-top:0.75rem;">
+            <div class="setup-help" style="margin-bottom:0.5rem;">
+              Sign up at <strong>resend.com</strong>, create an API Key, and paste it below. Never persisted in browser storage — encrypted straight to <code>enc:v1:...</code>.
+            </div>
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="p1ResendKey">Resend API Key (plaintext input — encrypted below)</label>
+              <input type="password" id="p1ResendKey" class="t402-input" placeholder="re_..." autocomplete="off">
+            </div>
+          </div>
+
+          <div id="p1GmailBox" class="hidden" style="margin-top:0.75rem;">
+            <div class="setup-help" style="margin-bottom:0.5rem;">
+              Enable 2-Step Verification on your Google account, generate a 16-char <strong>App Password</strong> under Security, and paste below.
+            </div>
+            <div class="setup-grid">
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1GmailUser">Gmail / Google Workspace Address (<code>GMAIL_USER</code>)</label>
+                <input type="email" id="p1GmailUser" class="t402-input" placeholder="troop402carpool@gmail.com">
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1GmailPass">16-Char App Password (<code>GMAIL_APP_PASSWORD</code>)</label>
+                <input type="password" id="p1GmailPass" class="t402-input" placeholder="xxxx xxxx xxxx xxxx" autocomplete="off">
+              </div>
+            </div>
+          </div>
+
+          <div id="p1SmtpBox" class="hidden" style="margin-top:0.75rem;">
+            <div class="setup-grid">
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1SmtpHost">SMTP Host (<code>SMTP_HOST</code>)</label>
+                <input type="text" id="p1SmtpHost" class="t402-input" placeholder="smtp.example.com">
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1SmtpPort">SMTP Port (<code>SMTP_PORT</code>)</label>
+                <input type="number" id="p1SmtpPort" class="t402-input" placeholder="587" min="1" max="65535">
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1SmtpSecure">TLS Mode (<code>SMTP_SECURE</code>)</label>
+                <select id="p1SmtpSecure" class="t402-select">
+                  <option value="false">STARTTLS / port 587 (false)</option>
+                  <option value="true">Implicit TLS / port 465 (true)</option>
+                </select>
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1SmtpUser">SMTP Username (<code>SMTP_USER</code>)</label>
+                <input type="text" id="p1SmtpUser" class="t402-input" placeholder="troop@example.com">
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1SmtpPass">SMTP Password (<code>SMTP_PASS</code>)</label>
+                <input type="password" id="p1SmtpPass" class="t402-input" placeholder="Encrypted to enc:v1:..." autocomplete="off">
+              </div>
+            </div>
+          </div>
+
+          <pre id="emailEnvBox" class="setup-code-box" style="margin-top:0.75rem;"># Select provider and paste credential above…</pre>
+          <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+            <span class="setup-copy-inline">
+              <button type="button" class="t402-btn t402-btn-primary" id="copyEmailEnvBtn" data-copy-btn>📋 Copy Email Env Vars</button>
+              <span class="setup-copy-status" role="status"></span>
+            </span>
+            <span id="p1EmailEncPreview" class="setup-help" style="margin:0;"></span>
+          </div>
+        </div>
+      </details>
+
+      <!-- 4. Persistent Storage (GitHub first, Local Disk second; user may enable one or both) -->
+      <details id="accStorageEnv" class="t402-card setup-step-card setup-accordion" open>
+        <summary class="setup-accordion-summary">
+          <div class="setup-accordion-left">
+            <span id="iconStorageEnv" class="setup-status-icon">⬜</span>
+            <span class="setup-step-title">4. Persistent Data Storage (Encrypted <code>enc:v1:...</code>)</span>
+          </div>
+          <div class="setup-accordion-right">
+            <span id="badgeStorageEnv" class="setup-pill">Required</span>
+            <span class="setup-chevron" aria-hidden="true">▸</span>
+          </div>
+        </summary>
+        <div class="setup-accordion-body">
+          <div id="storageEnvBanner" class="t402-banner hidden" style="margin-bottom:0.75rem;"></div>
+
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
+            <p style="margin:0;font-size:0.86rem;color:#334155;line-height:1.5;flex:1;min-width:240px;">
+              Configure <strong>one or both</strong> storage options below so saved settings, encrypted credentials, and carpool logs survive restarts.
+              <strong>GitHub repository storage is recommended</strong> because your data has off-site versioned backups with lower risk of accidental data loss.
+              If you configure both, the app uses local disk for fast reads/writes and unlocks manual Pull/Push backup sync with GitHub in the Admin Console.
+            </p>
+            <a id="storageDocLink" class="setup-doc-link" href="https://troop402.github.io/troop-api/setup/storage/" target="_blank" rel="noopener">Full Storage Setup Guide ↗</a>
+          </div>
+
+          <!-- Option A: Private GitHub Repository (Recommended) -->
+          <div class="setup-subcard">
+            <div class="setup-subcard-head">
+              <h3 class="setup-subcard-title">Option A · Private GitHub Repository (Recommended)</h3>
+              <span id="badgeStorageGithub" class="setup-pill">Not Configured</span>
+            </div>
+            <div class="setup-help" style="margin-bottom:0.65rem;">
+              Stores encrypted settings, roster cache, and carpool history in a <strong>private</strong> GitHub repo — survives ephemeral host restarts and provides full commit history backups.
+              Create a Fine-Grained PAT scoped strictly to that repo with <em>Contents: Read &amp; write</em>, and paste it below to encrypt as <code>enc:v1:...</code>.
+            </div>
+            <div class="setup-grid">
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1GithubRepo">Private Data Repo (<code>GITHUB_DATA_REPO</code>)</label>
+                <input type="text" id="p1GithubRepo" class="t402-input" placeholder="troop402/troop-api-data">
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="p1GithubBranch">Branch (<code>GITHUB_DATA_BRANCH</code>)</label>
+                <input type="text" id="p1GithubBranch" class="t402-input" value="main" placeholder="main">
+              </div>
+            </div>
+            <div class="t402-field" style="margin-top:0.75rem;margin-bottom:0;">
+              <label class="t402-label" for="p1GithubToken">GitHub Fine-Grained PAT (<code>GITHUB_DATA_TOKEN</code> — kept in tab RAM only)</label>
+              <input type="password" id="p1GithubToken" class="t402-input" placeholder="github_pat_... (encrypted to enc:v1:...)" autocomplete="off">
+            </div>
+            <pre id="githubStorageEnvBox" class="setup-code-box" style="margin-top:0.75rem;">GITHUB_DATA_REPO=troop402/troop-api-data
+GITHUB_DATA_BRANCH=main
+GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
+            <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+              <span class="setup-copy-inline">
+                <button type="button" class="t402-btn t402-btn-primary" id="copyGithubEnvBtn" data-copy-btn>📋 Copy GitHub Env Vars</button>
+                <span class="setup-copy-status" role="status"></span>
+              </span>
+              <span id="p1GithubEncPreview" class="setup-help" style="margin:0;"></span>
+            </div>
+          </div>
+
+          <!-- Option B: Local Disk Directory -->
+          <div class="setup-subcard">
+            <div class="setup-subcard-head">
+              <h3 class="setup-subcard-title">Option B · Local Disk Directory (<code>DATA_DIR</code>)</h3>
+              <span id="badgeStorageLocal" class="setup-pill">Not Configured</span>
+            </div>
+            <div class="setup-help" style="margin-bottom:0.65rem;">
+              Reads and writes files directly to a directory on your host filesystem or attached persistent volume. Useful on local servers, or alongside Option A for fast local access plus GitHub backup sync.
+            </div>
+            <div class="t402-field" style="margin-bottom:0;">
+              <label class="t402-label" for="p1DataDir">Local Data Directory (<code>DATA_DIR</code>)</label>
+              <input type="text" id="p1DataDir" class="t402-input" value="./data" placeholder="./data">
+            </div>
+            <pre id="localStorageEnvBox" class="setup-code-box" style="margin-top:0.75rem;">DATA_DIR=./data</pre>
+            <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+              <span class="setup-copy-inline">
+                <button type="button" class="t402-btn t402-btn-secondary" id="copyLocalEnvBtn" data-copy-btn>📋 Copy Local Disk Env Var</button>
+                <span class="setup-copy-status" role="status"></span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- Bottom Guidance & Re-Check Triage Card -->
+      <section class="t402-card setup-step-card">
+        <div class="setup-step-head">
+          <h2 class="setup-step-title">Next Step · Save Env Vars &amp; Restart</h2>
+          <button type="button" class="t402-btn t402-btn-positive" id="recheckEnvBottomBtn">🔄 Re-Check Environment</button>
+        </div>
+        <p style="margin:0;font-size:0.86rem;color:var(--t402-muted);line-height:1.5;">
+          Copy the environment variables from each incomplete section (<code>⬜</code> / <code>⚠️</code> / <code>❌</code>) into your host environment settings (or local <code>.env</code> file) and restart the server. This page checks for environment changes automatically in the background and reloads when updates take effect — or click <strong>Re-Check Environment</strong> if you expected Phase 2 to unlock already and want to inspect what's still missing.
+        </p>
+        <div id="recheckTriageBox" class="t402-banner warning hidden" style="margin-top:0.85rem;"></div>
+      </section>
+    </div>
+
+    <!-- ========================================================== -->
+    <!-- PHASE 2: Inline Owner Email Verification + TWH & Defaults  -->
+    <!-- ========================================================== -->
+    <div id="phase2Container" class="hidden">
+      <div class="t402-banner success" style="margin-bottom:1rem;">
+        <div><strong>✓ Phase 1 Complete:</strong> Master Key, Owner Email, Encrypted Email Transport, and Persistent Storage are active on the server.</div>
+      </div>
+
+      <!-- Step 2.1: Inline Owner Email Verification -->
+      <section class="t402-card setup-step-card">
+        <div class="setup-step-head">
+          <h2 class="setup-step-title">Step 2.1 · Verify Bootstrap Owner Email</h2>
+          <span id="badgePhase2Owner" class="setup-pill">Required</span>
+        </div>
+
+        <div id="ownerVerifiedBanner" class="t402-banner success hidden" style="margin-bottom:0.5rem;"></div>
+
+        <div id="ownerVerifyFormWrap">
+          <p style="margin:0 0 0.75rem;font-size:0.88rem;color:#334155;line-height:1.5;">
+            Confirm ownership by verifying the <code>OWNER_EMAIL</code> configured on the server (<strong id="ownerMaskedHint">—</strong>). We'll send a one-time 6-digit code using your Phase 1 email provider and start your Site Admin session.
+          </p>
+
+          <form id="ownerSendForm">
+            <div class="t402-field">
+              <label class="t402-label" for="ownerVerifyEmailInput">Confirm Owner Email Address</label>
+              <input type="email" id="ownerVerifyEmailInput" class="t402-input" placeholder="you@troop402.org" required autocomplete="email">
+            </div>
+            <button type="submit" class="t402-btn t402-btn-primary" id="ownerSendBtn">📨 Send 6-Digit Verification Code</button>
+          </form>
+
+          <form id="ownerCodeForm" class="hidden" style="margin-top:0.85rem;">
+            <p id="ownerCodePrompt" style="margin:0 0 0.65rem;font-size:0.86rem;color:#334155;"></p>
+            <div class="t402-field">
+              <label class="t402-label" for="ownerCodeInput">6-Digit Verification Code</label>
+              <input type="text" id="ownerCodeInput" class="t402-input code-input" inputmode="numeric" pattern="[0-9\s-]*" autocomplete="one-time-code" maxlength="7" placeholder="123456" required>
+            </div>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+              <button type="submit" class="t402-btn t402-btn-positive" id="ownerVerifyBtn">✅ Verify &amp; Continue</button>
+              <button type="button" class="t402-btn t402-btn-secondary" id="ownerResendBtn">Resend Code</button>
+              <button type="button" class="t402-btn t402-btn-ghost" id="ownerChangeEmailBtn">Change Email</button>
+            </div>
+          </form>
+
+          <div id="ownerVerifyResult" style="margin-top:0.75rem;"></div>
+
+          <details id="emailTroubleshootDetails" style="margin-top:0.9rem;border-top:1px solid var(--t402-border);padding-top:0.75rem;">
+            <summary style="cursor:pointer;font-weight:700;font-size:0.86rem;color:#334155;">🔧 Troubleshoot / Re-encrypt Email Env Vars</summary>
+            <p class="setup-help" style="margin:0.45rem 0 0.65rem;">
+              If delivery fails (for example, an expired API key or wrong SMTP App Password), encrypt the corrected secret below using the server's active Master Key, update it in your host environment variables (or <code>.env</code>), and restart. <a id="troubleshootEmailDocLink" class="setup-doc-link" href="https://troop402.github.io/troop-api/setup/email/" target="_blank" rel="noopener">Email Troubleshooting Docs ↗</a>
+            </p>
+            <div class="setup-grid">
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="tsEmailVarName">Env Variable</label>
+                <select id="tsEmailVarName" class="t402-select">
+                  <option value="RESEND_API_KEY">RESEND_API_KEY</option>
+                  <option value="GMAIL_APP_PASSWORD">GMAIL_APP_PASSWORD</option>
+                  <option value="SMTP_PASS">SMTP_PASS</option>
+                </select>
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="tsEmailPlain">New Credential</label>
+                <input type="password" id="tsEmailPlain" class="t402-input" placeholder="Paste replacement key/password" autocomplete="off">
+              </div>
+            </div>
+            <div style="margin-top:0.55rem;display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="t402-btn t402-btn-secondary" id="tsEncryptBtn">🔐 Encrypt with Server Key</button>
+              <span id="tsCopyWrap" class="setup-copy-inline hidden">
+                <button type="button" class="t402-btn t402-btn-primary" id="copyTsEncryptedBtn" data-copy-btn>📋 Copy Env Line</button>
+                <span class="setup-copy-status" role="status"></span>
+              </span>
+            </div>
+            <div id="tsEncryptedOut" class="setup-code-box hidden"></div>
+          </details>
+        </div>
+      </section>
+
+      <!-- Step 2.2: TroopWebHost Connection & Finish Setup (unlocked after owner email verification) -->
+      <div id="phase2ConfigSection" class="hidden">
+        <section class="t402-card setup-step-card">
+          <div class="setup-step-head">
+            <h2 class="setup-step-title">Step 2.2 · Connect TroopWebHost &amp; Finish Setup</h2>
+            <span id="badgePhase2Twh" class="setup-pill">Required</span>
+          </div>
+          <p style="margin:0 0 0.75rem;font-size:0.86rem;color:var(--t402-muted);line-height:1.45;">
+            TroopWebHost credentials are stored encrypted in persistent storage (<code>config/secrets.enc.json</code>), not in host environment variables.
+          </p>
+          <form id="setupTwhForm">
+            <div class="t402-field">
+              <label class="t402-label" for="setupTwhUrl">TroopWebHost Site URL</label>
+              <input type="url" id="setupTwhUrl" class="t402-input" placeholder="https://www.troopwebhost.org/Troop402lafayette/">
+            </div>
+            <div class="setup-grid">
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="setupTwhUser">Service Account User ID</label>
+                <input type="text" id="setupTwhUser" class="t402-input" placeholder="Service account username">
+              </div>
+              <div class="t402-field" style="margin-bottom:0;">
+                <label class="t402-label" for="setupTwhPass">Service Account Password (saved encrypted in vault)</label>
+                <input type="password" id="setupTwhPass" class="t402-input" placeholder="Enter service account password (saved encrypted)" autocomplete="new-password">
+              </div>
+            </div>
+            <div style="margin-top:0.85rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <button type="button" class="t402-btn t402-btn-secondary" id="testSetupTwhBtn">🔌 Test Connection</button>
+              <button type="submit" class="t402-btn t402-btn-primary" id="saveSetupTwhBtn">💾 Save Credentials</button>
+            </div>
+          </form>
+          <div id="setupTwhResult" style="margin-top:0.7rem;"></div>
+
+          <div style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;border-top:1px solid var(--t402-border);padding-top:0.9rem;">
+            <div class="setup-help" style="margin:0;flex:1;min-width:220px;">
+              Completing setup locks <code>/setup</code> and brings you to <strong>Admin Settings</strong>. All other troop settings already have sensible defaults and are optional to change.
+            </div>
+            <button type="button" class="t402-btn t402-btn-positive" id="completeSetupBtn">🚀 Complete Setup &amp; Open Admin Settings</button>
+          </div>
+          <div id="completeSetupResult" style="margin-top:0.75rem;"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="/shared/person-utils.js"></script>
+  <script>
+    (function () {
+      const DRAFT_KEY_STORAGE = 't402_setup_draft_master_key';
+      const esc = (s) => window.TroopUtils.escapeHtml(String(s ?? ''));
+
+      const alertEl = document.getElementById('setupAlert');
+      const phase1Container = document.getElementById('phase1Container');
+      const phase2Container = document.getElementById('phase2Container');
+      const stepperPhase1 = document.getElementById('stepperPhase1');
+      const stepperPhase2 = document.getElementById('stepperPhase2');
+
+      let currentState = null;
+      let initialEnvFingerprint = null;
+      let pollTimer = null;
+      let draftMasterKey = '';
+      let replacementMasterKey = '';
+      let envRenderSeq = 0;
+      let ownerPendingEmail = '';
+      let ownerResendTimer = null;
+
+      // Sensitive credentials live strictly in tab RAM (never persisted in localStorage)
+      const encryptedCache = {
+        resendApiKey: '',
+        gmailPass: '',
+        smtpPass: '',
+        githubToken: '',
+      };
+
+      function showTopAlert(msg, type = 'info') {
+        alertEl.className = `t402-banner ${type}`;
+        alertEl.textContent = msg;
+        alertEl.classList.remove('hidden');
+      }
+
+      function hideTopAlert() {
+        alertEl.classList.add('hidden');
+      }
+
+      function getEnvFingerprint(state) {
+        const c = state?.checks || {};
+        const h = state?.hostEnvSummary || {};
+        return JSON.stringify({
+          setupRequired: Boolean(state?.setupRequired),
+          stage: state?.stage || '',
+          mk: c.masterKey?.status || '',
+          oe: c.ownerEmail?.status || '',
+          em: c.email?.status || '',
+          st: c.storage?.status || '',
+          ghStatus: h.githubTokenStatus || '',
+          dataDir: Boolean(h.dataDirConfigured),
+          ghRepo: h.githubRepo || '',
+        });
+      }
+
+      function bytesToBase64(uint8) {
+        let bin = '';
+        for (let i = 0; i < uint8.length; i += 1) {
+          bin += String.fromCharCode(uint8[i]);
+        }
+        return btoa(bin);
+      }
+
+      async function encryptEnvValueClient(plaintext, masterKey, useServerKey = false) {
+        const clean = String(plaintext ?? '').trim();
+        if (!clean) return '';
+
+        // Always use server key endpoint when encrypting against already-configured host key
+        // OR when browser Web Crypto is unavailable (e.g. plain LAN HTTP)
+        if (useServerKey || !window.crypto || !window.crypto.subtle) {
+          const res = await fetch('/api/setup/encrypt-env', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              value: clean,
+              masterKey: useServerKey ? '' : masterKey,
+              useServerKey: Boolean(useServerKey),
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.encrypted) {
+            throw new Error(data.error || 'Encryption failed.');
+          }
+          return data.encrypted;
+        }
+
+        const enc = new TextEncoder();
+        const ikm = await window.crypto.subtle.importKey(
+          'raw',
+          enc.encode(String(masterKey || '').trim()),
+          'HKDF',
+          false,
+          ['deriveKey'],
+        );
+        const aesKey = await window.crypto.subtle.deriveKey(
+          {
+            name: 'HKDF',
+            hash: 'SHA-256',
+            salt: enc.encode('troop402-secrets-vault-v1'),
+            info: enc.encode('aes-256-gcm-key'),
+          },
+          ikm,
+          { name: 'AES-GCM', length: 256 },
+          false,
+          ['encrypt'],
+        );
+        const iv = window.crypto.getRandomValues(new Uint8Array(12));
+        const ctAndTag = new Uint8Array(await window.crypto.subtle.encrypt(
+          { name: 'AES-GCM', iv },
+          aesKey,
+          enc.encode(clean),
+        ));
+        const packed = new Uint8Array(iv.length + ctAndTag.length);
+        packed.set(iv, 0);
+        packed.set(ctAndTag, iv.length);
+        return `enc:v1:${bytesToBase64(packed)}`;
+      }
+
+      function getActiveKeyChoice() {
+        if (replacementMasterKey) {
+          return { key: replacementMasterKey, useServerKey: false };
+        }
+        if (currentState?.checks?.masterKey?.ok) {
+          return { key: '', useServerKey: true };
+        }
+        return { key: draftMasterKey, useServerKey: false };
+      }
+
+      function hasAnyInTabPlaintextSecrets() {
+        return Boolean(
+          document.getElementById('p1ResendKey').value.trim()
+          || document.getElementById('p1GmailPass').value.trim()
+          || document.getElementById('p1SmtpPass').value.trim()
+          || document.getElementById('p1GithubToken').value.trim(),
+        );
+      }
+
+      async function reencryptAllInTabSecrets() {
+        const keyInfo = getActiveKeyChoice();
+        const canEncrypt = keyInfo.useServerKey || (keyInfo.key && keyInfo.key.length >= 16);
+        if (!canEncrypt) return;
+
+        const jobs = [
+          { fieldId: 'p1ResendKey', cacheKey: 'resendApiKey' },
+          { fieldId: 'p1GmailPass', cacheKey: 'gmailPass' },
+          { fieldId: 'p1SmtpPass', cacheKey: 'smtpPass' },
+          { fieldId: 'p1GithubToken', cacheKey: 'githubToken' },
+        ];
+        await Promise.all(jobs.map(async ({ fieldId, cacheKey }) => {
+          const val = document.getElementById(fieldId).value.trim();
+          if (!val) {
+            encryptedCache[cacheKey] = '';
+            return;
+          }
+          try {
+            encryptedCache[cacheKey] = await encryptEnvValueClient(val, keyInfo.key, keyInfo.useServerKey);
+          } catch {
+            encryptedCache[cacheKey] = '';
+          }
+        }));
+      }
+
+      async function refreshSectionSnippets() {
+        const seq = ++envRenderSeq;
+        await reencryptAllInTabSecrets();
+        if (seq !== envRenderSeq) return;
+
+        const checks = currentState?.checks || {};
+
+        // Section 2: Owner Email snippet
+        const ownerInput = document.getElementById('inputOwnerEmail').value.trim();
+        document.getElementById('ownerEnvBox').textContent = `OWNER_EMAIL=${ownerInput || 'carpool-admin@troop402.org'}`;
+
+        // Section 3: Email Transport snippet (active provider only)
+        const emailLines = [];
+        const prov = document.getElementById('p1EmailProvider').value;
+        const emailFrom = document.getElementById('p1EmailFrom').value.trim();
+        const emailPreviewEl = document.getElementById('p1EmailEncPreview');
+        if (prov === 'resend') {
+          if (encryptedCache.resendApiKey) {
+            emailLines.push(`RESEND_API_KEY=${encryptedCache.resendApiKey}`);
+            emailPreviewEl.textContent = '✓ Resend API key encrypted cleanly.';
+          } else {
+            emailLines.push('RESEND_API_KEY=<paste Resend key above to generate enc:v1:...>');
+            emailPreviewEl.textContent = checks.email?.ok
+              ? 'Already configured on server (enter a new key above only if replacing).'
+              : 'Enter your Resend API Key above to generate its encrypted enc:v1:... line.';
+          }
+        } else if (prov === 'gmail') {
+          const gu = document.getElementById('p1GmailUser').value.trim();
+          emailLines.push(`GMAIL_USER=${gu || 'troop402carpool@gmail.com'}`);
+          if (encryptedCache.gmailPass) {
+            emailLines.push(`GMAIL_APP_PASSWORD=${encryptedCache.gmailPass}`);
+            emailPreviewEl.textContent = '✓ Gmail App Password encrypted cleanly.';
+          } else {
+            emailLines.push('GMAIL_APP_PASSWORD=<paste Gmail App Password above to generate enc:v1:...>');
+            emailPreviewEl.textContent = checks.email?.ok
+              ? 'Already configured on server (enter a new password above only if replacing).'
+              : 'Enter your Gmail App Password above to generate its encrypted enc:v1:... line.';
+          }
+        } else {
+          const sh = document.getElementById('p1SmtpHost').value.trim();
+          const sp = document.getElementById('p1SmtpPort').value.trim();
+          const ss = document.getElementById('p1SmtpSecure').value;
+          const su = document.getElementById('p1SmtpUser').value.trim();
+          emailLines.push(`SMTP_HOST=${sh || 'smtp.example.com'}`);
+          emailLines.push(`SMTP_PORT=${sp || '587'}`);
+          emailLines.push(`SMTP_SECURE=${ss}`);
+          emailLines.push(`SMTP_USER=${su || 'troop@example.com'}`);
+          if (encryptedCache.smtpPass) {
+            emailLines.push(`SMTP_PASS=${encryptedCache.smtpPass}`);
+            emailPreviewEl.textContent = '✓ SMTP password encrypted cleanly.';
+          } else {
+            emailLines.push('SMTP_PASS=<paste SMTP password above to generate enc:v1:...>');
+            emailPreviewEl.textContent = checks.email?.ok
+              ? 'Already configured on server (enter a new password above only if replacing).'
+              : 'Enter your SMTP password above to generate its encrypted enc:v1:... line.';
+          }
+        }
+        if (emailFrom) {
+          emailLines.push(`EMAIL_FROM=${emailFrom}`);
+        }
+        document.getElementById('emailEnvBox').textContent = emailLines.join('\n');
+
+        // Section 4A: GitHub Storage snippet
+        const ghRepoVal = document.getElementById('p1GithubRepo').value.trim() || 'troop402/troop-api-data';
+        const ghBranchVal = document.getElementById('p1GithubBranch').value.trim() || 'main';
+        const ghTokenLine = encryptedCache.githubToken
+          ? `GITHUB_DATA_TOKEN=${encryptedCache.githubToken}`
+          : 'GITHUB_DATA_TOKEN=<paste GitHub PAT above to generate enc:v1:...>';
+        document.getElementById('githubStorageEnvBox').textContent = [
+          `GITHUB_DATA_REPO=${ghRepoVal}`,
+          `GITHUB_DATA_BRANCH=${ghBranchVal}`,
+          ghTokenLine,
+        ].join('\n');
+
+        const ghStatus = currentState?.hostEnvSummary?.githubTokenStatus;
+        const ghPreviewEl = document.getElementById('p1GithubEncPreview');
+        if (encryptedCache.githubToken) {
+          ghPreviewEl.textContent = '✓ GITHUB_DATA_TOKEN encrypted cleanly.';
+        } else if (ghStatus === 'plaintext_rejected') {
+          ghPreviewEl.textContent = 'Server currently has a plaintext GITHUB_DATA_TOKEN — paste it above to encrypt as enc:v1:...! ';
+        } else if (ghStatus === 'decrypt_failed') {
+          ghPreviewEl.textContent = 'Server GITHUB_DATA_TOKEN could not decrypt with current Master Key — paste PAT above to re-encrypt.';
+        } else if (ghStatus === 'ok' && currentState?.hostEnvSummary?.githubRepo) {
+          ghPreviewEl.textContent = '✓ Encrypted GITHUB_DATA_TOKEN is already active on the server.';
+        } else {
+          ghPreviewEl.textContent = 'Paste your GitHub PAT above to generate its encrypted enc:v1:... line.';
+        }
+
+        // Section 4B: Local Disk snippet
+        const dataDirVal = document.getElementById('p1DataDir').value.trim() || './data';
+        document.getElementById('localStorageEnvBox').textContent = `DATA_DIR=${dataDirVal}`;
+      }
+
+      async function generateDraftKey(forceNew = false) {
+        const display = document.getElementById('generatedKeyDisplay');
+        if (!forceNew) {
+          const saved = localStorage.getItem(DRAFT_KEY_STORAGE);
+          if (saved && saved.trim().length >= 16) {
+            draftMasterKey = saved.trim();
+            display.textContent = `APP_SECRETS_MASTER_KEY=${draftMasterKey}`;
+            refreshSectionSnippets();
+            return;
+          }
+        }
+        display.textContent = 'Generating 256-bit key…';
+        try {
+          const res = await fetch('/api/setup/generate-key', { credentials: 'same-origin' });
+          const data = await res.json();
+          if (res.ok && data.key) {
+            draftMasterKey = data.key;
+            localStorage.setItem(DRAFT_KEY_STORAGE, draftMasterKey);
+            display.textContent = `APP_SECRETS_MASTER_KEY=${draftMasterKey}`;
+            await refreshSectionSnippets();
+          } else {
+            display.textContent = data.error || 'Failed to generate key.';
+          }
+        } catch {
+          display.textContent = 'Unable to reach server.';
+        }
+      }
+
+      function updateProviderBoxes() {
+        const prov = document.getElementById('p1EmailProvider').value;
+        document.getElementById('p1ResendBox').classList.toggle('hidden', prov !== 'resend');
+        document.getElementById('p1GmailBox').classList.toggle('hidden', prov !== 'gmail');
+        document.getElementById('p1SmtpBox').classList.toggle('hidden', prov !== 'smtp');
+        refreshSectionSnippets();
+      }
+
+      function statusIconForCheck(check) {
+        if (check?.ok) return '✅';
+        const st = check?.status || 'missing';
+        if (st === 'plaintext_rejected') return '⚠️';
+        if (st === 'decrypt_failed' || st === 'invalid') return '❌';
+        return '⬜';
+      }
+
+      function applyAccordionStatus(iconId, badgeId, check, okText) {
+        const iconEl = document.getElementById(iconId);
+        if (iconEl) iconEl.textContent = statusIconForCheck(check);
+
+        const badgeEl = document.getElementById(badgeId);
+        if (!badgeEl) return;
+        if (check?.ok) {
+          badgeEl.textContent = okText;
+          badgeEl.className = 'setup-pill done';
+        } else if (check?.status === 'plaintext_rejected') {
+          badgeEl.textContent = 'Plaintext Rejected';
+          badgeEl.className = 'setup-pill warn';
+        } else if (check?.status === 'decrypt_failed' || check?.status === 'invalid') {
+          badgeEl.textContent = 'Needs Fix';
+          badgeEl.className = 'setup-pill err';
+        } else {
+          badgeEl.textContent = 'Required';
+          badgeEl.className = 'setup-pill warn';
+        }
+      }
+
+      function updateStorageSubBadges(state) {
+        const h = state?.hostEnvSummary || {};
+        const ghBadge = document.getElementById('badgeStorageGithub');
+        const localBadge = document.getElementById('badgeStorageLocal');
+
+        if (ghBadge) {
+          if (h.githubTokenStatus === 'ok' && h.githubRepo) {
+            ghBadge.textContent = `✓ Active (${h.githubRepo})`;
+            ghBadge.className = 'setup-pill done';
+          } else if (h.githubTokenStatus === 'plaintext_rejected') {
+            ghBadge.textContent = '⚠️ Plaintext Token Rejected';
+            ghBadge.className = 'setup-pill warn';
+          } else if (h.githubTokenStatus === 'decrypt_failed') {
+            ghBadge.textContent = '❌ Token Decrypt Failed';
+            ghBadge.className = 'setup-pill err';
+          } else if (h.githubRepo && h.githubTokenStatus === 'missing') {
+            ghBadge.textContent = '⚠️ Token Missing';
+            ghBadge.className = 'setup-pill warn';
+          } else if (!h.githubRepo && h.githubTokenStatus === 'ok') {
+            ghBadge.textContent = '⚠️ Repo Missing';
+            ghBadge.className = 'setup-pill warn';
+          } else {
+            ghBadge.textContent = h.dataDirConfigured ? 'Optional (Recommended Backup)' : 'Not Configured';
+            ghBadge.className = 'setup-pill';
+          }
+        }
+
+        if (localBadge) {
+          if (h.dataDirConfigured) {
+            const dirLabel = state?.defaults?.dataDir || 'DATA_DIR set';
+            localBadge.textContent = `✓ Active (${dirLabel})`;
+            localBadge.className = 'setup-pill done';
+          } else {
+            localBadge.textContent = (h.githubTokenStatus === 'ok' && h.githubRepo) ? 'Optional' : 'Not Configured';
+            localBadge.className = 'setup-pill';
+          }
+        }
+      }
+
+      function setBanner(elId, type, text) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        if (!text) {
+          el.classList.add('hidden');
+          return;
+        }
+        el.className = `t402-banner ${type}`;
+        el.textContent = text;
+        el.classList.remove('hidden');
+      }
+
+      function updateDocLinks(docsBaseUrl) {
+        const base = String(docsBaseUrl || 'https://troop402.github.io/troop-api').replace(/\/+$/, '');
+        document.getElementById('topDocsLink').href = `${base}/setup/first-run/`;
+        document.getElementById('emailDocLink').href = `${base}/setup/email/`;
+        document.getElementById('storageDocLink').href = `${base}/setup/storage/`;
+        document.getElementById('troubleshootEmailDocLink').href = `${base}/setup/email/`;
+      }
+
+      function startOwnerResendCooldown(seconds) {
+        const btn = document.getElementById('ownerResendBtn');
+        if (ownerResendTimer) clearInterval(ownerResendTimer);
+        let remaining = Math.max(0, Number(seconds) || 30);
+        const tick = () => {
+          if (remaining <= 0) {
+            clearInterval(ownerResendTimer);
+            ownerResendTimer = null;
+            btn.disabled = false;
+            btn.textContent = 'Resend Code';
+          } else {
+            btn.disabled = true;
+            btn.textContent = `Resend (${remaining}s)`;
+            remaining -= 1;
+          }
+        };
+        tick();
+        ownerResendTimer = setInterval(tick, 1000);
+      }
+
+      function renderTriageBox(state) {
+        const box = document.getElementById('recheckTriageBox');
+        if (!box) return;
+        const checks = state?.checks || {};
+        const issues = [
+          ['1. Master Key', checks.masterKey],
+          ['2. Owner Email', checks.ownerEmail],
+          ['3. Email Transport', checks.email],
+          ['4. Persistent Storage', checks.storage],
+        ].filter(([, chk]) => !chk?.ok);
+
+        if (issues.length === 0) {
+          box.classList.add('hidden');
+          return;
+        }
+        const itemsHtml = issues
+          .map(([label, chk]) => `<li><strong>${esc(label)}:</strong> ${esc(chk?.message || 'Not configured yet.')}</li>`)
+          .join('');
+        box.className = 't402-banner warning';
+        box.innerHTML = `
+          <div>
+            <strong>Still waiting on ${issues.length} item(s):</strong>
+            <ul style="margin:0.35rem 0 0;padding-left:1.25rem;">${itemsHtml}</ul>
+          </div>
+        `;
+        box.classList.remove('hidden');
+      }
+
+      function startPhase1BackgroundPolling() {
+        if (pollTimer) return;
+        pollTimer = setInterval(checkBackgroundEnvChange, 6000);
+      }
+
+      function stopPhase1BackgroundPolling() {
+        if (pollTimer) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+        }
+      }
+
+      async function checkBackgroundEnvChange() {
+        if (!currentState || currentState.stage !== 'phase1_env' || document.hidden) return;
+        try {
+          const res = await fetch('/api/setup/status', { credentials: 'same-origin' });
+          if (!res.ok) return;
+          const data = await res.json();
+          const fp = getEnvFingerprint(data);
+          if (initialEnvFingerprint && fp !== initialEnvFingerprint) {
+            window.location.reload();
+          }
+        } catch {
+          // Ignore transient network failures during host restarts
+        }
+      }
+
+      function renderState(state, { isManualRecheck = false } = {}) {
+        const firstRender = !currentState;
+        currentState = state;
+        hideTopAlert();
+        updateDocLinks(state.docsBaseUrl);
+
+        if (!state.setupRequired) {
+          stopPhase1BackgroundPolling();
+          window.location.href = '/';
+          return;
+        }
+
+        const checks = state.checks || {};
+
+        // Wipe draft master key immediately once the server confirms APP_SECRETS_MASTER_KEY
+        if (checks.masterKey?.ok) {
+          localStorage.removeItem(DRAFT_KEY_STORAGE);
+          draftMasterKey = '';
+        }
+
+        if (state.stage === 'phase1_env') {
+          if (initialEnvFingerprint === null) {
+            initialEnvFingerprint = getEnvFingerprint(state);
+          }
+          startPhase1BackgroundPolling();
+
+          stepperPhase1.className = 'setup-phase-pill active';
+          stepperPhase2.className = 'setup-phase-pill';
+          phase1Container.classList.remove('hidden');
+          phase2Container.classList.add('hidden');
+
+          applyAccordionStatus('iconMasterKey', 'badgeMasterKey', checks.masterKey, '✓ Server Confirmed');
+          applyAccordionStatus('iconOwnerEmail', 'badgeOwnerEmail', checks.ownerEmail, `✓ ${checks.ownerEmail?.maskedEmail || 'Confirmed'}`);
+          applyAccordionStatus('iconEmailEnv', 'badgeEmailEnv', checks.email, `✓ ${checks.email?.provider || 'Active'}`);
+          applyAccordionStatus('iconStorageEnv', 'badgeStorageEnv', checks.storage, `✓ ${checks.storage?.mode === 'hybrid' ? 'GitHub + Local' : (checks.storage?.mode || 'Ready')}`);
+          updateStorageSubBadges(state);
+
+          // Auto-collapse satisfied accordion sections on page load
+          if (firstRender) {
+            document.getElementById('accMasterKey').open = !Boolean(checks.masterKey?.ok);
+            document.getElementById('accOwnerEmail').open = !Boolean(checks.ownerEmail?.ok);
+            document.getElementById('accEmailEnv').open = !Boolean(checks.email?.ok);
+            document.getElementById('accStorageEnv').open = !Boolean(checks.storage?.ok);
+          }
+
+          // Item 1 UI
+          document.getElementById('masterKeyDraftBox').classList.toggle('hidden', Boolean(checks.masterKey?.ok));
+          document.getElementById('masterKeyConfirmedBox').classList.toggle('hidden', !checks.masterKey?.ok);
+          if (checks.masterKey?.ok) {
+            setBanner('masterKeyBanner', 'success', checks.masterKey.message);
+          } else {
+            setBanner('masterKeyBanner', 'warning', checks.masterKey?.message || 'Generate or paste APP_SECRETS_MASTER_KEY into your environment.');
+            if (!draftMasterKey) generateDraftKey(false);
+          }
+
+          // Item 2 UI
+          if (checks.ownerEmail?.ok) {
+            setBanner('ownerEmailBanner', 'success', checks.ownerEmail.message);
+          } else if (checks.ownerEmail?.status === 'invalid') {
+            setBanner('ownerEmailBanner', 'danger', checks.ownerEmail.message);
+          } else {
+            setBanner('ownerEmailBanner', '', '');
+          }
+
+          // Item 3 UI
+          if (checks.email?.ok) {
+            setBanner('emailEnvBanner', 'success', checks.email.message);
+          } else if (checks.email?.status === 'plaintext_rejected' || checks.email?.status === 'decrypt_failed') {
+            setBanner('emailEnvBanner', 'danger', checks.email.message);
+          } else {
+            setBanner('emailEnvBanner', '', '');
+          }
+
+          // Item 4 UI
+          if (checks.storage?.ok) {
+            setBanner('storageEnvBanner', 'success', checks.storage.message);
+          } else if (checks.storage?.status === 'plaintext_rejected' || checks.storage?.status === 'decrypt_failed') {
+            setBanner('storageEnvBanner', 'danger', checks.storage.message);
+          } else {
+            setBanner('storageEnvBanner', '', '');
+          }
+
+          if (isManualRecheck) {
+            renderTriageBox(state);
+          }
+
+          // Prefill safe non-secret defaults once
+          if (firstRender) {
+            const d = state.defaults || {};
+            if (d.githubRepo) document.getElementById('p1GithubRepo').value = d.githubRepo;
+            if (d.githubBranch) document.getElementById('p1GithubBranch').value = d.githubBranch;
+            if (d.dataDir) document.getElementById('p1DataDir').value = d.dataDir;
+            if (d.smtpUser && d.smtpUser.toLowerCase().endsWith('@gmail.com') && (!d.smtpHost || d.smtpHost === 'smtp.gmail.com')) {
+              document.getElementById('p1EmailProvider').value = 'gmail';
+              document.getElementById('p1GmailUser').value = d.smtpUser;
+            } else if (d.smtpHost) {
+              document.getElementById('p1EmailProvider').value = 'smtp';
+              document.getElementById('p1SmtpHost').value = d.smtpHost;
+              if (d.smtpPort) document.getElementById('p1SmtpPort').value = String(d.smtpPort);
+              if (d.smtpSecure === 'true' || d.smtpSecure === 'false') document.getElementById('p1SmtpSecure').value = d.smtpSecure;
+              if (d.smtpUser) document.getElementById('p1SmtpUser').value = d.smtpUser;
+            }
+            if (d.emailFrom) document.getElementById('p1EmailFrom').value = d.emailFrom;
+            updateProviderBoxes();
+          } else {
+            refreshSectionSnippets();
+          }
+          return;
+        }
+
+        // PHASE 2
+        stopPhase1BackgroundPolling();
+        stepperPhase1.className = 'setup-phase-pill done';
+        stepperPhase2.className = 'setup-phase-pill active';
+        phase1Container.classList.add('hidden');
+        phase2Container.classList.remove('hidden');
+
+        document.getElementById('ownerMaskedHint').textContent = state.ownerEmailMasked || 'configured email';
+        const verified = Boolean(state.ownerVerified);
+
+        const badgeOwner = document.getElementById('badgePhase2Owner');
+        badgeOwner.textContent = verified ? '✓ Verified' : 'Step 2.1 Required';
+        badgeOwner.className = `setup-pill ${verified ? 'done' : 'warn'}`;
+
+        document.getElementById('ownerVerifyFormWrap').classList.toggle('hidden', verified);
+        document.getElementById('ownerVerifiedBanner').classList.toggle('hidden', !verified);
+        document.getElementById('phase2ConfigSection').classList.toggle('hidden', !verified);
+        if (verified) {
+          document.getElementById('ownerVerifiedBanner').innerHTML = `<div>✓ Signed in as <strong>${esc(state.ownerEmailMasked || 'Site Owner')}</strong>. Configure TroopWebHost and launch below.</div>`;
+        }
+
+        const badgeTwh = document.getElementById('badgePhase2Twh');
+        badgeTwh.textContent = state.twhConfigured ? '✓ Saved' : 'Required';
+        badgeTwh.className = `setup-pill ${state.twhConfigured ? 'done' : 'warn'}`;
+
+        const passEl = document.getElementById('setupTwhPass');
+        if (passEl) {
+          passEl.placeholder = state.twhPasswordStored
+            ? 'Saved encrypted — enter a new password only to replace'
+            : 'Enter service account password (saved encrypted)';
+        }
+
+        const d = state.defaults || {};
+        if (d.twhTroopUrl && !document.getElementById('setupTwhUrl').value) document.getElementById('setupTwhUrl').value = d.twhTroopUrl;
+        if (d.twhUsername && !document.getElementById('setupTwhUser').value) document.getElementById('setupTwhUser').value = d.twhUsername;
+
+        document.getElementById('completeSetupBtn').disabled = !(verified && state.twhConfigured);
+      }
+
+      async function loadStatus({ isManualRecheck = false } = {}) {
+        try {
+          const res = await fetch('/api/setup/status', { credentials: 'same-origin' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          if (isManualRecheck && initialEnvFingerprint && getEnvFingerprint(data) !== initialEnvFingerprint) {
+            window.location.reload();
+            return;
+          }
+          renderState(data, { isManualRecheck });
+        } catch (err) {
+          showTopAlert(err.message || 'Unable to load setup status.', 'danger');
+        }
+      }
+
+      const hasAsyncClipboard = Boolean(window.isSecureContext && navigator.clipboard && typeof navigator.clipboard.writeText === 'function');
+      const hasLegacyCopy = Boolean(typeof document.execCommand === 'function');
+      const copyFeedbackTimers = new WeakMap();
+      let lastCopyAnnouncement = '';
+
+      if (!hasAsyncClipboard && !hasLegacyCopy) {
+        document.querySelectorAll('[data-copy-btn]').forEach((btn) => btn.classList.add('hidden'));
+      }
+
+      function legacyCopy(text) {
+        if (!hasLegacyCopy) return false;
+        const previousFocus = document.activeElement;
+        const field = Object.assign(document.createElement('textarea'), { value: text });
+        field.setAttribute('readonly', '');
+        field.style.cssText = 'position:fixed;inset-block-start:0;inset-inline-start:-9999px;opacity:0;';
+        document.body.append(field);
+        field.focus({ preventScroll: true });
+        field.select();
+        field.setSelectionRange(0, field.value.length);
+        let copied = false;
+        try {
+          copied = Boolean(document.execCommand('copy'));
+        } catch {
+          copied = false;
+        } finally {
+          field.remove();
+          previousFocus?.focus?.({ preventScroll: true });
+        }
+        return copied;
+      }
+
+      function selectElementText(el) {
+        if (!el || !window.getSelection) return;
+        try {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch {
+          // Ignore selection errors
+        }
+      }
+
+      function reportCopyStatus(button, ok, sourceEl) {
+        const tip = button?.nextElementSibling;
+        if (!tip || !tip.classList.contains('setup-copy-status')) return;
+        clearTimeout(copyFeedbackTimers.get(button));
+        let msg = ok ? '✓ Copied!' : 'Selected — press Ctrl/Cmd+C';
+        if (msg === lastCopyAnnouncement) msg += '\u00A0';
+        lastCopyAnnouncement = msg;
+
+        if (!ok && sourceEl) {
+          selectElementText(sourceEl);
+        }
+
+        tip.textContent = '';
+        tip.className = `setup-copy-status ${ok ? 'ok' : 'warn'}`;
+        requestAnimationFrame(() => {
+          tip.textContent = msg;
+          tip.classList.add('show');
+        });
+        copyFeedbackTimers.set(button, setTimeout(() => {
+          tip.className = 'setup-copy-status';
+          tip.textContent = '';
+        }, ok ? 2200 : 4000));
+      }
+
+      function copyWithInlineFeedback(button, text, sourceEl) {
+        const value = String(text ?? '');
+        if (!value) return;
+        // Outside secure contexts (e.g. plain LAN HTTP), navigator.clipboard is unavailable;
+        // run synchronous execCommand('copy') directly within the user click gesture.
+        if (!hasAsyncClipboard) {
+          const ok = legacyCopy(value);
+          reportCopyStatus(button, ok, sourceEl);
+          return;
+        }
+        navigator.clipboard.writeText(value)
+          .then(() => {
+            reportCopyStatus(button, true, sourceEl);
+          })
+          .catch(() => {
+            const ok = legacyCopy(value);
+            reportCopyStatus(button, ok, sourceEl);
+          });
+      }
+
+      // Phase 1 Listeners
+      document.getElementById('copyMasterKeyBtn').addEventListener('click', (e) => {
+        if (!draftMasterKey) return;
+        copyWithInlineFeedback(
+          e.currentTarget,
+          `APP_SECRETS_MASTER_KEY=${draftMasterKey}`,
+          document.getElementById('generatedKeyDisplay'),
+        );
+      });
+
+      document.getElementById('copyReplacementKeyBtn').addEventListener('click', (e) => {
+        if (!replacementMasterKey) return;
+        copyWithInlineFeedback(
+          e.currentTarget,
+          `APP_SECRETS_MASTER_KEY=${replacementMasterKey}`,
+          document.getElementById('replacementKeyDisplay'),
+        );
+      });
+
+      document.getElementById('copyOwnerEnvBtn').addEventListener('click', (e) => {
+        const box = document.getElementById('ownerEnvBox');
+        copyWithInlineFeedback(e.currentTarget, box.textContent || '', box);
+      });
+
+      document.getElementById('copyEmailEnvBtn').addEventListener('click', (e) => {
+        const box = document.getElementById('emailEnvBox');
+        copyWithInlineFeedback(e.currentTarget, box.textContent || '', box);
+      });
+
+      document.getElementById('copyGithubEnvBtn').addEventListener('click', (e) => {
+        const box = document.getElementById('githubStorageEnvBox');
+        copyWithInlineFeedback(e.currentTarget, box.textContent || '', box);
+      });
+
+      document.getElementById('copyLocalEnvBtn').addEventListener('click', (e) => {
+        const box = document.getElementById('localStorageEnvBox');
+        copyWithInlineFeedback(e.currentTarget, box.textContent || '', box);
+      });
+
+      document.getElementById('regenMasterKeyBtn').addEventListener('click', async () => {
+        if (hasAnyInTabPlaintextSecrets()) {
+          const ok = confirm('Regenerating the Master Key will automatically re-encrypt any email or GitHub credentials entered on this page. If you already saved an older encrypted value on the server, remember to update it too. Continue?');
+          if (!ok) return;
+        }
+        await generateDraftKey(true);
+      });
+
+      document.getElementById('rotateMasterKeyBtn').addEventListener('click', async () => {
+        const ok = confirm('Rotating APP_SECRETS_MASTER_KEY requires updating APP_SECRETS_MASTER_KEY AND re-encrypting every enc:v1:... env var (RESEND_API_KEY / SMTP_PASS / GITHUB_DATA_TOKEN) on your host. Generate replacement key now?');
+        if (!ok) return;
+        try {
+          const res = await fetch('/api/setup/generate-key', { credentials: 'same-origin' });
+          const data = await res.json();
+          if (res.ok && data.key) {
+            replacementMasterKey = data.key;
+            document.getElementById('replacementKeyDisplay').textContent = `APP_SECRETS_MASTER_KEY=${replacementMasterKey}`;
+            document.getElementById('replacementKeyWrap').classList.remove('hidden');
+            await refreshSectionSnippets();
+          }
+        } catch {}
+      });
+
+      document.getElementById('cancelRotateKeyBtn').addEventListener('click', async () => {
+        replacementMasterKey = '';
+        document.getElementById('replacementKeyWrap').classList.add('hidden');
+        await refreshSectionSnippets();
+      });
+
+      ['inputOwnerEmail', 'p1EmailFrom', 'p1ResendKey', 'p1GmailUser', 'p1GmailPass', 'p1SmtpHost', 'p1SmtpPort', 'p1SmtpUser', 'p1SmtpPass', 'p1DataDir', 'p1GithubRepo', 'p1GithubBranch', 'p1GithubToken']
+        .forEach((id) => {
+          document.getElementById(id)?.addEventListener('input', () => refreshSectionSnippets());
+        });
+      document.getElementById('p1SmtpSecure').addEventListener('change', () => refreshSectionSnippets());
+      document.getElementById('p1EmailProvider').addEventListener('change', updateProviderBoxes);
+
+      document.getElementById('recheckEnvBottomBtn').addEventListener('click', () => loadStatus({ isManualRecheck: true }));
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) checkBackgroundEnvChange();
+      });
+      window.addEventListener('focus', checkBackgroundEnvChange);
+
+      // Phase 2.1: Owner Email Verification
+      async function sendOwnerCode(email) {
+        const res = await fetch('/api/setup/owner-email/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ email }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const msg = data.providerError && data.providerError !== data.error
+            ? `${data.error} (${data.providerError})`
+            : (data.error || 'Could not send verification code.');
+          const err = new Error(msg);
+          err.provider = data.provider;
+          throw err;
+        }
+        return data;
+      }
+
+      document.getElementById('ownerSendForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('ownerSendBtn');
+        const out = document.getElementById('ownerVerifyResult');
+        const email = document.getElementById('ownerVerifyEmailInput').value.trim();
+        if (!email) return;
+
+        btn.disabled = true;
+        btn.textContent = 'Sending 6-digit code…';
+        out.innerHTML = '';
+        try {
+          const data = await sendOwnerCode(email);
+          ownerPendingEmail = email;
+          document.getElementById('ownerCodePrompt').innerHTML = `We sent a 6-digit code to <strong>${esc(email)}</strong>.`;
+          document.getElementById('ownerSendForm').classList.add('hidden');
+          document.getElementById('ownerCodeForm').classList.remove('hidden');
+          document.getElementById('ownerCodeInput').value = '';
+          document.getElementById('ownerCodeInput').focus();
+          startOwnerResendCooldown(data.resendCooldownSeconds || 30);
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger"><div><strong>Email delivery failed:</strong> ${esc(err.message)}</div></div>`;
+          document.getElementById('emailTroubleshootDetails').open = true;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '📨 Send 6-Digit Verification Code';
+        }
+      });
+
+      document.getElementById('ownerResendBtn').addEventListener('click', async () => {
+        if (!ownerPendingEmail) return;
+        const out = document.getElementById('ownerVerifyResult');
+        out.innerHTML = '';
+        try {
+          await sendOwnerCode(ownerPendingEmail);
+          out.innerHTML = '<div class="t402-banner info">A new 6-digit verification code was sent.</div>';
+          startOwnerResendCooldown(30);
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+        }
+      });
+
+      document.getElementById('ownerChangeEmailBtn').addEventListener('click', () => {
+        document.getElementById('ownerCodeForm').classList.add('hidden');
+        document.getElementById('ownerSendForm').classList.remove('hidden');
+        document.getElementById('ownerVerifyResult').innerHTML = '';
+      });
+
+      document.getElementById('ownerCodeForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('ownerVerifyBtn');
+        const out = document.getElementById('ownerVerifyResult');
+        const code = document.getElementById('ownerCodeInput').value.trim();
+        if (!ownerPendingEmail || !code) return;
+
+        btn.disabled = true;
+        btn.textContent = 'Verifying…';
+        out.innerHTML = '';
+        try {
+          const res = await fetch('/api/setup/owner-email/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ email: ownerPendingEmail, code }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          await loadStatus();
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '✅ Verify & Continue';
+        }
+      });
+
+      document.getElementById('tsEncryptBtn').addEventListener('click', async () => {
+        const varName = document.getElementById('tsEmailVarName').value;
+        const val = document.getElementById('tsEmailPlain').value.trim();
+        const box = document.getElementById('tsEncryptedOut');
+        const copyWrap = document.getElementById('tsCopyWrap');
+        if (!val) {
+          box.textContent = 'Enter a replacement API key or password first.';
+          box.classList.remove('hidden');
+          copyWrap?.classList.add('hidden');
+          return;
+        }
+        try {
+          const encrypted = await encryptEnvValueClient(val, '', true);
+          box.textContent = `${varName}=${encrypted}`;
+          box.classList.remove('hidden');
+          copyWrap?.classList.remove('hidden');
+        } catch (err) {
+          box.textContent = err.message || 'Encryption failed.';
+          box.classList.remove('hidden');
+          copyWrap?.classList.add('hidden');
+        }
+      });
+
+      document.getElementById('copyTsEncryptedBtn').addEventListener('click', (e) => {
+        const box = document.getElementById('tsEncryptedOut');
+        copyWithInlineFeedback(e.currentTarget, box.textContent || '', box);
+      });
+
+      // Phase 2.2: TroopWebHost Test / Save & Complete Setup
+      function setTwhButtonsBusy(busy) {
+        document.getElementById('testSetupTwhBtn').disabled = busy;
+        document.getElementById('saveSetupTwhBtn').disabled = busy;
+      }
+
+      document.getElementById('testSetupTwhBtn').addEventListener('click', async () => {
+        const testBtn = document.getElementById('testSetupTwhBtn');
+        const out = document.getElementById('setupTwhResult');
+        setTwhButtonsBusy(true);
+        testBtn.textContent = 'Testing…';
+        out.innerHTML = '';
+        try {
+          const res = await fetch('/api/setup/twh/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              twhTroopUrl: document.getElementById('setupTwhUrl').value.trim(),
+              twhUsername: document.getElementById('setupTwhUser').value.trim(),
+              twhPassword: document.getElementById('setupTwhPass').value,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.connected) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+          }
+          out.innerHTML = `<div class="t402-banner success">✓ Connected to <code>${esc(data.troopUrl)}</code> as <strong>${esc(data.username)}</strong> (test only — click Save Credentials to persist).</div>`;
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">Connection test failed: ${esc(err.message)}</div>`;
+        } finally {
+          setTwhButtonsBusy(false);
+          testBtn.textContent = '🔌 Test Connection';
+        }
+      });
+
+      document.getElementById('setupTwhForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const saveBtn = document.getElementById('saveSetupTwhBtn');
+        const out = document.getElementById('setupTwhResult');
+        setTwhButtonsBusy(true);
+        saveBtn.textContent = 'Saving & Testing…';
+        out.innerHTML = '';
+        try {
+          const res = await fetch('/api/setup/twh', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({
+              twhTroopUrl: document.getElementById('setupTwhUrl').value.trim(),
+              twhUsername: document.getElementById('setupTwhUser').value.trim(),
+              twhPassword: document.getElementById('setupTwhPass').value,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          document.getElementById('setupTwhPass').value = '';
+          if (data.connected) {
+            out.innerHTML = '<div class="t402-banner success">✓ Credentials saved (encrypted) and connected to TroopWebHost.</div>';
+          } else {
+            out.innerHTML = `<div class="t402-banner warning"><div><strong>⚠️ Credentials were saved (encrypted),</strong> but the live TroopWebHost connection test failed: ${esc(data.testError || 'Unable to verify credentials.')} You can adjust them above or continue to Admin Settings.</div></div>`;
+          }
+          await loadStatus();
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+        } finally {
+          setTwhButtonsBusy(false);
+          saveBtn.textContent = '💾 Save Credentials';
+        }
+      });
+
+      document.getElementById('completeSetupBtn').addEventListener('click', async () => {
+        const btn = document.getElementById('completeSetupBtn');
+        const out = document.getElementById('completeSetupResult');
+        btn.disabled = true;
+        btn.textContent = 'Finishing Setup…';
+        out.innerHTML = '';
+        try {
+          const res = await fetch('/api/setup/complete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: '{}',
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          window.location.href = data.redirectTo || '/admin.html?tab=settings&welcome=1';
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+          btn.disabled = false;
+          btn.textContent = '🚀 Complete Setup & Open Admin Settings';
+        }
+      });
+
+      loadStatus();
+    })();
+  </script>
+</body>
+</html>

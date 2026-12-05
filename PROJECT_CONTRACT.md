@@ -182,6 +182,13 @@ Q.3 Login/session routes: `POST /api/auth/login/twh`, `POST /api/auth/login/phon
 6.2 OpenAPI documentation should be treated as a contract that describes the API promises.
 6.3 CI validates the OpenAPI contract and smoke-tests key endpoint behavior.
 6.4 If an endpoint or response contract changes, the documentation and tests should change in the same change set.
+6.5 Setup & Configuration Documentation Sync (Targeted to Save Tokens): Whenever changes touch setup, host environment variables, secret encryption (`enc:v1:...`), storage, outbound email, authentication, or Admin Console settings (`public/setup.html`, `public/admin.html`, `public/login.html`, `secrets-vault.js`, `storage.js`, `notifications.js`, or setup/auth/settings routes in `server.js`), inspect and update only the matching docs in `docs-site/src/content/docs/` and `docs/` (skip doc checks for unrelated carpool, roster, or Excel work):
+  - Setup UX / `enc:v1:...` / `OWNER_EMAIL`: `docs-site/src/content/docs/setup/first-run.md` & `docs-site/src/content/docs/index.mdx`
+  - Outbound email / 6-digit login: `docs-site/src/content/docs/setup/email.md` & `docs/EMAIL_SETUP.md`
+  - Persistent storage (`GITHUB_DATA_*`, `DATA_DIR`): `docs-site/src/content/docs/setup/storage.md` & `docs/STORAGE_SETUP.md`
+  - Host env vars vs. Admin Settings / key rotation: `docs-site/src/content/docs/configuration/env-vs-settings.md` & `docs/ENV_AND_SETTINGS.md`
+  - Conventions: Keep `/setup` and setup docs host-agnostic (avoid Render/Unraid-specific wording); keep email providers neutral; present storage as two composable options (**Private GitHub Repository** recommended for off-site backups and **Local Disk `DATA_DIR`**, usable alone or together, avoiding "Hybrid" UI mode labels); keep *"Why can't I change this?"* explainers inside Admin Settings and docs rather than `/setup`.
+  - Verification when docs change: Run `cd docs-site && npm run build` (confirming `#app_secrets_master_key` and `#owner-email` anchors remain intact) and `npm test`.
 
 ## 7. Future-facing promises
 7.1 The project may add more endpoints later for roster JSON, operational health checks, or future troop tools.
@@ -196,8 +203,8 @@ Q.3 Login/session routes: `POST /api/auth/login/twh`, `POST /api/auth/login/phon
 8.4 Local Development Definition & Default: The term "dev" explicitly and exclusively refers to the user's local Unraid development environment currently running via npm (`npm run dev`). The user only ever runs dev locally. Unless the user explicitly requests to push to live or create a pull request, all active iteration, commits, and testing MUST remain strictly local in the development environment. AI assistants and contributors must NOT push commits to GitHub (`origin/main`) or trigger deployment to live/production (Render) without explicit user instruction.
 8.5 This file is a current promise list, not a historical document of every abandoned idea.
 8.6 Summary URL Delivery: When publishing changes or delivering summaries, the AI assistant MUST always supply direct, clickable URLs to the relevant endpoints:
-  - For local development iterations (Unraid dev server on port 3080): provide links to local endpoints (`http://unraid:3080/`, `http://unraid:3080/admin.html`, `http://unraid:3080/driver.html?id=1985`, `http://unraid:3080/coordinator.html?id=1985`, `http://unraid:3080/carpool.html?id=1985`, `http://unraid:3080/style-guide.html`).
-  - When changes are merged or published live: provide links to the live Render deployment (`https://troop402-api.onrender.com/`, `https://troop402-api.onrender.com/admin.html`, `https://troop402-api.onrender.com/coordinator.html?id=1985`, `https://troop402-api.onrender.com/carpool.html?id=1985`, `https://troop402-api.onrender.com/style-guide.html`).
+  - For local development iterations (Unraid dev server on port 3080): provide links to local endpoints (`http://unraid:3080/`, `http://unraid:3080/setup`, `http://unraid:3080/login`, `http://unraid:3080/admin.html`, `http://unraid:3080/driver.html?id=1985`, `http://unraid:3080/coordinator.html?id=1985`, `http://unraid:3080/carpool.html?id=1985`, `http://unraid:3080/style-guide.html`).
+  - When changes are merged or published live: provide links to the live Render deployment (`https://troop402-api.onrender.com/`, `https://troop402-api.onrender.com/setup`, `https://troop402-api.onrender.com/login`, `https://troop402-api.onrender.com/admin.html`, `https://troop402-api.onrender.com/coordinator.html?id=1985`, `https://troop402-api.onrender.com/carpool.html?id=1985`, `https://troop402-api.onrender.com/style-guide.html`).
 
 ## 9. Reference summary
 9.1 This file is the current source of truth for what the project promises to do right now.

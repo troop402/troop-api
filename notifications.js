@@ -36,21 +36,70 @@ function escapeHtml(str) {
 export function createNotifier(env = process.env, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
   const createTransportImpl = deps.createTransport || nodemailer.createTransport.bind(nodemailer);
+  const resolveEnvSecret = typeof deps.resolveEnvSecret === 'function'
+    ? deps.resolveEnvSecret
+    : (_varName, rawVal) => {
+      const raw = String(rawVal ?? '').trim();
+      return { status: raw ? 'ok' : 'missing', value: raw };
+    };
 
   let lastDelivery = null;
+  let runtimeOverrides = {};
+
+  function setOverrides(overrides = {}) {
+    runtimeOverrides = (overrides && typeof overrides === 'object' && !Array.isArray(overrides))
+      ? { ...overrides }
+      : {};
+  }
 
   function resolveConfig() {
-    const forced = String(env.EMAIL_PROVIDER || '').trim().toLowerCase();
-    const resendApiKey = String(env.RESEND_API_KEY || '').trim();
+    const ov = {
+      ...(typeof deps.getOverrides === 'function' ? (deps.getOverrides() || {}) : {}),
+      ...runtimeOverrides,
+    };
+    const ovProvider = String(ov.emailProvider || '').trim().toLowerCase();
+    const forced = (ovProvider && ovProvider !== 'auto')
+      ? ovProvider
+      : String(env.EMAIL_PROVIDER || '').trim().toLowerCase();
+
+    const resendCheck = resolveEnvSecret('RESEND_API_KEY', env.RESEND_API_KEY);
+    const gmailPassCheck = resolveEnvSecret('GMAIL_APP_PASSWORD', env.GMAIL_APP_PASSWORD);
+    const smtpPassCheck = resolveEnvSecret('SMTP_PASS', env.SMTP_PASS);
+    const envSecretIssues = [];
+    for (const [varName, check] of [
+      ['RESEND_API_KEY', resendCheck],
+      ['GMAIL_APP_PASSWORD', gmailPassCheck],
+      ['SMTP_PASS', smtpPassCheck],
+    ]) {
+      if (check?.status === 'plaintext_rejected' || check?.status === 'decrypt_failed') {
+        envSecretIssues.push({ varName, status: check.status });
+      }
+    }
+
+    const envResendKey = resendCheck.status === 'ok' ? String(resendCheck.value || '').trim() : '';
+    const resendApiKey = String(ov.resendApiKey || envResendKey || '').trim();
     const gmailUser = String(env.GMAIL_USER || '').trim();
-    const gmailAppPass = String(env.GMAIL_APP_PASSWORD || '').trim();
-    const smtpHost = String(env.SMTP_HOST || (gmailUser ? 'smtp.gmail.com' : '')).trim();
-    const smtpPort = parseInt(env.SMTP_PORT || (gmailUser ? '465' : '587'), 10);
-    const smtpSecure = env.SMTP_SECURE !== undefined
-      ? String(env.SMTP_SECURE).toLowerCase() === 'true'
-      : smtpPort === 465;
-    const smtpUser = String(env.SMTP_USER || gmailUser || '').trim();
-    const smtpPass = String(env.SMTP_PASS || gmailAppPass || '').trim();
+    const gmailAppPass = gmailPassCheck.status === 'ok' ? String(gmailPassCheck.value || '').trim() : '';
+    const smtpUser = String(ov.smtpUser || env.SMTP_USER || gmailUser || '').trim();
+    const isGmailUser = smtpUser.toLowerCase().endsWith('@gmail.com') || Boolean(gmailUser);
+    const smtpHost = String(ov.smtpHost || env.SMTP_HOST || (isGmailUser ? 'smtp.gmail.com' : '')).trim();
+    const ovPortNum = Number(ov.smtpPort);
+    const smtpPort = Number.isFinite(ovPortNum) && ovPortNum > 0
+      ? Math.round(ovPortNum)
+      : parseInt(env.SMTP_PORT || (smtpHost === 'smtp.gmail.com' ? '465' : '587'), 10);
+    const ovSecure = ov.smtpSecure !== undefined && ov.smtpSecure !== null ? String(ov.smtpSecure).trim().toLowerCase() : 'auto';
+    let smtpSecure;
+    if (ovSecure === 'true') {
+      smtpSecure = true;
+    } else if (ovSecure === 'false') {
+      smtpSecure = false;
+    } else if (env.SMTP_SECURE !== undefined) {
+      smtpSecure = String(env.SMTP_SECURE).toLowerCase() === 'true';
+    } else {
+      smtpSecure = smtpPort === 465;
+    }
+    const envSmtpPass = (smtpPassCheck.status === 'ok' ? String(smtpPassCheck.value || '').trim() : '') || gmailAppPass;
+    const smtpPass = String(ov.smtpPass || envSmtpPass || '').trim();
 
     const hasResend = Boolean(resendApiKey);
     const hasSmtp = Boolean(smtpHost && smtpUser && smtpPass);
@@ -68,7 +117,8 @@ export function createNotifier(env = process.env, deps = {}) {
     }
 
     const from = String(
-      env.EMAIL_FROM
+      ov.emailFrom
+      || env.EMAIL_FROM
       || (provider === 'smtp' ? smtpUser : '')
       || 'Troop 402 Carpool <onboarding@resend.dev>',
     ).trim();
@@ -87,6 +137,7 @@ export function createNotifier(env = process.env, deps = {}) {
       smtpPass,
       from,
       coordinatorEmails,
+      envSecretIssues,
     };
   }
 
@@ -115,6 +166,7 @@ export function createNotifier(env = process.env, deps = {}) {
       smtpHost: cfg.provider === 'smtp' ? cfg.smtpHost : null,
       coordinatorRecipientCount: mergedRecipients.length,
       coordinatorRecipients: mergedRecipients,
+      envSecretIssues: cfg.envSecretIssues,
       lastDelivery,
     };
   }
@@ -268,6 +320,7 @@ export function createNotifier(env = process.env, deps = {}) {
 
   return {
     getStatus,
+    setOverrides,
     sendEmail,
     notifyConflict,
   };

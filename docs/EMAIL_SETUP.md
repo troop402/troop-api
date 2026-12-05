@@ -1,33 +1,45 @@
-# Email Notifications Setup Guide (Resend & Gmail / SMTP)
+# Email Notifications & Sign-In Setup Guide (Resend & Gmail / SMTP)
 
-Troop 402 Carpool supports pluggable email notifications for **carpool reassignment conflicts** (when a driver claims a scout already assigned to another driver) and coordinator alerts via [`notifications.js`](../notifications.js).
+> 📚 **Public Docs:** Also published at [Troop 402 Carpool Docs — Email Setup](https://troop402.github.io/troop-api/setup/email/).
 
-If no email environment variables are configured, the app **automatically falls back to the in-app Audit Log** (`audit/audit-event-<id>.jsonl` and the Coordinator **🕒 History** drawer) with zero errors.
+Troop 402 Carpool uses outbound email for:
+- **6-Digit Email Sign-In** (`/login` primary sign-in tab and `/setup` Phase 2 Owner Email verification)
+- **Carpool Reassignment Conflict Alerts** (`notifications.js`, when a driver claims a scout already assigned to another driver)
+
+---
+
+## Strict `enc:v1:...` Encryption Requirement for Env Vars
+
+When configuring email credentials in **host environment variables** (`RESEND_API_KEY`, `SMTP_PASS`, or `GMAIL_APP_PASSWORD`), values **must be encrypted** with your `APP_SECRETS_MASTER_KEY` using the **`enc:v1:`** format:
+
+```env
+RESEND_API_KEY=enc:v1:<base64(iv|ciphertext|tag)>
+```
+
+Plaintext secrets in these environment variables are strictly rejected at runtime and flagged during `/setup` Phase 1. Use the encryptor inside Section 3 of `/setup` to generate your encrypted `enc:v1:...` value (you can also update email overrides later inside `/admin.html` → Settings → Encrypted Vault, which stores secrets in `config/secrets.enc.json`).
 
 ---
 
 ## Provider Selection Order
 
-By default, `notifications.js` automatically picks the active provider based on environment variables:
+By default, `notifications.js` selects the active transport as follows (with Admin Vault overrides taking precedence over host env fallbacks):
 
-1. **Resend HTTPS API** — selected automatically if `RESEND_API_KEY` is set.
-2. **Gmail / Generic SMTP** — selected automatically if `GMAIL_USER` + `GMAIL_APP_PASSWORD` or `SMTP_HOST` + `SMTP_USER` + `SMTP_PASS` are set.
-3. **In-App Fallback** — used if neither provider is configured (or if `EMAIL_PROVIDER=none`).
-
-You can explicitly force a provider when both are configured by setting `EMAIL_PROVIDER=resend`, `EMAIL_PROVIDER=smtp`, or `EMAIL_PROVIDER=none`.
+1. **Resend HTTPS API** — selected when an encrypted `RESEND_API_KEY` (or Admin Vault `resendApiKey`) is configured.
+2. **Gmail / Generic SMTP** — selected when `GMAIL_USER` + encrypted `GMAIL_APP_PASSWORD` OR `SMTP_HOST` + `SMTP_USER` + encrypted `SMTP_PASS` (or Admin Vault `smtpPass`) are configured.
+3. **In-App Fallback (Post-Setup Only)** — if `EMAIL_PROVIDER=none`, conflict alerts still write to the in-app Audit Log. *(Initial setup Phase 2 requires an active email transport to verify `OWNER_EMAIL`.)*
 
 ---
 
-## Option A: Resend (Recommended for Render — Free 3,000 emails/month)
+## Option A: Resend HTTPS API
 
-Resend works over standard HTTPS (`fetch()`), requires zero SMTP ports, and never gets blocked by cloud hosting providers.
+[Resend](https://resend.com) delivers email over standard HTTPS (`fetch()`).
 
-1. Create a free account at [resend.com](https://resend.com) and generate an API key.
-2. *(Optional for custom sender)* Verify your domain (e.g., `troop402.org`) in Resend, or use Resend's default onboarding sender for initial testing.
-3. Add these environment variables in **Render → Environment** (or your local `.env`):
+1. Create an account at [resend.com](https://resend.com) and generate an API key (`re_...`).
+2. Verify your sending domain (e.g., `troop402.org`) in Resend for full troop delivery, or use `onboarding@resend.dev` for initial owner testing.
+3. Encrypt your API key in `/setup` Section 3 and add the generated variables to your host environment settings (or local `.env`):
 
 ```env
-RESEND_API_KEY=re_xxxxxxxxxxxxxxxxxxxxxxxxx
+RESEND_API_KEY=enc:v1:...your-encrypted-resend-key...
 EMAIL_FROM=Troop 402 Carpool <carpool@your-verified-domain.org>
 NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com,coordinator2@example.com
 ```
@@ -39,29 +51,29 @@ NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com,coordinator2@example.com
 If your troop already uses a shared Gmail or Google Workspace account:
 
 1. Enable **2-Step Verification** on the Google account.
-2. Go to **Google Account → Security → App passwords** and create a 16-character App Password (e.g., labeled `Troop 402 Carpool`).
-3. Add these environment variables in **Render → Environment** (or your local `.env`):
+2. Open **Google Account → Security → App passwords** and create a 16-character App Password labeled `Troop 402 Carpool`.
+3. Encrypt the 16-character App Password in `/setup` Section 3 and add the generated variables to your host environment settings (or local `.env`):
 
 ```env
 GMAIL_USER=troop402carpool@gmail.com
-GMAIL_APP_PASSWORD=xxxx xxxx xxxx xxxx
+GMAIL_APP_PASSWORD=enc:v1:...your-encrypted-app-password...
 NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com,coordinator2@example.com
 ```
 
-*(Optional)* Set `EMAIL_FROM="Troop 402 Carpool <troop402carpool@gmail.com>"` to customize the display name. `GMAIL_USER` automatically configures `smtp.gmail.com` on port `465` (TLS).
+`GMAIL_USER` automatically selects `smtp.gmail.com` on port `465` (`TLS`).
 
 ---
 
-## Option C: Generic SMTP Server
+## Option C: Custom SMTP Server
 
-For any other SMTP provider (Fastmail, Postmark, Mailgun, self-hosted relay):
+For Fastmail, Postmark, Mailgun, or a self-hosted relay:
 
 ```env
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_SECURE=false
 SMTP_USER=your-smtp-username
-SMTP_PASS=your-smtp-password
+SMTP_PASS=enc:v1:...your-encrypted-smtp-password...
 EMAIL_FROM=Troop 402 Carpool <carpool@example.com>
 NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com
 ```
@@ -70,7 +82,5 @@ NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com
 
 ## Verifying Your Setup
 
-1. Sign in as a **Site Admin** and open **⚙️ Admin Console** (`/admin.html`).
-2. Click the **✉️ Notifications** tab.
-3. Confirm the **Active Provider** (`resend` or `smtp`) and coordinator recipient count.
-4. Click **📨 Send Test Email** to verify live delivery immediately.
+- **During Initial Setup (`/setup` Phase 2):** Step 2.1 sends a real 6-digit code to `OWNER_EMAIL`. If delivery fails, expand **Troubleshoot / Re-encrypt Email Env Vars** directly on the setup page to inspect errors or generate a replacement `enc:v1:...` secret.
+- **After Setup (`/admin.html`):** Sign in as Site Admin → **✉️ Notifications** tab → click **📨 Send Test Email**.

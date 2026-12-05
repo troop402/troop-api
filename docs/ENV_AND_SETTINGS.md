@@ -1,0 +1,42 @@
+# Host Environment Variables vs. App Settings
+
+> 📚 **Public Docs:** Also published at [Troop 402 Carpool Docs — Env Vars vs. App Settings](https://troop402.github.io/troop-api/configuration/env-vs-settings/).
+
+Troop 402 Carpool splits configuration cleanly across two layers:
+
+1. **Host Environment Variables (Read-Only Bootstrap Layer)** — set in your host environment settings or local `.env`.
+2. **In-App Settings & Encrypted Vault (`config/app-settings.json` & `config/secrets.enc.json`)** — editable live in `/admin.html` without restarting the server.
+
+---
+
+## Why Some Settings Stay in Host Environment Variables
+
+Four bootstrap items cannot be changed from inside the web app UI:
+
+1. **`APP_SECRETS_MASTER_KEY`** — Keeping the master encryption key exclusively on the host guarantees that anyone who compromises persistent storage (`troop-api-data`) or backups still cannot decrypt `config/secrets.enc.json` or `enc:v1:...` tokens.
+2. **`OWNER_EMAIL`** — Bootstrap and permanent recovery Site Admin identity (signed in via 6-digit email code). Because it lives in host env vars, a rogue or compromised app-level admin session cannot lock out the deployment owner, and transferring ownership is simply updating `OWNER_EMAIL` in your host environment and restarting.
+   - **Recommended best practice:** Set `OWNER_EMAIL` to a role-based troop alias (such as `carpool-admin@troop402.org`) forwarded to your current tech chair / committee lead rather than tying it to one personal inbox forever.
+3. **Storage Bootstrap (`GITHUB_DATA_REPO` / encrypted `GITHUB_DATA_TOKEN` / `DATA_DIR`)** — The app cannot fetch or write `config/app-settings.json` or `config/secrets.enc.json` until it knows *where* persistent storage lives.
+4. **Bootstrap Email Fallback (`RESEND_API_KEY` or `SMTP_*` / `GMAIL_*`)** — Ensures 6-digit `OWNER_EMAIL` verification and login recovery remain reachable on cold boot or if Admin Vault overrides haven't been saved yet.
+
+---
+
+## Rotating `APP_SECRETS_MASTER_KEY`
+
+Because `APP_SECRETS_MASTER_KEY` encrypts both `enc:v1:...` environment variables AND `config/secrets.enc.json`:
+
+1. Generate a new 64-character hex master key.
+2. Re-encrypt every `enc:v1:...` env var (`RESEND_API_KEY`, `SMTP_PASS` / `GMAIL_APP_PASSWORD`, `GITHUB_DATA_TOKEN`) using the new key.
+3. Update `APP_SECRETS_MASTER_KEY` plus the newly encrypted env vars together in your host environment settings (or `.env`) and restart.
+4. Sign in via `OWNER_EMAIL` (6-digit code) or your TWH Site Admin login, open **⚙️ Admin Console → Settings**, and re-enter `twhPassword` and any vault secret overrides so `config/secrets.enc.json` is re-encrypted under the new key.
+
+---
+
+## What Can Be Changed Live in Admin Settings (`/admin.html`)
+
+All operational settings save independently per section with zero restart, ship with sensible defaults displayed alongside each field (with `(i)` hover/tap tooltips), and are optional to customize:
+
+- **TroopWebHost Connection (`config/app-settings.json` + encrypted `twhPassword`):** stored strictly in persistent storage (never read from plaintext host env vars outside automated test suites): troop URL, service account username, and encrypted password.
+- **Email Overrides:** `emailProvider`, `emailFrom`, SMTP host/port/TLS/user, and encrypted `resendApiKey` / `smtpPass` vault overrides.
+- **Outings & Carpool Rules:** `eventHorizonDays`, `pastEventGraceHours`, `defaultDepartureLocation`, `carpoolExcludeLocations`, `carpoolExcludeEventTypes`, `coordinatorNotifyEmails`.
+- **Auth & Caching:** `sessionMaxAgeDays`, `enablePhoneLogin`, `eventsCacheTtlMinutes`, `rosterCacheTtlHours`, `adultTrainingCacheTtlMinutes`, `eventFormWarmupTtlMinutes`, `twhSessionTtlMinutes`.

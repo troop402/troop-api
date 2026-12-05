@@ -8,7 +8,19 @@ import { fileURLToPath } from 'url';
 import { pathToFileURL } from 'url';
 import { buildCarpoolWorkbook, buildTabularWorkbook } from './excel-export.js';
 import { createStorage } from './storage.js';
-import { notifier } from './notifications.js';
+import { createNotifier } from './notifications.js';
+import {
+  createSecretsVault,
+  generateMasterKey,
+  deriveSessionSecret,
+  SECRET_KEYS,
+  getRawMasterKey,
+  ENV_ENC_PREFIX,
+  encryptEnvValue,
+  decryptEnvValue,
+  inspectEncryptedEnvVar,
+  maskEmail,
+} from './secrets-vault.js';
 
 try {
   process.loadEnvFile?.();
@@ -18,23 +30,77 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3080;
-const storage = createStorage();
 
 // Security & Authentication Configuration
 const TROOP_APP_KEY = process.env.TROOP_APP_KEY || 'troop402-app-access';
-const COORDINATOR_PASSWORD = process.env.COORDINATOR_PASSWORD;
+const isTestEnvironment = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
 
-if (!COORDINATOR_PASSWORD) {
-  if (process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT)) {
-    process.env.COORDINATOR_PASSWORD = 'test-coordinator-password';
-  } else {
-    console.error('FATAL ERROR: COORDINATOR_PASSWORD environment variable is not set.');
-    console.error('Please define COORDINATOR_PASSWORD in your .env file or environment variables before starting the server.');
-    process.exit(1);
-  }
+if (!process.env.COORDINATOR_PASSWORD && isTestEnvironment) {
+  process.env.COORDINATOR_PASSWORD = 'test-coordinator-password';
+}
+if (!process.env.APP_SECRETS_MASTER_KEY && isTestEnvironment && process.env.FORCE_SETUP_MODE !== 'true') {
+  process.env.APP_SECRETS_MASTER_KEY = 'test-master-key-0123456789abcdef0123456789abcdef';
 }
 
-const SESSION_SECRET = process.env.SESSION_SECRET || process.env.COORDINATOR_PASSWORD || 'troop402-session-secret-salt';
+const bootGhTokenCheck = inspectEncryptedEnvVar(
+  process.env.GITHUB_DATA_TOKEN,
+  getRawMasterKey(process.env),
+  { strict: true },
+);
+const storage = createStorage({
+  githubToken: bootGhTokenCheck.status === 'ok' ? bootGhTokenCheck.value : '',
+  githubTokenStatus: bootGhTokenCheck.status,
+});
+const secretsVault = createSecretsVault(storage, process.env);
+const notifier = createNotifier(process.env, {
+  resolveEnvSecret: (_varName, rawVal) => inspectEncryptedEnvVar(rawVal, getRawMasterKey(process.env), { strict: true }),
+});
+
+function getDocsBaseUrl() {
+  return String(process.env.DOCS_BASE_URL || 'https://troop402.github.io/troop-api').trim().replace(/\/+$/, '');
+}
+
+function getOwnerEmail(env = process.env) {
+  const raw = String(env?.OWNER_EMAIL || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) ? raw : '';
+}
+
+const BOOT_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+let runtimeSecrets = {};
+
+function isPlaintextTestEnvAllowed() {
+  return (process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT))
+    && process.env.FORCE_SETUP_MODE !== 'true';
+}
+
+function getActiveSessionSecret() {
+  const allowTestPlain = isPlaintextTestEnvAllowed();
+  const rawEnvSecret = String(process.env.SESSION_SECRET || '').trim();
+  if (rawEnvSecret) {
+    if (allowTestPlain) return rawEnvSecret;
+    const chk = inspectEncryptedEnvVar(rawEnvSecret, getRawMasterKey(process.env), { strict: true });
+    if (chk.status === 'ok' && chk.value) return chk.value;
+  }
+  if (secretsVault.hasMasterKey()) {
+    return deriveSessionSecret(getRawMasterKey(process.env));
+  }
+  if (allowTestPlain) {
+    const envCoord = String(process.env.COORDINATOR_PASSWORD || '').trim();
+    if (envCoord) return envCoord;
+  }
+  return BOOT_EPHEMERAL_SECRET;
+}
+
+function getEffectiveCoordinatorPassword() {
+  const vaultPass = String(runtimeSecrets?.coordinatorPassword || '').trim();
+  if (vaultPass) return vaultPass;
+  const rawEnv = String(process.env.COORDINATOR_PASSWORD || '').trim();
+  if (!rawEnv) return '';
+  if (isPlaintextTestEnvAllowed()) return rawEnv;
+  const chk = inspectEncryptedEnvVar(rawEnv, getRawMasterKey(process.env), { strict: true });
+  return chk.status === 'ok' ? chk.value : '';
+}
+
 const COORDINATOR_IDLE_TIMEOUT_MINUTES = process.env.COORDINATOR_IDLE_TIMEOUT_MINUTES ? parseFloat(process.env.COORDINATOR_IDLE_TIMEOUT_MINUTES) : null;
 const COORDINATOR_IDLE_TIMEOUT_MS = COORDINATOR_IDLE_TIMEOUT_MINUTES && !isNaN(COORDINATOR_IDLE_TIMEOUT_MINUTES)
   ? Math.round(COORDINATOR_IDLE_TIMEOUT_MINUTES * 60 * 1000)
@@ -49,7 +115,7 @@ const CARPOOL_CACHE_TTL_MS = process.env.CARPOOL_CACHE_TTL_MS !== undefined ? pa
 
 function createSignedToken(payload) {
   const payloadStr = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = crypto.createHmac('sha256', SESSION_SECRET).update(payloadStr).digest('base64url');
+  const signature = crypto.createHmac('sha256', getActiveSessionSecret()).update(payloadStr).digest('base64url');
   return `${payloadStr}.${signature}`;
 }
 
@@ -59,7 +125,7 @@ function verifySignedToken(token) {
   if (parts.length !== 2) return null;
   const [payloadStr, signature] = parts;
 
-  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payloadStr).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', getActiveSessionSecret()).update(payloadStr).digest('base64url');
   const sigBuf = Buffer.from(signature);
   const expSigBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expSigBuf.length || !crypto.timingSafeEqual(sigBuf, expSigBuf)) {
@@ -72,7 +138,12 @@ function verifySignedToken(token) {
       return null; // Expired
     }
     // Apply legacy 24h ceiling only to legacy coordinator tokens (not 90-day user sessions)
-    if (payload.sessionType !== 'user_session' && payload.authAt && (Date.now() - payload.authAt > COORDINATOR_MAX_SESSION_MS)) {
+    if (
+      payload.sessionType !== 'user_session'
+      && payload.purpose !== 'email_pick'
+      && payload.authAt
+      && (Date.now() - payload.authAt > COORDINATOR_MAX_SESSION_MS)
+    ) {
       return null; // Exceeded absolute max session duration (e.g. 24 hours)
     }
     return payload;
@@ -82,6 +153,7 @@ function verifySignedToken(token) {
 }
 
 const SESSION_COOKIE_NAME = 'twh_session';
+const EMAIL_PICK_COOKIE_NAME = 'twh_email_pick';
 const SESSION_MAX_AGE_DAYS = process.env.SESSION_MAX_AGE_DAYS !== undefined
   ? Math.max(1, parseFloat(process.env.SESSION_MAX_AGE_DAYS) || 90)
   : 90;
@@ -107,22 +179,48 @@ function parseCookies(req) {
   return out;
 }
 
-function setSessionCookie(res, token) {
-  const maxAgeSec = Math.floor(SESSION_MAX_AGE_MS / 1000);
+function appendSetCookie(res, cookieStr) {
+  const prev = res.getHeader('Set-Cookie');
+  if (!prev) {
+    res.setHeader('Set-Cookie', cookieStr);
+  } else if (Array.isArray(prev)) {
+    res.setHeader('Set-Cookie', [...prev, cookieStr]);
+  } else {
+    res.setHeader('Set-Cookie', [String(prev), cookieStr]);
+  }
+}
+
+function setScopedCookie(res, name, val, maxAgeSec) {
   const isProd = process.env.NODE_ENV === 'production';
   const parts = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    `${name}=${encodeURIComponent(val)}`,
     'Path=/',
     'HttpOnly',
     'SameSite=Lax',
-    `Max-Age=${maxAgeSec}`,
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
   ];
   if (isProd) parts.push('Secure');
-  res.setHeader('Set-Cookie', parts.join('; '));
+  appendSetCookie(res, parts.join('; '));
+}
+
+function clearScopedCookie(res, name) {
+  appendSetCookie(res, `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+function getEffectiveSessionMaxAgeDays() {
+  return clampIntSetting(cachedAppSettings?.sessionMaxAgeDays, SESSION_MAX_AGE_DAYS, 1, 365);
+}
+
+function getSessionMaxAgeMs() {
+  return Math.round(getEffectiveSessionMaxAgeDays() * 24 * 60 * 60 * 1000);
+}
+
+function setSessionCookie(res, token) {
+  setScopedCookie(res, SESSION_COOKIE_NAME, token, Math.floor(getSessionMaxAgeMs() / 1000));
 }
 
 function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  clearScopedCookie(res, SESSION_COOKIE_NAME);
 }
 
 function extractBearerToken(req) {
@@ -149,12 +247,35 @@ function getRealCapabilities(payload) {
     return { canView: false, canDrive: false, canCoordinate: false, canAdmin: false };
   }
 
+  const currentOwner = getOwnerEmail();
+
+  if (payload.authMethod === 'owner_email') {
+    if (currentOwner && payload.email && String(payload.email).toLowerCase() !== currentOwner) {
+      return { canView: false, canDrive: false, canCoordinate: false, canAdmin: false };
+    }
+    return {
+      canView: true,
+      canDrive: Boolean(payload.capabilities?.canDrive),
+      canCoordinate: true,
+      canAdmin: true,
+    };
+  }
+
   // Dynamically re-evaluate capabilities against live cached 45973/46073 maps when available
   if (payload.sessionType === 'user_session' && payload.authMethod !== 'demo' && payload.userId && cache.rosterSummary?.security) {
     const sec = cache.rosterSummary.security;
     const liveUser = sec.usersByUserId.get(String(payload.userId).toLowerCase());
     if (liveUser) {
-      return resolveUserCapabilities(liveUser, sec);
+      const liveCaps = resolveUserCapabilities(liveUser, sec);
+      if (payload.isOwnerEmail === true && (!currentOwner || String(payload.email || '').toLowerCase() === currentOwner)) {
+        return {
+          ...liveCaps,
+          canView: true,
+          canCoordinate: true,
+          canAdmin: true,
+        };
+      }
+      return liveCaps;
     }
   }
 
@@ -269,6 +390,16 @@ function renderAccessDeniedHtml(requiredLabel = 'Coordinator') {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Access Denied — Troop 402 Carpool</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop 402">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; }
@@ -293,60 +424,99 @@ function renderAccessDeniedHtml(requiredLabel = 'Coordinator') {
 }
 
 // Global Auth Gate Middleware (runs BEFORE express.static to protect all pages)
-function globalPageAuthMiddleware(req, res, next) {
-  const p = req.path || '/';
+async function globalPageAuthMiddleware(req, res, next) {
+  try {
+    const p = req.path || '/';
 
-  // Public allowlist: health checks, login page, auth API, shared UI assets
-  if (
-    p === '/healthz'
-    || p === '/api/health'
-    || p === '/login'
-    || p === '/login.html'
-    || p === '/favicon.ico'
-    || p.startsWith('/api/auth/')
-    || p.startsWith('/shared/')
-  ) {
+    // Always allow health checks, shared static assets, favicon, and PWA manifest/icons
+    if (
+      p === '/healthz'
+      || p === '/api/health'
+      || p === '/favicon.ico'
+      || p === '/favicon.svg'
+      || p === '/apple-touch-icon.png'
+      || p === '/manifest.webmanifest'
+      || p.startsWith('/icons/')
+      || p.startsWith('/shared/')
+    ) {
+      return next();
+    }
+
+    const setupState = await getSetupState();
+    if (setupState.setupRequired) {
+      if (p === '/setup' || p === '/setup.html' || p.startsWith('/api/setup/')) {
+        return next();
+      }
+      if (p.startsWith('/api/')) {
+        return res.status(503).json({
+          error: 'Initial setup required before using this app.',
+          setupRequired: true,
+          stage: setupState.stage,
+          setupUrl: '/setup',
+        });
+      }
+      return res.redirect(302, '/setup');
+    }
+
+    if (p === '/setup' || p === '/setup.html') {
+      const token = extractSessionToken(req);
+      const payload = token ? verifySignedToken(token) : null;
+      const caps = payload ? getEffectiveCapabilities(payload) : null;
+      return res.redirect(302, caps?.canAdmin ? '/admin.html' : '/login');
+    }
+
+    // Public allowlist after setup completion: login page, auth API, setup status
+    if (
+      p === '/login'
+      || p === '/login.html'
+      || p === '/api/setup/status'
+      || p.startsWith('/api/setup/')
+      || p.startsWith('/api/auth/')
+    ) {
+      return next();
+    }
+
+    // Let API routes handle their own 401/403 JSON auth via requireRole(...)
+    if (p.startsWith('/api/')) {
+      return next();
+    }
+
+    // Friendly redirect routes (/carpool/:id, /coordinator/:id, /manager) preserve query redirect
+    if (/^\/(carpool|coordinator)\/\d+$/.test(p) || p === '/manager') {
+      return next();
+    }
+
+    // Browser / HTML route: require valid session cookie (or Bearer token)
+    const token = extractSessionToken(req);
+    const payload = token ? verifySignedToken(token) : null;
+
+    if (!payload) {
+      const returnTo = encodeURIComponent(req.originalUrl || '/');
+      return res.redirect(302, `/login?returnTo=${returnTo}`);
+    }
+
+    const caps = getEffectiveCapabilities(payload);
+    req.user = { ...payload, capabilities: caps };
+
+    // Enforce page-level capability gates
+    if (p === '/coordinator.html' && !caps.canCoordinate) {
+      return res.status(403).type('html').send(renderAccessDeniedHtml('Coordinator (Maintain Events)'));
+    }
+    if ((p === '/admin.html' || p === '/admin' || p === '/manager.html' || p === '/manager') && !caps.canAdmin) {
+      return res.status(403).type('html').send(renderAccessDeniedHtml('Site Administrator'));
+    }
+    if ((p === '/driver.html' || p === '/driver') && !caps.canDrive) {
+      return res.status(403).type('html').send(renderAccessDeniedHtml('Driver'));
+    }
+
+    if ((p === '/style-guide.html' || p === '/style-guide') && !caps.canAdmin) {
+      return res.status(403).type('html').send(renderAccessDeniedHtml('Site Admin'));
+    }
+
     return next();
+  } catch (err) {
+    return next(err);
   }
-
-  // Let API routes handle their own 401/403 JSON auth via requireRole(...)
-  if (p.startsWith('/api/')) {
-    return next();
-  }
-
-  // Friendly redirect routes (/carpool/:id, /coordinator/:id, /manager) preserve query redirect
-  if (/^\/(carpool|coordinator)\/\d+$/.test(p) || p === '/manager') {
-    return next();
-  }
-
-  // Browser / HTML route: require valid session cookie (or Bearer token)
-  const token = extractSessionToken(req);
-  const payload = token ? verifySignedToken(token) : null;
-
-  if (!payload) {
-    const returnTo = encodeURIComponent(req.originalUrl || '/');
-    return res.redirect(302, `/login?returnTo=${returnTo}`);
-  }
-
-  const caps = getEffectiveCapabilities(payload);
-  req.user = { ...payload, capabilities: caps };
-
-  // Enforce page-level capability gates
-  if (p === '/coordinator.html' && !caps.canCoordinate) {
-    return res.status(403).type('html').send(renderAccessDeniedHtml('Coordinator (Maintain Events)'));
-  }
-  if ((p === '/admin.html' || p === '/admin' || p === '/manager.html' || p === '/manager') && !caps.canAdmin) {
-    return res.status(403).type('html').send(renderAccessDeniedHtml('Site Administrator'));
-  }
-  if ((p === '/driver.html' || p === '/driver') && !caps.canDrive) {
-    return res.status(403).type('html').send(renderAccessDeniedHtml('Driver'));
-  }
-
-  if ((p === '/style-guide.html' || p === '/style-guide') && !caps.canAdmin) {
-    return res.status(403).type('html').send(renderAccessDeniedHtml('Site Admin'));
-  }
-
-  return next();
 }
 
 const ROSTER_CACHE_TTL_MS = process.env.ROSTER_CACHE_TTL_MS !== undefined
@@ -365,6 +535,19 @@ const DEFAULT_APP_SETTINGS = {
   eventFormWarmupTtlMinutes: 3,
   twhSessionTtlMinutes: 20,
   futureParticipationMenuItemId: 59976,
+  twhTroopUrl: '',
+  twhUsername: '',
+  emailProvider: 'auto',
+  emailFrom: '',
+  smtpHost: '',
+  smtpPort: 0,
+  smtpSecure: 'auto',
+  smtpUser: '',
+  carpoolExcludeLocations: 'CABIN',
+  carpoolExcludeEventTypes: 'Information Only, Holiday',
+  enablePhoneLogin: false,
+  sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
+  setupCompletedAt: null,
 };
 
 let runtimePastEventGraceHours = DEFAULT_APP_SETTINGS.pastEventGraceHours;
@@ -408,6 +591,21 @@ function normalizeAppSettings(raw = {}) {
   const depLoc = src.defaultDepartureLocation !== undefined
     ? String(src.defaultDepartureLocation || '').trim().slice(0, 80)
     : DEFAULT_APP_SETTINGS.defaultDepartureLocation;
+
+  const rawEmailProvider = String(src.emailProvider ?? DEFAULT_APP_SETTINGS.emailProvider).trim().toLowerCase();
+  const normalizedProvider = rawEmailProvider === 'none'
+    ? 'in-app'
+    : (['auto', 'resend', 'smtp', 'in-app'].includes(rawEmailProvider) ? rawEmailProvider : 'auto');
+
+  let normalizedSecure = 'auto';
+  if (src.smtpSecure === true || String(src.smtpSecure).toLowerCase() === 'true') normalizedSecure = 'true';
+  else if (src.smtpSecure === false || String(src.smtpSecure).toLowerCase() === 'false') normalizedSecure = 'false';
+
+  const rawPort = Number(src.smtpPort);
+  const smtpPort = Number.isFinite(rawPort) && rawPort > 0
+    ? clampIntSetting(rawPort, 0, 1, 65535)
+    : 0;
+
   return {
     eventHorizonDays: clampIntSetting(src.eventHorizonDays, DEFAULT_APP_SETTINGS.eventHorizonDays, 14, 365),
     pastEventGraceHours: clampIntSetting(src.pastEventGraceHours, DEFAULT_APP_SETTINGS.pastEventGraceHours, 0, 168),
@@ -419,6 +617,19 @@ function normalizeAppSettings(raw = {}) {
     eventFormWarmupTtlMinutes: clampIntSetting(src.eventFormWarmupTtlMinutes, DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes, 1, 30),
     twhSessionTtlMinutes: clampIntSetting(src.twhSessionTtlMinutes, DEFAULT_APP_SETTINGS.twhSessionTtlMinutes, 5, 60),
     futureParticipationMenuItemId: clampIntSetting(src.futureParticipationMenuItemId, DEFAULT_APP_SETTINGS.futureParticipationMenuItemId, 1, 9999999),
+    twhTroopUrl: String(src.twhTroopUrl ?? DEFAULT_APP_SETTINGS.twhTroopUrl).trim().slice(0, 300),
+    twhUsername: String(src.twhUsername ?? DEFAULT_APP_SETTINGS.twhUsername).trim().slice(0, 120),
+    emailProvider: normalizedProvider,
+    emailFrom: String(src.emailFrom ?? DEFAULT_APP_SETTINGS.emailFrom).trim().slice(0, 200),
+    smtpHost: String(src.smtpHost ?? DEFAULT_APP_SETTINGS.smtpHost).trim().slice(0, 200),
+    smtpPort,
+    smtpSecure: normalizedSecure,
+    smtpUser: String(src.smtpUser ?? DEFAULT_APP_SETTINGS.smtpUser).trim().slice(0, 200),
+    carpoolExcludeLocations: String(src.carpoolExcludeLocations ?? DEFAULT_APP_SETTINGS.carpoolExcludeLocations).trim().slice(0, 300),
+    carpoolExcludeEventTypes: String(src.carpoolExcludeEventTypes ?? DEFAULT_APP_SETTINGS.carpoolExcludeEventTypes).trim().slice(0, 300),
+    enablePhoneLogin: Boolean(src.enablePhoneLogin === true || String(src.enablePhoneLogin).toLowerCase() === 'true'),
+    sessionMaxAgeDays: clampIntSetting(src.sessionMaxAgeDays, DEFAULT_APP_SETTINGS.sessionMaxAgeDays, 1, 365),
+    setupCompletedAt: src.setupCompletedAt ? String(src.setupCompletedAt).trim().slice(0, 64) : null,
   };
 }
 
@@ -432,12 +643,25 @@ function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {})
   }
   EVENT_FORM_TTL_MS = norm.eventFormWarmupTtlMinutes * 60 * 1000;
   TWH_SESSION_TTL_MS = norm.twhSessionTtlMinutes * 60 * 1000;
+  notifier.setOverrides({
+    emailProvider: norm.emailProvider,
+    emailFrom: norm.emailFrom,
+    smtpHost: norm.smtpHost,
+    smtpPort: norm.smtpPort,
+    smtpSecure: norm.smtpSecure,
+    smtpUser: norm.smtpUser,
+    resendApiKey: runtimeSecrets?.resendApiKey || '',
+    smtpPass: runtimeSecrets?.smtpPass || '',
+  });
   return norm;
 }
 
 function resetAppSettingsCache() {
   cachedAppSettings = null;
   activeAppSettingsPromise = null;
+  runtimeSecrets = {};
+  secretsVault.resetCache();
+  notifier.setOverrides({});
 }
 
 async function getAppSettings({ forceRefresh = false } = {}) {
@@ -466,9 +690,352 @@ async function getAppSettings({ forceRefresh = false } = {}) {
   return activeAppSettingsPromise;
 }
 
-async function saveAppSettings(patch = {}, actor = {}) {
+async function refreshRuntimeConfig({ forceRefresh = false } = {}) {
+  const settings = await getAppSettings({ forceRefresh });
+  let secrets = {};
+  let decryptErrors = [];
+  try {
+    const res = await secretsVault.getAllDecryptedSecrets({ forceRefresh });
+    secrets = res.secrets || {};
+    decryptErrors = res.decryptErrors || [];
+  } catch {
+    secrets = {};
+  }
+  runtimeSecrets = secrets;
+  applyAppSettingsToRuntime(settings);
+  return { settings, secrets, decryptErrors };
+}
+
+function evaluatePhase1EnvChecks(env = process.env) {
+  const mk = getRawMasterKey(env);
+  let masterKey;
+  if (!mk) {
+    masterKey = {
+      ok: false,
+      status: 'missing',
+      message: 'APP_SECRETS_MASTER_KEY is not set in host environment variables.',
+    };
+  } else if (mk.length < 16) {
+    masterKey = {
+      ok: false,
+      status: 'invalid',
+      message: 'APP_SECRETS_MASTER_KEY must be at least 16 characters (64-char hex recommended).',
+    };
+  } else {
+    masterKey = {
+      ok: true,
+      status: 'ok',
+      message: 'Master encryption key is configured.',
+    };
+  }
+
+  const rawOwner = String(env?.OWNER_EMAIL || '').trim();
+  const validOwner = getOwnerEmail(env);
+  let ownerEmail;
+  if (!rawOwner) {
+    ownerEmail = {
+      ok: false,
+      status: 'missing',
+      maskedEmail: '',
+      message: 'OWNER_EMAIL is not set in host environment variables.',
+    };
+  } else if (!validOwner) {
+    ownerEmail = {
+      ok: false,
+      status: 'invalid',
+      maskedEmail: '',
+      message: 'OWNER_EMAIL is not a valid email address.',
+    };
+  } else {
+    ownerEmail = {
+      ok: true,
+      status: 'ok',
+      maskedEmail: maskEmail(validOwner),
+      message: `Bootstrap owner email set (${maskEmail(validOwner)}).`,
+    };
+  }
+
+  // Email env check (strict enc:v1: required on RESEND_API_KEY, SMTP_PASS, GMAIL_APP_PASSWORD)
+  const forcedProvider = String(env?.EMAIL_PROVIDER || '').trim().toLowerCase();
+  const resendCheck = inspectEncryptedEnvVar(env?.RESEND_API_KEY, mk, { strict: true });
+  const smtpPassCheck = inspectEncryptedEnvVar(env?.SMTP_PASS, mk, { strict: true });
+  const gmailPassCheck = inspectEncryptedEnvVar(env?.GMAIL_APP_PASSWORD, mk, { strict: true });
+
+  const gmailUser = String(env?.GMAIL_USER || '').trim();
+  const smtpUser = String(env?.SMTP_USER || gmailUser || '').trim();
+  const isGmailUser = smtpUser.toLowerCase().endsWith('@gmail.com') || Boolean(gmailUser);
+  const smtpHost = String(env?.SMTP_HOST || (isGmailUser ? 'smtp.gmail.com' : '')).trim();
+
+  const resendOk = resendCheck.status === 'ok';
+  const smtpPassOk = smtpPassCheck.status === 'ok';
+  const gmailPassOk = gmailPassCheck.status === 'ok';
+  const smtpCompleteOk = Boolean(smtpHost && smtpUser && (smtpPassOk || gmailPassOk));
+
+  const relevanceChecks = [];
+  if (forcedProvider === 'resend') {
+    relevanceChecks.push(['RESEND_API_KEY', resendCheck]);
+  } else if (forcedProvider === 'smtp' || forcedProvider === 'gmail') {
+    relevanceChecks.push(['SMTP_PASS', smtpPassCheck], ['GMAIL_APP_PASSWORD', gmailPassCheck]);
+  } else {
+    relevanceChecks.push(['RESEND_API_KEY', resendCheck], ['SMTP_PASS', smtpPassCheck], ['GMAIL_APP_PASSWORD', gmailPassCheck]);
+  }
+
+  const plaintextVars = relevanceChecks.filter(([, chk]) => chk.status === 'plaintext_rejected').map(([name]) => name);
+  const decryptFailedVars = relevanceChecks.filter(([, chk]) => chk.status === 'decrypt_failed').map(([name]) => name);
+
+  let activeEmailProvider = null;
+  if (forcedProvider === 'none' || forcedProvider === 'in-app') {
+    activeEmailProvider = null;
+  } else if (forcedProvider === 'resend') {
+    if (resendOk) activeEmailProvider = 'resend';
+  } else if (forcedProvider === 'smtp' || forcedProvider === 'gmail') {
+    if (smtpCompleteOk) activeEmailProvider = 'smtp';
+  } else if (resendOk) {
+    activeEmailProvider = 'resend';
+  } else if (smtpCompleteOk) {
+    activeEmailProvider = 'smtp';
+  }
+
+  let email;
+  if (plaintextVars.length > 0 && !activeEmailProvider) {
+    email = {
+      ok: false,
+      status: 'plaintext_rejected',
+      provider: null,
+      invalidVars: plaintextVars,
+      message: `Plaintext secret rejected for ${plaintextVars.join(', ')}. Encrypt to ${ENV_ENC_PREFIX}... before saving.`,
+    };
+  } else if (plaintextVars.length > 0 && activeEmailProvider) {
+    // Reject even if another fallback exists when the supplied secret var was left plaintext
+    email = {
+      ok: false,
+      status: 'plaintext_rejected',
+      provider: activeEmailProvider,
+      invalidVars: plaintextVars,
+      message: `Plaintext secret detected in ${plaintextVars.join(', ')}. All secret email env vars must be encrypted (${ENV_ENC_PREFIX}...).`,
+    };
+  } else if (decryptFailedVars.length > 0) {
+    email = {
+      ok: false,
+      status: 'decrypt_failed',
+      provider: activeEmailProvider,
+      invalidVars: decryptFailedVars,
+      message: `Could not decrypt ${decryptFailedVars.join(', ')} with the current APP_SECRETS_MASTER_KEY.`,
+    };
+  } else if (activeEmailProvider) {
+    email = {
+      ok: true,
+      status: 'ok',
+      provider: activeEmailProvider,
+      invalidVars: [],
+      message: activeEmailProvider === 'resend'
+        ? 'Encrypted Resend email transport is configured.'
+        : `Encrypted SMTP transport is configured (${smtpHost}).`,
+    };
+  } else if (forcedProvider === 'none' || forcedProvider === 'in-app') {
+    email = {
+      ok: false,
+      status: 'missing',
+      provider: 'in-app',
+      invalidVars: [],
+      message: 'EMAIL_PROVIDER is disabled (none/in-app). Phase 2 requires an outbound email provider for Owner Email verification.',
+    };
+  } else {
+    const hint = (smtpPassOk || gmailPassOk)
+      ? 'Encrypted SMTP password is present, but SMTP_HOST / SMTP_USER (or GMAIL_USER) is missing.'
+      : 'Outbound email transport is not configured (set encrypted RESEND_API_KEY or SMTP/Gmail credentials).';
+    email = {
+      ok: false,
+      status: 'missing',
+      provider: null,
+      invalidVars: [],
+      message: hint,
+    };
+  }
+
+  // Persistent Storage env check (strict enc:v1: required on GITHUB_DATA_TOKEN)
+  const dataDir = String(env?.DATA_DIR || '').trim();
+  const githubRepo = String(env?.GITHUB_DATA_REPO || '').trim();
+  const ghCheck = inspectEncryptedEnvVar(env?.GITHUB_DATA_TOKEN, mk, { strict: true });
+  const hasFs = Boolean(dataDir);
+  const hasGhRepo = Boolean(githubRepo);
+  const hasGhRawToken = Boolean(String(env?.GITHUB_DATA_TOKEN || '').trim());
+
+  let storageCheck;
+  if (hasGhRepo || hasGhRawToken) {
+    const mode = hasFs ? 'hybrid' : 'github';
+    if (ghCheck.status === 'plaintext_rejected') {
+      storageCheck = {
+        ok: false,
+        status: 'plaintext_rejected',
+        mode,
+        invalidVars: ['GITHUB_DATA_TOKEN'],
+        message: `GITHUB_DATA_TOKEN is stored in plaintext. Encrypt it to ${ENV_ENC_PREFIX}... using your Master Key below.`,
+      };
+    } else if (ghCheck.status === 'decrypt_failed') {
+      storageCheck = {
+        ok: false,
+        status: 'decrypt_failed',
+        mode,
+        invalidVars: ['GITHUB_DATA_TOKEN'],
+        message: 'Could not decrypt GITHUB_DATA_TOKEN with the current APP_SECRETS_MASTER_KEY.',
+      };
+    } else if (hasGhRepo && ghCheck.status === 'missing') {
+      storageCheck = {
+        ok: false,
+        status: 'missing',
+        mode,
+        invalidVars: ['GITHUB_DATA_TOKEN'],
+        message: `GITHUB_DATA_REPO is set (${githubRepo}), but encrypted GITHUB_DATA_TOKEN (${ENV_ENC_PREFIX}...) is missing.`,
+      };
+    } else if (!hasGhRepo && ghCheck.status === 'ok') {
+      storageCheck = {
+        ok: false,
+        status: 'missing',
+        mode,
+        invalidVars: ['GITHUB_DATA_REPO'],
+        message: 'GITHUB_DATA_TOKEN is set, but GITHUB_DATA_REPO (owner/repo) is missing.',
+      };
+    } else {
+      storageCheck = {
+        ok: true,
+        status: 'ok',
+        mode,
+        invalidVars: [],
+        message: mode === 'hybrid'
+          ? `GitHub + Local disk storage configured (${githubRepo} & ${dataDir}).`
+          : `GitHub persistent storage configured (${githubRepo}).`,
+      };
+    }
+  } else if (hasFs) {
+    storageCheck = {
+      ok: true,
+      status: 'ok',
+      mode: 'fs',
+      invalidVars: [],
+      message: `Local disk persistent storage configured (${dataDir}).`,
+    };
+  } else {
+    storageCheck = {
+      ok: false,
+      status: 'missing',
+      mode: 'memory',
+      invalidVars: ['DATA_DIR', 'GITHUB_DATA_REPO', 'GITHUB_DATA_TOKEN'],
+      message: 'Persistent storage is not configured (set GITHUB_DATA_REPO + encrypted GITHUB_DATA_TOKEN, or DATA_DIR).',
+    };
+  }
+
+  return {
+    masterKey,
+    ownerEmail,
+    email,
+    storage: storageCheck,
+    phase1Ready: Boolean(masterKey.ok && ownerEmail.ok && email.ok && storageCheck.ok),
+  };
+}
+
+function buildHostEnvSummary() {
+  const checks = evaluatePhase1EnvChecks(process.env);
+  const ghTokenCheck = inspectEncryptedEnvVar(process.env.GITHUB_DATA_TOKEN, getRawMasterKey(process.env), { strict: true });
+  return {
+    masterKeyConfigured: checks.masterKey.ok,
+    masterKeyStatus: checks.masterKey.status,
+    ownerEmailConfigured: checks.ownerEmail.ok,
+    ownerEmailStatus: checks.ownerEmail.status,
+    ownerEmailMasked: checks.ownerEmail.maskedEmail || '',
+    storageMode: storage.mode,
+    storageStatus: checks.storage.status,
+    dataDirConfigured: Boolean(String(process.env.DATA_DIR || '').trim()),
+    githubRepo: String(process.env.GITHUB_DATA_REPO || '').trim() || null,
+    githubTokenStatus: ghTokenCheck.status,
+    envEmailProvider: checks.email.provider || null,
+    envEmailStatus: checks.email.status,
+  };
+}
+
+async function getSetupState({ forceRefresh = false } = {}) {
+  const isTestBypass = isPlaintextTestEnvAllowed();
+  const checks = evaluatePhase1EnvChecks(process.env);
+
+  if (isTestBypass) {
+    return {
+      setupRequired: false,
+      stage: 'complete',
+      phase1Ready: true,
+      checks,
+      masterKeyConfigured: secretsVault.hasMasterKey(),
+      ownerEmailMasked: checks.ownerEmail.maskedEmail || maskEmail(getOwnerEmail()),
+      decryptErrors: [],
+      storageMode: storage.mode,
+      persistentStorageReady: storage.mode !== 'memory',
+      envDetected: {
+        emailConfigured: Boolean(notifier.getStatus().emailEnabled),
+      },
+      twhConfigured: true,
+      twhPasswordStored: true,
+      emailConfigured: Boolean(notifier.getStatus().emailEnabled),
+      setupCompletedAt: 'test-bypass',
+    };
+  }
+
+  if (!checks.phase1Ready) {
+    return {
+      setupRequired: true,
+      stage: 'phase1_env',
+      phase1Ready: false,
+      checks,
+      masterKeyConfigured: checks.masterKey.ok,
+      ownerEmailMasked: checks.ownerEmail.maskedEmail || '',
+      decryptErrors: [],
+      storageMode: checks.storage.mode,
+      persistentStorageReady: checks.storage.ok,
+      envDetected: {
+        emailConfigured: checks.email.ok,
+      },
+      twhConfigured: false,
+      twhPasswordStored: false,
+      emailConfigured: checks.email.ok,
+      setupCompletedAt: null,
+    };
+  }
+
+  const { settings, secrets, decryptErrors } = await refreshRuntimeConfig({ forceRefresh });
+
+  const effTwhUrl = String(settings.twhTroopUrl || '').trim();
+  const effTwhUser = String(settings.twhUsername || '').trim();
+  const effTwhPass = String(secrets.twhPassword || '').trim();
+  const twhConfigured = Boolean(effTwhUrl && effTwhUser && effTwhPass);
+  const setupCompletedAt = settings.setupCompletedAt || null;
+  const setupRequired = !setupCompletedAt;
+  const emailConfigured = Boolean(notifier.getStatus(settings.coordinatorNotifyEmails).emailEnabled);
+
+  return {
+    setupRequired,
+    stage: setupRequired ? 'phase2_verify_and_config' : 'complete',
+    phase1Ready: true,
+    checks,
+    masterKeyConfigured: true,
+    ownerEmailMasked: checks.ownerEmail.maskedEmail || '',
+    decryptErrors,
+    storageMode: checks.storage.mode,
+    persistentStorageReady: checks.storage.ok,
+    envDetected: {
+      emailConfigured: checks.email.ok,
+    },
+    twhConfigured,
+    twhPasswordStored: Boolean(effTwhPass),
+    emailConfigured,
+    setupCompletedAt,
+  };
+}
+
+async function saveAppSettings(patch = {}, actor = {}, { allowSetupComplete = false } = {}) {
   const prev = await getAppSettings();
-  const merged = normalizeAppSettings({ ...prev, ...(patch || {}) });
+  const nextPatch = (patch && typeof patch === 'object') ? { ...patch } : {};
+  if (!allowSetupComplete) {
+    nextPatch.setupCompletedAt = prev.setupCompletedAt || null;
+  }
+  const merged = normalizeAppSettings({ ...prev, ...nextPatch });
   const nowIso = new Date().toISOString();
   const actorMeta = {
     userId: actor?.userId || null,
@@ -486,6 +1053,19 @@ async function saveAppSettings(patch = {}, actor = {}) {
   );
   cachedAppSettings = merged;
   applyAppSettingsToRuntime(merged, { overrideRosterEnv: true });
+
+  if (
+    prev.carpoolExcludeLocations !== merged.carpoolExcludeLocations
+    || prev.carpoolExcludeEventTypes !== merged.carpoolExcludeEventTypes
+    || prev.eventHorizonDays !== merged.eventHorizonDays
+    || prev.pastEventGraceHours !== merged.pastEventGraceHours
+  ) {
+    cache.events = null;
+    cache.eventsTimestamp = 0;
+  }
+  if (prev.twhTroopUrl !== merged.twhTroopUrl || prev.twhUsername !== merged.twhUsername) {
+    invalidateTwhSession();
+  }
 
   const changes = [];
   for (const key of Object.keys(DEFAULT_APP_SETTINGS)) {
@@ -510,6 +1090,9 @@ async function saveAppSettings(patch = {}, actor = {}) {
 
 app.use(express.json());
 app.use(globalPageAuthMiddleware);
+app.get('/setup', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'setup.html'));
+});
 app.get('/login', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'login.html'));
 });
@@ -523,7 +1106,13 @@ app.get('/driver/:id', (req, res) => {
   }
   return res.redirect(302, `/driver.html?id=${encodeURIComponent(eventId)}`);
 });
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders(res, filePath) {
+    if (filePath.endsWith('.webmanifest')) {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    }
+  },
+}));
 
 app.get(['/healthz', '/api/health'], (_req, res) => {
   res.status(200).send('OK');
@@ -618,7 +1207,10 @@ function makeClient() {
 }
 
 function getTroopWebHostConfig() {
-  const { TWH_TROOP_URL: troopUrl, TWH_USERNAME: username, TWH_PASSWORD: password } = process.env;
+  const allowTestPlain = isPlaintextTestEnvAllowed();
+  const troopUrl = String(cachedAppSettings?.twhTroopUrl || (allowTestPlain ? process.env.TWH_TROOP_URL : '') || '').trim();
+  const username = String(cachedAppSettings?.twhUsername || (allowTestPlain ? process.env.TWH_USERNAME : '') || '').trim();
+  const password = String(runtimeSecrets?.twhPassword || (allowTestPlain ? process.env.TWH_PASSWORD : '') || '').trim();
 
   if (!troopUrl || !username || !password) {
     throw new Error('TroopWebHost environment variables are not configured.');
@@ -1229,6 +1821,7 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
   const usersByUserId = new Map();
   const usersByName = new Map();
   const usersByPhone = new Map();
+  const usersByEmail = new Map();
 
   // 1. Parse 46073 (Task Role Report)
   if (taskRole46073Buffer) {
@@ -1298,6 +1891,16 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
         ? extract10DigitPhones(member.cellPhone, member.homePhone, member.workPhone, member.phone)
         : [];
 
+      const memberEmails = member
+        ? Array.from(new Set(
+          [member.email, member.email2]
+            .filter(Boolean)
+            .flatMap((v) => String(v).split(/[,;\s]+/))
+            .map((e) => e.trim().toLowerCase())
+            .filter((e) => e && e.includes('@')),
+        ))
+        : [];
+
       const userRecord = {
         userId: entry.userId,
         name: canonicalName,
@@ -1306,6 +1909,8 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
         isAdult,
         roles: entry.roles,
         email: member?.email || '',
+        email2: member?.email2 || '',
+        emails: memberEmails,
         phone: member?.phone || '',
         phones,
         patrol: member?.patrol || '',
@@ -1335,6 +1940,15 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
         }
         usersByPhone.set(num, list);
       }
+
+      // Index by normalized email addresses (Email + Email #2, supporting shared family emails)
+      for (const em of memberEmails) {
+        const list = usersByEmail.get(em) || [];
+        if (!list.some((u) => u.userId.toLowerCase() === uidKey)) {
+          list.push(userRecord);
+        }
+        usersByEmail.set(em, list);
+      }
     }
   }
 
@@ -1344,6 +1958,7 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
     usersByUserId,
     usersByName,
     usersByPhone,
+    usersByEmail,
   };
 }
 
@@ -1748,8 +2363,16 @@ function parseEventDate(dateStr) {
   return new Date(year, month, day, hour, min);
 }
 
+function parseKeywordList(raw, fallback = []) {
+  const s = String(raw ?? '').trim();
+  if (!s) return fallback;
+  return s.split(',').map((item) => item.trim()).filter(Boolean);
+}
+
 async function fetchUpcomingEvents({ days = DEFAULT_APP_SETTINGS.eventHorizonDays, forceRefresh = false, pastEventGraceHours } = {}) {
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const excludeLocationTerms = parseKeywordList(appSettings.carpoolExcludeLocations, ['CABIN']).map((t) => t.toUpperCase());
+  const excludeTypeTerms = parseKeywordList(appSettings.carpoolExcludeEventTypes, ['Information Only', 'Holiday']).map((t) => t.toUpperCase());
   const effectiveGrace = pastEventGraceHours !== undefined ? pastEventGraceHours : appSettings.pastEventGraceHours;
   const isEventsFresh = Boolean(cache.events) && Date.now() - cache.eventsTimestamp < cache.eventsTtlMs;
   if (!forceRefresh && isEventsFresh) {
@@ -1820,14 +2443,16 @@ async function fetchUpcomingEvents({ days = DEFAULT_APP_SETTINGS.eventHorizonDay
         else if (/end/i.test(caption)) end = data;
       });
 
-      if (!mapLink && location && !location.toUpperCase().includes('CABIN')) {
+      const locUpper = (location || '').trim().toUpperCase();
+      const typeUpper = (eventType || '').trim().toUpperCase();
+      const isExcludedLocation = excludeLocationTerms.some((term) => locUpper.includes(term));
+      const isExcludedType = excludeTypeTerms.some((term) => typeUpper.includes(term));
+
+      if (!mapLink && location && !isExcludedLocation) {
         mapLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
       }
 
-      const loc = (location || '').trim().toUpperCase();
-      const isCabin = loc.includes('CABIN');
-      const isInfo = /information only|holiday/i.test(eventType);
-      const isCarpoolCandidate = !isCabin && !isInfo && Boolean(title || eventType);
+      const isCarpoolCandidate = !isExcludedLocation && !isExcludedType && Boolean(title || eventType);
 
       if (id && (title || eventType)) {
         parsedEvents.push({
@@ -4081,8 +4706,19 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false, skipTra
 }
 
 // --- Milestone 2 Global Authentication Routes ---
-function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMethod) {
-  const capabilities = resolveUserCapabilities(userRecord, securityMaps);
+function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMethod, opts = {}) {
+  const baseCaps = resolveUserCapabilities(userRecord, securityMaps);
+  const isOwnerEmail = Boolean(opts?.isOwnerEmail);
+  const verifiedEmail = String(opts?.verifiedEmail || '').trim().toLowerCase();
+  const capabilities = isOwnerEmail
+    ? {
+      ...baseCaps,
+      canView: true,
+      canCoordinate: true,
+      canAdmin: true,
+    }
+    : baseCaps;
+
   let relatedScouts = [];
   if (crossRefMaps?.adultToScouts && userRecord.name) {
     for (const v of getNameVariations(userRecord.name)) {
@@ -4108,10 +4744,11 @@ function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMet
     isAdult: Boolean(userRecord.isAdult),
     roles: userRecord.roles || [],
     capabilities,
+    ...(isOwnerEmail ? { isOwnerEmail: true, email: verifiedEmail || null } : {}),
     relatedScouts,
     role: capabilities.canCoordinate ? 'coordinator' : 'viewer',
     authAt: now,
-    exp: now + SESSION_MAX_AGE_MS,
+    exp: now + getSessionMaxAgeMs(),
   };
 }
 
@@ -4129,20 +4766,482 @@ function getPrimaryRoleInfo(capabilities) {
   return { key: 'viewer', label: 'Scout', badgeClass: 't402-role-viewer' };
 }
 
-function issueUserSession(res, userRecord, securityMaps, crossRefMaps, authMethod) {
-  const payload = buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMethod);
+function issueUserSession(res, userRecord, securityMaps, crossRefMaps, authMethod, opts = {}) {
+  const payload = buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMethod, opts);
   const token = createSignedToken(payload);
   setSessionCookie(res, token);
   const primaryRole = getPrimaryRoleInfo(payload.capabilities);
   return { token, user: { ...payload, primaryRole } };
 }
 
-app.get('/api/auth/config', (_req, res) => {
-  return res.json({
-    enableDemoLogin: process.env.ENABLE_DEMO_LOGIN === 'true',
-    sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
-    methods: ['twh', 'phone'],
-  });
+function issueOwnerEmailSession(res, ownerEmail) {
+  const cleanEmail = String(ownerEmail || '').trim().toLowerCase();
+  const now = Date.now();
+  const capabilities = { canView: true, canDrive: false, canCoordinate: true, canAdmin: true };
+  const payload = {
+    sessionType: 'user_session',
+    authMethod: 'owner_email',
+    isOwnerEmail: true,
+    userId: 'owner',
+    name: 'Site Owner',
+    displayName: 'Site Owner',
+    email: cleanEmail,
+    isAdult: true,
+    roles: ['Site Administrator'],
+    capabilities,
+    relatedScouts: [],
+    role: 'coordinator',
+    authAt: now,
+    exp: now + getSessionMaxAgeMs(),
+  };
+  const token = createSignedToken(payload);
+  setSessionCookie(res, token);
+  const primaryRole = getPrimaryRoleInfo(capabilities);
+  return { token, user: { ...payload, primaryRole } };
+}
+
+const emailOtpChallenges = new Map();
+const emailRateByAddr = new Map();
+const emailRateByIp = new Map();
+
+function resetAuthRateLimits() {
+  emailOtpChallenges.clear();
+  emailRateByAddr.clear();
+  emailRateByIp.clear();
+}
+
+function getClientIp(req) {
+  const fwd = req.headers?.['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return String(req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
+function checkSlidingRateLimit(store, key, maxHits, windowMs) {
+  const now = Date.now();
+  const prev = (store.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (prev.length >= maxHits) {
+    const oldest = prev[0];
+    const retryAfterSeconds = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+    store.set(key, prev);
+    return { allowed: false, retryAfterSeconds };
+  }
+  prev.push(now);
+  store.set(key, prev);
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+function isAuthenticatedRealAdmin(req) {
+  const token = extractSessionToken(req);
+  if (!token) return false;
+  const payload = verifySignedToken(token);
+  if (!payload) return false;
+  return Boolean(getRealCapabilities(payload).canAdmin);
+}
+
+app.get('/api/setup/status', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    const settings = cachedAppSettings || DEFAULT_APP_SETTINGS;
+    return res.json({
+      ...state,
+      ownerVerified: state.phase1Ready ? isAuthenticatedRealAdmin(req) : false,
+      docsBaseUrl: getDocsBaseUrl(),
+      hostEnvSummary: buildHostEnvSummary(),
+      defaults: {
+        twhTroopUrl: settings.twhTroopUrl || '',
+        twhUsername: settings.twhUsername || '',
+        eventHorizonDays: settings.eventHorizonDays || DEFAULT_APP_SETTINGS.eventHorizonDays,
+        defaultDepartureLocation: settings.defaultDepartureLocation || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
+        coordinatorNotifyEmails: settings.coordinatorNotifyEmails || process.env.NOTIFY_COORDINATOR_EMAILS || '',
+        emailProvider: settings.emailProvider || 'auto',
+        emailFrom: settings.emailFrom || process.env.EMAIL_FROM || '',
+        smtpHost: settings.smtpHost || process.env.SMTP_HOST || '',
+        smtpPort: settings.smtpPort || process.env.SMTP_PORT || '',
+        smtpSecure: settings.smtpSecure || 'auto',
+        smtpUser: settings.smtpUser || process.env.SMTP_USER || process.env.GMAIL_USER || '',
+        dataDir: String(process.env.DATA_DIR || '').trim(),
+        githubRepo: String(process.env.GITHUB_DATA_REPO || '').trim(),
+        githubBranch: String(process.env.GITHUB_DATA_BRANCH || 'main').trim() || 'main',
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to inspect setup status.' });
+  }
+});
+
+app.get('/api/setup/generate-key', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    if (!state.setupRequired && !isAuthenticatedRealAdmin(req)) {
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    return res.json({ key: generateMasterKey() });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to generate master key.' });
+  }
+});
+
+app.post('/api/setup/encrypt-env', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    if (!state.setupRequired) {
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const plaintext = String(body.value ?? '');
+    if (!plaintext.trim()) {
+      return res.status(400).json({ error: 'A non-empty secret value is required to encrypt.' });
+    }
+    const useServerKey = body.useServerKey === true;
+    const effectiveKey = useServerKey && secretsVault.hasMasterKey()
+      ? getRawMasterKey(process.env)
+      : String(body.masterKey || '').trim();
+    if (effectiveKey.length < 16) {
+      return res.status(400).json({ error: 'Master key (min 16 characters) is required to encrypt environment values.' });
+    }
+    return res.json({
+      ok: true,
+      encrypted: encryptEnvValue(plaintext, effectiveKey),
+    });
+  } catch (error) {
+    return res.status(400).json({ error: error.message || 'Failed to encrypt environment value.' });
+  }
+});
+
+app.post('/api/setup/owner-email/start', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    if (!state.setupRequired) {
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    if (!state.phase1Ready) {
+      return res.status(400).json({ error: 'Please complete all Phase 1 environment variables before verifying Owner Email.' });
+    }
+
+    const ownerEmail = getOwnerEmail();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Please enter a valid email address.' });
+    }
+    if (!ownerEmail || email !== ownerEmail) {
+      return res.status(403).json({ error: 'Entered email does not match OWNER_EMAIL configured in host environment variables.' });
+    }
+
+    const ipRate = checkSlidingRateLimit(emailRateByIp, getClientIp(req), 20, 15 * 60 * 1000);
+    if (!ipRate.allowed) {
+      return res.status(429).json({
+        error: `Too many verification attempts from this network. Try again in ${ipRate.retryAfterSeconds}s.`,
+        retryAfterSeconds: ipRate.retryAfterSeconds,
+      });
+    }
+
+    const now = Date.now();
+    const addrKey = `setup:${email}`;
+    const prevAddrHits = (emailRateByAddr.get(addrKey) || []).filter((ts) => now - ts < 15 * 60 * 1000);
+    if (prevAddrHits.length > 0 && now - prevAddrHits[prevAddrHits.length - 1] < 30 * 1000) {
+      const waitSec = Math.max(1, Math.ceil((30 * 1000 - (now - prevAddrHits[prevAddrHits.length - 1])) / 1000));
+      return res.status(429).json({
+        error: `Please wait ${waitSec}s before requesting another verification code.`,
+        retryAfterSeconds: waitSec,
+      });
+    }
+    if (prevAddrHits.length >= 5) {
+      return res.status(429).json({
+        error: 'Too many verification code requests. Please wait 15 minutes and try again.',
+        retryAfterSeconds: 900,
+      });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const codeHash = crypto.createHmac('sha256', getActiveSessionSecret()).update(`setup:${email}:${code}`).digest();
+    emailOtpChallenges.set(addrKey, {
+      codeHash,
+      expiresAt: now + 15 * 60 * 1000,
+      attempts: 0,
+      createdAt: now,
+    });
+
+    const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
+    const sendRes = await notifier.sendEmail({
+      to: email,
+      subject: `Troop 402 Setup Owner Verification Code: ${code}`,
+      text: `Your Troop 402 Carpool initial setup verification code is: ${code}\n\nEnter this 6-digit code in the setup wizard within 15 minutes to confirm Owner Email (${ownerEmail}) and continue setup.`,
+      html: `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:460px;">
+          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 Setup Verification</h2>
+          <p style="margin:0 0 14px;">Enter this 6-digit verification code to confirm <strong>OWNER_EMAIL</strong> and continue initial setup:</p>
+          <div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${formattedCode}</div>
+          <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This code expires in 15 minutes and can only be used once.</p>
+        </div>
+      `.trim(),
+    });
+
+    if (!sendRes || !sendRes.delivered) {
+      emailOtpChallenges.delete(addrKey);
+      return res.status(502).json({
+        error: sendRes?.error || sendRes?.skippedReason || 'Unable to deliver verification email.',
+        providerError: sendRes?.error || sendRes?.skippedReason || null,
+        provider: sendRes?.provider || 'in-app',
+      });
+    }
+
+    prevAddrHits.push(now);
+    emailRateByAddr.set(addrKey, prevAddrHits);
+    return res.json({
+      ok: true,
+      status: 'code_sent',
+      maskedEmail: maskEmail(ownerEmail),
+      expiresInMinutes: 15,
+      resendCooldownSeconds: 30,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Unable to send owner verification code.' });
+  }
+});
+
+app.post('/api/setup/owner-email/verify', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    if (!state.setupRequired) {
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    if (!state.phase1Ready) {
+      return res.status(400).json({ error: 'Please complete all Phase 1 environment variables before verifying Owner Email.' });
+    }
+
+    const ownerEmail = getOwnerEmail();
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    const code = String(req.body?.code || '').replace(/[\s-]+/g, '');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ error: 'Valid email address and 6-digit code are required.' });
+    }
+    if (!ownerEmail || email !== ownerEmail) {
+      return res.status(403).json({ error: 'Entered email does not match OWNER_EMAIL configured in host environment variables.' });
+    }
+
+    const addrKey = `setup:${email}`;
+    const challenge = emailOtpChallenges.get(addrKey);
+    if (!challenge || Date.now() > challenge.expiresAt) {
+      if (challenge) emailOtpChallenges.delete(addrKey);
+      return res.status(401).json({ error: 'Verification code is invalid or expired. Please request a new code.' });
+    }
+
+    const expectedHash = crypto.createHmac('sha256', getActiveSessionSecret()).update(`setup:${email}:${code}`).digest();
+    const matchesCode = expectedHash.length === challenge.codeHash.length
+      && crypto.timingSafeEqual(expectedHash, challenge.codeHash);
+
+    if (!matchesCode) {
+      challenge.attempts += 1;
+      if (challenge.attempts >= 5) {
+        emailOtpChallenges.delete(addrKey);
+        return res.status(429).json({ error: 'Too many incorrect code attempts. Please request a new 6-digit code.' });
+      }
+      return res.status(401).json({ error: 'Incorrect 6-digit code. Please check your email and try again.' });
+    }
+
+    emailOtpChallenges.delete(addrKey);
+    const { user } = issueOwnerEmailSession(res, ownerEmail);
+
+    await storage.appendAuditEntry('event-settings', {
+      eventId: 'app-settings',
+      entryType: 'setting',
+      action: 'owner_email_verified',
+      timestamp: new Date().toISOString(),
+      actor: { userId: 'owner', displayName: 'Site Owner', authMethod: 'owner_email' },
+      maskedEmail: maskEmail(ownerEmail),
+      summary: `Bootstrap owner email verified (${maskEmail(ownerEmail)}) during initial setup.`,
+    }).catch(() => {});
+
+    return res.json({ ok: true, ownerVerified: true, user });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to verify owner email code.' });
+  }
+});
+
+function resolveSetupTwhCredentials(body, currentSettings) {
+  const troopUrlInput = String(body?.twhTroopUrl || '').trim();
+  const usernameInput = String(body?.twhUsername || '').trim();
+  const passwordInput = String(body?.twhPassword || '');
+  const effUrl = troopUrlInput || currentSettings?.twhTroopUrl || '';
+  const effUser = usernameInput || currentSettings?.twhUsername || '';
+  const effPass = passwordInput || String(runtimeSecrets?.twhPassword || '').trim();
+  return { troopUrlInput, usernameInput, passwordInput, effUrl, effUser, effPass };
+}
+
+app.post('/api/setup/twh/test', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    if (!state.setupRequired) {
+      return res.status(403).json({ ok: false, connected: false, error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    if (!state.phase1Ready) {
+      return res.status(400).json({ ok: false, connected: false, error: 'Please complete Phase 1 environment variables first.' });
+    }
+    if (!isAuthenticatedRealAdmin(req)) {
+      return res.status(401).json({ ok: false, connected: false, error: 'Please verify your OWNER_EMAIL first before testing TroopWebHost.' });
+    }
+
+    const currentSettings = await getAppSettings();
+    const { effUrl, effUser, effPass } = resolveSetupTwhCredentials(req.body, currentSettings);
+    if (!effUrl || !effUser || !effPass) {
+      return res.status(400).json({ ok: false, connected: false, error: 'TroopWebHost URL, service username, and password are required.' });
+    }
+
+    const testSess = await authenticateTroopWebHost(
+      { troopUrl: effUrl, username: effUser, password: effPass },
+      true,
+      false,
+    );
+    if (!testSess || !testSess.isLoggedIn) {
+      return res.status(400).json({
+        ok: false,
+        connected: false,
+        error: 'TroopWebHost rejected those credentials. Please check your URL, username, and password.',
+      });
+    }
+    return res.json({ ok: true, connected: true, troopUrl: effUrl, username: effUser });
+  } catch (error) {
+    return res.status(400).json({ ok: false, connected: false, error: error.message || 'TroopWebHost connection test failed.' });
+  }
+});
+
+app.post('/api/setup/twh', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    if (!state.setupRequired) {
+      return res.status(403).json({ ok: false, saved: false, error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    if (!state.phase1Ready) {
+      return res.status(400).json({ ok: false, saved: false, error: 'Please complete Phase 1 environment variables first.' });
+    }
+    if (!isAuthenticatedRealAdmin(req)) {
+      return res.status(401).json({ ok: false, saved: false, error: 'Please verify your OWNER_EMAIL first before configuring TroopWebHost.' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const currentSettings = await getAppSettings();
+    const { passwordInput, effUrl, effUser, effPass } = resolveSetupTwhCredentials(body, currentSettings);
+
+    if (!effUrl || !effUser || !effPass) {
+      return res.status(400).json({ ok: false, saved: false, error: 'TroopWebHost URL, service username, and password are required.' });
+    }
+
+    const actor = { userId: 'owner', displayName: 'Site Owner', authMethod: 'owner_email' };
+    await saveAppSettings({
+      twhTroopUrl: effUrl,
+      twhUsername: effUser,
+    }, actor);
+
+    if (passwordInput.trim()) {
+      await secretsVault.saveSecrets({ twhPassword: passwordInput }, { actor });
+      await storage.appendAuditEntry('event-settings', {
+        eventId: 'app-settings',
+        entryType: 'setting',
+        action: 'app_secrets_update',
+        timestamp: new Date().toISOString(),
+        actor,
+        updatedSecrets: ['twhPassword'],
+        summary: 'Initial Setup saved encrypted secrets: twhPassword',
+      }).catch(() => {});
+    }
+
+    await refreshRuntimeConfig({ forceRefresh: true });
+    invalidateTwhSession();
+
+    let connected = false;
+    let testError = null;
+    if (body.skipTest !== true) {
+      try {
+        const testSess = await authenticateTroopWebHost(
+          { troopUrl: effUrl, username: effUser, password: effPass },
+          true,
+          false,
+        );
+        if (testSess && testSess.isLoggedIn) {
+          connected = true;
+        } else {
+          testError = 'TroopWebHost rejected those credentials. Please check your URL, username, and password.';
+        }
+      } catch (err) {
+        testError = err?.message || 'TroopWebHost connection test failed.';
+      }
+    }
+
+    return res.json({
+      ok: true,
+      saved: true,
+      connected,
+      testError,
+      twhConfigured: true,
+    });
+  } catch (error) {
+    return res.status(400).json({ ok: false, saved: false, error: error.message || 'Failed to save TroopWebHost credentials.' });
+  }
+});
+
+app.post('/api/setup/complete', async (req, res) => {
+  try {
+    const state = await getSetupState({ forceRefresh: true });
+    if (!state.setupRequired) {
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    if (!state.phase1Ready) {
+      return res.status(400).json({ error: 'Please complete Phase 1 environment variables first.' });
+    }
+    if (!isAuthenticatedRealAdmin(req)) {
+      return res.status(401).json({ error: 'Please verify your OWNER_EMAIL first before finishing setup.' });
+    }
+    if (!state.twhConfigured) {
+      return res.status(400).json({ error: 'Please configure your TroopWebHost connection before finishing setup.' });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const patch = { setupCompletedAt: new Date().toISOString() };
+    if (body.eventHorizonDays !== undefined && body.eventHorizonDays !== '') {
+      patch.eventHorizonDays = body.eventHorizonDays;
+    }
+    if (typeof body.defaultDepartureLocation === 'string' && body.defaultDepartureLocation.trim()) {
+      patch.defaultDepartureLocation = body.defaultDepartureLocation.trim();
+    }
+    if (typeof body.coordinatorNotifyEmails === 'string') {
+      patch.coordinatorNotifyEmails = body.coordinatorNotifyEmails.trim();
+    }
+
+    const actor = { userId: 'owner', displayName: 'Site Owner', authMethod: 'owner_email' };
+    await saveAppSettings(patch, actor, { allowSetupComplete: true });
+    return res.json({ ok: true, redirectTo: '/admin.html?tab=settings&welcome=1' });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to complete setup.' });
+  }
+});
+
+app.get('/api/auth/config', async (_req, res) => {
+  try {
+    const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const enableEmailLogin = Boolean(notifier.getStatus(appSettings.coordinatorNotifyEmails).emailEnabled);
+    const enablePhoneLogin = Boolean(appSettings.enablePhoneLogin);
+    const methods = [];
+    if (enableEmailLogin) methods.push('email');
+    methods.push('twh');
+    if (enablePhoneLogin) methods.push('phone');
+    return res.json({
+      enableDemoLogin: process.env.ENABLE_DEMO_LOGIN === 'true',
+      enableEmailLogin,
+      enablePhoneLogin,
+      sessionMaxAgeDays: getEffectiveSessionMaxAgeDays(),
+      methods,
+    });
+  } catch {
+    return res.json({
+      enableDemoLogin: process.env.ENABLE_DEMO_LOGIN === 'true',
+      enableEmailLogin: false,
+      enablePhoneLogin: false,
+      sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
+      methods: ['twh'],
+    });
+  }
 });
 
 app.get('/api/auth/me', (req, res) => {
@@ -4200,11 +5299,10 @@ app.post('/api/auth/preview-role', (req, res) => {
   const nextPayload = {
     ...payload,
     previewRole: rawRole === 'admin' ? null : rawRole,
+    exp: Date.now() + getSessionMaxAgeMs(),
   };
-  delete nextPayload.exp;
   delete nextPayload.iat;
-  const maxAgeMs = SESSION_MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
-  const newToken = createSignedToken(nextPayload, maxAgeMs);
+  const newToken = createSignedToken(nextPayload);
   setSessionCookie(res, newToken);
 
   const capabilities = getEffectiveCapabilities(nextPayload);
@@ -4217,7 +5315,241 @@ app.post('/api/auth/preview-role', (req, res) => {
 
 app.post('/api/auth/logout', (_req, res) => {
   clearSessionCookie(res);
+  clearScopedCookie(res, EMAIL_PICK_COOKIE_NAME);
   return res.json({ ok: true });
+});
+
+app.post('/api/auth/login/email/start', async (req, res) => {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const emailStatus = notifier.getStatus(appSettings.coordinatorNotifyEmails);
+  if (!emailStatus.emailEnabled) {
+    return res.status(503).json({ error: 'Email sign-in is not configured yet. Please use TroopWebHost Login.' });
+  }
+
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+
+  const ipRate = checkSlidingRateLimit(emailRateByIp, getClientIp(req), 20, 15 * 60 * 1000);
+  if (!ipRate.allowed) {
+    return res.status(429).json({
+      error: `Too many sign-in attempts from this network. Try again in ${ipRate.retryAfterSeconds}s.`,
+      retryAfterSeconds: ipRate.retryAfterSeconds,
+    });
+  }
+
+  const now = Date.now();
+  const prevAddrHits = (emailRateByAddr.get(email) || []).filter((ts) => now - ts < 15 * 60 * 1000);
+  if (prevAddrHits.length > 0 && now - prevAddrHits[prevAddrHits.length - 1] < 30 * 1000) {
+    const waitSec = Math.max(1, Math.ceil((30 * 1000 - (now - prevAddrHits[prevAddrHits.length - 1])) / 1000));
+    return res.status(429).json({
+      error: `Please wait ${waitSec}s before requesting another verification code.`,
+      retryAfterSeconds: waitSec,
+    });
+  }
+  if (prevAddrHits.length >= 5) {
+    return res.status(429).json({
+      error: 'Too many sign-in code requests for this email. Please wait 15 minutes and try again.',
+      retryAfterSeconds: 900,
+    });
+  }
+
+  try {
+    const ownerEmail = getOwnerEmail();
+    const isOwner = Boolean(ownerEmail && email === ownerEmail);
+    let matches = [];
+    let rosterError = null;
+    try {
+      const rosterData = await getRosterData(false);
+      const security = rosterData.summary?.security;
+      matches = security?.usersByEmail?.get(email) || [];
+    } catch (err) {
+      rosterError = err;
+    }
+
+    if (rosterError && !isOwner) {
+      throw rosterError;
+    }
+    if (matches.length === 0 && !isOwner) {
+      return res.status(404).json({
+        error: 'We could not find that email address on the Troop 402 roster. Check for typos or sign in with TroopWebHost Login.',
+      });
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const codeHash = crypto.createHmac('sha256', getActiveSessionSecret()).update(`${email}:${code}`).digest();
+    emailOtpChallenges.set(email, {
+      codeHash,
+      expiresAt: now + 15 * 60 * 1000,
+      attempts: 0,
+      createdAt: now,
+    });
+
+    const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
+    const sendRes = await notifier.sendEmail({
+      to: email,
+      subject: `Your Troop 402 Carpool Sign-In Code: ${code}`,
+      text: `Your Troop 402 Carpool verification code is: ${code}\n\nEnter this 6-digit code in your browser within 15 minutes to sign in.\n\nIf you did not request this code, you can safely ignore this email.`,
+      html: `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:460px;">
+          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 Carpool Sign-In</h2>
+          <p style="margin:0 0 14px;">Enter this 6-digit verification code to sign in:</p>
+          <div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${formattedCode}</div>
+          <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This code expires in 15 minutes and can only be used once. If you did not request it, you can ignore this email.</p>
+        </div>
+      `.trim(),
+    });
+
+    if (!sendRes || !sendRes.delivered) {
+      emailOtpChallenges.delete(email);
+      return res.status(502).json({
+        error: sendRes?.error || sendRes?.skippedReason || 'Unable to deliver verification email.',
+      });
+    }
+
+    prevAddrHits.push(now);
+    emailRateByAddr.set(email, prevAddrHits);
+    return res.json({
+      ok: true,
+      status: 'code_sent',
+      email,
+      expiresInMinutes: 15,
+      resendCooldownSeconds: 30,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Unable to send sign-in code.' });
+  }
+});
+
+app.post('/api/auth/login/email/verify', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  const code = String(req.body?.code || '').replace(/[\s-]+/g, '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^\d{6}$/.test(code)) {
+    return res.status(400).json({ error: 'Valid email address and 6-digit code are required.' });
+  }
+
+  const challenge = emailOtpChallenges.get(email);
+  if (!challenge || Date.now() > challenge.expiresAt) {
+    if (challenge) emailOtpChallenges.delete(email);
+    return res.status(401).json({ error: 'Verification code is invalid or expired. Please request a new code.' });
+  }
+
+  const expectedHash = crypto.createHmac('sha256', getActiveSessionSecret()).update(`${email}:${code}`).digest();
+  const matchesCode = expectedHash.length === challenge.codeHash.length
+    && crypto.timingSafeEqual(expectedHash, challenge.codeHash);
+
+  if (!matchesCode) {
+    challenge.attempts += 1;
+    if (challenge.attempts >= 5) {
+      emailOtpChallenges.delete(email);
+      return res.status(429).json({ error: 'Too many incorrect code attempts. Please request a new 6-digit code.' });
+    }
+    return res.status(401).json({ error: 'Incorrect 6-digit code. Please check your email and try again.' });
+  }
+
+  // Single-use: consume challenge immediately on successful verification
+  emailOtpChallenges.delete(email);
+
+  try {
+    const ownerEmail = getOwnerEmail();
+    const isOwner = Boolean(ownerEmail && email === ownerEmail);
+    let security = null;
+    let crossRef = null;
+    let matches = [];
+    let rosterError = null;
+    try {
+      const rosterData = await getRosterData(false);
+      security = rosterData.summary?.security || null;
+      crossRef = rosterData.summary?.crossRef || null;
+      matches = security?.usersByEmail?.get(email) || [];
+    } catch (err) {
+      rosterError = err;
+    }
+
+    if (rosterError && !isOwner) {
+      throw rosterError;
+    }
+
+    if (matches.length === 0) {
+      if (isOwner) {
+        const { user } = issueOwnerEmailSession(res, email);
+        return res.json({ ok: true, status: 'authenticated', user });
+      }
+      return res.status(404).json({ error: 'No Troop 402 account is associated with this email address.' });
+    }
+
+    if (matches.length === 1) {
+      const { user } = issueUserSession(res, matches[0], security, crossRef, 'email', {
+        isOwnerEmail: isOwner,
+        verifiedEmail: email,
+      });
+      return res.json({ ok: true, status: 'authenticated', user });
+    }
+
+    const pickToken = createSignedToken({
+      purpose: 'email_pick',
+      email,
+      exp: Date.now() + 10 * 60 * 1000,
+    });
+    setScopedCookie(res, EMAIL_PICK_COOKIE_NAME, pickToken, 600);
+
+    return res.json({
+      ok: true,
+      status: 'disambiguate',
+      email,
+      matches: matches.map((u) => {
+        const caps = resolveUserCapabilities(u, security);
+        const primaryRole = getPrimaryRoleInfo(caps);
+        return {
+          userId: u.userId,
+          displayName: u.displayName,
+          isAdult: Boolean(u.isAdult),
+          primaryRole,
+          roleLabel: primaryRole.label,
+        };
+      }),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Unable to verify email code.' });
+  }
+});
+
+app.post('/api/auth/login/email/select', async (req, res) => {
+  const cookies = parseCookies(req);
+  const pickToken = cookies[EMAIL_PICK_COOKIE_NAME];
+  const pickPayload = pickToken ? verifySignedToken(pickToken) : null;
+  if (!pickPayload || pickPayload.purpose !== 'email_pick' || !pickPayload.email) {
+    return res.status(401).json({ error: 'Your email verification expired. Please request a new 6-digit code.' });
+  }
+
+  const userId = String(req.body?.userId || '').trim();
+  if (!userId) {
+    return res.status(400).json({ error: 'Selected userId is required.' });
+  }
+
+  try {
+    const pickedEmail = String(pickPayload.email).toLowerCase();
+    const ownerEmail = getOwnerEmail();
+    const isOwner = Boolean(ownerEmail && pickedEmail === ownerEmail);
+    const rosterData = await getRosterData(false);
+    const security = rosterData.summary?.security;
+    const crossRef = rosterData.summary?.crossRef;
+    const matches = security?.usersByEmail?.get(pickedEmail) || [];
+    const selected = matches.find((u) => u.userId.toLowerCase() === userId.toLowerCase());
+    if (!selected) {
+      return res.status(403).json({ error: 'Selected account is not linked to the verified email address.' });
+    }
+
+    clearScopedCookie(res, EMAIL_PICK_COOKIE_NAME);
+    const { user } = issueUserSession(res, selected, security, crossRef, 'email', {
+      isOwnerEmail: isOwner,
+      verifiedEmail: pickedEmail,
+    });
+    return res.json({ ok: true, status: 'authenticated', user });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Unable to complete email sign-in.' });
+  }
 });
 
 app.post('/api/auth/login/twh', async (req, res) => {
@@ -4275,6 +5607,12 @@ app.post('/api/auth/login/twh', async (req, res) => {
 });
 
 app.post('/api/auth/login/phone/start', async (req, res) => {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  if (!appSettings.enablePhoneLogin) {
+    return res.status(403).json({
+      error: 'Phone number login is disabled. Please sign in with your email code or TroopWebHost account.',
+    });
+  }
   const rawPhone = String(req.body?.phone || '').trim();
   const digitsList = extract10DigitPhones(rawPhone);
   if (digitsList.length === 0) {
@@ -4322,6 +5660,12 @@ app.post('/api/auth/login/phone/start', async (req, res) => {
 });
 
 app.post('/api/auth/login/phone/select', async (req, res) => {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  if (!appSettings.enablePhoneLogin) {
+    return res.status(403).json({
+      error: 'Phone number login is disabled. Please sign in with your email code or TroopWebHost account.',
+    });
+  }
   const rawPhone = String(req.body?.phone || '').trim();
   const userId = String(req.body?.userId || '').trim();
   const digitsList = extract10DigitPhones(rawPhone);
@@ -4403,7 +5747,7 @@ app.post('/api/auth/login/demo', (req, res) => {
     relatedScouts: [],
     role: chosen.capabilities.canCoordinate ? 'coordinator' : 'viewer',
     authAt: now,
-    exp: now + SESSION_MAX_AGE_MS,
+    exp: now + getSessionMaxAgeMs(),
   };
   const token = createSignedToken(payload);
   setSessionCookie(res, token);
@@ -4414,9 +5758,12 @@ app.post('/api/auth/login/demo', (req, res) => {
 app.post('/api/auth/token', (req, res) => {
   const { appKey, password } = req.body || {};
   const expectedKey = process.env.TROOP_APP_KEY || TROOP_APP_KEY;
-  const expectedPassword = process.env.COORDINATOR_PASSWORD;
+  const expectedPassword = getEffectiveCoordinatorPassword();
 
   if (password && typeof password === 'string') {
+    if (!expectedPassword) {
+      return res.status(503).json({ error: 'Coordinator password is not configured.' });
+    }
     const passBuf = Buffer.from(password);
     const expBuf = Buffer.from(expectedPassword);
     const isValid = passBuf.length === expBuf.length && crypto.timingSafeEqual(passBuf, expBuf);
@@ -4485,10 +5832,13 @@ app.post('/api/auth/token', (req, res) => {
 
 app.post('/api/auth/coordinator-login', (req, res) => {
   const { password } = req.body || {};
-  const expectedPassword = process.env.COORDINATOR_PASSWORD;
+  const expectedPassword = getEffectiveCoordinatorPassword();
 
   if (!password || typeof password !== 'string') {
     return res.status(400).json({ error: 'Password is required.' });
+  }
+  if (!expectedPassword) {
+    return res.status(503).json({ error: 'Coordinator password is not configured.' });
   }
 
   const passBuf = Buffer.from(password);
@@ -5094,10 +6444,11 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
   }
 
   try {
-    const [carpool, settings, eventState] = await Promise.all([
+    const [carpool, settings, eventState, appSettings] = await Promise.all([
       fetchEventCarpoolDetails({ eventId, forceRefresh }),
       readEventSettings(),
       storage.getEventState(eventId).catch(() => null),
+      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
     ]);
     const setting = settings[String(eventId)] || null;
     const cachedEv = (cache.upcomingEvents?.events || []).find((e) => String(e.id) === String(eventId));
@@ -5108,6 +6459,7 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
     const isCarpoolCandidate = carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic;
     return res.status(200).json({
       ...carpool,
+      defaultDepartureLocation: appSettings.defaultDepartureLocation || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
       sidecar: eventState || { eventId: String(eventId), drivers: {} },
       carpoolStatus: {
         isCarpoolHeuristic,
@@ -6192,14 +7544,16 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
 
 app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
   try {
-    const [cacheFiles, eventFiles, auditFiles, configFiles, eventSettings, appSettings] = await Promise.all([
+    const [cacheFiles, eventFiles, auditFiles, configFiles, eventSettings, runtimeCfg, secretsStatus] = await Promise.all([
       storage.listFiles('cache'),
       storage.listFiles('events'),
       storage.listFiles('audit'),
       storage.listFiles('config'),
       readEventSettings(),
-      getAppSettings(),
+      refreshRuntimeConfig(),
+      secretsVault.getPublicStatus(),
     ]);
+    const appSettings = runtimeCfg.settings;
 
     const summary = cache.rosterSummary;
     const members = summary?.members || [];
@@ -6241,6 +7595,8 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
 
     return res.json({
       storage: storage.getStatus(),
+      docsBaseUrl: getDocsBaseUrl(),
+      hostEnvSummary: buildHostEnvSummary(),
       files: {
         cache: cacheFiles,
         events: eventFiles,
@@ -6248,6 +7604,7 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
         config: configFiles,
       },
       appSettings,
+      secretsStatus,
       rosterCache: {
         hasInMemorySummary: Boolean(summary),
         cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
@@ -6395,10 +7752,15 @@ app.post('/api/admin/event-settings/prune', requireAdminAuth, async (req, res) =
 
 app.get('/api/admin/settings', requireAdminAuth, async (req, res) => {
   try {
-    const settings = await getAppSettings();
+    const { settings } = await refreshRuntimeConfig();
+    const secretsStatus = await secretsVault.getPublicStatus();
     return res.json({
       settings,
       defaults: DEFAULT_APP_SETTINGS,
+      docsBaseUrl: getDocsBaseUrl(),
+      hostEnvSummary: buildHostEnvSummary(),
+      secretsStatus,
+      emailStatus: notifier.getStatus(settings.coordinatorNotifyEmails),
     });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to load app settings.' });
@@ -6410,13 +7772,68 @@ app.post('/api/admin/settings', requireAdminAuth, async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = body.reset === true ? DEFAULT_APP_SETTINGS : (body.settings || body);
     const settings = await saveAppSettings(patch, req.user);
+
+    const hasSecretOps = (body.secrets && typeof body.secrets === 'object' && Object.keys(body.secrets).length > 0)
+      || (Array.isArray(body.clearSecrets) && body.clearSecrets.length > 0);
+    if (hasSecretOps) {
+      const result = await secretsVault.saveSecrets(body.secrets || {}, {
+        clearKeys: Array.isArray(body.clearSecrets) ? body.clearSecrets : [],
+        actor: req.user,
+      });
+      if (result.updatedKeys.length > 0 || result.clearedKeys.length > 0) {
+        if (result.updatedKeys.includes('twhPassword') || result.clearedKeys.includes('twhPassword')) {
+          invalidateTwhSession();
+        }
+        const actor = req.user || {};
+        const actorName = actor.displayName || actor.name || 'Site Admin';
+        await storage.appendAuditEntry('event-settings', {
+          eventId: 'app-settings',
+          entryType: 'setting',
+          action: 'app_secrets_update',
+          timestamp: new Date().toISOString(),
+          actor: {
+            userId: actor.userId || null,
+            displayName: actorName,
+            authMethod: actor.authMethod || 'session',
+          },
+          updatedSecrets: result.updatedKeys,
+          clearedSecrets: result.clearedKeys,
+          summary: `${actorName} updated encrypted secrets (${[
+            result.updatedKeys.length ? `updated: ${result.updatedKeys.join(', ')}` : '',
+            result.clearedKeys.length ? `cleared: ${result.clearedKeys.join(', ')}` : '',
+          ].filter(Boolean).join('; ')})`,
+        }).catch(() => {});
+      }
+    }
+
+    const refreshed = await refreshRuntimeConfig({ forceRefresh: true });
+    const secretsStatus = await secretsVault.getPublicStatus();
     return res.json({
       ok: true,
-      settings,
+      settings: refreshed.settings,
       defaults: DEFAULT_APP_SETTINGS,
+      docsBaseUrl: getDocsBaseUrl(),
+      hostEnvSummary: buildHostEnvSummary(),
+      secretsStatus,
+      emailStatus: notifier.getStatus(refreshed.settings.coordinatorNotifyEmails),
     });
   } catch (error) {
-    return res.status(500).json({ error: error.message || 'Failed to save app settings.' });
+    const status = /APP_SECRETS_MASTER_KEY/i.test(error.message || '') ? 400 : 500;
+    return res.status(status).json({ error: error.message || 'Failed to save app settings.' });
+  }
+});
+
+app.post('/api/admin/twh/test', requireAdminAuth, async (_req, res) => {
+  try {
+    await refreshRuntimeConfig({ forceRefresh: true });
+    const cfg = getTroopWebHostConfig();
+    const sess = await authenticateTroopWebHost(cfg, true, false);
+    if (!sess || !sess.isLoggedIn) {
+      return res.status(400).json({ ok: false, error: 'TroopWebHost login failed with current credentials.' });
+    }
+    return res.json({ ok: true, troopUrl: cfg.troopUrl, username: cfg.username });
+  } catch (error) {
+    return res.status(400).json({ ok: false, error: error.message || 'TroopWebHost connection test failed.' });
   }
 });
 
@@ -6586,6 +8003,11 @@ export {
   app,
   storage,
   notifier,
+  secretsVault,
+  evaluatePhase1EnvChecks,
+  getSetupState,
+  refreshRuntimeConfig,
+  resetAuthRateLimits,
   formatDriverSelfServiceComment,
   detectDriverRiderConflicts,
   authenticateTroopWebHost,
@@ -6633,6 +8055,9 @@ export {
 const isMainModule = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
 
 if (isMainModule) {
+  refreshRuntimeConfig().catch((err) => {
+    console.warn('[Config] Initial runtime config load warning:', err?.message || err);
+  });
   const HOST = process.env.HOST || '0.0.0.0';
   app.listen(PORT, HOST, () => {
     console.log(`Server listening on http://${HOST}:${PORT} (storage mode: ${storage.mode})`);

@@ -4,6 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sign In — Troop 402 Carpool</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop 402">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     * { box-sizing: border-box; }
@@ -47,8 +57,7 @@
       color: #64748b;
     }
     .tab-bar {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
+      display: flex;
       background: #f1f5f9;
       padding: 0.35rem;
       margin: 1.25rem 1.5rem 0;
@@ -56,6 +65,7 @@
       gap: 0.3rem;
     }
     .tab-btn {
+      flex: 1;
       border: none;
       background: transparent;
       padding: 0.6rem 0.5rem;
@@ -186,6 +196,13 @@
       cursor: pointer;
       padding: 0;
     }
+    .code-input {
+      text-align: center;
+      font-size: 1.5rem !important;
+      font-weight: 800;
+      letter-spacing: 0.35em;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
     .demo-section {
       margin-top: 1.4rem;
       padding-top: 1.15rem;
@@ -228,19 +245,58 @@
     <div class="login-header">
       <div class="logo">🏕️</div>
       <h1>Troop 402 Carpool</h1>
-      <p>Sign in with your TroopWebHost account or phone number</p>
+      <p id="loginSubtitle">Sign in with a 6-digit email code or TroopWebHost account</p>
     </div>
 
     <div class="tab-bar" role="tablist">
-      <button type="button" class="tab-btn active" id="tabTwh" role="tab" aria-selected="true">TroopWebHost Login</button>
-      <button type="button" class="tab-btn" id="tabPhone" role="tab" aria-selected="false">Phone Number</button>
+      <button type="button" class="tab-btn active" id="tabEmail" role="tab" aria-selected="true">✉️ Email Code</button>
+      <button type="button" class="tab-btn" id="tabTwh" role="tab" aria-selected="false">🏕️ TroopWebHost</button>
+      <button type="button" class="tab-btn hidden" id="tabPhone" role="tab" aria-selected="false">📱 Phone</button>
     </div>
 
     <div class="login-body">
       <div id="loginAlert" class="alert" role="alert"></div>
 
-      <!-- Tab 1: TroopWebHost Username & Password -->
-      <form id="twhForm">
+      <!-- Tab 1 (Primary): Email 6-Digit Verification Code -->
+      <div id="emailForm">
+        <div id="emailDisabledNote" class="hidden" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:0.9rem;font-size:0.86rem;color:#475569;line-height:1.45;">
+          <strong>Email Sign-In isn't active yet.</strong> Outbound email needs to be configured in Admin Settings first. Please use the <strong>TroopWebHost</strong> tab to sign in.
+        </div>
+
+        <form id="emailStep1">
+          <div class="field">
+            <label for="emailInput">Email Address on Troop Roster</label>
+            <input id="emailInput" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+            <div class="hint">We'll email you a one-time 6-digit verification code (just like McDonald's sign-in). No password needed.</div>
+          </div>
+          <button type="submit" class="submit-btn" id="emailStartBtn">Send 6-Digit Sign-In Code</button>
+        </form>
+
+        <form id="emailStep2" class="hidden">
+          <p id="emailSentPrompt" style="margin:0 0 0.85rem;font-size:0.86rem;color:#334155;line-height:1.45;"></p>
+          <div class="field">
+            <label for="emailCodeInput">6-Digit Verification Code</label>
+            <input id="emailCodeInput" class="code-input" name="code" type="text" inputmode="numeric" pattern="[0-9\s-]*" autocomplete="one-time-code" maxlength="7" placeholder="123456" required>
+            <div class="hint">Expires in 15 minutes. Check spam/junk if you don't see it within a minute.</div>
+          </div>
+          <button type="submit" class="submit-btn" id="emailVerifyBtn">Verify &amp; Sign In</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:0.85rem;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="back-link" style="margin-top:0;" id="emailBackBtn">&larr; Different email</button>
+            <button type="button" class="back-link" style="margin-top:0;" id="emailResendBtn">Resend code</button>
+          </div>
+        </form>
+
+        <div id="emailStep3" class="hidden">
+          <p style="margin:0; font-size:0.88rem; color:#334155; font-weight:600;">
+            Multiple Troop 402 accounts share this email address. Select your account:
+          </p>
+          <div id="emailDisambigList" class="disambig-list"></div>
+          <button type="button" class="back-link" id="emailPickBackBtn">&larr; Use a different email</button>
+        </div>
+      </div>
+
+      <!-- Tab 2 (Secondary): TroopWebHost Username & Password -->
+      <form id="twhForm" class="hidden">
         <div class="field">
           <label for="twhUsername">TroopWebHost User ID</label>
           <input id="twhUsername" name="username" type="text" autocomplete="username" placeholder="e.g. KMcguire" required>
@@ -253,7 +309,7 @@
         <button type="submit" class="submit-btn" id="twhSubmitBtn">Sign In with TroopWebHost</button>
       </form>
 
-      <!-- Tab 2: Phone Number (2-Step with Disambiguation) -->
+      <!-- Optional Tab 3: Phone Number (disabled unless enabled in Admin Settings) -->
       <form id="phoneForm" class="hidden">
         <div id="phoneStep1">
           <div class="field">
@@ -294,8 +350,17 @@
       const returnTo = (rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')) ? rawReturnTo : '/';
 
       const alertEl = document.getElementById('loginAlert');
+      const tabEmail = document.getElementById('tabEmail');
       const tabTwh = document.getElementById('tabTwh');
       const tabPhone = document.getElementById('tabPhone');
+      const emailForm = document.getElementById('emailForm');
+      const emailDisabledNote = document.getElementById('emailDisabledNote');
+      const emailStep1 = document.getElementById('emailStep1');
+      const emailStep2 = document.getElementById('emailStep2');
+      const emailStep3 = document.getElementById('emailStep3');
+      const emailSentPrompt = document.getElementById('emailSentPrompt');
+      const emailDisambigList = document.getElementById('emailDisambigList');
+      const emailResendBtn = document.getElementById('emailResendBtn');
       const twhForm = document.getElementById('twhForm');
       const phoneForm = document.getElementById('phoneForm');
       const phoneStep1 = document.getElementById('phoneStep1');
@@ -305,6 +370,9 @@
       const demoSection = document.getElementById('demoSection');
 
       let pendingPhone = '';
+      let pendingEmail = '';
+      let emailEnabled = true;
+      let resendCountdownTimer = null;
 
       function showAlert(msg, type = 'error') {
         alertEl.textContent = msg;
@@ -316,23 +384,72 @@
         alertEl.className = 'alert';
       }
 
+      function startResendCooldown(seconds) {
+        if (resendCountdownTimer) clearInterval(resendCountdownTimer);
+        let remaining = Math.max(0, Number(seconds) || 30);
+        const tick = () => {
+          if (remaining <= 0) {
+            clearInterval(resendCountdownTimer);
+            resendCountdownTimer = null;
+            emailResendBtn.disabled = false;
+            emailResendBtn.textContent = 'Resend code';
+          } else {
+            emailResendBtn.disabled = true;
+            emailResendBtn.textContent = `Resend (${remaining}s)`;
+            remaining -= 1;
+          }
+        };
+        tick();
+        resendCountdownTimer = setInterval(tick, 1000);
+      }
+
+      function showEmailStep(step) {
+        emailDisabledNote.classList.toggle('hidden', emailEnabled);
+        emailStep1.classList.toggle('hidden', !emailEnabled || step !== 1);
+        emailStep2.classList.toggle('hidden', !emailEnabled || step !== 2);
+        emailStep3.classList.toggle('hidden', !emailEnabled || step !== 3);
+      }
+
       function switchTab(mode) {
         clearAlert();
+
+        const isEmail = mode === 'email';
         const isTwh = mode === 'twh';
+        const isPhone = mode === 'phone';
+
+        tabEmail.classList.toggle('active', isEmail);
+        tabEmail.setAttribute('aria-selected', String(isEmail));
         tabTwh.classList.toggle('active', isTwh);
         tabTwh.setAttribute('aria-selected', String(isTwh));
-        tabPhone.classList.toggle('active', !isTwh);
-        tabPhone.setAttribute('aria-selected', String(!isTwh));
+        tabPhone.classList.toggle('active', isPhone);
+        tabPhone.setAttribute('aria-selected', String(isPhone));
+
+        emailForm.classList.toggle('hidden', !isEmail);
         twhForm.classList.toggle('hidden', !isTwh);
-        phoneForm.classList.toggle('hidden', isTwh);
-        if (!isTwh) {
+        phoneForm.classList.toggle('hidden', !isPhone);
+
+        if (isEmail) {
+          showEmailStep(1);
+        } else if (isPhone) {
           phoneStep1.classList.remove('hidden');
           phoneStep2.classList.add('hidden');
         }
       }
 
+      tabEmail.addEventListener('click', () => switchTab('email'));
       tabTwh.addEventListener('click', () => switchTab('twh'));
       tabPhone.addEventListener('click', () => switchTab('phone'));
+
+      document.getElementById('emailBackBtn').addEventListener('click', () => {
+        clearAlert();
+        document.getElementById('emailCodeInput').value = '';
+        showEmailStep(1);
+      });
+      document.getElementById('emailPickBackBtn').addEventListener('click', () => {
+        clearAlert();
+        document.getElementById('emailCodeInput').value = '';
+        showEmailStep(1);
+      });
 
       phoneBackBtn.addEventListener('click', () => {
         clearAlert();
@@ -340,15 +457,154 @@
         phoneStep2.classList.add('hidden');
       });
 
-      // Check auth config (whether Demo Login is enabled)
+      // Check auth config (Demo login, Email login availability, Phone login)
       fetch('/api/auth/config', { credentials: 'same-origin' })
         .then((r) => r.ok ? r.json() : {})
         .then((cfg) => {
           if (cfg.enableDemoLogin) {
             demoSection.classList.remove('hidden');
           }
+          emailEnabled = cfg.enableEmailLogin !== false;
+          if (!emailEnabled) {
+            switchTab('twh');
+            document.getElementById('loginSubtitle').textContent = 'Sign in with your TroopWebHost account';
+          } else {
+            switchTab('email');
+          }
+          if (cfg.enablePhoneLogin) {
+            tabPhone.classList.remove('hidden');
+          } else {
+            tabPhone.classList.add('hidden');
+          }
         })
         .catch(() => {});
+
+      async function requestEmailCode(email) {
+        const res = await fetch('/api/auth/login/email/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ email }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Could not send verification code.');
+        }
+        return data;
+      }
+
+      // Email Step 1: Send 6-Digit Code
+      emailStep1.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearAlert();
+        const btn = document.getElementById('emailStartBtn');
+        const email = document.getElementById('emailInput').value.trim();
+        if (!email) return;
+
+        btn.disabled = true;
+        btn.textContent = 'Sending 6-digit code…';
+        try {
+          const data = await requestEmailCode(email);
+          pendingEmail = data.email || email;
+          emailSentPrompt.innerHTML = `We sent a 6-digit code to <strong>${window.TroopUtils.escapeHtml(pendingEmail)}</strong>.`;
+          document.getElementById('emailCodeInput').value = '';
+          showEmailStep(2);
+          document.getElementById('emailCodeInput').focus();
+          startResendCooldown(data.resendCooldownSeconds || 30);
+        } catch (err) {
+          showAlert(err.message || 'Could not send verification code.');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Send 6-Digit Sign-In Code';
+        }
+      });
+
+      emailResendBtn.addEventListener('click', async () => {
+        if (!pendingEmail) return;
+        clearAlert();
+        emailResendBtn.disabled = true;
+        try {
+          const data = await requestEmailCode(pendingEmail);
+          showAlert('A new 6-digit verification code was sent.', 'info');
+          startResendCooldown(data.resendCooldownSeconds || 30);
+        } catch (err) {
+          showAlert(err.message || 'Unable to resend code right now.');
+          emailResendBtn.disabled = false;
+        }
+      });
+
+      // Email Step 2: Verify 6-Digit Code
+      emailStep2.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        clearAlert();
+        const btn = document.getElementById('emailVerifyBtn');
+        const code = document.getElementById('emailCodeInput').value.trim();
+        if (!pendingEmail || !code) return;
+
+        btn.disabled = true;
+        btn.textContent = 'Verifying code…';
+        try {
+          const res = await fetch('/api/auth/login/email/verify', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ email: pendingEmail, code }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showAlert(data.error || 'Verification failed. Please check the 6-digit code.');
+            return;
+          }
+          if (data.status === 'authenticated') {
+            window.location.href = returnTo;
+            return;
+          }
+          if (data.status === 'disambiguate' && Array.isArray(data.matches)) {
+            emailDisambigList.innerHTML = '';
+            data.matches.forEach((m) => {
+              const item = document.createElement('button');
+              item.type = 'button';
+              item.className = 'disambig-item';
+              item.innerHTML = `
+                <div>
+                  <div class="disambig-name">${window.TroopUtils.escapeHtml(m.displayName)}</div>
+                  <div class="disambig-meta">${window.TroopUtils.escapeHtml(m.roleLabel || (m.isAdult ? 'Adult' : 'Scout'))} &bull; ${window.TroopUtils.escapeHtml(m.userId)}</div>
+                </div>
+                <span style="color:#2563eb; font-weight:700;">Select &rarr;</span>
+              `;
+              item.addEventListener('click', () => selectEmailAccount(m.userId));
+              emailDisambigList.appendChild(item);
+            });
+            showEmailStep(3);
+          }
+        } catch {
+          showAlert('Unable to reach server. Please try again.');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Verify & Sign In';
+        }
+      });
+
+      async function selectEmailAccount(userId) {
+        clearAlert();
+        showAlert('Signing in...', 'info');
+        try {
+          const res = await fetch('/api/auth/login/email/select', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: JSON.stringify({ userId }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            showAlert(data.error || 'Could not complete sign-in.');
+            return;
+          }
+          window.location.href = returnTo;
+        } catch {
+          showAlert('Unable to reach server. Please try again.');
+        }
+      }
 
       // TWH Username + Password submit
       twhForm.addEventListener('submit', async (e) => {
