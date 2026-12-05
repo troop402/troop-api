@@ -2286,6 +2286,127 @@ a {
   padding: 0.2rem 0.1rem;
 }
 
+/* Form Label Row, Default Pill & (i) Info Tooltips */
+.t402-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+  flex-wrap: wrap;
+}
+
+.t402-info-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  max-width: 100%;
+}
+
+.t402-info-wrap .t402-info-label {
+  cursor: help;
+}
+
+@media (hover: hover) {
+  .t402-info-wrap:hover .t402-info-label,
+  .t402-info-wrap.t402-tip-open .t402-info-label {
+    text-decoration: underline dotted #94a3b8;
+    text-underline-offset: 3px;
+  }
+}
+
+.t402-info-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid #94a3b8;
+  background: var(--t402-surface);
+  color: #475569;
+  font-family: Georgia, "Times New Roman", serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 0.7rem;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+
+.t402-info-btn::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+}
+
+@media (hover: hover) {
+  .t402-info-wrap:hover .t402-info-btn,
+  .t402-info-btn:hover {
+    background: var(--t402-primary);
+    border-color: var(--t402-primary);
+    color: #ffffff;
+  }
+}
+
+.t402-info-wrap.t402-tip-open .t402-info-btn,
+.t402-info-btn[aria-expanded="true"] {
+  background: var(--t402-primary);
+  border-color: var(--t402-primary);
+  color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.t402-default-hint {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  background: var(--t402-surface-subtle);
+  border: 1px solid var(--t402-border);
+  color: #475569;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.t402-tooltip {
+  position: fixed;
+  z-index: 1200;
+  top: 0;
+  left: 0;
+  max-width: min(320px, calc(100vw - 24px));
+  width: max-content;
+  padding: 0.58rem 0.78rem;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+  font-size: 0.79rem;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: left;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(3px);
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s ease;
+  box-sizing: border-box;
+}
+
+.t402-tooltip.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+
 
 
 

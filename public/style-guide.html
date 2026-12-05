@@ -4,6 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Style Guide — Troop 402 Carpool</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop 402">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body {
@@ -449,6 +459,17 @@
         <div class="t402-banner warning">
           <span>⚠️</span>
           <div><strong>Seat Conflict Notice:</strong> Elena Simone is already listed in Alex Chen's car for the TO leg. You can still review the full carpool before saving.</div>
+        </div>
+        <div class="t402-field" style="margin-bottom:0;">
+          <div class="t402-label-row">
+            <span class="t402-info-wrap">
+              <label class="t402-label t402-info-label" for="sgHorizonSample">Event Horizon (Days)</label>
+              <button type="button" class="t402-info-btn" aria-label="More info about Event Horizon" aria-expanded="false" aria-controls="sgTipHorizon" aria-describedby="sgTipHorizon">i</button>
+              <div id="sgTipHorizon" class="t402-tooltip" role="tooltip">Hover over either the setting name or the (i) icon on desktop, or tap (i) on touch screens, to inspect field guidance without cluttering the form.</div>
+            </span>
+            <span class="t402-default-hint">Default: 180 days</span>
+          </div>
+          <input type="number" id="sgHorizonSample" class="t402-input" value="180" style="max-width:260px;">
         </div>
         <div class="t402-field" style="margin-bottom:0;">
           <label class="t402-label" for="sgSeats">Available Passenger Seats (Excluding Driver)</label>

@@ -263,6 +263,7 @@ describe('API smoke tests', () => {
     const htmlFiles = [
       'public/index.html',
       'public/login.html',
+      'public/setup.html',
       'public/style-guide.html',
       'public/driver.html',
       'public/admin.html',
@@ -2978,7 +2979,7 @@ describe('Style Guide & Section 12 Contract Guardrails', () => {
   const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
   const styleGuideHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
   const allHtmlFiles = fs.readdirSync(publicDir).filter((f) => f.endsWith('.html') && f !== 'wireframe.html');
-  const authenticatedHtmlFiles = allHtmlFiles.filter((f) => f !== 'login.html');
+  const authenticatedHtmlFiles = allHtmlFiles.filter((f) => f !== 'login.html' && f !== 'setup.html');
 
   it('requires every authenticated HTML page to load the shared shell and contain zero hardcoded app keys', () => {
     for (const file of authenticatedHtmlFiles) {
@@ -3589,5 +3590,730 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
       sectionId: '1',
     });
     assert.deepEqual(htmlAuthRes, { text: '', authExpired: true });
+  });
+});
+
+describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => {
+  it('encrypts/decrypts vault & enc:v1: env secrets with AES-256-GCM + browser Web Crypto interop and masks owner emails', async () => {
+    const {
+      generateMasterKey,
+      encryptSecret,
+      decryptSecret,
+      encryptEnvValue,
+      decryptEnvValue,
+      inspectEncryptedEnvVar,
+      maskEmail,
+      createSecretsVault,
+    } = await import('../secrets-vault.js');
+    const { createStorage } = await import('../storage.js');
+
+    const keyA = generateMasterKey();
+    const keyB = generateMasterKey();
+    assert.equal(keyA.length, 64);
+
+    const enc1 = encryptSecret('super-secret-smtp-pass-9876', keyA);
+    const enc2 = encryptSecret('super-secret-smtp-pass-9876', keyA);
+    assert.equal(enc1.alg, 'aes-256-gcm');
+    assert.notEqual(enc1.iv, enc2.iv, 'Each encryption must use a fresh random IV');
+    assert.notEqual(enc1.ciphertext, enc2.ciphertext);
+    assert.equal(decryptSecret(enc1, keyA), 'super-secret-smtp-pass-9876');
+    assert.throws(() => decryptSecret(enc1, keyB), 'Wrong master key must fail GCM authentication');
+
+    // Single-string enc:v1: env encryption + strict inspection
+    const envEnc1 = encryptEnvValue('github_pat_secret_123', keyA);
+    const envEnc2 = encryptEnvValue('github_pat_secret_123', keyA);
+    assert.ok(envEnc1.startsWith('enc:v1:'));
+    assert.notEqual(envEnc1, envEnc2);
+    assert.equal(decryptEnvValue(envEnc1, keyA), 'github_pat_secret_123');
+    assert.throws(() => decryptEnvValue(envEnc1, keyB));
+
+    assert.deepEqual(inspectEncryptedEnvVar('', keyA, { strict: true }), { status: 'missing', value: '' });
+    assert.deepEqual(inspectEncryptedEnvVar('plaintext_pat_123', keyA, { strict: true }), { status: 'plaintext_rejected', value: '' });
+    assert.deepEqual(inspectEncryptedEnvVar('plaintext_pat_123', keyA, { strict: false }), { status: 'ok', value: 'plaintext_pat_123' });
+    assert.deepEqual(inspectEncryptedEnvVar(envEnc1, keyA, { strict: true }), { status: 'ok', value: 'github_pat_secret_123' });
+    assert.deepEqual(inspectEncryptedEnvVar(envEnc1, keyB, { strict: true }), { status: 'decrypt_failed', value: '' });
+    assert.deepEqual(inspectEncryptedEnvVar(envEnc1, '', { strict: true }), { status: 'decrypt_failed', value: '' });
+
+    // Web Crypto API byte-for-byte interop (matches /setup client-side encryptor)
+    const subtle = globalThis.crypto.subtle;
+    const textEnc = new TextEncoder();
+    const ikm = await subtle.importKey('raw', textEnc.encode(keyA), 'HKDF', false, ['deriveKey']);
+    const aesKey = await subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: textEnc.encode('troop402-secrets-vault-v1'),
+        info: textEnc.encode('aes-256-gcm-key'),
+      },
+      ikm,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt'],
+    );
+    const webIv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+    const webCtTag = new Uint8Array(await subtle.encrypt(
+      { name: 'AES-GCM', iv: webIv },
+      aesKey,
+      textEnc.encode('smtp-browser-secret-402'),
+    ));
+    const webPacked = Buffer.concat([Buffer.from(webIv), Buffer.from(webCtTag)]);
+    const browserEncStr = `enc:v1:${webPacked.toString('base64')}`;
+    assert.equal(decryptEnvValue(browserEncStr, keyA), 'smtp-browser-secret-402');
+
+    // Owner email masking
+    assert.equal(maskEmail('jason@troop402.org'), 'j***n@troop402.org');
+    assert.equal(maskEmail('ab@example.com'), 'a***@example.com');
+    assert.equal(maskEmail('not-an-email'), '');
+
+    const memStore = createStorage({ dataDir: '', githubRepo: '', githubToken: '' });
+    const mockEnv = { APP_SECRETS_MASTER_KEY: keyA };
+    const vault = createSecretsVault(memStore, mockEnv);
+
+    await vault.saveSecrets({ smtpPass: 'my-gmail-app-password' }, { actor: { displayName: 'Tester' } });
+    const pubStatus = await vault.getPublicStatus();
+    assert.equal(pubStatus.masterKeyConfigured, true);
+    assert.equal(pubStatus.secrets.smtpPass.stored, true);
+    assert.equal(pubStatus.secrets.smtpPass.hint, '••••word');
+    assert.ok(!JSON.stringify(pubStatus).includes('my-gmail-app-password'), 'Public status must never leak plaintext secret');
+
+    const dec = await vault.getAllDecryptedSecrets();
+    assert.equal(dec.secrets.smtpPass, 'my-gmail-app-password');
+    assert.deepEqual(dec.decryptErrors, []);
+  });
+
+  it('enforces 2-phase /setup gate (strict enc:v1:, partial progress, inline OWNER_EMAIL verify, and setup lock)', async () => {
+    const http = await import('node:http');
+    const { generateMasterKey, encryptEnvValue } = await import('../secrets-vault.js');
+    const {
+      app,
+      storage,
+      notifier,
+      secretsVault,
+      resetAppSettingsCache,
+      resetAuthRateLimits,
+    } = await import('../server.js');
+
+    const origEnv = {
+      FORCE_SETUP_MODE: process.env.FORCE_SETUP_MODE,
+      APP_SECRETS_MASTER_KEY: process.env.APP_SECRETS_MASTER_KEY,
+      OWNER_EMAIL: process.env.OWNER_EMAIL,
+      RESEND_API_KEY: process.env.RESEND_API_KEY,
+      SMTP_HOST: process.env.SMTP_HOST,
+      SMTP_PASS: process.env.SMTP_PASS,
+      GMAIL_USER: process.env.GMAIL_USER,
+      GMAIL_APP_PASSWORD: process.env.GMAIL_APP_PASSWORD,
+      DATA_DIR: process.env.DATA_DIR,
+      GITHUB_DATA_REPO: process.env.GITHUB_DATA_REPO,
+      GITHUB_DATA_TOKEN: process.env.GITHUB_DATA_TOKEN,
+      TWH_TROOP_URL: process.env.TWH_TROOP_URL,
+      TWH_USERNAME: process.env.TWH_USERNAME,
+      TWH_PASSWORD: process.env.TWH_PASSWORD,
+    };
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origSendEmail = notifier.sendEmail;
+    const memJson = new Map();
+    const auditLogs = [];
+    const sentEmails = [];
+
+    storage.readJson = async (p) => (memJson.has(p) ? memJson.get(p) : null);
+    storage.writeJson = async (p, v) => {
+      memJson.set(p, JSON.parse(JSON.stringify(v)));
+      return { ok: true };
+    };
+    storage.appendAuditEntry = async (evId, entry) => {
+      auditLogs.push({ evId, ...entry });
+      return { ok: true, entry };
+    };
+    notifier.sendEmail = async (opts) => {
+      sentEmails.push(opts);
+      return { delivered: true, provider: 'resend', recipients: [opts.to] };
+    };
+
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      process.env.FORCE_SETUP_MODE = 'true';
+      delete process.env.APP_SECRETS_MASTER_KEY;
+      delete process.env.OWNER_EMAIL;
+      delete process.env.RESEND_API_KEY;
+      delete process.env.SMTP_HOST;
+      delete process.env.SMTP_PASS;
+      delete process.env.GMAIL_USER;
+      delete process.env.GMAIL_APP_PASSWORD;
+      delete process.env.DATA_DIR;
+      delete process.env.GITHUB_DATA_REPO;
+      delete process.env.GITHUB_DATA_TOKEN;
+      delete process.env.TWH_TROOP_URL;
+      delete process.env.TWH_USERNAME;
+      delete process.env.TWH_PASSWORD;
+      resetAppSettingsCache();
+      resetAuthRateLimits();
+
+      // 1. All Phase 1 vars missing -> / redirects to /setup, /api/events 503 phase1_env, /healthz 200, /setup 200
+      assert.equal((await fetch(`${baseUrl}/healthz`)).status, 200);
+      assert.equal((await fetch(`${baseUrl}/setup`)).status, 200);
+
+      const rootRedir = await fetch(`${baseUrl}/`, { redirect: 'manual' });
+      assert.equal(rootRedir.status, 302);
+      assert.equal(rootRedir.headers.get('location'), '/setup');
+
+      const apiBlocked = await fetch(`${baseUrl}/api/events`);
+      assert.equal(apiBlocked.status, 503);
+      const apiBlockedJson = await apiBlocked.json();
+      assert.equal(apiBlockedJson.setupRequired, true);
+      assert.equal(apiBlockedJson.stage, 'phase1_env');
+
+      const genRes = await fetch(`${baseUrl}/api/setup/generate-key`);
+      assert.equal(genRes.status, 200);
+      const { key: generatedKey } = await genRes.json();
+      assert.equal(generatedKey.length, 64);
+
+      // 2. Partial progress: only Master Key set -> masterKey.ok === true, other 3 false
+      process.env.APP_SECRETS_MASTER_KEY = generatedKey;
+      const partialRes = await fetch(`${baseUrl}/api/setup/status`);
+      assert.equal(partialRes.status, 200);
+      const partialJson = await partialRes.json();
+      assert.equal(partialJson.stage, 'phase1_env');
+      assert.equal(partialJson.phase1Ready, false);
+      assert.equal(partialJson.checks.masterKey.ok, true);
+      assert.equal(partialJson.checks.ownerEmail.ok, false);
+      assert.equal(partialJson.checks.email.ok, false);
+      assert.equal(partialJson.checks.storage.ok, false);
+
+      // 3. Plaintext RESEND_API_KEY and plaintext GITHUB_DATA_TOKEN are strictly rejected
+      process.env.OWNER_EMAIL = 'owner@troop402.test';
+      process.env.RESEND_API_KEY = 're_plaintext_rejected';
+      process.env.GITHUB_DATA_REPO = 'troop402/troop-api-data';
+      process.env.GITHUB_DATA_TOKEN = 'github_pat_plaintext_rejected';
+
+      const plainStatus = await (await fetch(`${baseUrl}/api/setup/status`)).json();
+      assert.equal(plainStatus.phase1Ready, false);
+      assert.equal(plainStatus.checks.ownerEmail.ok, true);
+      assert.equal(plainStatus.checks.ownerEmail.maskedEmail, 'o***r@troop402.test');
+      assert.equal(plainStatus.checks.email.ok, false);
+      assert.equal(plainStatus.checks.email.status, 'plaintext_rejected');
+      assert.equal(plainStatus.checks.storage.ok, false);
+      assert.equal(plainStatus.checks.storage.status, 'plaintext_rejected');
+
+      // Wrong-key enc:v1:... fails decrypt check
+      const otherKey = generateMasterKey();
+      process.env.GITHUB_DATA_TOKEN = encryptEnvValue('github_pat_real', otherKey);
+      const wrongKeyStatus = await (await fetch(`${baseUrl}/api/setup/status`)).json();
+      assert.equal(wrongKeyStatus.checks.storage.status, 'decrypt_failed');
+
+      // 4. Encrypt via /api/setup/encrypt-env using server key -> Phase 2 unlocks!
+      const encEmailRes = await fetch(`${baseUrl}/api/setup/encrypt-env`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: 're_valid_api_key', useServerKey: true }),
+      });
+      assert.equal(encEmailRes.status, 200);
+      const { encrypted: encResend } = await encEmailRes.json();
+      assert.ok(encResend.startsWith('enc:v1:'));
+
+      const encGhRes = await fetch(`${baseUrl}/api/setup/encrypt-env`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: 'github_pat_valid', useServerKey: true }),
+      });
+      assert.equal(encGhRes.status, 200);
+      const { encrypted: encGhToken } = await encGhRes.json();
+
+      process.env.RESEND_API_KEY = encResend;
+      process.env.GITHUB_DATA_TOKEN = encGhToken;
+      resetAppSettingsCache();
+
+      // Plaintext TWH_* env vars must NOT satisfy twhConfigured or prefill /api/setup/status
+      process.env.TWH_TROOP_URL = 'https://www.troopwebhost.org/IgnoredEnv/';
+      process.env.TWH_USERNAME = 'ignored_env_user';
+      process.env.TWH_PASSWORD = 'ignored_env_plaintext_password';
+      resetAppSettingsCache();
+
+      const phase2Status = await (await fetch(`${baseUrl}/api/setup/status`)).json();
+      assert.equal(phase2Status.phase1Ready, true);
+      assert.equal(phase2Status.stage, 'phase2_verify_and_config');
+      assert.equal(phase2Status.ownerVerified, false);
+      assert.equal(phase2Status.twhConfigured, false);
+      assert.equal(phase2Status.twhPasswordStored, false);
+      assert.equal(phase2Status.defaults.twhTroopUrl, '');
+
+      // TWH test & save blocked (401) before OWNER_EMAIL verified
+      const unauthTwhTest = await fetch(`${baseUrl}/api/setup/twh/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ twhTroopUrl: 'https://www.troopwebhost.org/Troop402lafayette/', twhUsername: 'u', twhPassword: 'p' }),
+      });
+      assert.equal(unauthTwhTest.status, 401);
+
+      const unauthTwh = await fetch(`${baseUrl}/api/setup/twh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ twhTroopUrl: 'https://www.troopwebhost.org/Troop402lafayette/', twhUsername: 'u', twhPassword: 'p', skipTest: true }),
+      });
+      assert.equal(unauthTwh.status, 401);
+
+      // 5. Phase 2.1: Mismatched email rejected (403); OWNER_EMAIL sends 6-digit code & verifies -> owner_email cookie
+      const mismatchStart = await fetch(`${baseUrl}/api/setup/owner-email/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'not-owner@troop402.test' }),
+      });
+      assert.equal(mismatchStart.status, 403);
+
+      const ownerStart = await fetch(`${baseUrl}/api/setup/owner-email/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@troop402.test' }),
+      });
+      assert.equal(ownerStart.status, 200);
+      assert.equal(sentEmails.length, 1);
+      const ownerCode = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
+
+      const ownerVerify = await fetch(`${baseUrl}/api/setup/owner-email/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'owner@troop402.test', code: ownerCode }),
+      });
+      assert.equal(ownerVerify.status, 200);
+      const ownerVerifyJson = await ownerVerify.json();
+      assert.equal(ownerVerifyJson.ownerVerified, true);
+      assert.equal(ownerVerifyJson.user.authMethod, 'owner_email');
+      assert.equal(ownerVerifyJson.user.capabilities.canAdmin, true);
+      const ownerCookies = ownerVerify.headers.getSetCookie ? ownerVerify.headers.getSetCookie() : [ownerVerify.headers.get('set-cookie')];
+      const ownerCookieHeader = ownerCookies.map((c) => c.split(';')[0]).join('; ');
+      assert.ok(ownerCookieHeader.includes('twh_session='));
+
+      // 6. TWH test-only validation (missing fields -> 400), save-still-succeeds when test fails, then complete -> Admin Settings
+      const missingTwhTest = await fetch(`${baseUrl}/api/setup/twh/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookieHeader },
+        body: JSON.stringify({ twhTroopUrl: 'https://www.troopwebhost.org/Troop402lafayette/' }),
+      });
+      assert.equal(missingTwhTest.status, 400);
+
+      const twhSaveWithFailingTest = await fetch(`${baseUrl}/api/setup/twh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookieHeader },
+        body: JSON.stringify({
+          twhTroopUrl: 'http://127.0.0.1:9/twh/',
+          twhUsername: 'serviceuser',
+          twhPassword: 'service-twh-password',
+        }),
+      });
+      assert.equal(twhSaveWithFailingTest.status, 200);
+      const twhSaveFailJson = await twhSaveWithFailingTest.json();
+      assert.equal(twhSaveFailJson.saved, true);
+      assert.equal(twhSaveFailJson.connected, false);
+      assert.equal(twhSaveFailJson.twhConfigured, true);
+      assert.ok(typeof twhSaveFailJson.testError === 'string' && twhSaveFailJson.testError.length > 0);
+
+      const twhRes = await fetch(`${baseUrl}/api/setup/twh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookieHeader },
+        body: JSON.stringify({
+          twhTroopUrl: 'https://www.troopwebhost.org/Troop402lafayette/',
+          twhUsername: 'serviceuser',
+          twhPassword: 'service-twh-password',
+          skipTest: true,
+        }),
+      });
+      assert.equal(twhRes.status, 200);
+
+      const completeRes = await fetch(`${baseUrl}/api/setup/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookieHeader },
+        body: '{}',
+      });
+      assert.equal(completeRes.status, 200);
+      const completeJson = await completeRes.json();
+      assert.equal(completeJson.redirectTo, '/admin.html?tab=settings&welcome=1');
+
+      const lockedSetupPage = await fetch(`${baseUrl}/setup`, { redirect: 'manual' });
+      assert.equal(lockedSetupPage.status, 302);
+      const lockedComplete = await fetch(`${baseUrl}/api/setup/complete`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: ownerCookieHeader },
+        body: '{}',
+      });
+      assert.equal(lockedComplete.status, 403);
+      const lockedEncrypt = await fetch(`${baseUrl}/api/setup/encrypt-env`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value: 'secret', useServerKey: true }),
+      });
+      assert.equal(lockedEncrypt.status, 403);
+
+      const removedAdminLogin = await fetch(`${baseUrl}/api/auth/login/admin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'admin', password: 'pw' }),
+      });
+      assert.equal(removedAdminLogin.status, 404);
+      assert.ok(secretsVault);
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.appendAuditEntry = origAppendAudit;
+      notifier.sendEmail = origSendEmail;
+      for (const [k, v] of Object.entries(origEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      resetAppSettingsCache();
+      resetAuthRateLimits();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('supports 6-digit Email Code login (Email & Email #2), shared-email picker proof enforcement, disabled phone login, and encrypted Admin secret redaction', async () => {
+    const http = await import('node:http');
+    const {
+      app,
+      storage,
+      notifier,
+      createSignedToken,
+      computeSecurityMaps,
+      resetAppSettingsCache,
+      resetAuthRateLimits,
+    } = await import('../server.js');
+
+    const { encryptEnvValue } = await import('../secrets-vault.js');
+    const origEnvResend = process.env.RESEND_API_KEY;
+    const origEnvOwner = process.env.OWNER_EMAIL;
+    const origGetCache = storage.getCache;
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origSendEmail = notifier.sendEmail;
+
+    const memJson = new Map();
+    const auditLogs = [];
+    const sentEmails = [];
+
+    const mockRosterCsv = [
+      'Name,Adult,Patrol,Email,"Email #2","Cell Phone"',
+      '"Simone, Jason",Y,,jason@troop402.test,family@troop402.test,925-555-1001',
+      '"Simone, Elianna",N,Eagles,family@troop402.test,,925-555-1002',
+      '"McGuire, Kim",Y,,kim@troop402.test,,925-555-2001',
+    ].join('\n');
+    const mock45973Csv = [
+      '"User Name","User ID",Role,"Role Description"',
+      '"Simone, Jason",jsimone,Adult,"Adult"',
+      '"Simone, Jason",jsimone,"Event Planner","Coordinator"',
+      '"Simone, Elianna",esimone,Scout,"Scout"',
+      '"McGuire, Kim",kmcguire,"Site Administrator","Admin"',
+    ].join('\n');
+    const mock46073Csv = [
+      '"Authorized Task","Task Description",Role,"Role Description"',
+      '"Maintain Events","","Event Planner","Coordinator"',
+      '"Sign Myself Up For Events","",Adult,"Adult"',
+    ].join('\n');
+
+    // Verify computeSecurityMaps indexes Email and Email #2 directly
+    const mockMembersByName = new Map([
+      ['simone, jason', { name: 'Simone, Jason', isAdult: true, email: 'jason@troop402.test', email2: 'family@troop402.test' }],
+      ['simone, elianna', { name: 'Simone, Elianna', isAdult: false, email: 'family@troop402.test', email2: '' }],
+    ]);
+    const secCheck = computeSecurityMaps(mock45973Csv, mock46073Csv, mockMembersByName);
+    assert.equal(secCheck.usersByEmail.get('jason@troop402.test')?.length, 1);
+    assert.equal(secCheck.usersByEmail.get('family@troop402.test')?.length, 2);
+
+    storage.getCache = async (key) => (key === 'roster-bundle' ? {
+      cachedAt: new Date().toISOString(),
+      rosterCsv: mockRosterCsv,
+      userPerm45973Csv: mock45973Csv,
+      taskRole46073Csv: mock46073Csv,
+    } : null);
+    storage.readJson = async (p) => (memJson.has(p) ? memJson.get(p) : null);
+    storage.writeJson = async (p, v) => {
+      memJson.set(p, JSON.parse(JSON.stringify(v)));
+      return { ok: true };
+    };
+    storage.appendAuditEntry = async (evId, entry) => {
+      auditLogs.push({ evId, ...entry });
+      return { ok: true, entry };
+    };
+    notifier.sendEmail = async (opts) => {
+      sentEmails.push(opts);
+      return { delivered: true, provider: 'resend', recipients: [opts.to] };
+    };
+    process.env.RESEND_API_KEY = encryptEnvValue('re_test_email_login_key', process.env.APP_SECRETS_MASTER_KEY);
+    resetAppSettingsCache();
+    resetAuthRateLimits();
+
+    const server = http.createServer(app);
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // 1. Phone login disabled by default (403), auth config advertises email + twh (no hasBootstrapAdmin)
+      const cfgRes = await fetch(`${baseUrl}/api/auth/config`);
+      assert.equal(cfgRes.status, 200);
+      const cfgJson = await cfgRes.json();
+      assert.equal(cfgJson.enableEmailLogin, true);
+      assert.equal(cfgJson.enablePhoneLogin, false);
+      assert.equal(cfgJson.hasBootstrapAdmin, undefined);
+
+      const phoneBlocked = await fetch(`${baseUrl}/api/auth/login/phone/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '925-555-1001' }),
+      });
+      assert.equal(phoneBlocked.status, 403);
+
+      // 2. Unknown email -> clear 404 without sending email
+      const unknownRes = await fetch(`${baseUrl}/api/auth/login/email/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'nobody@troop402.test' }),
+      });
+      assert.equal(unknownRes.status, 404);
+      assert.equal(sentEmails.length, 0);
+
+      // 3. Single-account email flow: start -> wrong code rejected -> valid code succeeds -> replay rejected
+      const startSingle = await fetch(`${baseUrl}/api/auth/login/email/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'kim@troop402.test' }),
+      });
+      assert.equal(startSingle.status, 200);
+      assert.equal(sentEmails.length, 1);
+      const singleCode = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
+
+      const wrongCodeRes = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'kim@troop402.test', code: '000000' }),
+      });
+      assert.equal(wrongCodeRes.status, 401);
+
+      const validVerify = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'kim@troop402.test', code: singleCode }),
+      });
+      assert.equal(validVerify.status, 200);
+      const validVerifyJson = await validVerify.json();
+      assert.equal(validVerifyJson.status, 'authenticated');
+      assert.equal(validVerifyJson.user.userId, 'kmcguire');
+      const setCookieStr = (validVerify.headers.getSetCookie ? validVerify.headers.getSetCookie().join('; ') : validVerify.headers.get('set-cookie')) || '';
+      assert.ok(setCookieStr.includes('twh_session='));
+
+      // Replay must fail
+      const replayRes = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'kim@troop402.test', code: singleCode }),
+      });
+      assert.equal(replayRes.status, 401);
+
+      // 4. Shared email (via Email #2 + Scout Email) returns disambiguate + verified twh_email_pick proof
+      const startShared = await fetch(`${baseUrl}/api/auth/login/email/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'family@troop402.test' }),
+      });
+      assert.equal(startShared.status, 200);
+      const sharedCode = sentEmails[sentEmails.length - 1].text.match(/\b(\d{6})\b/)[1];
+
+      // /select without proof cookie must return 401
+      const noProofSelect = await fetch(`${baseUrl}/api/auth/login/email/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: 'jsimone' }),
+      });
+      assert.equal(noProofSelect.status, 401);
+
+      const verifyShared = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'family@troop402.test', code: sharedCode }),
+      });
+      assert.equal(verifyShared.status, 200);
+      const sharedJson = await verifyShared.json();
+      assert.equal(sharedJson.status, 'disambiguate');
+      assert.equal(sharedJson.matches.length, 2);
+      const pickCookies = verifyShared.headers.getSetCookie ? verifyShared.headers.getSetCookie() : [verifyShared.headers.get('set-cookie')];
+      const pickCookieHeader = pickCookies.map((c) => c.split(';')[0]).join('; ');
+
+      // Selecting an account NOT linked to verified email fails with 403
+      const hijackSelect = await fetch(`${baseUrl}/api/auth/login/email/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: pickCookieHeader },
+        body: JSON.stringify({ userId: 'kmcguire' }),
+      });
+      assert.equal(hijackSelect.status, 403);
+
+      // Selecting legitimate account succeeds and issues twh_session
+      const goodSelect = await fetch(`${baseUrl}/api/auth/login/email/select`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: pickCookieHeader },
+        body: JSON.stringify({ userId: 'esimone' }),
+      });
+      assert.equal(goodSelect.status, 200);
+      const goodSelectJson = await goodSelect.json();
+      assert.equal(goodSelectJson.user.userId, 'esimone');
+      const finalCookies = (goodSelect.headers.getSetCookie ? goodSelect.headers.getSetCookie().join('; ') : goodSelect.headers.get('set-cookie')) || '';
+      assert.ok(finalCookies.includes('twh_session='), 'Selection must set twh_session cookie');
+
+      // 5. Saving encrypted SMTP secret via Admin Settings updates notifier & redacts audit log
+      const adminCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'kmcguire',
+        name: 'McGuire, Kim',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+      }))}`;
+      const secretPost = await fetch(`${baseUrl}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({
+          settings: {
+            emailProvider: 'smtp',
+            smtpHost: 'smtp.example.com',
+            smtpPort: 587,
+            smtpSecure: 'false',
+            smtpUser: 'troop@example.com',
+            carpoolExcludeLocations: 'CABIN, ANNEX',
+            carpoolExcludeEventTypes: 'Information Only, Holiday, Banquet',
+            enablePhoneLogin: true,
+          },
+          secrets: {
+            smtpPass: 'super-secret-smtp-value-9999',
+          },
+        }),
+      });
+      assert.equal(secretPost.status, 200);
+      const secretPostJson = await secretPost.json();
+      assert.equal(secretPostJson.emailStatus.provider, 'smtp');
+      assert.equal(secretPostJson.secretsStatus.secrets.smtpPass.stored, true);
+      assert.equal(secretPostJson.settings.carpoolExcludeLocations, 'CABIN, ANNEX');
+      assert.equal(secretPostJson.settings.carpoolExcludeEventTypes, 'Information Only, Holiday, Banquet');
+      assert.equal(secretPostJson.settings.enablePhoneLogin, true);
+      assert.ok(!JSON.stringify(secretPostJson).includes('super-secret-smtp-value-9999'));
+      assert.ok(!JSON.stringify(auditLogs).includes('super-secret-smtp-value-9999'), 'Audit logs must never include plaintext secrets');
+      const secAudit = auditLogs.find((a) => a.action === 'app_secrets_update');
+      assert.ok(secAudit && secAudit.updatedSecrets.includes('smtpPass'));
+
+      // Enabling phone login in Admin Settings unlocks phone login API
+      const phoneAllowed = await fetch(`${baseUrl}/api/auth/login/phone/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: '925-555-1001' }),
+      });
+      assert.equal(phoneAllowed.status, 200);
+
+      // 6. OWNER_EMAIL signs in as Site Admin via 6-digit email code even when NOT on TWH roster
+      process.env.OWNER_EMAIL = 'recovery-owner@troop402.test';
+      const ownerStart = await fetch(`${baseUrl}/api/auth/login/email/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'recovery-owner@troop402.test' }),
+      });
+      assert.equal(ownerStart.status, 200);
+      const ownerLoginCode = sentEmails[sentEmails.length - 1].text.match(/\b(\d{6})\b/)[1];
+      const ownerVerify = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'recovery-owner@troop402.test', code: ownerLoginCode }),
+      });
+      assert.equal(ownerVerify.status, 200);
+      const ownerVerifyJson = await ownerVerify.json();
+      assert.equal(ownerVerifyJson.status, 'authenticated');
+      assert.equal(ownerVerifyJson.user.authMethod, 'owner_email');
+      assert.equal(ownerVerifyJson.user.capabilities.canAdmin, true);
+    } finally {
+      storage.getCache = origGetCache;
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.appendAuditEntry = origAppendAudit;
+      notifier.sendEmail = origSendEmail;
+      if (origEnvResend === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = origEnvResend;
+      if (origEnvOwner === undefined) delete process.env.OWNER_EMAIL;
+      else process.env.OWNER_EMAIL = origEnvOwner;
+      resetAppSettingsCache();
+      resetAuthRateLimits();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('serves owl emoji favicon, PWA manifest, and icons without auth redirects and enforces single-column Admin Settings tooltips', async () => {
+    const publicDir = path.join(__dirname, '..', 'public');
+    const htmlPages = [
+      'index.html',
+      'login.html',
+      'setup.html',
+      'admin.html',
+      'driver.html',
+      'carpool.html',
+      'coordinator.html',
+      'manager.html',
+      'style-guide.html',
+    ];
+    for (const file of htmlPages) {
+      const html = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(html.includes('/favicon.svg'), `${file} must include /favicon.svg`);
+      assert.ok(html.includes('/icons/apple-touch-icon.png'), `${file} must include /icons/apple-touch-icon.png`);
+      assert.ok(html.includes('/manifest.webmanifest'), `${file} must include /manifest.webmanifest`);
+    }
+
+    const adminHtml = fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8');
+    assert.ok(adminHtml.includes("Why can't I change these?"), 'admin.html must pluralize read-only explainer link');
+    assert.ok(!adminHtml.includes('Why? ↗'), 'admin.html must not repeat per-card Why links');
+    assert.ok(!adminHtml.includes('resetSettingsBtn'), 'admin.html must not render resetSettingsBtn');
+    assert.ok(!adminHtml.includes('admin-settings-grid'), 'admin.html settings sections must stack one setting per line');
+    assert.ok(adminHtml.includes('t402-info-btn') && adminHtml.includes('t402-tooltip'), 'admin.html settings must render (i) info tooltips');
+    for (const sec of ['general', 'auth', 'twh', 'email', 'advanced']) {
+      assert.ok(adminHtml.includes(`data-save-section="${sec}"`), `admin.html missing save button for section "${sec}"`);
+    }
+
+    const { app } = await import('../server.js');
+    const origForceSetup = process.env.FORCE_SETUP_MODE;
+    const server = app.listen(0);
+    await new Promise((resolve) => server.once('listening', resolve));
+    const port = server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    try {
+      const publicPwaPaths = [
+        '/favicon.svg',
+        '/favicon.ico',
+        '/apple-touch-icon.png',
+        '/manifest.webmanifest',
+        '/icons/favicon-32x32.png',
+        '/icons/icon-192.png',
+        '/icons/icon-512.png',
+        '/icons/icon-maskable-192.png',
+        '/icons/icon-maskable-512.png',
+        '/icons/apple-touch-icon.png',
+      ];
+      for (const assetPath of publicPwaPaths) {
+        const res = await fetch(`${baseUrl}${assetPath}`, { redirect: 'manual' });
+        assert.equal(res.status, 200, `${assetPath} must return 200 without auth redirect`);
+      }
+
+      process.env.FORCE_SETUP_MODE = 'true';
+      for (const assetPath of ['/favicon.svg', '/manifest.webmanifest', '/icons/apple-touch-icon.png']) {
+        const setupRes = await fetch(`${baseUrl}${assetPath}`, { redirect: 'manual' });
+        assert.equal(setupRes.status, 200, `${assetPath} must return 200 during setup mode`);
+      }
+
+      const manifestRes = await fetch(`${baseUrl}/manifest.webmanifest`, { redirect: 'manual' });
+      assert.match(manifestRes.headers.get('content-type') || '', /application\/manifest\+json/i);
+      const manifest = await manifestRes.json();
+      assert.equal(manifest.id, '/');
+      assert.equal(manifest.display, 'standalone');
+      assert.ok(Array.isArray(manifest.icons) && manifest.icons.some((i) => i.purpose === 'any'));
+      assert.ok(manifest.icons.some((i) => i.purpose === 'maskable'));
+    } finally {
+      if (origForceSetup === undefined) delete process.env.FORCE_SETUP_MODE;
+      else process.env.FORCE_SETUP_MODE = origForceSetup;
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

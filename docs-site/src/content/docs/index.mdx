@@ -1,0 +1,42 @@
+---
+title: Troop 402 Carpool Documentation
+description: Deployment setup, encrypted host configuration, email sign-in, and persistent storage guides for Troop 402 Carpool.
+template: splash
+hero:
+  tagline: Guided setup, strict host encryption, 6-digit email sign-in, and persistent data storage for TroopWebHost carpool coordination.
+  actions:
+    - text: First-Run Setup Guide
+      link: /troop-api/setup/first-run/
+      icon: right-arrow
+      variant: primary
+    - text: Env Vars vs. App Settings
+      link: /troop-api/configuration/env-vs-settings/
+      icon: open-book
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+## Deployment & Architecture Guides
+
+<CardGrid>
+  <Card title="2-Phase First-Run Setup" icon="rocket">
+    Generate your master key, encrypt required secret env vars into <code>enc:v1:...</code> strings, and verify <code>OWNER_EMAIL</code> to launch your instance.
+    <br />
+    <a href="/troop-api/setup/first-run/">Read First-Run Setup Guide &rarr;</a>
+  </Card>
+  <Card title="Outbound Email Setup" icon="email">
+    Configure Resend, Gmail App Passwords, or custom SMTP for 6-digit email sign-in and conflict alerts.
+    <br />
+    <a href="/troop-api/setup/email/">Read Email Setup Guide &rarr;</a>
+  </Card>
+  <Card title="Persistent Data Storage" icon="document">
+    Configure a private GitHub repository (recommended for off-site backups), a local disk directory, or use both together with Pull/Push sync.
+    <br />
+    <a href="/troop-api/setup/storage/">Read Storage Setup Guide &rarr;</a>
+  </Card>
+  <Card title="Env Vars vs. App Settings" icon="setting">
+    Understand why <code>APP_SECRETS_MASTER_KEY</code> and <code>OWNER_EMAIL</code> remain read-only on the host while troop settings update live in Admin Console.
+    <br />
+    <a href="/troop-api/configuration/env-vs-settings/">Read Architecture Reference &rarr;</a>
+  </Card>
+</CardGrid>

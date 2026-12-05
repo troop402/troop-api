@@ -3,3 +3,6 @@ node_modules/
 .DS_Store
 data/
 troop-api-data/
+docs-site/node_modules/
+docs-site/dist/
+docs-site/.astro/

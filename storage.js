@@ -37,6 +37,7 @@ export function createStorage(options = {}) {
   const githubBranch = options.githubBranch !== undefined
     ? options.githubBranch
     : ((process.env.GITHUB_DATA_BRANCH || 'main').trim() || 'main');
+  const githubTokenStatus = options.githubTokenStatus || (githubToken ? 'ok' : 'missing');
   const fetchImpl = options.fetchImpl || globalThis.fetch;
 
   const hasFs = Boolean(dataDir);
@@ -563,8 +564,10 @@ export function createStorage(options = {}) {
       hasFs,
       hasGithub,
       dataDir: hasFs ? dataDir : null,
+      configuredGithubRepo: githubRepo || null,
       githubRepo: hasGithub ? githubRepo : null,
       githubBranch: hasGithub ? githubBranch : null,
+      githubTokenStatus,
       trackedSyncFiles: Object.keys(filesObj).length,
       trackedFiles: Object.entries(filesObj).map(([filePath, info]) => ({
         path: filePath,

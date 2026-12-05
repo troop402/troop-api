@@ -4,6 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>My Car — Troop 402</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop 402">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body {
@@ -189,7 +199,7 @@
           </button>
           <button type="button" class="t402-jogger-pill" data-tojog="place">
             <span>📍 Different pickup spot</span>
-            <span class="t402-jogger-sub">Not meeting at the Scout Cabin</span>
+            <span class="t402-jogger-sub" id="toDifferentPlaceSub">Not meeting at the Scout Cabin</span>
           </button>
         </div>
 
@@ -267,7 +277,7 @@
           </button>
           <button type="button" class="t402-jogger-pill" data-jog="place">
             <span>📍 Different drop-off</span>
-            <span class="t402-jogger-sub">Not dropping off at the Scout Cabin</span>
+            <span class="t402-jogger-sub" id="fromDifferentPlaceSub">Not dropping off at the Scout Cabin</span>
           </button>
           <button type="button" class="t402-jogger-pill" data-jog="seats">
             <span>💺 Different # of seats</span>
@@ -437,6 +447,7 @@
 
       let currentUser = null;
       let carpoolData = null;
+      let defaultDepartureLocation = 'Scout Cabin';
       let eventInfo = { title: '', location: '', start: '', end: '' };
       let peekFilter = 'all';
 
@@ -673,8 +684,8 @@
       }
 
       function getOutboundPlaceLabel() {
-        if (!wiz.toJoggers.has('place')) return 'Scout Cabin';
-        return document.getElementById('toDepPlace').value.trim() || 'Custom pickup';
+        if (!wiz.toJoggers.has('place')) return defaultDepartureLocation;
+        return document.getElementById('toDepPlace').value.trim() || defaultDepartureLocation;
       }
 
       function getOutboundWhenLabel() {
@@ -683,8 +694,8 @@
       }
 
       function getReturnPlaceLabel() {
-        if (!wiz.returnJoggers.has('place')) return 'Scout Cabin';
-        return document.getElementById('fromDepPlace').value.trim() || 'Scout Cabin';
+        if (!wiz.returnJoggers.has('place')) return defaultDepartureLocation;
+        return document.getElementById('fromDepPlace').value.trim() || defaultDepartureLocation;
       }
 
       function getReturnWhenLabel() {
@@ -1384,9 +1395,9 @@
                 openSeatsTo,
                 openSeatsFrom,
                 departureToTime: payload.departureToTime || eventInfo.start || '',
-                departureToPlace: payload.departureToPlace || 'Scout Cabin',
+                departureToPlace: payload.departureToPlace || defaultDepartureLocation,
                 departureFromTime: payload.departureFromTime || eventInfo.end || '',
-                departureFromPlace: payload.departureFromPlace || 'Scout Cabin',
+                departureFromPlace: payload.departureFromPlace || defaultDepartureLocation,
                 cargoNotes: payload.cargoNotes || '',
                 note: payload.extendedNotes || '',
               },
@@ -1511,6 +1522,21 @@
             return res.json();
           });
           carpoolData = data;
+          defaultDepartureLocation = String(data.defaultDepartureLocation || 'Scout Cabin').trim() || 'Scout Cabin';
+          document.getElementById('toPickupSummary').textContent = defaultDepartureLocation;
+          document.getElementById('fromDropoffSummary').textContent = defaultDepartureLocation;
+          document.getElementById('toDifferentPlaceSub').textContent = `Not meeting at ${defaultDepartureLocation}`;
+          document.getElementById('fromDifferentPlaceSub').textContent = `Not dropping off at ${defaultDepartureLocation}`;
+          const toDepEl = document.getElementById('toDepPlace');
+          const fromDepEl = document.getElementById('fromDepPlace');
+          if (toDepEl) {
+            toDepEl.value = defaultDepartureLocation;
+            toDepEl.placeholder = `${defaultDepartureLocation} or custom pickup spot`;
+          }
+          if (fromDepEl) {
+            fromDepEl.value = defaultDepartureLocation;
+            fromDepEl.placeholder = `${defaultDepartureLocation} or Home drop-off`;
+          }
 
           const meta = data.meta || {};
           const fb = HISTORICAL_FALLBACK_META[String(eventId)] || {};

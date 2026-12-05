@@ -389,6 +389,171 @@
     return res;
   }
 
+  let tooltipListenersBound = false;
+  let lastPointerType = 'mouse';
+
+  function closeAllInfoTooltips(exceptWrap = null) {
+    document.querySelectorAll('.t402-info-wrap.t402-tip-open').forEach((wrap) => {
+      if (exceptWrap && wrap === exceptWrap) return;
+      wrap.classList.remove('t402-tip-open', 't402-tip-pinned');
+      const tip = wrap.querySelector('.t402-tooltip');
+      const btn = wrap.querySelector('.t402-info-btn');
+      if (tip) tip.classList.remove('open');
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function positionInfoTooltip(wrap, tip) {
+    if (!wrap || !tip) return;
+    const anchor = wrap.querySelector('.t402-info-btn') || wrap;
+    const rect = anchor.getBoundingClientRect();
+    const wrapRect = wrap.getBoundingClientRect();
+    const pad = 12;
+    const vw = window.innerWidth || document.documentElement.clientWidth || 360;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 640;
+
+    tip.style.left = '0px';
+    tip.style.top = '0px';
+    const tipRect = tip.getBoundingClientRect();
+    const tipW = tipRect.width || 260;
+    const tipH = tipRect.height || 64;
+
+    // Prefer centered over trigger; clamp comfortably inside viewport
+    let left = rect.left + (rect.width / 2) - (tipW / 2);
+    if (left + tipW > vw - pad) left = vw - pad - tipW;
+    if (left < pad) left = Math.max(pad, wrapRect.left);
+    left = Math.max(pad, Math.min(left, vw - pad - tipW));
+
+    // Prefer above trigger unless colliding with fixed auth bar (~52px)
+    let top = wrapRect.top - tipH - 8;
+    if (top < 64) {
+      const belowTop = wrapRect.bottom + 8;
+      if (belowTop + tipH <= vh - pad || wrapRect.top < vh - belowTop) {
+        top = belowTop;
+      } else {
+        top = Math.max(pad, wrapRect.top - tipH - 8);
+      }
+    }
+
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  function initInfoTooltips(root = document) {
+    if (!root || !root.querySelectorAll) return;
+
+    if (!tooltipListenersBound) {
+      tooltipListenersBound = true;
+      document.addEventListener('pointerdown', (e) => {
+        lastPointerType = e.pointerType || 'mouse';
+        if (!e.target.closest('.t402-info-wrap') && !e.target.closest('.t402-tooltip')) {
+          closeAllInfoTooltips();
+        }
+      }, true);
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.t402-info-wrap') && !e.target.closest('.t402-tooltip')) {
+          closeAllInfoTooltips();
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeAllInfoTooltips();
+      });
+      window.addEventListener('scroll', () => {
+        document.querySelectorAll('.t402-info-wrap.t402-tip-open').forEach((wrap) => {
+          positionInfoTooltip(wrap, wrap.querySelector('.t402-tooltip'));
+        });
+      }, true);
+      window.addEventListener('resize', () => {
+        document.querySelectorAll('.t402-info-wrap.t402-tip-open').forEach((wrap) => {
+          positionInfoTooltip(wrap, wrap.querySelector('.t402-tooltip'));
+        });
+      });
+    }
+
+    root.querySelectorAll('.t402-info-wrap').forEach((wrap) => {
+      if (wrap.getAttribute('data-t402-tip-bound') === '1') return;
+      const btn = wrap.querySelector('.t402-info-btn');
+      const tip = wrap.querySelector('.t402-tooltip');
+      if (!btn || !tip) return;
+      wrap.setAttribute('data-t402-tip-bound', '1');
+
+      const labelEl = wrap.querySelector('.t402-info-label');
+      let closeTimer = null;
+
+      const cancelClose = () => {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+      };
+
+      const openTip = ({ pinned = false } = {}) => {
+        cancelClose();
+        closeAllInfoTooltips(wrap);
+        wrap.classList.add('t402-tip-open');
+        if (pinned) wrap.classList.add('t402-tip-pinned');
+        tip.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+        positionInfoTooltip(wrap, tip);
+      };
+
+      const closeTip = () => {
+        cancelClose();
+        wrap.classList.remove('t402-tip-open', 't402-tip-pinned');
+        tip.classList.remove('open');
+        btn.setAttribute('aria-expanded', 'false');
+      };
+
+      const scheduleClose = () => {
+        cancelClose();
+        if (wrap.classList.contains('t402-tip-pinned')) return;
+        closeTimer = setTimeout(() => {
+          closeTip();
+        }, 130);
+      };
+
+      wrap.addEventListener('mouseenter', () => {
+        if (lastPointerType === 'touch') return;
+        openTip({ pinned: wrap.classList.contains('t402-tip-pinned') });
+      });
+      wrap.addEventListener('mouseleave', scheduleClose);
+      tip.addEventListener('mouseenter', cancelClose);
+      tip.addEventListener('mouseleave', scheduleClose);
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (wrap.classList.contains('t402-tip-open') && wrap.classList.contains('t402-tip-pinned')) {
+          closeTip();
+        } else {
+          openTip({ pinned: true });
+        }
+      });
+
+      btn.addEventListener('focus', () => {
+        openTip({ pinned: wrap.classList.contains('t402-tip-pinned') });
+      });
+      btn.addEventListener('blur', () => {
+        scheduleClose();
+      });
+
+      if (labelEl && labelEl.getAttribute('data-keep-label-click') !== '1') {
+        labelEl.addEventListener('click', (e) => {
+          const isTouchUI = lastPointerType === 'touch'
+            || (window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse)').matches);
+          if (!isTouchUI) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (wrap.classList.contains('t402-tip-open') && wrap.classList.contains('t402-tip-pinned')) {
+            closeTip();
+          } else {
+            openTip({ pinned: true });
+          }
+        });
+      }
+    });
+  }
+
   global.TroopAuth = {
     ready,
     getUser: () => currentUser,
@@ -397,11 +562,16 @@
     redirectToLogin,
     setSyncState,
     trackSync,
+    initInfoTooltips,
   };
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { ready(); });
+    document.addEventListener('DOMContentLoaded', () => {
+      initInfoTooltips();
+      ready();
+    });
   } else {
+    initInfoTooltips();
     ready();
   }
 })(window);

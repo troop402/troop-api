@@ -1,0 +1,79 @@
+---
+title: Outbound Email Setup
+description: Configure Resend, Gmail App Passwords, or Custom SMTP with enc:v1:... host encryption.
+---
+
+Troop 402 Carpool sends email for two purposes:
+- **6-Digit Email Sign-In** (primary `/login` method and `/setup` Phase 2 Owner Email verification)
+- **Carpool Reassignment Conflict Alerts** (when a driver claims a scout already assigned to another driver)
+
+---
+
+## Strict `enc:v1:...` Encryption Requirement
+
+Secret email environment variables (**`RESEND_API_KEY`**, **`GMAIL_APP_PASSWORD`**, and **`SMTP_PASS`**) **must be encrypted** using `APP_SECRETS_MASTER_KEY` before being saved to your host environment settings or local `.env`:
+
+```dotenv
+RESEND_API_KEY=enc:v1:<base64(iv|ciphertext|tag)>
+```
+
+Plaintext secrets in these environment variables are **rejected at runtime** and flagged in `/setup` Phase 1. Use the encryptor inside Section 3 of `/setup` (or Admin Vault overrides after setup) rather than placing plaintext keys into host environment variables.
+
+---
+
+## Option A: Resend HTTPS API
+
+[Resend](https://resend.com) delivers email over standard HTTPS (`fetch`).
+
+1. Create an account at [resend.com](https://resend.com) and generate an API key (`re_...`).
+2. Verify your sending domain (e.g., `troop402.org`) under **Domains** in Resend for full troop delivery, or use `onboarding@resend.dev` for initial owner testing.
+3. Paste `re_...` into the `/setup` Section 3 encryptor and copy the generated variables into your host environment or `.env`:
+
+```dotenv
+RESEND_API_KEY=enc:v1:...
+EMAIL_FROM=Troop 402 Carpool <carpool@your-verified-domain.org>
+```
+
+---
+
+## Option B: Gmail / Google Workspace SMTP (App Password)
+
+1. Enable **2-Step Verification** on the Google account.
+2. Open **Google Account → Security → App passwords** and create a 16-character App Password labeled `Troop 402 Carpool`.
+3. Paste the 16-character App Password into `/setup` Section 3 and copy the generated variables:
+
+```dotenv
+GMAIL_USER=troop402carpool@gmail.com
+GMAIL_APP_PASSWORD=enc:v1:...
+EMAIL_FROM=Troop 402 Carpool <troop402carpool@gmail.com>
+```
+
+`GMAIL_USER` automatically selects `smtp.gmail.com` on port `465` (`TLS`).
+
+---
+
+## Option C: Custom SMTP Server
+
+```dotenv
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=your-smtp-username
+SMTP_PASS=enc:v1:...
+EMAIL_FROM=Troop 402 Carpool <carpool@example.com>
+```
+
+---
+
+## Overriding Email Settings After Setup (No Restart Needed)
+
+Once setup completes, Site Admins can switch providers or update `RESEND_API_KEY` / `SMTP_PASS` live from **⚙️ Admin Console → Settings → Outbound Email Overrides**. Vault overrides save encrypted inside `config/secrets.enc.json` and take effect immediately without restarting the server. Host environment variables remain an automatic fallback if vault storage is unavailable.
+
+---
+
+## Troubleshooting Email Delivery
+
+- **Test in Admin Console:** Open `/admin.html` → **✉️ Notifications** → **Send Test Email**.
+- **Test in `/setup` Phase 2:** If sending your `OWNER_EMAIL` verification code fails, expand **Troubleshoot / Re-encrypt Email Env Vars** right below the error message to encrypt a corrected credential against the active server Master Key.
+- **Resend 403 / Sandbox errors:** Ensure `EMAIL_FROM` uses a verified domain in Resend (or `onboarding@resend.dev` when sending only to your Resend account email).
+- **Gmail `Username and Password not accepted`:** Standard account passwords do not work with SMTP — create a 16-character Google App Password instead.
