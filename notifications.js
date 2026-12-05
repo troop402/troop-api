@@ -1,5 +1,22 @@
 import nodemailer from 'nodemailer';
 
+const SMTP_CONNECTION_TIMEOUT_MS = 10_000;
+const SMTP_GREETING_TIMEOUT_MS = 10_000;
+const SMTP_SOCKET_TIMEOUT_MS = 15_000;
+const RESEND_TIMEOUT_MS = 12_000;
+
+function formatEmailError(err, cfg) {
+  const msg = String(err?.message || 'Failed to send email.').trim();
+  const code = String(err?.code || '').trim().toUpperCase();
+  if (
+    cfg?.provider === 'smtp'
+    && (code === 'ETIMEDOUT' || code === 'ESOCKET' || code === 'ECONNREFUSED' || /timeout|timed out|ECONNREFUSED/i.test(msg))
+  ) {
+    return `${msg} — Connection to ${cfg.smtpHost}:${cfg.smtpPort} timed out or was refused. Some free cloud hosts block outbound SMTP ports (25, 465, 587); consider an alternate port (such as 2525), an HTTPS email API, or a host that allows outbound SMTP.`;
+  }
+  return msg;
+}
+
 /**
  * Pluggable Notification Dispatcher for Troop 402 Carpool
  *
@@ -212,6 +229,7 @@ export function createNotifier(env = process.env, deps = {}) {
             text,
             html,
           }),
+          signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
         });
         const data = await resp.json().catch(() => ({}));
         if (!resp.ok) {
@@ -227,11 +245,14 @@ export function createNotifier(env = process.env, deps = {}) {
         return lastDelivery;
       }
 
-      // SMTP / Gmail transport via nodemailer
+      // SMTP / Gmail transport via nodemailer with fail-fast timeouts
       const transporter = createTransportImpl({
         host: cfg.smtpHost,
         port: cfg.smtpPort,
         secure: cfg.smtpSecure,
+        connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+        greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+        socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
         auth: {
           user: cfg.smtpUser,
           pass: cfg.smtpPass,
@@ -260,7 +281,7 @@ export function createNotifier(env = process.env, deps = {}) {
         provider: cfg.provider,
         delivered: false,
         recipients,
-        error: err.message || 'Failed to send email.',
+        error: formatEmailError(err, cfg),
       };
       return lastDelivery;
     }
@@ -318,9 +339,98 @@ export function createNotifier(env = process.env, deps = {}) {
     });
   }
 
+  async function verifyConnection() {
+    const cfg = resolveConfig();
+    if (cfg.provider === 'in-app') {
+      return {
+        ok: false,
+        provider: 'in-app',
+        error: 'No outbound email transport is configured.',
+      };
+    }
+    if (cfg.provider === 'resend') {
+      try {
+        const resp = await fetchImpl('https://api.resend.com/domains', {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${cfg.resendApiKey}`,
+          },
+          signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok) {
+          return {
+            ok: true,
+            provider: 'resend',
+            from: cfg.from,
+            message: 'Connected to Resend HTTPS API.',
+          };
+        }
+        const msg = String(data?.message || `Resend API returned HTTP ${resp.status}`);
+        if ((resp.status === 401 || resp.status === 403) && /only send emails|restricted/i.test(msg)) {
+          return {
+            ok: true,
+            provider: 'resend',
+            from: cfg.from,
+            message: 'Reached Resend HTTPS API (send-only API key verified).',
+          };
+        }
+        return {
+          ok: false,
+          provider: 'resend',
+          from: cfg.from,
+          error: msg,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          provider: 'resend',
+          from: cfg.from,
+          error: formatEmailError(err, cfg),
+        };
+      }
+    }
+
+    try {
+      const transporter = createTransportImpl({
+        host: cfg.smtpHost,
+        port: cfg.smtpPort,
+        secure: cfg.smtpSecure,
+        connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
+        greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+        socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
+        auth: {
+          user: cfg.smtpUser,
+          pass: cfg.smtpPass,
+        },
+      });
+      await transporter.verify();
+      return {
+        ok: true,
+        provider: 'smtp',
+        host: cfg.smtpHost,
+        port: cfg.smtpPort,
+        secure: cfg.smtpSecure,
+        user: cfg.smtpUser,
+        message: `Connected cleanly to ${cfg.smtpHost}:${cfg.smtpPort} as ${cfg.smtpUser}.`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        provider: 'smtp',
+        host: cfg.smtpHost,
+        port: cfg.smtpPort,
+        secure: cfg.smtpSecure,
+        user: cfg.smtpUser,
+        error: formatEmailError(err, cfg),
+      };
+    }
+  }
+
   return {
     getStatus,
     setOverrides,
+    verifyConnection,
     sendEmail,
     notifyConflict,
   };

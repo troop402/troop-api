@@ -10,6 +10,11 @@ function normalizeRelPath(relPath) {
     .replace(/\.\.(\/|$)/g, '');
 }
 
+function isConfigPath(relPath) {
+  const clean = normalizeRelPath(relPath);
+  return clean === 'config' || clean.startsWith('config/');
+}
+
 function encodeGitHubPath(relPath) {
   return normalizeRelPath(relPath)
     .split('/')
@@ -45,6 +50,15 @@ export function createStorage(options = {}) {
   const mode = hasFs && hasGithub
     ? 'hybrid'
     : (hasFs ? 'fs' : (hasGithub ? 'github' : 'memory'));
+  const isProduction = options.isProduction !== undefined
+    ? Boolean(options.isProduction)
+    : (String(process.env.NODE_ENV || '').trim().toLowerCase() === 'production' || Boolean(process.env.K_SERVICE || process.env.RENDER));
+  const configLocalOnly = options.configLocalOnly !== undefined
+    ? Boolean(options.configLocalOnly)
+    : (mode === 'hybrid' && !isProduction);
+  const validateVaultContent = typeof options.validateVaultContent === 'function'
+    ? options.validateVaultContent
+    : null;
 
   // In-memory store (used for 'memory' mode AND as fast read-through cache for 'github' mode)
   const memFiles = new Map();
@@ -214,10 +228,16 @@ export function createStorage(options = {}) {
       if (fs.existsSync(full)) {
         return fs.readFileSync(full, 'utf8');
       }
+      if (configLocalOnly && isConfigPath(clean)) {
+        return null;
+      }
       // Automatic bootstrap from GitHub when local folder is mounted but file is absent
       try {
         const remote = await githubGetFile(clean);
         if (remote) {
+          if (clean === 'config/secrets.enc.json' && validateVaultContent && !validateVaultContent(remote.content)) {
+            return null;
+          }
           ensureLocalDir(full);
           fs.writeFileSync(full, remote.content, 'utf8');
           const meta = readSyncMeta();
@@ -424,15 +444,42 @@ export function createStorage(options = {}) {
       return { ok: false, error: 'Pull requires both DATA_DIR and GITHUB_DATA_REPO/GITHUB_DATA_TOKEN to be configured.' };
     }
 
+    const skipped = [];
+    let skippedConfig = false;
     let targets = Array.isArray(relPaths) && relPaths.length > 0 ? relPaths.map(normalizeRelPath) : null;
+    if (targets && configLocalOnly) {
+      const allowed = [];
+      for (const relPath of targets) {
+        if (isConfigPath(relPath)) {
+          skipped.push({ path: relPath, reason: 'config_local_only' });
+          skippedConfig = true;
+        } else {
+          allowed.push(relPath);
+        }
+      }
+      targets = allowed;
+      if (targets.length === 0) {
+        return {
+          ok: false,
+          configLocalOnly: true,
+          skipped,
+          error: 'Config files (config/*) are local-only in development mode and cannot be pulled from production GitHub storage.',
+        };
+      }
+    }
     if (!targets) {
-      const [cacheFiles, eventFiles, auditFiles, configFiles] = await Promise.all([
+      const dirCalls = [
         githubListDir('cache'),
         githubListDir('events'),
         githubListDir('audit'),
-        githubListDir('config'),
-      ]);
-      targets = [...cacheFiles, ...eventFiles, ...auditFiles, ...configFiles].map((f) => f.path);
+      ];
+      if (!configLocalOnly) {
+        dirCalls.push(githubListDir('config'));
+      } else {
+        skippedConfig = true;
+      }
+      const listed = await Promise.all(dirCalls);
+      targets = listed.flat().map((f) => f.path);
     }
 
     const meta = readSyncMeta();
@@ -445,6 +492,10 @@ export function createStorage(options = {}) {
         missing.push(relPath);
         continue;
       }
+      if (relPath === 'config/secrets.enc.json' && validateVaultContent && !validateVaultContent(remote.content)) {
+        skipped.push({ path: relPath, reason: 'master_key_mismatch' });
+        continue;
+      }
       const full = resolveLocalPath(relPath);
       ensureLocalDir(full);
       fs.writeFileSync(full, remote.content, 'utf8');
@@ -454,7 +505,7 @@ export function createStorage(options = {}) {
 
     meta.lastPulledAt = new Date().toISOString();
     writeSyncMeta(meta);
-    return { ok: true, pulled, missing, lastPulledAt: meta.lastPulledAt };
+    return { ok: true, pulled, missing, skipped, skippedConfig, lastPulledAt: meta.lastPulledAt };
   }
 
   async function pushToGithub(relPath, { force = false, message = '' } = {}) {
@@ -462,6 +513,14 @@ export function createStorage(options = {}) {
       return { ok: false, error: 'Push requires both DATA_DIR and GITHUB_DATA_REPO/GITHUB_DATA_TOKEN to be configured.' };
     }
     const clean = normalizeRelPath(relPath);
+    if (configLocalOnly && isConfigPath(clean)) {
+      return {
+        ok: false,
+        configLocalOnly: true,
+        path: clean,
+        error: 'Config files (config/*) are local-only in development mode and cannot be pushed to production GitHub storage.',
+      };
+    }
     const full = resolveLocalPath(clean);
     if (!fs.existsSync(full)) {
       return { ok: false, error: `Local file not found: ${clean}` };
@@ -530,7 +589,7 @@ export function createStorage(options = {}) {
       }
     }
 
-    if (mode === 'github' || (mode === 'hybrid' && results.size === 0)) {
+    if (mode === 'github' || (mode === 'hybrid' && results.size === 0 && !(configLocalOnly && isConfigPath(cleanDir)))) {
       try {
         const remoteFiles = await githubListDir(cleanDir);
         for (const rf of remoteFiles) {
@@ -563,6 +622,8 @@ export function createStorage(options = {}) {
       mode,
       hasFs,
       hasGithub,
+      isProduction,
+      configLocalOnly,
       dataDir: hasFs ? dataDir : null,
       configuredGithubRepo: githubRepo || null,
       githubRepo: hasGithub ? githubRepo : null,

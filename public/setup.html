@@ -617,7 +617,10 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
               <label class="t402-label" for="ownerVerifyEmailInput">Confirm Owner Email Address</label>
               <input type="email" id="ownerVerifyEmailInput" class="t402-input" placeholder="you@troop402.org" required autocomplete="email">
             </div>
-            <button type="submit" class="t402-btn t402-btn-primary" id="ownerSendBtn">📨 Send 6-Digit Verification Code</button>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+              <button type="submit" class="t402-btn t402-btn-primary" id="ownerSendBtn">📨 Send 6-Digit Verification Code</button>
+              <button type="button" class="t402-btn t402-btn-secondary" id="testSetupEmailBtn">🔌 Test Email Connection</button>
+            </div>
           </form>
 
           <form id="ownerCodeForm" class="hidden" style="margin-top:0.85rem;">
@@ -1543,6 +1546,33 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
         } finally {
           btn.disabled = false;
           btn.textContent = '📨 Send 6-Digit Verification Code';
+        }
+      });
+
+      document.getElementById('testSetupEmailBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('testSetupEmailBtn');
+        const out = document.getElementById('ownerVerifyResult');
+        btn.disabled = true;
+        btn.textContent = 'Testing connection…';
+        out.innerHTML = '<div class="t402-banner info">Testing configured outbound email transport…</div>';
+        try {
+          const res = await fetch('/api/setup/email/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'same-origin',
+            body: '{}',
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+          }
+          out.innerHTML = `<div class="t402-banner success"><div><strong>✓ Email transport ready:</strong> ${esc(data.message || `Connected (${data.provider})`)}</div></div>`;
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger"><div><strong>Email connection test failed:</strong> ${esc(err.message)}</div></div>`;
+          document.getElementById('emailTroubleshootDetails').open = true;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '🔌 Test Email Connection';
         }
       });
 

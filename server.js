@@ -18,6 +18,7 @@ import {
   ENV_ENC_PREFIX,
   encryptEnvValue,
   decryptEnvValue,
+  decryptSecret,
   inspectEncryptedEnvVar,
   maskEmail,
 } from './secrets-vault.js';
@@ -29,7 +30,13 @@ try {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3080;
+
+function isProductionRuntime(env = process.env) {
+  return String(env?.NODE_ENV || '').trim().toLowerCase() === 'production'
+    || Boolean(env?.K_SERVICE || env?.RENDER);
+}
 
 // Security & Authentication Configuration
 const TROOP_APP_KEY = process.env.TROOP_APP_KEY || 'troop402-app-access';
@@ -47,9 +54,31 @@ const bootGhTokenCheck = inspectEncryptedEnvVar(
   getRawMasterKey(process.env),
   { strict: true },
 );
+function canDecryptVaultJson(rawJson) {
+  try {
+    const doc = JSON.parse(String(rawJson || ''));
+    const secrets = doc?.secrets;
+    if (!secrets || typeof secrets !== 'object' || Array.isArray(secrets)) return true;
+    const entries = Object.values(secrets);
+    if (entries.length === 0) return true;
+    const masterKey = getRawMasterKey(process.env);
+    if (!masterKey) return false;
+    for (const envelope of entries) {
+      if (envelope && typeof envelope === 'object') {
+        decryptSecret(envelope, masterKey);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const storage = createStorage({
   githubToken: bootGhTokenCheck.status === 'ok' ? bootGhTokenCheck.value : '',
   githubTokenStatus: bootGhTokenCheck.status,
+  isProduction: isProductionRuntime(),
+  validateVaultContent: canDecryptVaultJson,
 });
 const secretsVault = createSecretsVault(storage, process.env);
 const notifier = createNotifier(process.env, {
@@ -191,7 +220,7 @@ function appendSetCookie(res, cookieStr) {
 }
 
 function setScopedCookie(res, name, val, maxAgeSec) {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = isProductionRuntime();
   const parts = [
     `${name}=${encodeURIComponent(val)}`,
     'Path=/',
@@ -204,7 +233,15 @@ function setScopedCookie(res, name, val, maxAgeSec) {
 }
 
 function clearScopedCookie(res, name) {
-  appendSetCookie(res, `${name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  const parts = [
+    `${name}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=0',
+  ];
+  if (isProductionRuntime()) parts.push('Secure');
+  appendSetCookie(res, parts.join('; '));
 }
 
 function getEffectiveSessionMaxAgeDays() {
@@ -4910,6 +4947,32 @@ app.post('/api/setup/encrypt-env', async (req, res) => {
   }
 });
 
+app.post('/api/setup/email/test', async (req, res) => {
+  try {
+    const state = await getSetupState();
+    if (!state.setupRequired) {
+      return res.status(403).json({ ok: false, error: 'Initial setup has already been completed. Use /admin.html instead.' });
+    }
+    if (!state.phase1Ready) {
+      return res.status(400).json({ ok: false, error: 'Please complete all Phase 1 environment variables before testing outbound email.' });
+    }
+
+    const ipRate = checkSlidingRateLimit(emailRateByIp, getClientIp(req), 15, 15 * 60 * 1000);
+    if (!ipRate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        error: `Too many connection test attempts from this network. Try again in ${ipRate.retryAfterSeconds}s.`,
+        retryAfterSeconds: ipRate.retryAfterSeconds,
+      });
+    }
+
+    const result = await notifier.verifyConnection();
+    return res.status(result.ok ? 200 : 400).json(result);
+  } catch (error) {
+    return res.status(500).json({ ok: false, error: error.message || 'Unable to test email connection.' });
+  }
+});
+
 app.post('/api/setup/owner-email/start', async (req, res) => {
   try {
     const state = await getSetupState();
@@ -7757,6 +7820,7 @@ app.get('/api/admin/settings', requireAdminAuth, async (req, res) => {
     return res.json({
       settings,
       defaults: DEFAULT_APP_SETTINGS,
+      storage: storage.getStatus(),
       docsBaseUrl: getDocsBaseUrl(),
       hostEnvSummary: buildHostEnvSummary(),
       secretsStatus,
@@ -7873,6 +7937,9 @@ app.post('/api/storage/pull', requireCoordinatorAuth, async (req, res) => {
   try {
     const paths = Array.isArray(req.body?.paths) ? req.body.paths : null;
     const result = await storage.pullFromGithub(paths);
+    if (result.configLocalOnly) {
+      return res.status(403).json(result);
+    }
     if (!result.ok) {
       return res.status(400).json(result);
     }
@@ -7889,6 +7956,9 @@ app.post('/api/storage/push', requireCoordinatorAuth, async (req, res) => {
   }
   try {
     const result = await storage.pushToGithub(relPath, { force: Boolean(force), message });
+    if (result.configLocalOnly) {
+      return res.status(403).json(result);
+    }
     if (result.conflict) {
       return res.status(409).json(result);
     }
@@ -8059,7 +8129,18 @@ if (isMainModule) {
     console.warn('[Config] Initial runtime config load warning:', err?.message || err);
   });
   const HOST = process.env.HOST || '0.0.0.0';
-  app.listen(PORT, HOST, () => {
+  const httpServer = app.listen(PORT, HOST, () => {
     console.log(`Server listening on http://${HOST}:${PORT} (storage mode: ${storage.mode})`);
   });
+
+  const handleShutdown = (signal) => {
+    console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    const timer = setTimeout(() => process.exit(0), 10_000);
+    if (typeof timer.unref === 'function') timer.unref();
+  };
+  process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+  process.on('SIGINT', () => handleShutdown('SIGINT'));
 }
