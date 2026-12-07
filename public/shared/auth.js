@@ -168,7 +168,7 @@
     const initials = getInitials(displayName);
 
     const navLinks = [
-      { href: '/', label: '🏕️ Events', active: path === '/' || path === '/index.html' },
+      { href: '/', label: '🦉 Events', active: path === '/' || path === '/index.html' },
     ];
     if (caps.canAdmin) {
       navLinks.push({ href: '/admin.html', label: '⚙️ Admin', active: path === '/admin.html' || path === '/admin' });
@@ -223,7 +223,7 @@
       <div class="t402-auth-bar-inner">
         <div class="t402-auth-left">
           <button type="button" class="t402-hamburger-btn" id="t402HamburgerBtn" aria-label="Toggle navigation" aria-expanded="false" aria-controls="t402MobileNav">☰</button>
-          <a href="/" class="t402-auth-brand">🏕️ <span>Troop 402</span><span class="t402-brand-suffix"> Carpool</span></a>
+          <a href="/" class="t402-auth-brand">🦉 <span>Troop 402</span></a>
           <nav class="t402-auth-nav" aria-label="Primary">${desktopNavHtml}</nav>
         </div>
         <div class="t402-auth-right">

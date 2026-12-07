@@ -211,7 +211,7 @@
     <div class="controls">
       <div class="filter-pills" role="tablist" aria-label="Event filter">
         <button type="button" id="filterCarpoolBtn" class="filter-pill active" aria-selected="true">
-          🏕️ Carpool Events (<span id="carpoolEventsCount">…</span>)
+          🦉 Carpool Events (<span id="carpoolEventsCount">…</span>)
         </button>
         <button type="button" id="filterAllBtn" class="filter-pill" aria-selected="false">
           📋 All Events (<span id="allEventsCount">…</span>)
@@ -452,7 +452,7 @@
           const isMine = Boolean(summary?.isSignedUp);
 
           const disableCornerBtn = (hasCarpool && caps.canCoordinate)
-            ? `<button type="button" class="t402-btn-card-dismiss" data-carpool-toggle="${id}" data-next-enabled="false" title="Remove troop carpool from this event">🗑️ No Carpool</button>`
+            ? `<button type="button" class="t402-btn-card-dismiss" data-carpool-toggle="${id}" data-next-enabled="false" title="Remove troop carpool from this event">❌ No Carpool</button>`
             : '';
 
           let actionsHtml = '';

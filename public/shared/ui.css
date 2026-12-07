@@ -489,9 +489,6 @@
 }
 
 @media (max-width: 400px) {
-  .t402-brand-suffix {
-    display: none;
-  }
   .t402-sync-text {
     display: none;
   }

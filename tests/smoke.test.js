@@ -2546,7 +2546,13 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
             const list = [];
             for (const [k, v] of remoteFiles.entries()) {
               if (k.startsWith(`${relPath}/`)) {
-                list.push({ type: 'file', path: k, name: path.basename(k), sha: v.sha });
+                list.push({
+                  type: 'file',
+                  path: k,
+                  name: path.basename(k),
+                  sha: v.sha,
+                  size: Buffer.byteLength(v.content || '', 'utf8'),
+                });
               }
             }
             return {
@@ -2609,6 +2615,10 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
       assert.equal(ghEntries.length, 2, 'Concurrent audit entry must be preserved after 409 SHA retry');
       assert.equal(ghEntries[0].summary, 'Other coordinator edit');
       assert.equal(ghEntries[1].summary, 'Our edit after retry');
+
+      const ghAuditFiles = await ghStore.listFiles('audit');
+      assert.equal(ghAuditFiles.length, 1);
+      assert.ok(ghAuditFiles[0].bytes > 0, 'GitHub mode listFiles must preserve real byte sizes (not 0 B)');
 
       // 4. Hybrid mode: auto-bootstrap + Pull + Push SHA conflict detection
       const hybridDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-hybrid-test-'));
@@ -3256,6 +3266,10 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(resendRes.messageId, 'resend_msg_42');
     assert.equal(capturedResendReq.url, 'https://api.resend.com/emails');
     assert.deepEqual(capturedResendReq.body.to, ['coord@troop402.org']);
+    assert.ok(capturedResendReq.body.subject.startsWith('[Troop 402 API]'));
+    assert.equal(capturedResendReq.body.headers['In-Reply-To'], '<thread-event-2175@troop402.org>');
+    assert.equal(capturedResendReq.body.headers.References, '<thread-event-2175@troop402.org>');
+    assert.ok(capturedResendReq.body.headers['Thread-Topic'].includes('2175'));
     assert.ok(capturedResendReq.body.html.includes('Penny Campos'));
 
     // 3. Gmail App Password / SMTP transport + explicit override when both are set
@@ -3295,6 +3309,10 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(capturedSmtpCfg.connectionTimeout, 10_000);
     assert.equal(capturedSmtpCfg.greetingTimeout, 10_000);
     assert.equal(capturedSmtpCfg.socketTimeout, 15_000);
+    assert.ok(capturedMailOpts.subject.startsWith('[Troop 402 API]'));
+    assert.equal(capturedMailOpts.inReplyTo, '<thread-event-2175@gmail.com>');
+    assert.equal(capturedMailOpts.references, '<thread-event-2175@gmail.com>');
+    assert.ok(capturedMailOpts.headers['Thread-Topic'].includes('2175'));
     assert.ok(capturedMailOpts.text.includes('Penny Campos'));
 
     // 4. verifyConnection() + fail-fast timeout hint for blocked SMTP ports
@@ -3342,7 +3360,10 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
 
   it('enforces self-scoping on /api/events/:id/my-driver-update, gates /admin & /manager to Site Admin, and exposes admin overview/audit', async () => {
     const http = await import('node:http');
-    const { app, createSignedToken } = await import('../server.js');
+    const { app, cache, createSignedToken } = await import('../server.js');
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterBuffer = cache.rosterBuffer;
+    const prevRosterTs = cache.rosterTimestamp;
     const server = http.createServer(app);
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address();
@@ -3423,6 +3444,9 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       assert.ok(Array.isArray(audJson.files));
       assert.ok(Array.isArray(audJson.entries));
     } finally {
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterBuffer = prevRosterBuffer;
+      cache.rosterTimestamp = prevRosterTs;
       await new Promise((resolve) => server.close(resolve));
     }
   });
@@ -3622,6 +3646,7 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
       assert.equal(getDefRes.status, 200);
       const getDefJson = await getDefRes.json();
       assert.equal(getDefJson.settings.eventHorizonDays, 180);
+      assert.equal(getDefJson.settings.pastEventGraceDays, 3);
       assert.equal(getDefJson.settings.futureParticipationMenuItemId, 59976);
 
       // Admin POST clamps out-of-bounds values, persists, and logs audit entry
@@ -3631,7 +3656,7 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
         body: JSON.stringify({
           settings: {
             eventHorizonDays: 999,
-            pastEventGraceHours: -5,
+            pastEventGraceDays: -5,
             defaultDepartureLocation: 'Church Lot',
             coordinatorNotifyEmails: 'coord@example.com',
           },
@@ -3640,9 +3665,18 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
       assert.equal(postRes.status, 200);
       const postJson = await postRes.json();
       assert.equal(postJson.settings.eventHorizonDays, 365);
-      assert.equal(postJson.settings.pastEventGraceHours, 0);
+      assert.equal(postJson.settings.pastEventGraceDays, 0);
       assert.equal(postJson.settings.defaultDepartureLocation, 'Church Lot');
       assert.equal(postJson.settings.coordinatorNotifyEmails, 'coord@example.com');
+
+      const upperPostRes = await fetch(`${baseUrl}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { pastEventGraceDays: 99 } }),
+      });
+      assert.equal(upperPostRes.status, 200);
+      const upperPostJson = await upperPostRes.json();
+      assert.equal(upperPostJson.settings.pastEventGraceDays, 30);
 
       // Force reload from mocked persistent storage to prove persistence across cache resets
       resetAppSettingsCache();
@@ -4111,6 +4145,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       app,
       storage,
       notifier,
+      cache,
       createSignedToken,
       computeSecurityMaps,
       resetAppSettingsCache,
@@ -4125,6 +4160,12 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const origWriteJson = storage.writeJson;
     const origAppendAudit = storage.appendAuditEntry;
     const origSendEmail = notifier.sendEmail;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterBuffer = cache.rosterBuffer;
+    const prevRosterTs = cache.rosterTimestamp;
+    cache.rosterSummary = null;
+    cache.rosterBuffer = null;
+    cache.rosterTimestamp = 0;
 
     const memJson = new Map();
     const auditLogs = [];
@@ -4220,7 +4261,12 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       });
       assert.equal(startSingle.status, 200);
       assert.equal(sentEmails.length, 1);
+      assert.match(sentEmails[0].subject, /^Security Code: \d{6}$/);
+      assert.equal(sentEmails[0].threadKey, 'login');
       const singleCode = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
+      assert.ok(sentEmails[0].text.includes('Troop 402 API') && sentEmails[0].text.includes('OTP') && !sentEmails[0].text.includes('Carpool'));
+      assert.ok(sentEmails[0].html.includes(`>${singleCode}<`), 'OTP code must render as one contiguous 6-digit block');
+      assert.ok(sentEmails[0].html.includes('Troop 402 API') && sentEmails[0].html.includes('OTP') && !sentEmails[0].html.includes('Carpool'));
 
       const wrongCodeRes = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
         method: 'POST',
@@ -4369,6 +4415,9 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       storage.writeJson = origWriteJson;
       storage.appendAuditEntry = origAppendAudit;
       notifier.sendEmail = origSendEmail;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterBuffer = prevRosterBuffer;
+      cache.rosterTimestamp = prevRosterTs;
       if (origEnvResend === undefined) delete process.env.RESEND_API_KEY;
       else process.env.RESEND_API_KEY = origEnvResend;
       if (origEnvOwner === undefined) delete process.env.OWNER_EMAIL;
@@ -4406,6 +4455,20 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     assert.ok(!adminHtml.includes('admin-settings-grid'), 'admin.html settings sections must stack one setting per line');
     assert.ok(adminHtml.includes('t402-info-btn') && adminHtml.includes('t402-tooltip'), 'admin.html settings must render (i) info tooltips');
     assert.ok(adminHtml.includes('devConfigLocalBanner') && adminHtml.includes('storageDevConfigNotice') && adminHtml.includes('configLocalOnly'), 'admin.html must surface local-only config isolation notices in dev');
+    assert.ok(!adminHtml.includes('tab-notifications'), 'admin.html must remove standalone Notifications tab');
+    assert.ok(!adminHtml.includes('clearTwhPassword') && !adminHtml.includes('clearResendApiKey') && !adminHtml.includes('clearSmtpPass'), 'admin.html must remove Clear stored secret checkboxes');
+    assert.ok(adminHtml.includes('settingPastEventGraceDays'), 'admin.html must configure grace period in days');
+    assert.ok(adminHtml.includes('refreshAllCachesBtn'), 'admin.html must provide Clear & Refresh All Caches control');
+    assert.ok(adminHtml.includes('id="testAdminEmailConnBtn"') && adminHtml.includes('adminEmailSmtpFields'), 'admin.html must include Test Email Connection and provider-grouped Email/SMTP fields');
+    assert.ok(adminHtml.includes('❌ No Carpool'), 'admin.html must use ❌ No Carpool');
+    assert.ok(!adminHtml.includes('🎨 Style Guide'), 'admin.html hero must omit redundant Style Guide button');
+    assert.ok(adminHtml.indexOf('admin-settings-section" data-settings-section="advanced"') > 0 && adminHtml.indexOf('id="hostEnvReadOnlyBox"') > adminHtml.indexOf('data-settings-section="advanced"'), 'admin.html must place hostEnvReadOnlyBox at bottom of Settings');
+    const authJs = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
+    assert.ok(authJs.includes('🦉 <span>Troop 402</span>') && !authJs.includes('t402-brand-suffix'), 'auth.js header brand must be 🦉 Troop 402');
+    for (const f of ['index.html', 'coordinator.html', 'manager.html', 'style-guide.html']) {
+      const content = fs.readFileSync(path.join(publicDir, f), 'utf8');
+      assert.ok(content.includes('❌ No Carpool'), `${f} must use ❌ No Carpool`);
+    }
     const setupHtml = fs.readFileSync(path.join(publicDir, 'setup.html'), 'utf8');
     assert.ok(setupHtml.includes('id="testSetupEmailBtn"'), 'setup.html must provide Test Email Connection button');
     const dockerfile = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
@@ -4455,6 +4518,200 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     } finally {
       if (origForceSetup === undefined) delete process.env.FORCE_SETUP_MODE;
       else process.env.FORCE_SETUP_MODE = origForceSetup;
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it('computes accurate roster KPI/missing contacts, exposes safe SMTP envDefaults, prunes via cache.events, and clears caches on demand', async () => {
+    const { createNotifier } = await import('../notifications.js');
+    const secretVal = 'secret-gmail-app-password-xyz';
+    const testNotifier = createNotifier({
+      GMAIL_USER: 'troop402@gmail.com',
+      GMAIL_APP_PASSWORD: secretVal,
+      EMAIL_FROM: 'Troop 402 <troop402@gmail.com>',
+      NOTIFY_COORDINATOR_EMAILS: 'coord1@example.com, coord2@example.com',
+    });
+    const st = testNotifier.getStatus();
+    assert.equal(st.provider, 'smtp');
+    assert.equal(st.smtpHost, 'smtp.gmail.com');
+    assert.equal(st.smtpPort, 465);
+    assert.equal(st.smtpUser, 'troop402@gmail.com');
+    assert.equal(st.envDefaults.smtpHost, 'smtp.gmail.com');
+    assert.equal(st.envDefaults.smtpPort, 465);
+    assert.equal(st.envDefaults.smtpSecure, 'true');
+    assert.equal(st.envDefaults.smtpUser, 'troop402@gmail.com');
+    assert.equal(st.envDefaults.hasEnvSmtpPass, true);
+    assert.equal(st.envDefaults.envSmtpPassVar, 'GMAIL_APP_PASSWORD');
+    assert.ok(!JSON.stringify(st).includes(secretVal), 'notifier.getStatus() must never expose secret passwords');
+
+    const {
+      app,
+      storage,
+      notifier,
+      cache,
+      cachedEventForms,
+      createSignedToken,
+    } = await import('../server.js');
+
+    const origGetCache = storage.getCache;
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origVerifyConn = notifier.verifyConnection;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterBuffer = cache.rosterBuffer;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+
+    const savedFiles = new Map();
+    savedFiles.set('events/event-settings.json', {
+      9001: { carpoolEnabled: false, updatedAt: '2026-01-01T00:00:00Z' }, // past / not in upcoming cache.events
+      1985: { carpoolEnabled: true, updatedAt: '2026-12-01T00:00:00Z' }, // present in upcoming cache.events
+    });
+
+    const rosterCsv = [
+      '"Name","Adult","Cell Phone","Email","Patrol","Leadership"',
+      '"McGuire, Kim","Y","925-555-1111","kim@example.com","","Scoutmaster"',
+      '"Driver, Dan","Y","925-555-2222","","","",""', // missing email
+      '"Scout, NoPhone","N","","scout@example.com","Owls",""', // missing phone
+      '"Scout, Complete","N","925-555-3333","complete@example.com","Owls","PL"',
+    ].join('\n');
+    const perm45973 = [
+      '"User Name","User ID","Role","Role Description"',
+      '"McGuire, Kim","kmcguire","Site Administrator","Admin"',
+      '"Driver, Dan","ddriver","Adult","Adult"',
+    ].join('\n');
+    const task46073 = [
+      '"Authorized Task","Task Description","Role","Role Description"',
+      '"Sign Myself Up For Events","Sign up","Adult","Adult"',
+      '"Unrelated Task XYZ","Irrelevant","Adult","Adult"',
+    ].join('\n');
+
+    cache.rosterSummary = null;
+    cache.rosterBuffer = null;
+    cache.rosterTimestamp = 0;
+    cache.events = [{ id: '1985', title: 'Año Nuevo Campout', start: '12/12/2026' }];
+    cache.eventsTimestamp = Date.now();
+    cache.adultTrainingMap = new Map([['mcguire, kim', { active: true }]]);
+    cache.adultTrainingTimestamp = Date.now();
+    cache.carpoolByEventId.set('1985', { data: {}, timestamp: Date.now() });
+    cachedEventForms.set('1985', { eventId: '1985', fetchedAt: Date.now() });
+
+    storage.getCache = async (key) => (key === 'roster-bundle' ? {
+      cachedAt: '2026-12-07T00:00:00Z',
+      rosterCsv,
+      userPerm45973Csv: perm45973,
+      taskRole46073Csv: task46073,
+    } : null);
+    storage.readJson = async (relPath) => savedFiles.get(relPath) || null;
+    storage.writeJson = async (relPath, val) => { savedFiles.set(relPath, val); };
+    storage.appendAuditEntry = async () => {};
+
+    const server = app.listen(0);
+    await new Promise((resolve) => server.once('listening', resolve));
+    const port = server.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const adminCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'kmcguire',
+        name: 'McGuire, Kim',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+      }))}`;
+
+      const ovRes = await fetch(`${baseUrl}/api/admin/overview`, { headers: { Cookie: adminCookie } });
+      assert.equal(ovRes.status, 200);
+      const ov = await ovRes.json();
+
+      assert.equal(ov.rosterCache.totalMembers, 4);
+      assert.equal(ov.rosterCache.adultsCount, 2);
+      assert.equal(ov.rosterCache.scoutsCount, 2);
+      assert.equal(ov.rosterCache.linkedTwhUsers, 2);
+      assert.equal(ov.rosterCache.missingEmail, 1);
+      assert.equal(ov.rosterCache.missingPhone, 1);
+      assert.deepEqual(ov.rosterCache.roleCounts, { admin: 1, coordinator: 0, driver: 1, viewer: 2 });
+      assert.equal(ov.rosterCache.taskSample, undefined, 'taskSample must be removed');
+      assert.equal(ov.rosterCache.missingContactMembers.length, 2);
+      assert.equal(ov.eventSettings.totalOverrides, 2);
+      assert.equal(ov.eventSettings.prunableCount, 1);
+      assert.ok(ov.caches && ov.caches.warmedFormsCount >= 1);
+
+      const pruneRes = await fetch(`${baseUrl}/api/admin/event-settings/prune`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie },
+      });
+      assert.equal(pruneRes.status, 200);
+      const pruneJson = await pruneRes.json();
+      assert.equal(pruneJson.prunedCount, 1);
+      assert.deepEqual(pruneJson.prunedEventIds, ['9001']);
+      assert.equal(pruneJson.remainingCount, 1);
+
+      const refreshRes = await fetch(`${baseUrl}/api/admin/caches/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ reload: false }),
+      });
+      assert.equal(refreshRes.status, 200);
+      const refreshJson = await refreshRes.json();
+      assert.equal(refreshJson.ok, true);
+      assert.equal(cache.events, null);
+      assert.equal(cache.adultTrainingMap, null);
+      assert.equal(cache.carpoolByEventId.size, 0);
+      assert.equal(cachedEventForms.size, 0);
+      assert.equal(refreshJson.caches.eventsCachedAt, null);
+      assert.equal(refreshJson.caches.adultTrainingCachedAt, null);
+      assert.equal(refreshJson.caches.warmedFormsCount, 0);
+
+      // Admin email connectivity test (POST /api/admin/email/test): RBAC + 200/400 passthrough
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coordinator, One',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+      const coordEmailTest = await fetch(`${baseUrl}/api/admin/email/test`, {
+        method: 'POST',
+        headers: { Cookie: coordCookie },
+      });
+      assert.equal(coordEmailTest.status, 403);
+
+      notifier.verifyConnection = async () => ({ ok: true, provider: 'smtp', message: 'Connected cleanly to smtp.gmail.com:465.' });
+      const adminEmailOk = await fetch(`${baseUrl}/api/admin/email/test`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie },
+      });
+      assert.equal(adminEmailOk.status, 200);
+      const adminEmailOkJson = await adminEmailOk.json();
+      assert.equal(adminEmailOkJson.ok, true);
+      assert.equal(adminEmailOkJson.provider, 'smtp');
+
+      notifier.verifyConnection = async () => ({ ok: false, provider: 'smtp', error: 'Invalid credentials' });
+      const adminEmailFail = await fetch(`${baseUrl}/api/admin/email/test`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie },
+      });
+      assert.equal(adminEmailFail.status, 400);
+      const adminEmailFailJson = await adminEmailFail.json();
+      assert.equal(adminEmailFailJson.ok, false);
+    } finally {
+      storage.getCache = origGetCache;
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.appendAuditEntry = origAppendAudit;
+      notifier.verifyConnection = origVerifyConn;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterBuffer = prevRosterBuffer;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      cache.carpoolByEventId.clear();
+      cachedEventForms.clear();
       await new Promise((resolve) => server.close(resolve));
     }
   });

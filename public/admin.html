@@ -217,11 +217,10 @@
     <div class="admin-hero">
       <div>
         <h1>⚙️ Site Admin Console</h1>
-        <p>Persistent storage sync, TroopWebHost roster &amp; security cache, event overrides, cross-event audit logs, and email notifications.</p>
+        <p>Operational settings, events, cross-event audit logs, storage sync, and roster data health.</p>
       </div>
       <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
         <button type="button" class="t402-btn t402-btn-secondary" id="refreshAllAdminBtn">🔄 Refresh All</button>
-        <a href="/style-guide.html" class="t402-btn t402-btn-ghost">🎨 Style Guide</a>
       </div>
     </div>
 
@@ -258,16 +257,15 @@
 
     <!-- Tabs -->
     <div class="t402-tab-bar" id="adminTabBar" role="tablist">
-      <button type="button" class="t402-tab-btn active" data-tab="storage" role="tab">📦 Storage &amp; Sync</button>
-      <button type="button" class="t402-tab-btn" data-tab="roster" role="tab">👥 Roster &amp; Cache</button>
-      <button type="button" class="t402-tab-btn" data-tab="events" role="tab">🏕️ Events &amp; Overrides</button>
+      <button type="button" class="t402-tab-btn active" data-tab="settings" role="tab">⚙️ Settings</button>
+      <button type="button" class="t402-tab-btn" data-tab="events" role="tab">🦉 Events</button>
       <button type="button" class="t402-tab-btn" data-tab="audit" role="tab">📜 Audit Logs</button>
-      <button type="button" class="t402-tab-btn" data-tab="notifications" role="tab">✉️ Notifications</button>
-      <button type="button" class="t402-tab-btn" data-tab="settings" role="tab">⚙️ Settings</button>
+      <button type="button" class="t402-tab-btn" data-tab="storage" role="tab">📦 Storage &amp; Sync</button>
+      <button type="button" class="t402-tab-btn" data-tab="roster" role="tab">👥 Roster</button>
     </div>
 
     <!-- TAB 1: Storage & GitHub Sync -->
-    <section class="admin-tab-panel active" id="tab-storage">
+    <section class="admin-tab-panel" id="tab-storage">
       <div class="t402-card" style="margin-bottom:1rem;">
         <div class="admin-toolbar">
           <div>
@@ -304,12 +302,12 @@
       </div>
     </section>
 
-    <!-- TAB 2: Roster & TWH 45973/46073 Cache Inspector -->
+    <!-- TAB 2: Roster & Contact Data Health -->
     <section class="admin-tab-panel" id="tab-roster">
       <div class="t402-card" style="margin-bottom:1rem;">
         <div class="admin-toolbar">
           <div>
-            <h2 style="margin:0;font-size:1.08rem;">Roster &amp; TWH Security Cache (45973 / 46073)</h2>
+            <h2 style="margin:0;font-size:1.08rem;">Roster &amp; Contact Data Health</h2>
             <div id="rosterCacheMeta" style="font-size:0.82rem;color:var(--t402-muted);margin-top:0.15rem;">—</div>
           </div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
@@ -320,17 +318,35 @@
 
         <div class="t402-stat-grid" id="rosterHealthGrid"></div>
 
-        <h3 style="margin:1rem 0 0.5rem;font-size:0.95rem;">Role-to-Task Security Map Sample (TWH 46073)</h3>
+        <div class="admin-toolbar" style="margin-top:1.15rem;">
+          <div>
+            <h3 style="margin:0;font-size:0.98rem;">Members Missing Contact Info</h3>
+            <div style="font-size:0.8rem;color:var(--t402-muted);">Update missing email addresses or phone numbers in TroopWebHost so members can receive notifications and 6-digit login codes.</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
+            <div class="t402-filter-pills" id="rosterMissingFilterPills">
+              <button type="button" class="t402-filter-pill active" data-missing-filter="all">All Missing (<span id="rosterMissingAllCnt">0</span>)</button>
+              <button type="button" class="t402-filter-pill" data-missing-filter="email">Missing Email</button>
+              <button type="button" class="t402-filter-pill" data-missing-filter="phone">Missing Phone</button>
+              <button type="button" class="t402-filter-pill" data-missing-filter="adult">Adults</button>
+              <button type="button" class="t402-filter-pill" data-missing-filter="scout">Scouts</button>
+            </div>
+            <input type="search" id="rosterMissingSearch" class="t402-input" style="min-height:40px;width:220px;" placeholder="Filter members…">
+          </div>
+        </div>
+
         <div class="admin-table-wrap">
           <table class="admin-table">
             <thead>
               <tr>
-                <th>TWH Task</th>
-                <th>Authorized Roles</th>
+                <th>Member</th>
+                <th>Type / Patrol</th>
+                <th>Missing Contact</th>
+                <th>TWH Login</th>
               </tr>
             </thead>
-            <tbody id="securityTasksBody">
-              <tr><td colspan="2" style="color:var(--t402-muted);">Loading…</td></tr>
+            <tbody id="rosterMissingBody">
+              <tr><td colspan="4" style="color:var(--t402-muted);">Loading…</td></tr>
             </tbody>
           </table>
         </div>
@@ -370,7 +386,7 @@
         <div class="admin-toolbar">
           <div style="display:flex;flex-wrap:wrap;gap:0.55rem;align-items:center;">
             <div class="t402-filter-pills" id="adminEventFilterPills">
-              <button type="button" class="t402-filter-pill active" data-filter="carpool">🏕️ Carpool Events (<span id="adminCarpoolCnt">0</span>)</button>
+              <button type="button" class="t402-filter-pill active" data-filter="carpool">🦉 Carpool Events (<span id="adminCarpoolCnt">0</span>)</button>
               <button type="button" class="t402-filter-pill" data-filter="all">📋 All Events (<span id="adminAllCnt">0</span>)</button>
             </div>
             <input type="search" id="adminEventSearch" class="t402-input" style="min-height:40px;width:240px;" placeholder="Filter events…">
@@ -427,42 +443,15 @@
       </div>
     </section>
 
-    <!-- TAB 5: Notifications -->
-    <section class="admin-tab-panel" id="tab-notifications">
-      <div class="t402-card">
-        <div class="admin-toolbar">
-          <div>
-            <h2 style="margin:0 0 0.35rem;font-size:1.08rem;">Conflict &amp; Coordinator Email Notifications</h2>
-            <p style="margin:0;font-size:0.86rem;color:var(--t402-muted);">
-              Supports <strong>Resend</strong> (<code>RESEND_API_KEY</code>) and <strong>Gmail / SMTP</strong> (<code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> or <code>SMTP_HOST</code>/<code>SMTP_USER</code>/<code>SMTP_PASS</code>). When unset, conflict alerts cleanly fall back to the in-app Audit Log.
-            </p>
-          </div>
-          <a id="notifDocsLink" href="https://troop402.github.io/troop-api/setup/email/" target="_blank" rel="noopener" class="t402-btn t402-btn-ghost">📚 Email Setup Guide ↗</a>
-        </div>
-
-        <div id="notifDetailsBox" class="t402-banner info" style="margin-bottom:1rem;"></div>
-
-        <div style="display:flex;flex-wrap:wrap;gap:0.65rem;align-items:flex-end;">
-          <div class="t402-field" style="margin-bottom:0;flex:1;min-width:240px;">
-            <label class="t402-label" for="testEmailInput">Optional Test Recipient Email (defaults to NOTIFY_COORDINATOR_EMAILS)</label>
-            <input type="email" id="testEmailInput" class="t402-input" placeholder="coordinator@example.com">
-          </div>
-          <button type="button" class="t402-btn t402-btn-primary" id="sendTestEmailBtn">📨 Send Test Email</button>
-        </div>
-
-        <div id="testEmailResult" style="margin-top:0.85rem;"></div>
-      </div>
-    </section>
-
-    <!-- TAB 6: Operational App Settings & Encrypted Secrets -->
-    <section class="admin-tab-panel" id="tab-settings">
+    <!-- TAB 5: Operational App Settings & Encrypted Secrets -->
+    <section class="admin-tab-panel active" id="tab-settings">
       <div class="t402-card">
         <div id="setupWelcomeBanner" class="t402-banner success" style="display:none;margin-bottom:1rem;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;width:100%;">
             <div>
               <strong>🎉 Initial Setup Complete!</strong> Your TroopWebHost connection is saved and <code>/setup</code> is now locked. All settings below already have sensible defaults and are optional to change.
             </div>
-            <a href="/" class="t402-btn t402-btn-secondary">🏕️ Go to Events Home</a>
+            <a href="/" class="t402-btn t402-btn-secondary">🦉 Go to Events Home</a>
           </div>
         </div>
 
@@ -472,24 +461,10 @@
           <div>
             <h2 style="margin:0 0 0.25rem;font-size:1.08rem;">⚙️ Operational Settings &amp; Encrypted Vault</h2>
             <p style="margin:0;font-size:0.84rem;color:var(--t402-muted);">
-              Non-secret settings persist in <code>config/app-settings.json</code>; passwords &amp; API keys encrypt with AES-256-GCM into <code>config/secrets.enc.json</code> and sync via Tab 1 without server restarts.
+              Non-secret settings persist in <code>config/app-settings.json</code>; passwords &amp; API keys encrypt with AES-256-GCM into <code>config/secrets.enc.json</code> and sync via <strong>📦 Storage &amp; Sync</strong> without server restarts.
             </p>
           </div>
           <a id="settingsDocsLink" href="https://troop402.github.io/troop-api/configuration/env-vs-settings/" target="_blank" rel="noopener" class="t402-btn t402-btn-ghost">📚 Env Vars vs. App Settings ↗</a>
-        </div>
-
-        <!-- Read-Only Host Environment Variables -->
-        <div class="admin-settings-section" id="hostEnvReadOnlyBox" style="background:#f8fafc;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem;">
-            <h3 style="margin:0;">🔒 Host Environment Variables (Read-Only)</h3>
-            <a id="hostEnvDocsLink" href="https://troop402.github.io/troop-api/configuration/env-vs-settings/" target="_blank" rel="noopener" style="font-size:0.82rem;font-weight:700;color:var(--t402-primary);text-decoration:none;">Why can't I change these? ↗</a>
-          </div>
-          <p class="admin-settings-sub" style="margin-bottom:0.75rem;">
-            Root infrastructure keys live in host env vars (your host environment settings or <code>.env</code>) to preserve a clean security boundary and guarantee owner recovery even if storage or TroopWebHost is unreachable.
-          </p>
-          <div id="hostEnvSummaryGrid" class="admin-host-env-grid">
-            <div style="color:var(--t402-muted);font-size:0.84rem;">Loading host environment status…</div>
-          </div>
         </div>
 
         <div id="secretsVaultBanner" class="t402-banner info" style="margin-bottom:1rem;">Loading encrypted vault status…</div>
@@ -497,7 +472,7 @@
         <form id="adminSettingsForm" novalidate>
           <!-- Section 1: General & Outings -->
           <div class="admin-settings-section" data-settings-section="general">
-            <h3>🏕️ General &amp; Outings</h3>
+            <h3>🦉 General &amp; Outings</h3>
             <p class="admin-settings-sub">Controls which outings appear on Events Home and how carpools auto-detect trips vs. troop meetings. Defaults already work out of the box.</p>
             <div class="admin-settings-stack">
               <div class="t402-field">
@@ -515,13 +490,13 @@
               <div class="t402-field">
                 <div class="t402-label-row">
                   <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingPastEventGraceHours">Past Event Grace Period (Hours)</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about Past Event Grace Period" aria-expanded="false" aria-controls="tipPastEventGraceHours" aria-describedby="tipPastEventGraceHours">i</button>
-                    <div id="tipPastEventGraceHours" class="t402-tooltip" role="tooltip">Keeps recently finished events visible after their end time so families and drivers can still check return-trip carpools (0–168 hours).</div>
+                    <label class="t402-label t402-info-label" for="settingPastEventGraceDays">Past Event Grace Period (Days)</label>
+                    <button type="button" class="t402-info-btn" aria-label="More info about Past Event Grace Period" aria-expanded="false" aria-controls="tipPastEventGraceDays" aria-describedby="tipPastEventGraceDays">i</button>
+                    <div id="tipPastEventGraceDays" class="t402-tooltip" role="tooltip">Keeps recently finished events visible for this many days after their end date so families and drivers can still check return-trip carpools (0–30 days).</div>
                   </span>
-                  <span class="t402-default-hint">Default: 24 hours</span>
+                  <span class="t402-default-hint">Default: 3 days</span>
                 </div>
-                <input type="number" id="settingPastEventGraceHours" class="t402-input" min="0" max="168" value="24" required>
+                <input type="number" id="settingPastEventGraceDays" class="t402-input" min="0" max="30" value="3" required>
               </div>
 
               <div class="t402-field">
@@ -541,7 +516,7 @@
                   <span class="t402-info-wrap">
                     <label class="t402-label t402-info-label" for="settingCarpoolExcludeLocations">Exclude Carpool Locations (Keywords)</label>
                     <button type="button" class="t402-info-btn" aria-label="More info about Exclude Carpool Locations" aria-expanded="false" aria-controls="tipCarpoolExcludeLocations" aria-describedby="tipCarpoolExcludeLocations">i</button>
-                    <div id="tipCarpoolExcludeLocations" class="t402-tooltip" role="tooltip">Events whose location matches any comma-separated keyword (such as weekly cabin meetings) default to "No Carpool" unless a coordinator enables them manually.</div>
+                    <div id="tipCarpoolExcludeLocations" class="t402-tooltip" role="tooltip">Events whose location contains any comma-separated keyword (such as CABIN or LUTHERAN) default to "No Carpool" unless a coordinator enables them manually.</div>
                   </span>
                   <span class="t402-default-hint">Default: CABIN</span>
                 </div>
@@ -553,7 +528,7 @@
                   <span class="t402-info-wrap">
                     <label class="t402-label t402-info-label" for="settingCarpoolExcludeEventTypes">Exclude Carpool Event Types (Keywords)</label>
                     <button type="button" class="t402-info-btn" aria-label="More info about Exclude Carpool Event Types" aria-expanded="false" aria-controls="tipCarpoolExcludeEventTypes" aria-describedby="tipCarpoolExcludeEventTypes">i</button>
-                    <div id="tipCarpoolExcludeEventTypes" class="t402-tooltip" role="tooltip">Events whose TroopWebHost event type matches any comma-separated keyword automatically skip carpools unless a coordinator overrides them.</div>
+                    <div id="tipCarpoolExcludeEventTypes" class="t402-tooltip" role="tooltip">Events whose TroopWebHost event type contains any comma-separated keyword automatically skip carpools unless a coordinator overrides them.</div>
                   </span>
                   <span class="t402-default-hint">Default: Information Only, Holiday</span>
                 </div>
@@ -641,7 +616,6 @@
                 <input type="password" id="settingTwhPassword" class="t402-input" autocomplete="new-password" placeholder="Leave blank to keep stored encrypted password">
                 <div class="admin-secret-meta">
                   <span id="hintTwhPassword">Status: —</span>
-                  <label><input type="checkbox" id="clearTwhPassword"> Clear stored</label>
                 </div>
               </div>
             </div>
@@ -653,10 +627,16 @@
             <div id="testTwhResult" style="margin-top:0.65rem;"></div>
           </div>
 
-          <!-- Section 4: Email & SMTP Transport -->
+          <!-- Section 4: Email, SMTP Transport & Test Notifications -->
           <div class="admin-settings-section" data-settings-section="email">
-            <h3>✉️ Email &amp; SMTP Transport</h3>
-            <p class="admin-settings-sub">Powers 6-digit email sign-in codes and coordinator conflict emails. Send a test message from the <strong>✉️ Notifications</strong> tab.</p>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.3rem;">
+              <h3 style="margin:0;">✉️ Email &amp; SMTP Transport</h3>
+              <a id="notifDocsLink" href="https://troop402.github.io/troop-api/setup/email/" target="_blank" rel="noopener" class="t402-btn t402-btn-ghost" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">📚 Email Setup Guide ↗</a>
+            </div>
+            <p class="admin-settings-sub">Powers 6-digit email sign-in codes and coordinator conflict alerts. Displays active host environment values when no storage override is saved.</p>
+
+            <div id="notifDetailsBox" class="t402-banner info" style="margin-bottom:1rem;"></div>
+
             <div class="admin-settings-stack">
               <div class="t402-field">
                 <div class="t402-label-row">
@@ -665,7 +645,7 @@
                     <button type="button" class="t402-info-btn" aria-label="More info about Email Provider" aria-expanded="false" aria-controls="tipEmailProvider" aria-describedby="tipEmailProvider">i</button>
                     <div id="tipEmailProvider" class="t402-tooltip" role="tooltip">Selects which outbound email backend handles sign-in codes and conflict alerts, or automatically picks from vault / host environment credentials.</div>
                   </span>
-                  <span class="t402-default-hint">Default: Auto-detect</span>
+                  <span class="t402-default-hint" id="hintSrcEmailProvider">Default: Auto-detect</span>
                 </div>
                 <select id="settingEmailProvider" class="t402-select">
                   <option value="auto">Auto-detect (Resend / SMTP / Env)</option>
@@ -675,122 +655,143 @@
                 </select>
               </div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingEmailFrom">From Address</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about From Address" aria-expanded="false" aria-controls="tipEmailFrom" aria-describedby="tipEmailFrom">i</button>
-                    <div id="tipEmailFrom" class="t402-tooltip" role="tooltip">Sender header shown on verification codes and alerts (e.g. Troop 402 Carpool &lt;carpool@example.com&gt;). Leave blank to inherit from host environment or SMTP user.</div>
-                  </span>
-                  <span class="t402-default-hint">Default: Host env / provider</span>
-                </div>
-                <input type="text" id="settingEmailFrom" class="t402-input" maxlength="200" placeholder="Troop 402 Carpool <carpool@example.com>">
-              </div>
+              <div id="adminEmailDisabledNote" class="t402-banner info" style="display:none;max-width:580px;">Outbound email is disabled (In-App Only). Conflict alerts remain in the Audit Log and 6-digit email sign-in is hidden.</div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingCoordinatorNotifyEmails">Coordinator Notification Emails</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about Coordinator Notification Emails" aria-expanded="false" aria-controls="tipCoordinatorNotifyEmails" aria-describedby="tipCoordinatorNotifyEmails">i</button>
-                    <div id="tipCoordinatorNotifyEmails" class="t402-tooltip" role="tooltip">Comma-separated coordinator email addresses alerted on driver-rider conflicts, merged with any NOTIFY_COORDINATOR_EMAILS env variable.</div>
-                  </span>
-                  <span class="t402-default-hint">Default: Host env (NOTIFY_COORDINATOR_EMAILS)</span>
+              <div id="adminEmailCommonFields" class="admin-settings-stack">
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingEmailFrom">From Address</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about From Address" aria-expanded="false" aria-controls="tipEmailFrom" aria-describedby="tipEmailFrom">i</button>
+                      <div id="tipEmailFrom" class="t402-tooltip" role="tooltip">Sender header shown on security codes and alerts (e.g. Troop 402 API &lt;carpool@example.com&gt;). Leave blank to inherit from host environment or SMTP user.</div>
+                    </span>
+                    <span class="t402-default-hint" id="hintSrcEmailFrom">Default: Host env / provider</span>
+                  </div>
+                  <input type="text" id="settingEmailFrom" class="t402-input" maxlength="200" placeholder="Troop 402 API <carpool@example.com>">
                 </div>
-                <input type="text" id="settingCoordinatorNotifyEmails" class="t402-input" maxlength="500" placeholder="coord1@example.com, coord2@example.com">
-              </div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingResendApiKey">Resend API Key (Write-Only)</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about Resend API Key" aria-expanded="false" aria-controls="tipResendApiKey" aria-describedby="tipResendApiKey">i</button>
-                    <div id="tipResendApiKey" class="t402-tooltip" role="tooltip">Optional encrypted Resend HTTPS API key stored in the vault. Leave blank to keep an existing stored key or use host env fallback.</div>
-                  </span>
-                </div>
-                <input type="password" id="settingResendApiKey" class="t402-input" autocomplete="new-password" placeholder="Leave blank to keep existing key">
-                <div class="admin-secret-meta">
-                  <span id="hintResendApiKey">Status: —</span>
-                  <label><input type="checkbox" id="clearResendApiKey"> Clear stored</label>
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingCoordinatorNotifyEmails">Coordinator Notification Emails</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about Coordinator Notification Emails" aria-expanded="false" aria-controls="tipCoordinatorNotifyEmails" aria-describedby="tipCoordinatorNotifyEmails">i</button>
+                      <div id="tipCoordinatorNotifyEmails" class="t402-tooltip" role="tooltip">Comma-separated coordinator email addresses alerted on driver-rider conflicts, merged with any NOTIFY_COORDINATOR_EMAILS env variable.</div>
+                    </span>
+                    <span class="t402-default-hint" id="hintSrcCoordinatorNotifyEmails">Default: Host env (NOTIFY_COORDINATOR_EMAILS)</span>
+                  </div>
+                  <input type="text" id="settingCoordinatorNotifyEmails" class="t402-input" maxlength="500" placeholder="coord1@example.com, coord2@example.com">
                 </div>
               </div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingSmtpHost">SMTP Host</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about SMTP Host" aria-expanded="false" aria-controls="tipSmtpHost" aria-describedby="tipSmtpHost">i</button>
-                    <div id="tipSmtpHost" class="t402-tooltip" role="tooltip">Hostname of your SMTP server (for example, smtp.gmail.com). Leave blank to use host environment SMTP settings.</div>
-                  </span>
-                  <span class="t402-default-hint">Default: Host env (SMTP_HOST)</span>
+              <div id="adminEmailResendFields" class="admin-settings-stack">
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingResendApiKey">Resend API Key (Write-Only)</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about Resend API Key" aria-expanded="false" aria-controls="tipResendApiKey" aria-describedby="tipResendApiKey">i</button>
+                      <div id="tipResendApiKey" class="t402-tooltip" role="tooltip">Optional encrypted Resend HTTPS API key stored in the vault. Leave blank to keep an existing stored key or use host env fallback.</div>
+                    </span>
+                  </div>
+                  <input type="password" id="settingResendApiKey" class="t402-input" autocomplete="new-password" placeholder="Leave blank to keep existing key">
+                  <div class="admin-secret-meta">
+                    <span id="hintResendApiKey">Status: —</span>
+                  </div>
                 </div>
-                <input type="text" id="settingSmtpHost" class="t402-input" maxlength="200" placeholder="smtp.gmail.com">
               </div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingSmtpPort">SMTP Port (0 = auto)</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about SMTP Port" aria-expanded="false" aria-controls="tipSmtpPort" aria-describedby="tipSmtpPort">i</button>
-                    <div id="tipSmtpPort" class="t402-tooltip" role="tooltip">TCP port used for SMTP connections (commonly 465 for SSL/TLS or 587 for STARTTLS). 0 automatically selects the standard port.</div>
-                  </span>
-                  <span class="t402-default-hint">Default: 0 (Auto)</span>
+              <div id="adminEmailSmtpFields" class="admin-settings-stack">
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingSmtpHost">SMTP Host</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about SMTP Host" aria-expanded="false" aria-controls="tipSmtpHost" aria-describedby="tipSmtpHost">i</button>
+                      <div id="tipSmtpHost" class="t402-tooltip" role="tooltip">Hostname of your SMTP server (for example, smtp.gmail.com). Leave blank to use host environment SMTP settings.</div>
+                    </span>
+                    <span class="t402-default-hint" id="hintSrcSmtpHost">Default: Host env (SMTP_HOST)</span>
+                  </div>
+                  <input type="text" id="settingSmtpHost" class="t402-input" maxlength="200" placeholder="smtp.gmail.com">
                 </div>
-                <input type="number" id="settingSmtpPort" class="t402-input" min="0" max="65535" value="0">
-              </div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingSmtpSecure">SMTP TLS / SSL</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about SMTP TLS / SSL" aria-expanded="false" aria-controls="tipSmtpSecure" aria-describedby="tipSmtpSecure">i</button>
-                    <div id="tipSmtpSecure" class="t402-tooltip" role="tooltip">Controls implicit SSL/TLS vs. STARTTLS negotiation. Auto uses implicit TLS on port 465 and STARTTLS on 587.</div>
-                  </span>
-                  <span class="t402-default-hint">Default: Auto (TLS on 465)</span>
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingSmtpPort">SMTP Port (0 = auto)</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about SMTP Port" aria-expanded="false" aria-controls="tipSmtpPort" aria-describedby="tipSmtpPort">i</button>
+                      <div id="tipSmtpPort" class="t402-tooltip" role="tooltip">TCP port used for SMTP connections (commonly 465 for SSL/TLS or 587 for STARTTLS). 0 automatically selects the standard port.</div>
+                    </span>
+                    <span class="t402-default-hint" id="hintSrcSmtpPort">Default: 0 (Auto)</span>
+                  </div>
+                  <input type="number" id="settingSmtpPort" class="t402-input" min="0" max="65535" value="0">
                 </div>
-                <select id="settingSmtpSecure" class="t402-select">
-                  <option value="auto">Auto (TLS on port 465)</option>
-                  <option value="true">Always SSL/TLS (true)</option>
-                  <option value="false">STARTTLS / Plain (false)</option>
-                </select>
-              </div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingSmtpUser">SMTP Username / Email</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about SMTP Username / Email" aria-expanded="false" aria-controls="tipSmtpUser" aria-describedby="tipSmtpUser">i</button>
-                    <div id="tipSmtpUser" class="t402-tooltip" role="tooltip">SMTP login username or email address used to authenticate outbound mail. Leave blank to inherit from host environment variables.</div>
-                  </span>
-                  <span class="t402-default-hint">Default: Host env (SMTP_USER)</span>
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingSmtpSecure">SMTP TLS / SSL</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about SMTP TLS / SSL" aria-expanded="false" aria-controls="tipSmtpSecure" aria-describedby="tipSmtpSecure">i</button>
+                      <div id="tipSmtpSecure" class="t402-tooltip" role="tooltip">Controls implicit SSL/TLS vs. STARTTLS negotiation. Auto uses implicit TLS on port 465 and STARTTLS on 587.</div>
+                    </span>
+                    <span class="t402-default-hint" id="hintSrcSmtpSecure">Default: Auto (TLS on 465)</span>
+                  </div>
+                  <select id="settingSmtpSecure" class="t402-select">
+                    <option value="auto">Auto (TLS on port 465)</option>
+                    <option value="true">Always SSL/TLS (true)</option>
+                    <option value="false">STARTTLS / Plain (false)</option>
+                  </select>
                 </div>
-                <input type="text" id="settingSmtpUser" class="t402-input" maxlength="200" placeholder="troop402carpool@gmail.com">
-              </div>
 
-              <div class="t402-field">
-                <div class="t402-label-row">
-                  <span class="t402-info-wrap">
-                    <label class="t402-label t402-info-label" for="settingSmtpPass">SMTP / Gmail App Password (Write-Only)</label>
-                    <button type="button" class="t402-info-btn" aria-label="More info about SMTP Password" aria-expanded="false" aria-controls="tipSmtpPass" aria-describedby="tipSmtpPass">i</button>
-                    <div id="tipSmtpPass" class="t402-tooltip" role="tooltip">Optional encrypted SMTP or Gmail App Password stored in the vault. Leave blank to keep an existing stored password or host env fallback.</div>
-                  </span>
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingSmtpUser">SMTP Username / Email</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about SMTP Username / Email" aria-expanded="false" aria-controls="tipSmtpUser" aria-describedby="tipSmtpUser">i</button>
+                      <div id="tipSmtpUser" class="t402-tooltip" role="tooltip">SMTP login username or email address used to authenticate outbound mail. Leave blank to inherit from host environment variables.</div>
+                    </span>
+                    <span class="t402-default-hint" id="hintSrcSmtpUser">Default: Host env (SMTP_USER)</span>
+                  </div>
+                  <input type="text" id="settingSmtpUser" class="t402-input" maxlength="200" placeholder="troop402carpool@gmail.com">
                 </div>
-                <input type="password" id="settingSmtpPass" class="t402-input" autocomplete="new-password" placeholder="Leave blank to keep existing password">
-                <div class="admin-secret-meta">
-                  <span id="hintSmtpPass">Status: —</span>
-                  <label><input type="checkbox" id="clearSmtpPass"> Clear stored</label>
+
+                <div class="t402-field">
+                  <div class="t402-label-row">
+                    <span class="t402-info-wrap">
+                      <label class="t402-label t402-info-label" for="settingSmtpPass">SMTP / Gmail App Password (Write-Only)</label>
+                      <button type="button" class="t402-info-btn" aria-label="More info about SMTP Password" aria-expanded="false" aria-controls="tipSmtpPass" aria-describedby="tipSmtpPass">i</button>
+                      <div id="tipSmtpPass" class="t402-tooltip" role="tooltip">Optional encrypted SMTP or Gmail App Password stored in the vault. Leave blank to keep an existing stored password or host env fallback.</div>
+                    </span>
+                  </div>
+                  <input type="password" id="settingSmtpPass" class="t402-input" autocomplete="new-password" placeholder="Leave blank to keep existing password">
+                  <div class="admin-secret-meta">
+                    <span id="hintSmtpPass">Status: —</span>
+                  </div>
                 </div>
               </div>
             </div>
+
             <div class="admin-section-actions">
               <button type="button" class="t402-btn t402-btn-positive" data-save-section="email">💾 Save Email &amp; SMTP</button>
+              <button type="button" class="t402-btn t402-btn-secondary" id="testAdminEmailConnBtn">🔌 Test Email Connection</button>
               <span class="admin-section-status" data-section-status="email" aria-live="polite"></span>
+            </div>
+            <div id="testAdminEmailConnResult" style="margin-top:0.65rem;"></div>
+
+            <div style="margin-top:1.15rem;padding-top:1rem;border-top:1px solid var(--t402-border);">
+              <div style="display:flex;flex-wrap:wrap;gap:0.65rem;align-items:flex-end;">
+                <div class="t402-field" style="margin-bottom:0;flex:1;min-width:240px;">
+                  <label class="t402-label" for="testEmailInput">Send Test Email (defaults to Coordinator Notification Emails)</label>
+                  <input type="email" id="testEmailInput" class="t402-input" placeholder="coordinator@example.com">
+                </div>
+                <button type="button" class="t402-btn t402-btn-primary" id="sendTestEmailBtn">📨 Send Test Email</button>
+              </div>
+              <div id="testEmailResult" style="margin-top:0.75rem;"></div>
             </div>
           </div>
 
-          <!-- Section 5: Advanced (Collapsed by Default) -->
-          <details class="admin-settings-section" data-settings-section="advanced">
-            <summary style="cursor:pointer;font-weight:800;font-size:0.95rem;list-style:none;">🔧 Advanced — Background Cache Lifetimes &amp; TroopWebHost Report ID ▾</summary>
-            <p class="admin-settings-sub" style="margin-top:0.5rem;">Carpool driver lists and rider updates are always live. These optional timers only control how often background lists and service sessions refresh.</p>
+          <!-- Section 5: Advanced (Always Expanded) -->
+          <div class="admin-settings-section" data-settings-section="advanced">
+            <h3>🔧 Advanced — Background Cache Lifetimes &amp; TroopWebHost Report ID</h3>
+            <p class="admin-settings-sub">Carpool driver lists and rider updates are always live. These optional timers control how often background lists and service sessions refresh.</p>
+            <div id="cacheFreshnessLine" style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.85rem;">—</div>
             <div class="admin-settings-stack">
               <div class="t402-field">
                 <div class="t402-label-row">
@@ -866,10 +867,25 @@
             </div>
             <div class="admin-section-actions">
               <button type="button" class="t402-btn t402-btn-positive" data-save-section="advanced">💾 Save Advanced Settings</button>
+              <button type="button" class="t402-btn t402-btn-secondary" id="refreshAllCachesBtn">🔄 Clear &amp; Refresh All Caches</button>
               <span class="admin-section-status" data-section-status="advanced" aria-live="polite"></span>
             </div>
-          </details>
+          </div>
         </form>
+
+        <!-- Read-Only Host Environment Variables (at Bottom of Settings) -->
+        <div class="admin-settings-section" id="hostEnvReadOnlyBox" style="background:#f8fafc;margin-bottom:0;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.5rem;">
+            <h3 style="margin:0;">🔒 Host Environment Variables (Read-Only)</h3>
+            <a id="hostEnvDocsLink" href="https://troop402.github.io/troop-api/configuration/env-vs-settings/" target="_blank" rel="noopener" style="font-size:0.82rem;font-weight:700;color:var(--t402-primary);text-decoration:none;">Why can't I change these? ↗</a>
+          </div>
+          <p class="admin-settings-sub" style="margin-bottom:0.75rem;">
+            Root infrastructure keys live in host env vars (your host environment settings or <code>.env</code>) to preserve a clean security boundary and guarantee owner recovery even if storage or TroopWebHost is unreachable.
+          </p>
+          <div id="hostEnvSummaryGrid" class="admin-host-env-grid">
+            <div style="color:var(--t402-muted);font-size:0.84rem;">Loading host environment status…</div>
+          </div>
+        </div>
       </div>
     </section>
   </main>
@@ -884,6 +900,9 @@
       let overviewData = null;
       let allEvents = [];
       let eventFilter = 'carpool';
+      let rosterMissingFilter = 'all';
+      let rosterMissingMembers = [];
+      let emailFormBaseline = {};
 
       function showAlert(type, html) {
         alertBanner.className = `t402-banner ${type}`;
@@ -1000,18 +1019,34 @@
           });
         }
 
-        // Tab 2: Roster & Cache Inspector
+        // Tab 2: Roster & Contact Data Health
         const ageMin = rc.ageMs != null ? Math.round(rc.ageMs / 60000) : null;
         document.getElementById('rosterCacheMeta').textContent = rc.cachedAt
           ? `Cached at ${fmtTime(rc.cachedAt)} (${ageMin}m ago · TTL ${Math.round((rc.ttlMs || 0) / 3600000)}h)`
           : 'Not yet hydrated in memory.';
 
+        const roles = rc.roleCounts || {};
         document.getElementById('rosterHealthGrid').innerHTML = [
-          { label: 'Scouts / Adults', value: `${rc.scoutsCount || 0} / ${rc.adultsCount || 0}`, sub: 'Active roster members' },
-          { label: 'Linked TWH Logins', value: rc.linkedTwhUsers || 0, sub: `${rc.securityUsersCount || 0} in 45973 map` },
-          { label: 'Security Tasks', value: rc.securityTasksCount || 0, sub: 'TWH 46073 task map' },
-          { label: 'Missing Phone', value: rc.missingPhone || 0, sub: 'Phone login unavailable' },
-          { label: 'Missing Email', value: rc.missingEmail || 0, sub: 'Email alerts unavailable' },
+          {
+            label: 'Total Members',
+            value: rc.totalMembers ?? 0,
+            sub: `${rc.scoutsCount || 0} Scouts · ${rc.adultsCount || 0} Adults`,
+          },
+          {
+            label: 'App Roles',
+            value: `${roles.admin || 0} Adm · ${roles.coordinator || 0} Coord`,
+            sub: `${roles.driver || 0} Drivers · ${roles.viewer || 0} Scouts / Viewers`,
+          },
+          {
+            label: 'Missing Email',
+            value: rc.missingEmail ?? 0,
+            sub: 'Cannot use 6-digit email sign-in',
+          },
+          {
+            label: 'Missing Phone',
+            value: rc.missingPhone ?? 0,
+            sub: 'No phone number on roster',
+          },
         ].map((c) => `
           <div class="t402-stat-card">
             <div class="t402-stat-label">${esc(c.label)}</div>
@@ -1020,16 +1055,10 @@
           </div>
         `).join('');
 
-        const taskBody = document.getElementById('securityTasksBody');
-        const tasks = rc.taskSample || [];
-        taskBody.innerHTML = tasks.length
-          ? tasks.map((t) => `
-              <tr>
-                <td><strong>${esc(t.task)}</strong></td>
-                <td>${(t.roles || []).map((r) => `<span class="admin-badge" style="margin:0.1rem;">${esc(r)}</span>`).join('')}</td>
-              </tr>
-            `).join('')
-          : '<tr><td colspan="2" style="color:var(--t402-muted);">No 46073 security tasks hydrated yet. Click Force Roster Sync.</td></tr>';
+        rosterMissingMembers = Array.isArray(rc.missingContactMembers) ? rc.missingContactMembers : [];
+        const missingCntEl = document.getElementById('rosterMissingAllCnt');
+        if (missingCntEl) missingCntEl.textContent = rosterMissingMembers.length;
+        renderRosterMissing();
 
         // Tab 4: Populate Audit File Select
         const auditSel = document.getElementById('auditFileSelect');
@@ -1041,25 +1070,84 @@
           auditSel.value = prevSel;
         }
 
-        // Tab 5: Notifications
+        // Section 4 (Settings): Email & Notification Status Banner
         const notifBox = document.getElementById('notifDetailsBox');
-        notifBox.className = `t402-banner ${nf.emailEnabled ? 'success' : 'info'}`;
-        notifBox.innerHTML = `
-          <div>
-            <strong>Active Provider:</strong> <code>${esc(nf.provider || 'in-app')}</code>
-            ${nf.from ? ` · <strong>From:</strong> <code>${esc(nf.from)}</code>` : ''}
-            ${nf.smtpHost ? ` · <strong>SMTP Host:</strong> <code>${esc(nf.smtpHost)}</code>` : ''}
-            · <strong>Coordinator Recipients:</strong> ${nf.coordinatorRecipientCount || 0}
-            ${nf.lastDelivery ? `<div style="margin-top:0.35rem;font-size:0.8rem;">Last delivery (${fmtTime(nf.lastDelivery.at)}): ${nf.lastDelivery.delivered ? '✓ Sent' : esc(nf.lastDelivery.error || nf.lastDelivery.skippedReason || 'Skipped')}</div>` : ''}
-          </div>
-        `;
+        if (notifBox) {
+          notifBox.className = `t402-banner ${nf.emailEnabled ? 'success' : 'info'}`;
+          notifBox.innerHTML = `
+            <div>
+              <strong>Active Provider:</strong> <code>${esc(nf.provider || 'in-app')}</code>
+              ${nf.from ? ` · <strong>From:</strong> <code>${esc(nf.from)}</code>` : ''}
+              ${nf.smtpHost ? ` · <strong>SMTP:</strong> <code>${esc(nf.smtpHost)}${nf.smtpPort ? `:${esc(nf.smtpPort)}` : ''}</code>` : ''}
+              ${nf.smtpUser ? ` · <strong>User:</strong> <code>${esc(nf.smtpUser)}</code>` : ''}
+              · <strong>Coordinator Recipients:</strong> ${nf.coordinatorRecipientCount || 0}
+              ${nf.lastDelivery ? `<div style="margin-top:0.35rem;font-size:0.8rem;">Last delivery (${fmtTime(nf.lastDelivery.at)}): ${nf.lastDelivery.delivered ? '✓ Sent' : esc(nf.lastDelivery.error || nf.lastDelivery.skippedReason || 'Skipped')}</div>` : ''}
+            </div>
+          `;
+        }
 
-        // Tab 6: Operational App Settings & Vault
+        // Section 5 (Advanced): Cache freshness summary
+        renderCacheFreshnessLine(data.caches);
+
+        // Tab 5: Operational App Settings & Vault
         updateDocsLinks(data.docsBaseUrl);
         renderHostEnvSummary(data.hostEnvSummary, data.docsBaseUrl);
         if (data.appSettings) {
-          populateSettingsForm(data.appSettings, data.secretsStatus);
+          populateSettingsForm(data.appSettings, data.secretsStatus, nf);
         }
+      }
+
+      function renderCacheFreshnessLine(caches) {
+        const el = document.getElementById('cacheFreshnessLine');
+        if (!el) return;
+        const c = caches || {};
+        el.innerHTML = `In-memory cache timestamps — <strong>Events:</strong> ${esc(fmtTime(c.eventsCachedAt))} · <strong>Roster:</strong> ${esc(fmtTime(c.rosterCachedAt))} · <strong>Adult training:</strong> ${esc(fmtTime(c.adultTrainingCachedAt))} · <strong>Warmed forms:</strong> ${esc(c.warmedFormsCount ?? 0)}`;
+      }
+
+      function renderRosterMissing() {
+        const body = document.getElementById('rosterMissingBody');
+        if (!body) return;
+        if (!overviewData?.rosterCache?.hasInMemorySummary) {
+          body.innerHTML = '<tr><td colspan="4" style="color:var(--t402-muted);">Roster not yet synced. Click <strong>Force Roster Sync</strong> above.</td></tr>';
+          return;
+        }
+        const q = (document.getElementById('rosterMissingSearch')?.value || '').trim().toLowerCase();
+        const filtered = rosterMissingMembers.filter((m) => {
+          if (rosterMissingFilter === 'email' && !m.missingEmail) return false;
+          if (rosterMissingFilter === 'phone' && !m.missingPhone) return false;
+          if (rosterMissingFilter === 'adult' && !m.isAdult) return false;
+          if (rosterMissingFilter === 'scout' && m.isAdult) return false;
+          if (!q) return true;
+          return `${m.displayName || ''} ${m.name || ''} ${m.patrol || ''} ${m.leadership || ''}`.toLowerCase().includes(q);
+        });
+        if (!filtered.length) {
+          body.innerHTML = rosterMissingMembers.length === 0
+            ? '<tr><td colspan="4" style="color:#166534;font-weight:600;">✓ All active roster members have both an email address and phone number on file.</td></tr>'
+            : '<tr><td colspan="4" style="color:var(--t402-muted);">No matching members.</td></tr>';
+          return;
+        }
+        body.innerHTML = filtered.map((m) => {
+          const typeLabel = m.isAdult ? 'Adult' : 'Scout';
+          const detail = [typeLabel, m.patrol || '', m.leadership || ''].filter(Boolean).join(' · ');
+          const missingBadges = [
+            m.missingEmail ? '<span class="admin-badge red" style="margin-right:0.25rem;">Missing Email</span>' : '',
+            m.missingPhone ? '<span class="admin-badge amber">Missing Phone</span>' : '',
+          ].join('');
+          const loginBadge = m.hasTwhLogin
+            ? '<span class="admin-badge green">Linked</span>'
+            : '<span class="admin-badge">No Login</span>';
+          return `
+            <tr>
+              <td>
+                <strong>${esc(m.displayName || m.name)}</strong>
+                ${m.name && m.name !== m.displayName ? `<div style="font-size:0.74rem;color:var(--t402-muted);">${esc(m.name)}</div>` : ''}
+              </td>
+              <td style="font-size:0.8rem;color:var(--t402-muted);">${esc(detail)}</td>
+              <td>${missingBadges}</td>
+              <td>${loginBadge}</td>
+            </tr>
+          `;
+        }).join('');
       }
 
       function updateDocsLinks(docsBaseUrl) {
@@ -1119,25 +1207,33 @@
         `).join('');
       }
 
-      function populateSecretHint(elId, info = {}) {
+      function populateSecretHint(elId, info = {}, envVarName = '') {
         const el = document.getElementById(elId);
         if (!el) return;
         if (info.stored) {
           el.textContent = `Stored encrypted (${info.hint || '••••'})`;
         } else if (info.envFallback) {
-          el.textContent = 'Using environment variable fallback';
+          el.textContent = envVarName ? `Configured via host env (${envVarName})` : 'Configured via host env';
         } else {
           el.textContent = 'Not set';
         }
       }
 
-      function populateSettingsForm(settings = {}, secretsStatus = null) {
+      function setSourceHint(elId, isSaved, hasEnv, defaultLabel) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        if (isSaved) el.textContent = 'Saved in storage';
+        else if (hasEnv) el.textContent = 'From host env';
+        else el.textContent = defaultLabel;
+      }
+
+      function populateSettingsForm(settings = {}, secretsStatus = null, emailStatus = null) {
         const setVal = (id, val) => {
           const el = document.getElementById(id);
           if (el && val !== undefined && val !== null) el.value = String(val);
         };
         setVal('settingEventHorizonDays', settings.eventHorizonDays ?? 180);
-        setVal('settingPastEventGraceHours', settings.pastEventGraceHours ?? 24);
+        setVal('settingPastEventGraceDays', settings.pastEventGraceDays ?? 3);
         setVal('settingDefaultDepartureLocation', settings.defaultDepartureLocation ?? 'Scout Cabin');
         setVal('settingCarpoolExcludeLocations', settings.carpoolExcludeLocations ?? 'CABIN');
         setVal('settingCarpoolExcludeEventTypes', settings.carpoolExcludeEventTypes ?? 'Information Only, Holiday');
@@ -1148,13 +1244,60 @@
         setVal('settingTwhTroopUrl', settings.twhTroopUrl ?? '');
         setVal('settingTwhUsername', settings.twhUsername ?? '');
 
-        setVal('settingEmailProvider', settings.emailProvider ?? 'auto');
-        setVal('settingEmailFrom', settings.emailFrom ?? '');
-        setVal('settingCoordinatorNotifyEmails', settings.coordinatorNotifyEmails ?? '');
-        setVal('settingSmtpHost', settings.smtpHost ?? '');
-        setVal('settingSmtpPort', settings.smtpPort ?? 0);
-        setVal('settingSmtpSecure', settings.smtpSecure ?? 'auto');
-        setVal('settingSmtpUser', settings.smtpUser ?? '');
+        // Email / SMTP: show effective env fallback values when no storage override is saved
+        const envDef = emailStatus?.envDefaults || {};
+        const savedProvider = String(settings.emailProvider || 'auto').trim().toLowerCase();
+        const isSavedProvider = savedProvider && savedProvider !== 'auto';
+        const dispProvider = isSavedProvider ? savedProvider : (envDef.emailProvider || 'auto');
+        setVal('settingEmailProvider', dispProvider);
+        setSourceHint('hintSrcEmailProvider', isSavedProvider, Boolean(envDef.emailProvider && envDef.emailProvider !== 'auto'), 'Default: Auto-detect');
+
+        const savedFrom = String(settings.emailFrom || '').trim();
+        const envFrom = String(envDef.emailFrom || '').trim();
+        const dispFrom = savedFrom || envFrom;
+        setVal('settingEmailFrom', dispFrom);
+        setSourceHint('hintSrcEmailFrom', Boolean(savedFrom), Boolean(envFrom), 'Default: Host env / provider');
+
+        const savedCoord = String(settings.coordinatorNotifyEmails || '').trim();
+        const envCoord = String(envDef.coordinatorNotifyEmails || '').trim();
+        const dispCoord = savedCoord || envCoord;
+        setVal('settingCoordinatorNotifyEmails', dispCoord);
+        setSourceHint('hintSrcCoordinatorNotifyEmails', Boolean(savedCoord), Boolean(envCoord), 'Default: Host env (NOTIFY_COORDINATOR_EMAILS)');
+
+        const savedHost = String(settings.smtpHost || '').trim();
+        const envHost = String(envDef.smtpHost || '').trim();
+        const dispHost = savedHost || envHost;
+        setVal('settingSmtpHost', dispHost);
+        setSourceHint('hintSrcSmtpHost', Boolean(savedHost), Boolean(envHost), 'Default: Host env (SMTP_HOST)');
+
+        const savedPort = Number(settings.smtpPort) > 0 ? Number(settings.smtpPort) : 0;
+        const envPort = Number(envDef.smtpPort) > 0 ? Number(envDef.smtpPort) : 0;
+        const dispPort = savedPort > 0 ? savedPort : envPort;
+        setVal('settingSmtpPort', dispPort);
+        setSourceHint('hintSrcSmtpPort', savedPort > 0, envPort > 0, 'Default: 0 (Auto)');
+
+        const savedSecure = String(settings.smtpSecure || 'auto').trim().toLowerCase();
+        const isSavedSecure = savedSecure && savedSecure !== 'auto';
+        const envSecure = String(envDef.smtpSecure || 'auto').trim().toLowerCase();
+        const dispSecure = isSavedSecure ? savedSecure : (envSecure || 'auto');
+        setVal('settingSmtpSecure', dispSecure);
+        setSourceHint('hintSrcSmtpSecure', isSavedSecure, Boolean(envSecure && envSecure !== 'auto'), 'Default: Auto (TLS on 465)');
+
+        const savedUser = String(settings.smtpUser || '').trim();
+        const envUser = String(envDef.smtpUser || '').trim();
+        const dispUser = savedUser || envUser;
+        setVal('settingSmtpUser', dispUser);
+        setSourceHint('hintSrcSmtpUser', Boolean(savedUser), Boolean(envUser), 'Default: Host env (SMTP_USER)');
+
+        emailFormBaseline = {
+          emailProvider: { isSaved: isSavedProvider, displayed: dispProvider },
+          emailFrom: { isSaved: Boolean(savedFrom), displayed: dispFrom },
+          coordinatorNotifyEmails: { isSaved: Boolean(savedCoord), displayed: dispCoord },
+          smtpHost: { isSaved: Boolean(savedHost), displayed: dispHost },
+          smtpPort: { isSaved: savedPort > 0, displayed: String(dispPort) },
+          smtpSecure: { isSaved: isSavedSecure, displayed: dispSecure },
+          smtpUser: { isSaved: Boolean(savedUser), displayed: dispUser },
+        };
 
         setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
         setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
@@ -1179,9 +1322,22 @@
           }
 
           populateSecretHint('hintTwhPassword', secretsStatus.secrets?.twhPassword);
-          populateSecretHint('hintResendApiKey', secretsStatus.secrets?.resendApiKey);
-          populateSecretHint('hintSmtpPass', secretsStatus.secrets?.smtpPass);
+          populateSecretHint('hintResendApiKey', secretsStatus.secrets?.resendApiKey, 'RESEND_API_KEY');
+          populateSecretHint('hintSmtpPass', secretsStatus.secrets?.smtpPass, envDef.envSmtpPassVar || 'SMTP_PASS');
         }
+        syncAdminEmailFieldVisibility();
+      }
+
+      function syncAdminEmailFieldVisibility() {
+        const provider = String(document.getElementById('settingEmailProvider')?.value || 'auto').toLowerCase();
+        const common = document.getElementById('adminEmailCommonFields');
+        const resendBox = document.getElementById('adminEmailResendFields');
+        const smtpBox = document.getElementById('adminEmailSmtpFields');
+        const disabledNote = document.getElementById('adminEmailDisabledNote');
+        if (disabledNote) disabledNote.style.display = provider === 'in-app' ? 'flex' : 'none';
+        if (common) common.style.display = provider === 'in-app' ? 'none' : 'flex';
+        if (resendBox) resendBox.style.display = (provider === 'resend' || provider === 'auto') ? 'flex' : 'none';
+        if (smtpBox) smtpBox.style.display = (provider === 'smtp' || provider === 'auto') ? 'flex' : 'none';
       }
 
       function readSectionSettingsPayload(sectionKey) {
@@ -1189,7 +1345,7 @@
           return {
             settings: {
               eventHorizonDays: Number(document.getElementById('settingEventHorizonDays').value),
-              pastEventGraceHours: Number(document.getElementById('settingPastEventGraceHours').value),
+              pastEventGraceDays: Number(document.getElementById('settingPastEventGraceDays').value),
               defaultDepartureLocation: document.getElementById('settingDefaultDepartureLocation').value.trim(),
               carpoolExcludeLocations: document.getElementById('settingCarpoolExcludeLocations').value.trim(),
               carpoolExcludeEventTypes: document.getElementById('settingCarpoolExcludeEventTypes').value.trim(),
@@ -1213,24 +1369,32 @@
               twhUsername: document.getElementById('settingTwhUsername').value.trim(),
             },
             secretMap: [
-              { key: 'twhPassword', inputId: 'settingTwhPassword', clearId: 'clearTwhPassword' },
+              { key: 'twhPassword', inputId: 'settingTwhPassword' },
             ],
           };
         }
         if (sectionKey === 'email') {
+          const pickChanged = (field, rawVal, fallbackSentinel) => {
+            const base = emailFormBaseline[field];
+            if (base && !base.isSaved && String(rawVal) === String(base.displayed)) {
+              return fallbackSentinel;
+            }
+            return rawVal;
+          };
+          const portRaw = Number(document.getElementById('settingSmtpPort').value) || 0;
           return {
             settings: {
-              emailProvider: document.getElementById('settingEmailProvider').value,
-              emailFrom: document.getElementById('settingEmailFrom').value.trim(),
-              coordinatorNotifyEmails: document.getElementById('settingCoordinatorNotifyEmails').value.trim(),
-              smtpHost: document.getElementById('settingSmtpHost').value.trim(),
-              smtpPort: Number(document.getElementById('settingSmtpPort').value) || 0,
-              smtpSecure: document.getElementById('settingSmtpSecure').value,
-              smtpUser: document.getElementById('settingSmtpUser').value.trim(),
+              emailProvider: pickChanged('emailProvider', document.getElementById('settingEmailProvider').value, 'auto'),
+              emailFrom: pickChanged('emailFrom', document.getElementById('settingEmailFrom').value.trim(), ''),
+              coordinatorNotifyEmails: pickChanged('coordinatorNotifyEmails', document.getElementById('settingCoordinatorNotifyEmails').value.trim(), ''),
+              smtpHost: pickChanged('smtpHost', document.getElementById('settingSmtpHost').value.trim(), ''),
+              smtpPort: Number(pickChanged('smtpPort', String(portRaw), '0')) || 0,
+              smtpSecure: pickChanged('smtpSecure', document.getElementById('settingSmtpSecure').value, 'auto'),
+              smtpUser: pickChanged('smtpUser', document.getElementById('settingSmtpUser').value.trim(), ''),
             },
             secretMap: [
-              { key: 'resendApiKey', inputId: 'settingResendApiKey', clearId: 'clearResendApiKey' },
-              { key: 'smtpPass', inputId: 'settingSmtpPass', clearId: 'clearSmtpPass' },
+              { key: 'resendApiKey', inputId: 'settingResendApiKey' },
+              { key: 'smtpPass', inputId: 'settingSmtpPass' },
             ],
           };
         }
@@ -1252,22 +1416,17 @@
 
       function readSecretsForMap(secretMap = []) {
         const secrets = {};
-        const clearSecrets = [];
         for (const item of secretMap) {
           const val = document.getElementById(item.inputId)?.value || '';
-          const clear = Boolean(document.getElementById(item.clearId)?.checked);
-          if (clear) clearSecrets.push(item.key);
-          else if (val.trim()) secrets[item.key] = val.trim();
+          if (val.trim()) secrets[item.key] = val.trim();
         }
-        return { secrets, clearSecrets };
+        return { secrets };
       }
 
       function clearSectionSecretInputs(secretMap = []) {
         for (const item of secretMap) {
           const input = document.getElementById(item.inputId);
           if (input) input.value = '';
-          const clearCb = document.getElementById(item.clearId);
-          if (clearCb) clearCb.checked = false;
         }
       }
 
@@ -1294,7 +1453,7 @@
             updateDocsLinks(data.docsBaseUrl);
             renderHostEnvSummary(data.hostEnvSummary, data.docsBaseUrl);
           }
-          if (data?.settings) populateSettingsForm(data.settings, data.secretsStatus);
+          if (data?.settings) populateSettingsForm(data.settings, data.secretsStatus, data.emailStatus);
         } catch {}
       }
 
@@ -1357,7 +1516,7 @@
             : '';
           const toggleNext = hasCarpool ? 'false' : (ev.isCarpoolHeuristic ? 'auto' : 'true');
           const toggleBtn = hasCarpool
-            ? `<button type="button" class="t402-btn t402-btn-danger" style="min-height:34px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-ev-toggle="${id}" data-next="false">🚫 No Carpool</button>`
+            ? `<button type="button" class="t402-btn t402-btn-danger" style="min-height:34px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-ev-toggle="${id}" data-next="false">❌ No Carpool</button>`
             : `<button type="button" class="t402-btn t402-btn-positive" style="min-height:34px;padding:0.25rem 0.6rem;font-size:0.78rem;" data-ev-toggle="${id}" data-next="${toggleNext}">+ Add Carpool</button>`;
           const tools = hasCarpool
             ? `
@@ -1563,7 +1722,7 @@
             const res = await window.TroopAuth.apiFetch('/api/roster/summary?forceRefresh=true');
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
           });
-          showAlert('success', '<strong>✓ Roster & TWH 45973/46073 security maps refreshed.</strong>');
+          showAlert('success', '<strong>✓ Roster &amp; permissions refreshed.</strong>');
           await loadOverview();
         } catch (err) {
           showAlert('danger', `Roster sync failed: ${esc(err.message || err)}`);
@@ -1584,6 +1743,59 @@
           await loadOverview();
         } catch (err) {
           showAlert('danger', `Prune failed: ${esc(err.message || err)}`);
+        }
+      });
+
+      document.querySelectorAll('#rosterMissingFilterPills .t402-filter-pill').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('#rosterMissingFilterPills .t402-filter-pill').forEach((b) => b.classList.remove('active'));
+          btn.classList.add('active');
+          rosterMissingFilter = btn.getAttribute('data-missing-filter') || 'all';
+          renderRosterMissing();
+        });
+      });
+      document.getElementById('rosterMissingSearch')?.addEventListener('input', renderRosterMissing);
+
+      document.getElementById('refreshAllCachesBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('refreshAllCachesBtn');
+        const statusEl = document.querySelector('[data-section-status="advanced"]');
+        btn.disabled = true;
+        if (statusEl) {
+          statusEl.className = 'admin-section-status';
+          statusEl.textContent = 'Clearing & refreshing caches…';
+        }
+        try {
+          const data = await window.TroopAuth.trackSync('Refreshing all caches…', async () => {
+            const res = await window.TroopAuth.apiFetch('/api/admin/caches/refresh', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: '{}',
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+            return json;
+          });
+          renderCacheFreshnessLine(data.caches);
+          const failures = Object.entries(data.refreshed || {})
+            .filter(([, v]) => v && v.ok === false)
+            .map(([k, v]) => `${k}: ${v.error}`);
+          if (statusEl) {
+            if (failures.length) {
+              statusEl.className = 'admin-section-status err';
+              statusEl.textContent = `Caches cleared (${failures.join('; ')})`;
+            } else {
+              statusEl.className = 'admin-section-status ok';
+              statusEl.textContent = '✓ All caches cleared and refreshed.';
+            }
+          }
+          await Promise.all([loadOverview(), loadEvents(false)]);
+        } catch (err) {
+          if (statusEl) {
+            statusEl.className = 'admin-section-status err';
+            statusEl.textContent = `Refresh failed: ${err.message || err}`;
+          }
+        } finally {
+          btn.disabled = false;
         }
       });
 
@@ -1648,20 +1860,19 @@
           statusEl.textContent = 'Saving…';
         }
         try {
-          const { secrets, clearSecrets } = readSecretsForMap(payloadSpec.secretMap);
+          const { secrets } = readSecretsForMap(payloadSpec.secretMap);
           const res = await window.TroopAuth.apiFetch('/api/admin/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               settings: payloadSpec.settings,
               secrets,
-              clearSecrets,
             }),
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           clearSectionSecretInputs(payloadSpec.secretMap);
-          if (data.settings) populateSettingsForm(data.settings, data.secretsStatus);
+          if (data.settings) populateSettingsForm(data.settings, data.secretsStatus, data.emailStatus);
           if (statusEl) {
             statusEl.className = 'admin-section-status ok';
             statusEl.textContent = '✓ Saved and applied immediately.';
@@ -1688,6 +1899,27 @@
         e.preventDefault();
         const activeSection = document.activeElement?.closest?.('[data-settings-section]')?.getAttribute('data-settings-section') || 'general';
         saveSettingsSection(activeSection);
+      });
+
+      document.getElementById('settingEmailProvider')?.addEventListener('change', syncAdminEmailFieldVisibility);
+
+      document.getElementById('testAdminEmailConnBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('testAdminEmailConnBtn');
+        const out = document.getElementById('testAdminEmailConnResult');
+        btn.disabled = true;
+        btn.textContent = 'Testing connection…';
+        out.innerHTML = '<div class="t402-banner info">Testing configured outbound email transport…</div>';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/email/test', { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          out.innerHTML = `<div class="t402-banner success"><div><strong>✓ Email transport ready:</strong> ${esc(data.message || `Connected (${data.provider})`)}</div></div>`;
+        } catch (err) {
+          out.innerHTML = `<div class="t402-banner danger"><div><strong>Email connection test failed:</strong> ${esc(err.message || err)}</div></div>`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '🔌 Test Email Connection';
+        }
       });
 
       document.getElementById('testTwhBtn').addEventListener('click', async () => {

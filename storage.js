@@ -155,7 +155,7 @@ export function createStorage(options = {}) {
     if (!Array.isArray(items)) return [];
     return items
       .filter((item) => item.type === 'file' && item.name !== '.gitkeep')
-      .map((item) => ({ path: item.path, name: item.name, sha: item.sha }));
+      .map((item) => ({ path: item.path, name: item.name, sha: item.sha, size: Number(item.size) || 0 }));
   }
 
   async function githubPutFile(relPath, contentStr, message, expectedSha = undefined) {

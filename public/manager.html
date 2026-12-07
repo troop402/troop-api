@@ -445,7 +445,7 @@
       <!-- Filter Pills -->
       <div class="filter-pills">
         <button id="filterCarpoolBtn" class="filter-pill active" onclick="setFilter('carpool')">
-          🏕️ Carpool Events (<span id="carpoolEventsCount">...</span>)
+          🦉 Carpool Events (<span id="carpoolEventsCount">...</span>)
         </button>
         <button id="filterAllBtn" class="filter-pill" onclick="setFilter('all')">
           📋 All Events (<span id="allEventsCount">...</span>)
@@ -489,7 +489,7 @@
             📥 Legacy Spreadsheet (.xlsx)
           </button>
           <button id="toggleCarpoolSettingBtn" type="button" class="btn" style="font-size: 0.9rem; padding: 0.65rem 0.95rem;" onclick="toggleSelectedEventCarpool()">
-            🚫 No Carpool
+            ❌ No Carpool
           </button>
         </div>
       </div>
@@ -846,7 +846,7 @@
       if (!btn || !ev) return;
       if (hasCarpool) {
         btn.className = 't402-btn t402-btn-danger';
-        btn.textContent = '🚫 No Carpool';
+        btn.textContent = '❌ No Carpool';
         btn.title = 'Mark this event as not providing troop carpool';
       } else {
         btn.className = 't402-btn t402-btn-positive';

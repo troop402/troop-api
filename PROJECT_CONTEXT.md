@@ -635,3 +635,13 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   3. **Future Email Notifications Expansion**:
      - Direct driver-to-driver conflict/change alerts and event-day reminder emails (beyond coordinator conflict alerts) when ready.
 
+### 9.36 Threaded Email Notifications, OTP Detectability & Future Notification Center Vision
+* **Threaded Email Headers (`notifications.js` → `buildThreadHeaders`)**:
+  - `sendEmail()` supports optional `threadKey` and `threadTopic` parameters to emit standard RFC 5322 `In-Reply-To` and `References` anchor headers (`<thread-<slug>@<senderDomain>>`) plus Outlook `Thread-Topic` headers across both Resend HTTPS and Nodemailer SMTP transports.
+  - Current topic threads are `login` (6-digit sign-in & setup verification codes), `event-<eventId>` (all reminders, alerts, and reassignment conflict notifications for a given event), and `general` (admin/system/future general alerts). Using deterministic per-topic anchor IDs avoids persisting per-user Message-ID trees while remaining shared-inbox friendly.
+  - **Gmail Threading Caveat:** Apple Mail, Outlook, and Thunderbird group by `References`/`In-Reply-To`, whereas Gmail requires **matching subjects** in addition to `References` to merge emails into one thread. When unique values are placed in the subject for mobile glanceability (such as `Security Code: ######`), Gmail will split those messages across separate threads even with matching headers.
+* **OTP Email Compatibility (`POST /api/auth/login/email/start`, `POST /api/setup/owner-email/start`)**:
+  - Verification subjects use `Security Code: ######` (omitting site names so the code stays visible on mobile lock screens/notifications), and email bodies use `Troop 402 API` branding with `"security code"`, `OTP` in the footer, and one **contiguous** 6-digit block (`123456`, never space-split `123 456`) placed on its own line/block in both `text/plain` and `text/html` so Gmail/iOS/Android copy-code heuristics detect it reliably.
+* **Future Vision — Centralized User Notification Center**:
+  - Longer term, expand `notifications.js` + storage into a centralized multi-channel user notification system covering both **threaded outbound email** (`login`, `event-<id>`, `compliance`/`general`) and **displayable/dismissible in-app notifications** — for example: adult Youth Protection / CA AB 506 training renewal alerts, annual Scout/Adult registration & dues renewals, event departure reminders, and carpool reassignment notices.
+

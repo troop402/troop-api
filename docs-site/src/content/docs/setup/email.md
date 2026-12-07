@@ -67,14 +67,14 @@ EMAIL_FROM=Troop 402 Carpool <carpool@example.com>
 
 ## Overriding Email Settings After Setup (No Restart Needed)
 
-Once setup completes, Site Admins can switch providers or update `RESEND_API_KEY` / `SMTP_PASS` live from **⚙️ Admin Console → Settings → Outbound Email Overrides**. Vault overrides save encrypted inside `config/secrets.enc.json` and take effect immediately without restarting the server. Host environment variables remain an automatic fallback if vault storage is unavailable.
+Once setup completes, Site Admins can inspect host environment defaults or switch providers / update `RESEND_API_KEY` and `SMTP_PASS` live from **⚙️ Admin Console → Settings → ✉️ Email & SMTP Transport**. Vault overrides save encrypted inside `config/secrets.enc.json` and take effect immediately without restarting the server. Host environment variables remain an automatic fallback when overrides are blank.
 
 ---
 
 ## Troubleshooting Email Delivery
 
 - **Test in `/setup` Phase 2:** Click **🔌 Test Email Connection** next to the verification form to check SMTP/Resend connectivity (10-second fail-fast timeout) without consuming verification code rate limits, or expand **Troubleshoot / Re-encrypt Email Env Vars** to replace a credential.
-- **Test in Admin Console:** Open `/admin.html` → **✉️ Notifications** → **Send Test Email**.
+- **Test in Admin Console:** Open `/admin.html` → **⚙️ Settings** → **✉️ Email & SMTP Transport** → click **🔌 Test Email Connection** or **📨 Send Test Email**.
 - **Timeouts on SMTP ports `25`, `465`, or `587`:** Several free PaaS hosts block outbound standard SMTP ports. Switch to alternate port `2525` where supported, use an HTTPS email provider, or deploy on a host that permits `465`/`587` — see [Hosting & Email Options](/troop-api/setup/hosting/).
 - **Resend 403 / Sandbox errors:** Ensure `EMAIL_FROM` uses a verified domain in Resend (or `onboarding@resend.dev` when sending only to your Resend account email).
 - **Gmail `Username and Password not accepted`:** Standard account passwords do not work with SMTP — create a 16-character Google App Password instead.
