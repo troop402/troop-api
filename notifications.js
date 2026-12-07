@@ -50,6 +50,28 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+export function buildThreadHeaders({ threadKey, threadTopic, from } = {}) {
+  if (!threadKey) return null;
+  const slug = String(threadKey)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  if (!slug) return null;
+
+  const domainMatch = String(from || '').match(/@([a-z0-9.-]+\.[a-z]{2,})/i);
+  const domain = domainMatch ? domainMatch[1].toLowerCase() : 'troop402.org';
+  const anchorId = `<thread-${slug}@${domain}>`;
+  const headers = {
+    'In-Reply-To': anchorId,
+    References: anchorId,
+  };
+  if (threadTopic && String(threadTopic).trim()) {
+    headers['Thread-Topic'] = String(threadTopic).trim();
+  }
+  return { anchorId, headers };
+}
+
 export function createNotifier(env = process.env, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
   const createTransportImpl = deps.createTransport || nodemailer.createTransport.bind(nodemailer);
@@ -118,6 +140,26 @@ export function createNotifier(env = process.env, deps = {}) {
     const envSmtpPass = (smtpPassCheck.status === 'ok' ? String(smtpPassCheck.value || '').trim() : '') || gmailAppPass;
     const smtpPass = String(ov.smtpPass || envSmtpPass || '').trim();
 
+    // Non-secret host environment fallback values for Admin Console visibility
+    const envSmtpUser = String(env.SMTP_USER || gmailUser || '').trim();
+    const envIsGmail = envSmtpUser.toLowerCase().endsWith('@gmail.com') || Boolean(gmailUser);
+    const envSmtpHost = String(env.SMTP_HOST || (envIsGmail ? 'smtp.gmail.com' : '')).trim();
+    const envSmtpPort = env.SMTP_PORT
+      ? (parseInt(env.SMTP_PORT, 10) || 0)
+      : (envSmtpHost === 'smtp.gmail.com' ? 465 : (envSmtpHost ? 587 : 0));
+    const envSmtpSecure = env.SMTP_SECURE !== undefined
+      ? (String(env.SMTP_SECURE).toLowerCase() === 'true' ? 'true' : 'false')
+      : (envSmtpPort === 465 ? 'true' : (envSmtpPort ? 'false' : 'auto'));
+    const envEmailFrom = String(env.EMAIL_FROM || envSmtpUser || '').trim();
+    const envCoordinatorEmails = parseEmailList(env.NOTIFY_COORDINATOR_EMAILS || '').join(', ');
+    const envForcedProvider = String(env.EMAIL_PROVIDER || '').trim().toLowerCase();
+    const envProvider = envForcedProvider
+      ? (envForcedProvider === 'none' ? 'in-app' : (envForcedProvider === 'gmail' ? 'smtp' : envForcedProvider))
+      : (envResendKey ? 'resend' : (envSmtpHost && envSmtpUser && envSmtpPass ? 'smtp' : 'auto'));
+    const envSmtpPassVar = (smtpPassCheck.status === 'ok' && smtpPassCheck.value)
+      ? 'SMTP_PASS'
+      : (gmailAppPass ? 'GMAIL_APP_PASSWORD' : null);
+
     const hasResend = Boolean(resendApiKey);
     const hasSmtp = Boolean(smtpHost && smtpUser && smtpPass);
 
@@ -137,7 +179,7 @@ export function createNotifier(env = process.env, deps = {}) {
       ov.emailFrom
       || env.EMAIL_FROM
       || (provider === 'smtp' ? smtpUser : '')
-      || 'Troop 402 Carpool <onboarding@resend.dev>',
+      || 'Troop 402 API <onboarding@resend.dev>',
     ).trim();
 
     const coordinatorEmails = parseEmailList(env.NOTIFY_COORDINATOR_EMAILS || '');
@@ -155,6 +197,16 @@ export function createNotifier(env = process.env, deps = {}) {
       from,
       coordinatorEmails,
       envSecretIssues,
+      envProvider,
+      envEmailFrom,
+      envSmtpHost,
+      envSmtpPort,
+      envSmtpSecure,
+      envSmtpUser,
+      envCoordinatorEmails,
+      hasEnvResendApiKey: Boolean(envResendKey),
+      hasEnvSmtpPass: Boolean(envSmtpPass),
+      envSmtpPassVar,
     };
   }
 
@@ -181,16 +233,41 @@ export function createNotifier(env = process.env, deps = {}) {
       },
       from: cfg.provider !== 'in-app' ? cfg.from : null,
       smtpHost: cfg.provider === 'smtp' ? cfg.smtpHost : null,
+      smtpPort: cfg.provider === 'smtp' ? cfg.smtpPort : null,
+      smtpSecure: cfg.provider === 'smtp' ? cfg.smtpSecure : null,
+      smtpUser: cfg.provider === 'smtp' ? cfg.smtpUser : null,
       coordinatorRecipientCount: mergedRecipients.length,
       coordinatorRecipients: mergedRecipients,
       envSecretIssues: cfg.envSecretIssues,
       lastDelivery,
+      effective: {
+        provider: cfg.provider,
+        from: cfg.from,
+        smtpHost: cfg.smtpHost,
+        smtpPort: cfg.smtpPort,
+        smtpSecure: cfg.smtpSecure ? 'true' : 'false',
+        smtpUser: cfg.smtpUser,
+        coordinatorEmails: mergedRecipients.join(', '),
+      },
+      envDefaults: {
+        emailProvider: cfg.envProvider,
+        emailFrom: cfg.envEmailFrom,
+        smtpHost: cfg.envSmtpHost,
+        smtpPort: cfg.envSmtpPort,
+        smtpSecure: cfg.envSmtpSecure,
+        smtpUser: cfg.envSmtpUser,
+        coordinatorNotifyEmails: cfg.envCoordinatorEmails,
+        hasEnvResendApiKey: cfg.hasEnvResendApiKey,
+        hasEnvSmtpPass: cfg.hasEnvSmtpPass,
+        envSmtpPassVar: cfg.envSmtpPassVar,
+      },
     };
   }
 
-  async function sendEmail({ to, subject, text, html }) {
+  async function sendEmail({ to, subject, text, html, threadKey, threadTopic }) {
     const cfg = resolveConfig();
     const recipients = Array.isArray(to) ? to.filter((e) => e && e.includes('@')) : parseEmailList(to);
+    const thread = buildThreadHeaders({ threadKey, threadTopic, from: cfg.from });
 
     if (cfg.provider === 'in-app') {
       lastDelivery = {
@@ -228,6 +305,7 @@ export function createNotifier(env = process.env, deps = {}) {
             subject,
             text,
             html,
+            ...(thread ? { headers: thread.headers } : {}),
           }),
           signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
         });
@@ -265,6 +343,11 @@ export function createNotifier(env = process.env, deps = {}) {
         subject,
         text,
         html,
+        ...(thread ? {
+          inReplyTo: thread.anchorId,
+          references: thread.anchorId,
+          ...(thread.headers['Thread-Topic'] ? { headers: { 'Thread-Topic': thread.headers['Thread-Topic'] } } : {}),
+        } : {}),
       });
 
       lastDelivery = {
@@ -301,7 +384,7 @@ export function createNotifier(env = process.env, deps = {}) {
     const evLabel = eventTitle ? `${eventTitle} (#${eventId})` : `Event #${eventId}`;
     const actorName = actor.name || driverName || 'A driver';
 
-    const subject = `[Troop 402 Carpool] Reassignment Conflict on ${evLabel}`;
+    const subject = `[Troop 402 API] Reassignment Conflict on ${evLabel}`;
     const lines = [
       `A driver self-service update flagged a carpool reassignment conflict on ${evLabel}.`,
       '',
@@ -336,6 +419,8 @@ export function createNotifier(env = process.env, deps = {}) {
       subject,
       text: lines.join('\n'),
       html,
+      threadKey: `event-${eventId}`,
+      threadTopic: eventTitle ? `Troop 402 API — ${eventTitle} (#${eventId})` : `Troop 402 API — Event #${eventId}`,
     });
   }
 

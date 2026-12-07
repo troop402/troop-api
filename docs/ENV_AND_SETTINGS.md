@@ -38,5 +38,5 @@ All operational settings save independently per section with zero restart, ship 
 
 - **TroopWebHost Connection (`config/app-settings.json` + encrypted `twhPassword`):** stored strictly in persistent storage (never read from plaintext host env vars outside automated test suites): troop URL, service account username, and encrypted password.
 - **Email Overrides:** `emailProvider`, `emailFrom`, SMTP host/port/TLS/user, and encrypted `resendApiKey` / `smtpPass` vault overrides.
-- **Outings & Carpool Rules:** `eventHorizonDays`, `pastEventGraceHours`, `defaultDepartureLocation`, `carpoolExcludeLocations`, `carpoolExcludeEventTypes`, `coordinatorNotifyEmails`.
+- **Outings & Carpool Rules:** `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, `carpoolExcludeLocations`, `carpoolExcludeEventTypes`, `coordinatorNotifyEmails`.
 - **Auth & Caching:** `sessionMaxAgeDays`, `enablePhoneLogin`, `eventsCacheTtlMinutes`, `rosterCacheTtlHours`, `adultTrainingCacheTtlMinutes`, `eventFormWarmupTtlMinutes`, `twhSessionTtlMinutes`.

@@ -1480,7 +1480,7 @@
           <!-- Navigation -->
           <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
             <button type="button" id="coordHistoryBtn" class="btn" onclick="openCoordinatorHistoryDrawer()" title="View timestamped audit log and TWH snapshots for this event">🕒 History</button>
-            <button type="button" id="coordCarpoolToggleBtn" class="btn" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">🚫 No Carpool</button>
+            <button type="button" id="coordCarpoolToggleBtn" class="btn" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">❌ No Carpool</button>
             <button type="button" id="refreshBtn" class="btn" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">🔄 Refresh</button>
             <a id="viewCarpoolLink" href="#" class="btn">🚗 Carpool View</a>
             <a id="twhSignupLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View or edit sign-ups on Website">🌐 Website Sign-Ups ↗</a>
@@ -3134,7 +3134,7 @@
           btn.style.minHeight = '34px';
           btn.style.padding = '0.3rem 0.7rem';
           btn.style.fontSize = '0.82rem';
-          btn.textContent = '🚫 No Carpool';
+          btn.textContent = '❌ No Carpool';
           btn.title = 'Mark this event as not providing troop carpool';
         } else {
           btn.className = 't402-btn t402-btn-positive';

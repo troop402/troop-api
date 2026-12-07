@@ -61,5 +61,5 @@ Everything outside root bootstrap config lives in persistent storage and updates
 | :--- | :--- | :--- |
 | **TroopWebHost Credentials** *(storage-only, no host env fallback)* | `app-settings.json` + `secrets.enc.json` | `twhTroopUrl`, `twhUsername`, encrypted `twhPassword` |
 | **Email Provider Overrides** | `app-settings.json` + `secrets.enc.json` | `emailProvider`, `emailFrom`, SMTP settings, encrypted `resendApiKey` / `smtpPass` |
-| **Outings & Carpool Rules** | `app-settings.json` | `eventHorizonDays`, `pastEventGraceHours`, `defaultDepartureLocation`, exclusion filters |
+| **Outings & Carpool Rules** | `app-settings.json` | `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, exclusion filters |
 | **Authentication & Cache Lifetimes** | `app-settings.json` | `sessionMaxAgeDays`, `enablePhoneLogin`, roster/event/form cache intervals |

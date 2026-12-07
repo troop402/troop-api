@@ -563,7 +563,7 @@ const ROSTER_CACHE_TTL_MS = process.env.ROSTER_CACHE_TTL_MS !== undefined
 const APP_SETTINGS_PATH = 'config/app-settings.json';
 const DEFAULT_APP_SETTINGS = {
   eventHorizonDays: 180,
-  pastEventGraceHours: 24,
+  pastEventGraceDays: 3,
   defaultDepartureLocation: 'Scout Cabin',
   coordinatorNotifyEmails: '',
   eventsCacheTtlMinutes: 120,
@@ -587,7 +587,7 @@ const DEFAULT_APP_SETTINGS = {
   setupCompletedAt: null,
 };
 
-let runtimePastEventGraceHours = DEFAULT_APP_SETTINGS.pastEventGraceHours;
+let runtimePastEventGraceDays = DEFAULT_APP_SETTINGS.pastEventGraceDays;
 let TWH_SESSION_TTL_MS = DEFAULT_APP_SETTINGS.twhSessionTtlMinutes * 60 * 1000; // configurable via app-settings
 let EVENT_FORM_TTL_MS = DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes * 60 * 1000; // configurable via app-settings
 let cachedAppSettings = null;
@@ -645,7 +645,7 @@ function normalizeAppSettings(raw = {}) {
 
   return {
     eventHorizonDays: clampIntSetting(src.eventHorizonDays, DEFAULT_APP_SETTINGS.eventHorizonDays, 14, 365),
-    pastEventGraceHours: clampIntSetting(src.pastEventGraceHours, DEFAULT_APP_SETTINGS.pastEventGraceHours, 0, 168),
+    pastEventGraceDays: clampIntSetting(src.pastEventGraceDays, DEFAULT_APP_SETTINGS.pastEventGraceDays, 0, 30),
     defaultDepartureLocation: depLoc || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
     coordinatorNotifyEmails: String(src.coordinatorNotifyEmails ?? DEFAULT_APP_SETTINGS.coordinatorNotifyEmails).trim().slice(0, 500),
     eventsCacheTtlMinutes: clampIntSetting(src.eventsCacheTtlMinutes, DEFAULT_APP_SETTINGS.eventsCacheTtlMinutes, 5, 1440),
@@ -672,7 +672,7 @@ function normalizeAppSettings(raw = {}) {
 
 function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {}) {
   const norm = normalizeAppSettings(settings);
-  runtimePastEventGraceHours = norm.pastEventGraceHours;
+  runtimePastEventGraceDays = norm.pastEventGraceDays;
   cache.eventsTtlMs = norm.eventsCacheTtlMinutes * 60 * 1000;
   cache.adultTrainingTtlMs = norm.adultTrainingCacheTtlMinutes * 60 * 1000;
   if (overrideRosterEnv || process.env.ROSTER_CACHE_TTL_MS === undefined) {
@@ -1095,7 +1095,7 @@ async function saveAppSettings(patch = {}, actor = {}, { allowSetupComplete = fa
     prev.carpoolExcludeLocations !== merged.carpoolExcludeLocations
     || prev.carpoolExcludeEventTypes !== merged.carpoolExcludeEventTypes
     || prev.eventHorizonDays !== merged.eventHorizonDays
-    || prev.pastEventGraceHours !== merged.pastEventGraceHours
+    || prev.pastEventGraceDays !== merged.pastEventGraceDays
   ) {
     cache.events = null;
     cache.eventsTimestamp = 0;
@@ -2406,11 +2406,11 @@ function parseKeywordList(raw, fallback = []) {
   return s.split(',').map((item) => item.trim()).filter(Boolean);
 }
 
-async function fetchUpcomingEvents({ days = DEFAULT_APP_SETTINGS.eventHorizonDays, forceRefresh = false, pastEventGraceHours } = {}) {
+async function fetchUpcomingEvents({ days = DEFAULT_APP_SETTINGS.eventHorizonDays, forceRefresh = false, pastEventGraceDays } = {}) {
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
   const excludeLocationTerms = parseKeywordList(appSettings.carpoolExcludeLocations, ['CABIN']).map((t) => t.toUpperCase());
   const excludeTypeTerms = parseKeywordList(appSettings.carpoolExcludeEventTypes, ['Information Only', 'Holiday']).map((t) => t.toUpperCase());
-  const effectiveGrace = pastEventGraceHours !== undefined ? pastEventGraceHours : appSettings.pastEventGraceHours;
+  const effectiveGrace = pastEventGraceDays !== undefined ? pastEventGraceDays : appSettings.pastEventGraceDays;
   const isEventsFresh = Boolean(cache.events) && Date.now() - cache.eventsTimestamp < cache.eventsTtlMs;
   if (!forceRefresh && isEventsFresh) {
     return filterEventsByDays(cache.events, days, effectiveGrace);
@@ -2520,13 +2520,13 @@ async function fetchUpcomingEvents({ days = DEFAULT_APP_SETTINGS.eventHorizonDay
   }
 }
 
-function filterEventsByDays(events, days, pastEventGraceHours = 24) {
+function filterEventsByDays(events, days, pastEventGraceDays = 3) {
   if (!days || days <= 0) return events;
   const now = new Date();
-  const graceHours = Number.isFinite(Number(pastEventGraceHours)) ? Math.max(0, Number(pastEventGraceHours)) : 24;
-  // Retain events in progress and through configurable grace hours after their end date
-  const cutoffDate = new Date(now.getTime() - graceHours * 60 * 60 * 1000);
-  if (graceHours >= 24) {
+  const graceDays = Number.isFinite(Number(pastEventGraceDays)) ? Math.max(0, Number(pastEventGraceDays)) : 3;
+  // Retain events in progress and through configurable grace days after their end date
+  const cutoffDate = new Date(now.getTime() - graceDays * 24 * 60 * 60 * 1000);
+  if (graceDays > 0) {
     cutoffDate.setHours(0, 0, 0, 0);
   }
 
@@ -5026,19 +5026,26 @@ app.post('/api/setup/owner-email/start', async (req, res) => {
       createdAt: now,
     });
 
-    const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
     const sendRes = await notifier.sendEmail({
       to: email,
-      subject: `Troop 402 Setup Owner Verification Code: ${code}`,
-      text: `Your Troop 402 Carpool initial setup verification code is: ${code}\n\nEnter this 6-digit code in the setup wizard within 15 minutes to confirm Owner Email (${ownerEmail}) and continue setup.`,
+      subject: `Security Code: ${code}`,
+      text: [
+        'Your Troop 402 API initial setup security code is:',
+        '',
+        code,
+        '',
+        `Enter this 6-digit one-time passcode (OTP) in the setup wizard within 15 minutes to confirm Owner Email (${ownerEmail}) and continue setup.`,
+      ].join('\n'),
       html: `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:460px;">
-          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 Setup Verification</h2>
-          <p style="margin:0 0 14px;">Enter this 6-digit verification code to confirm <strong>OWNER_EMAIL</strong> and continue initial setup:</p>
-          <div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${formattedCode}</div>
-          <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This code expires in 15 minutes and can only be used once.</p>
+          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 API Setup Security Code</h2>
+          <p style="margin:0 0 14px;">Your Troop 402 API initial setup security code is:</p>
+          <div style="font-size:28px;font-weight:800;letter-spacing:4px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${code}</div>
+          <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This 6-digit one-time passcode (OTP) expires in 15 minutes and can only be used once.</p>
         </div>
       `.trim(),
+      threadKey: 'login',
+      threadTopic: 'Troop 402 API Sign-In',
     });
 
     if (!sendRes || !sendRes.delivered) {
@@ -5449,19 +5456,28 @@ app.post('/api/auth/login/email/start', async (req, res) => {
       createdAt: now,
     });
 
-    const formattedCode = `${code.slice(0, 3)} ${code.slice(3)}`;
     const sendRes = await notifier.sendEmail({
       to: email,
-      subject: `Your Troop 402 Carpool Sign-In Code: ${code}`,
-      text: `Your Troop 402 Carpool verification code is: ${code}\n\nEnter this 6-digit code in your browser within 15 minutes to sign in.\n\nIf you did not request this code, you can safely ignore this email.`,
+      subject: `Security Code: ${code}`,
+      text: [
+        'Your Troop 402 API security code is:',
+        '',
+        code,
+        '',
+        'This 6-digit one-time passcode (OTP) expires in 15 minutes and can only be used once.',
+        '',
+        'If you did not request this code, you can safely ignore this email.',
+      ].join('\n'),
       html: `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:460px;">
-          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 Carpool Sign-In</h2>
-          <p style="margin:0 0 14px;">Enter this 6-digit verification code to sign in:</p>
-          <div style="font-size:28px;font-weight:800;letter-spacing:6px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${formattedCode}</div>
-          <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This code expires in 15 minutes and can only be used once. If you did not request it, you can ignore this email.</p>
+          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 API Security Code</h2>
+          <p style="margin:0 0 14px;">Your Troop 402 API security code is:</p>
+          <div style="font-size:28px;font-weight:800;letter-spacing:4px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${code}</div>
+          <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This 6-digit one-time passcode (OTP) expires in 15 minutes and can only be used once. If you did not request it, you can ignore this email.</p>
         </div>
       `.trim(),
+      threadKey: 'login',
+      threadTopic: 'Troop 402 API Sign-In',
     });
 
     if (!sendRes || !sendRes.delivered) {
@@ -6092,7 +6108,7 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
 
   try {
     const [rawEvents, settings, existingSidecarIds] = await Promise.all([
-      fetchUpcomingEvents({ days, forceRefresh, pastEventGraceHours: appSettings.pastEventGraceHours }),
+      fetchUpcomingEvents({ days, forceRefresh, pastEventGraceDays: appSettings.pastEventGraceDays }),
       readEventSettings(),
       storage.listEventStateIds().catch(() => new Set()),
     ]);
@@ -6227,7 +6243,7 @@ app.get('/api/events/my-signups', requireAppAuth, async (req, res) => {
 
   try {
     const [rawEvents, eventSettings, existingSidecarIds] = await Promise.all([
-      fetchUpcomingEvents({ days, forceRefresh: false, pastEventGraceHours: appSettings.pastEventGraceHours }),
+      fetchUpcomingEvents({ days, forceRefresh: false, pastEventGraceDays: appSettings.pastEventGraceDays }),
       readEventSettings(),
       storage.listEventStateIds().catch(() => new Set()),
     ]);
@@ -6514,7 +6530,7 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
       getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
     ]);
     const setting = settings[String(eventId)] || null;
-    const cachedEv = (cache.upcomingEvents?.events || []).find((e) => String(e.id) === String(eventId));
+    const cachedEv = (Array.isArray(cache.events) ? cache.events : []).find((e) => String(e.id) === String(eventId));
     const isCarpoolHeuristic = cachedEv
       ? Boolean(cachedEv.isCarpoolCandidate)
       : (carpool.meta && typeof carpool.meta.isCarpoolCandidate === 'boolean' ? carpool.meta.isCarpoolCandidate : true);
@@ -7618,35 +7634,62 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
     ]);
     const appSettings = runtimeCfg.settings;
 
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+
     const summary = cache.rosterSummary;
-    const members = summary?.members || [];
+    const uniqueMembers = summary?.membersByName instanceof Map
+      ? Array.from(new Set(summary.membersByName.values()))
+      : [];
     const roleCounts = { admin: 0, coordinator: 0, driver: 0, viewer: 0 };
     let missingPhone = 0;
     let missingEmail = 0;
     let linkedTwhUsers = 0;
+    const missingContactMembers = [];
 
-    for (const m of members) {
-      const caps = resolveUserCapabilities(m, summary?.security);
+    for (const m of uniqueMembers) {
+      const secUser = summary?.security?.usersByName?.get(String(m.name || '').toLowerCase()) || null;
+      const caps = secUser
+        ? resolveUserCapabilities(secUser, summary?.security)
+        : { canView: true, canDrive: false, canCoordinate: false, canAdmin: false };
       const roleInfo = getPrimaryRoleInfo(caps);
       if (roleInfo.key === 'admin') roleCounts.admin += 1;
       else if (roleInfo.key === 'coordinator') roleCounts.coordinator += 1;
       else if (roleInfo.key === 'driver') roleCounts.driver += 1;
       else roleCounts.viewer += 1;
 
-      if (!m.phones || m.phones.length === 0) missingPhone += 1;
-      if (!m.email) missingEmail += 1;
-      if (m.userId) linkedTwhUsers += 1;
+      const phones = extract10DigitPhones(m.cellPhone, m.homePhone, m.workPhone, m.phone);
+      const emails = Array.from(new Set(
+        [m.email, m.email2]
+          .filter(Boolean)
+          .flatMap((v) => String(v).split(/[,;\s]+/))
+          .map((e) => e.trim().toLowerCase())
+          .filter((e) => e && e.includes('@')),
+      ));
+      const isMissingPhone = phones.length === 0;
+      const isMissingEmail = emails.length === 0;
+
+      if (isMissingPhone) missingPhone += 1;
+      if (isMissingEmail) missingEmail += 1;
+      if (secUser) linkedTwhUsers += 1;
+
+      if (isMissingEmail || isMissingPhone) {
+        missingContactMembers.push({
+          name: m.name,
+          displayName: m.displayName || toDisplayName(m.name),
+          isAdult: Boolean(m.isAdult),
+          patrol: m.patrol || '',
+          leadership: m.leadership || '',
+          missingEmail: isMissingEmail,
+          missingPhone: isMissingPhone,
+          hasTwhLogin: Boolean(secUser),
+        });
+      }
     }
+    missingContactMembers.sort((a, b) => String(a.displayName || '').localeCompare(String(b.displayName || '')));
 
-    const rolesByTask = summary?.security?.rolesByTask;
-    const taskSample = rolesByTask instanceof Map
-      ? Array.from(rolesByTask.entries()).slice(0, 25).map(([task, roles]) => ({
-        task,
-        roles: Array.from(roles || []),
-      }))
-      : [];
-
-    const upcomingEvents = cache.upcomingEvents?.events || [];
+    const upcomingEvents = Array.isArray(cache.events) ? cache.events : [];
     const upcomingIds = new Set(upcomingEvents.map((e) => String(e.id)));
     const settingsEntries = Object.entries(eventSettings || {}).map(([id, cfg]) => ({
       eventId: id,
@@ -7673,16 +7716,22 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
         cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
         ageMs: cache.rosterTimestamp ? (Date.now() - cache.rosterTimestamp) : null,
         ttlMs: cache.rosterTtlMs,
-        totalMembers: members.length,
-        scoutsCount: summary?.counts?.scouts || 0,
-        adultsCount: summary?.counts?.adults || 0,
+        totalMembers: uniqueMembers.length || summary?.totalMembers || 0,
+        scoutsCount: summary?.scoutsCount || 0,
+        adultsCount: summary?.adultsCount || 0,
         linkedTwhUsers,
         missingPhone,
         missingEmail,
         roleCounts,
         securityUsersCount: summary?.security?.usersByUserId?.size || 0,
         securityTasksCount: summary?.security?.rolesByTask?.size || 0,
-        taskSample,
+        missingContactMembers,
+      },
+      caches: {
+        eventsCachedAt: cache.eventsTimestamp ? new Date(cache.eventsTimestamp).toISOString() : null,
+        rosterCachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
+        adultTrainingCachedAt: cache.adultTrainingTimestamp ? new Date(cache.adultTrainingTimestamp).toISOString() : null,
+        warmedFormsCount: cachedEventForms.size,
       },
       eventSettings: {
         totalOverrides: settingsEntries.length,
@@ -7757,11 +7806,11 @@ app.get('/api/admin/audit', requireAdminAuth, async (req, res) => {
 
 app.post('/api/admin/event-settings/prune', requireAdminAuth, async (req, res) => {
   try {
-    let upcomingEvents = cache.upcomingEvents?.events || [];
+    let upcomingEvents = Array.isArray(cache.events) ? cache.events : [];
     if (upcomingEvents.length === 0) {
       try {
         const fetched = await fetchUpcomingEvents({ forceRefresh: false });
-        upcomingEvents = fetched?.events || [];
+        upcomingEvents = Array.isArray(fetched) ? fetched : [];
       } catch {
         upcomingEvents = [];
       }
@@ -7901,6 +7950,16 @@ app.post('/api/admin/twh/test', requireAdminAuth, async (_req, res) => {
   }
 });
 
+app.post('/api/admin/email/test', requireAdminAuth, async (_req, res) => {
+  try {
+    await refreshRuntimeConfig({ forceRefresh: true });
+    const result = await notifier.verifyConnection();
+    return res.status(result.ok ? 200 : 400).json(result);
+  } catch (error) {
+    return res.status(500).json({ ok: false, error: error.message || 'Unable to test email connection.' });
+  }
+});
+
 app.post('/api/admin/notifications/test', requireAdminAuth, async (req, res) => {
   try {
     const to = req.body?.to || undefined;
@@ -7909,13 +7968,70 @@ app.post('/api/admin/notifications/test', requireAdminAuth, async (req, res) => 
     const recipients = to || (status.coordinatorRecipients?.length ? status.coordinatorRecipients : undefined);
     const result = await notifier.sendEmail({
       to: recipients || process.env.NOTIFY_COORDINATOR_EMAILS || '',
-      subject: '[Troop 402 Carpool] Test Email Notification',
-      text: `This is a test notification from Troop 402 Carpool Admin Console (provider: ${status.provider}).`,
-      html: `<p>This is a <strong>test notification</strong> from Troop 402 Carpool Admin Console (provider: <code>${status.provider}</code>).</p>`,
+      subject: '[Troop 402 API] Test Email Notification',
+      text: `This is a test notification from Troop 402 API Admin Console (provider: ${status.provider}).`,
+      html: `<p>This is a <strong>test notification</strong> from Troop 402 API Admin Console (provider: <code>${status.provider}</code>).</p>`,
+      threadKey: 'general',
+      threadTopic: 'Troop 402 API Notifications',
     });
     return res.json({ ok: result.delivered, status: notifier.getStatus(appSettings.coordinatorNotifyEmails), result });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to send test notification.' });
+  }
+});
+
+app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
+  try {
+    cache.events = null;
+    cache.eventsTimestamp = 0;
+    cache.adultTrainingMap = null;
+    cache.adultTrainingTimestamp = 0;
+    cache.carpoolByEventId.clear();
+    cachedEventForms.clear();
+    invalidateTwhSession();
+
+    const cleared = ['events', 'adultTraining', 'carpool', 'eventFormWarmup', 'twhSession'];
+    const refreshed = { roster: null, events: null, adultTraining: null };
+
+    if (req.body?.reload !== false) {
+      let hasTwh = false;
+      try {
+        getTroopWebHostConfig();
+        hasTwh = true;
+      } catch {
+        hasTwh = false;
+      }
+      if (hasTwh) {
+        const [rosterRes, eventsRes, trainingRes] = await Promise.allSettled([
+          getRosterData(true),
+          fetchUpcomingEvents({ forceRefresh: true }),
+          getAdultTrainingData(true),
+        ]);
+        refreshed.roster = rosterRes.status === 'fulfilled'
+          ? { ok: true, count: rosterRes.value?.summary?.totalMembers || 0 }
+          : { ok: false, error: rosterRes.reason?.message || 'Roster refresh failed' };
+        refreshed.events = eventsRes.status === 'fulfilled'
+          ? { ok: true, count: Array.isArray(eventsRes.value) ? eventsRes.value.length : 0 }
+          : { ok: false, error: eventsRes.reason?.message || 'Events refresh failed' };
+        refreshed.adultTraining = trainingRes.status === 'fulfilled'
+          ? { ok: true, count: trainingRes.value instanceof Map ? trainingRes.value.size : 0 }
+          : { ok: false, error: trainingRes.reason?.message || 'Adult training refresh failed' };
+      }
+    }
+
+    return res.json({
+      ok: true,
+      cleared,
+      refreshed,
+      caches: {
+        eventsCachedAt: cache.eventsTimestamp ? new Date(cache.eventsTimestamp).toISOString() : null,
+        rosterCachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
+        adultTrainingCachedAt: cache.adultTrainingTimestamp ? new Date(cache.adultTrainingTimestamp).toISOString() : null,
+        warmedFormsCount: cachedEventForms.size,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to clear and refresh caches.' });
   }
 });
 
@@ -8120,6 +8236,7 @@ export {
   saveAppSettings,
   resetAppSettingsCache,
   DEFAULT_APP_SETTINGS,
+  cache,
 };
 
 const isMainModule = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;

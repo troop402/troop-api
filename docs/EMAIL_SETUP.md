@@ -83,4 +83,4 @@ NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com
 ## Verifying Your Setup
 
 - **During Initial Setup (`/setup` Phase 2):** Click **🔌 Test Email Connection** to verify SMTP/Resend reachability with 10-second timeouts, or send a 6-digit code to `OWNER_EMAIL`. If delivery fails (for example, an SMTP port firewall block — see [Hosting & Email Options](HOSTING_AND_EMAIL_OPTIONS.md)), expand **Troubleshoot / Re-encrypt Email Env Vars** directly on the setup page to generate a replacement `enc:v1:...` secret.
-- **After Setup (`/admin.html`):** Sign in as Site Admin → **✉️ Notifications** tab → click **📨 Send Test Email**.
+- **After Setup (`/admin.html`):** Sign in as Site Admin → **⚙️ Settings** → **✉️ Email & SMTP Transport** → click **🔌 Test Email Connection** (to verify Resend/SMTP reachability) or **📨 Send Test Email** (to verify inbox delivery).
