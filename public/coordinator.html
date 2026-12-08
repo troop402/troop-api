@@ -5530,11 +5530,14 @@
 
       updateSyncBadge('saving', `Saving ${toDisplayName(driverName)} to Website...`);
 
+      const driverId = toDriver?.twhMemberId || toDriver?.memberId || fromDriver?.twhMemberId || fromDriver?.memberId || undefined;
+
       try {
         const res = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/driver-update`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            ...(driverId ? { driverId } : {}),
             driverName,
             updatedComment,
             passengerSeats,

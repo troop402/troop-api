@@ -188,7 +188,7 @@ describe('API smoke tests', () => {
     });
   });
 
-  it('rejects missing driverName for driver-update with 400', async () => {
+  it('rejects missing driverId/driverName for driver-update with 400', async () => {
     const response = await fetch(`${baseUrl}/api/events/1957/driver-update`, {
       method: 'POST',
       headers: COORD_AUTH_HEADER,
@@ -197,7 +197,7 @@ describe('API smoke tests', () => {
 
     assert.equal(response.status, 400);
     assert.deepEqual(await response.json(), {
-      error: 'driverName is required.',
+      error: 'driverId or driverName is required.',
     });
   });
 
@@ -379,6 +379,7 @@ describe('Authentication and authorization', () => {
       ['POST', '/api/events/2050/family-attendance'],
       ['POST', '/api/notifications/dismiss'],
       ['POST', '/api/me/profile'],
+      ['POST', '/api/me/profile/warmup'],
       ['POST', '/api/me/email-change-request'],
     ]) {
       const res = await fetch(`${baseUrl}${endpoint}`, {
@@ -3252,15 +3253,22 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       });
       assert.equal(scoutRes.status, 403);
 
-      // 2. Driver cannot edit a DIFFERENT driver's entry (strict self-scoping -> 403)
+      // 2. Driver cannot edit a DIFFERENT driver's entry (strict self-scoping -> 403) and legacy driverName without driverId is rejected (400)
       const otherDriverRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
-        body: JSON.stringify({ driverName: 'Turner, Blake', passengerSeats: 3 }),
+        body: JSON.stringify({ driverId: 'adult:999', passengerSeats: 3 }),
       });
       assert.equal(otherDriverRes.status, 403);
       const otherDriverJson = await otherDriverRes.json();
       assert.ok(otherDriverJson.error.includes('scoped strictly'));
+
+      const legacyDriverNameRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ driverName: 'Turner, Blake', passengerSeats: 3 }),
+      });
+      assert.equal(legacyDriverNameRes.status, 400);
 
       // 3. Coordinator is blocked from /api/admin/* (403)
       for (const p of ['/api/admin/settings', '/api/storage/status']) {
@@ -4917,11 +4925,18 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       memJson.set('config/app-settings.json', { coordinatorNotifyEmails: 'coord-check@example.com', notifyOwnerOnAdminEmails: false });
       resetAppSettingsCache();
 
-      // Booster toggle for scout
-      const boosterRes = await fetch(`${baseUrl}/api/me/profile`, {
+      // Booster toggle for scout (ID-only; legacy targetMemberName rejected with 400)
+      const legacyBoosterRes = await fetch(`${baseUrl}/api/me/profile`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
         body: JSON.stringify({ targetMemberName: 'Parent, Sam', boosterStatus: 'needs_booster' }),
+      });
+      assert.equal(legacyBoosterRes.status, 400, 'Legacy targetMemberName-only requests must return 400');
+
+      const boosterRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ targetMemberId: 'user:sparent', boosterStatus: 'needs_booster' }),
       });
       assert.equal(boosterRes.status, 200);
       assert.equal((await boosterRes.json()).profile.boosterStatus, 'needs_booster');
@@ -5028,18 +5043,25 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       });
       assert.equal(remSendDry.status, 200);
 
-      // 4b. POST /api/events/:id/family-attendance enforces valid Y/N/? values and household authorization
+      // 4b. POST /api/events/:id/family-attendance enforces ID-only updates, valid Y/N/? values, and household authorization
+      const legacyFamAttRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ updates: [{ memberName: 'Parent, Pat', attending: 'Y' }] }),
+      });
+      assert.equal(legacyFamAttRes.status, 400, 'Legacy memberName-only updates must return 400');
+
       const badAttRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
-        body: JSON.stringify({ updates: [{ memberName: 'Parent, Pat', attending: 'MAYBE' }] }),
+        body: JSON.stringify({ updates: [{ memberId: 'user:pparent', attending: 'MAYBE' }] }),
       });
       assert.equal(badAttRes.status, 400);
 
       const nonFamRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
-        body: JSON.stringify({ updates: [{ memberName: 'Stranger, Bob', attending: 'Y' }] }),
+        body: JSON.stringify({ updates: [{ memberId: 'adult:9999', attending: 'Y' }] }),
       });
       assert.equal(nonFamRes.status, 403, 'Parents cannot update attendance for members outside their household');
 
@@ -5362,5 +5384,444 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
     assert.ok(indexHtml.includes('Booster: Not provided') && !indexHtml.includes('Booster: Not set'));
     assert.ok(indexHtml.includes('🛡️ Compliance</h2>') && !indexHtml.includes('Compliance &amp; Readiness'));
     assert.ok(indexHtml.includes('troop-event-title-link') && indexHtml.includes('/shared/all-cars-drawer.js') && indexHtml.includes('data-open-all-cars') && !indexHtml.includes('Open Carpool'));
+    assert.ok(indexHtml.includes('profileEditorDirty') && indexHtml.includes('triggerProfileWarmup') && indexHtml.includes('/api/me/profile/warmup'));
+  });
+
+  it('enforces atomic profile saves, format-agnostic Venmo key matching, persisted member IDs, and /api/me/profile/warmup', async () => {
+    const {
+      app,
+      storage,
+      cache,
+      createSignedToken,
+      resetAppSettingsCache,
+      readMemberProfiles,
+      getMemberProfileEntry,
+      updateMemberProfileEntry,
+      getTwhMemberIdMap,
+      buildCanonicalMemberId,
+      attachTwhMemberIdsToRosterSummary,
+      resolveRosterMemberByIdentity,
+      findDriverSidecar,
+      findDriverSidecarKey,
+      findFamilyAttendanceEntry,
+      resolveAuthorizedFamilyMembers,
+      buildDueReminders,
+      applyEasyFormOnLoadRules,
+      buildEasyFormSubmitOptions,
+      extractTwhFormValidationError,
+    } = await import('../server.js');
+    const cheerio = await import('cheerio');
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origGetCache = storage.getCache;
+    const origGetEventState = storage.getEventState;
+    const origListEventIds = storage.listEventStateIds;
+    const origTwhUrl = process.env.TWH_TROOP_URL;
+    const origTwhUser = process.env.TWH_USERNAME;
+    const origTwhPass = process.env.TWH_PASSWORD;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevMemberIdMap = cache.twhMemberIdMap;
+    const prevMemberIdTs = cache.twhMemberIdMapTimestamp;
+    const prevRolesLoaded = new Set(cache.twhMemberIdRolesLoaded);
+    const prevItemsByKey = new Map(cache.twhMemberIdItemsByKey);
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+
+    const memJson = new Map();
+    let writeCalls = 0;
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      storage.readJson = async (p) => (memJson.has(p) ? JSON.parse(JSON.stringify(memJson.get(p))) : null);
+      storage.writeJson = async (p, obj) => {
+        writeCalls += 1;
+        memJson.set(p, JSON.parse(JSON.stringify(obj)));
+      };
+      storage.appendAuditEntry = async () => {};
+      storage.getCache = async () => null;
+      delete process.env.TWH_TROOP_URL;
+      delete process.env.TWH_USERNAME;
+      delete process.env.TWH_PASSWORD;
+      resetAppSettingsCache();
+
+      const alexRec = { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent', isAdult: true, cellPhone: '925-555-4444' };
+      const samRec = { userId: 'sjordan', name: 'Scout, Jordan', displayName: 'Jordan Scout', isAdult: false };
+      cache.rosterTimestamp = Date.now();
+      cache.rosterSummary = {
+        members: [alexRec, samRec],
+        adults: [alexRec],
+        scouts: [samRec],
+        membersByName: new Map([
+          ['parent, alex', alexRec],
+          ['alex parent', alexRec],
+          ['scout, jordan', samRec],
+          ['jordan scout', samRec],
+        ]),
+        crossRef: {
+          adultToScouts: new Map([['parent alex', [samRec]]]),
+          scoutToParents: new Map(),
+        },
+      };
+
+      const adultCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'palex',
+        name: 'Parent, Alex',
+        isAdult: true,
+        relatedScouts: [{ name: 'Scout, Jordan', displayName: 'Jordan Scout' }],
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const scoutCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'sjordan',
+        name: 'Scout, Jordan',
+        isAdult: false,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+      }))}`;
+
+      // 1. Atomic failure: if TWH update fails, Venmo profile data must NOT be partially saved
+      const atomicFailRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({
+          venmoShareConsent: true,
+          venmoHandle: '@ShouldNotPersist',
+          twhUpdates: { vehicle: '2024 Subaru Outback' },
+        }),
+      });
+      assert.equal(atomicFailRes.status, 500, 'TWH failure must fail POST /api/me/profile with 500');
+      assert.equal(memJson.has('users/member-profiles.json'), false, 'Venmo handle must not be saved when TWH update fails');
+
+      // 2. Format-agnostic Venmo key lookup, duplicate-key prevention & no-op write guard
+      memJson.set('users/member-profiles.json', {
+        updatedAt: '2026-12-08T00:00:00.000Z',
+        members: {
+          'parent alex': {
+            name: 'Parent, Alex',
+            venmoShareConsent: true,
+            venmoHandle: '@AlexP',
+            boosterStatus: '',
+            dismissedNotifications: {},
+            updatedAt: '2026-12-08T00:00:00.000Z',
+          },
+        },
+      });
+      const loadedProfiles = await readMemberProfiles();
+      const firstLastView = getMemberProfileEntry(loadedProfiles, 'Alex Parent');
+      assert.equal(firstLastView.venmoShareConsent, true);
+      assert.equal(firstLastView.venmoHandle, '@AlexP');
+
+      const writesBeforeNoOp = writeCalls;
+      await updateMemberProfileEntry({
+        memberName: 'Alex Parent',
+        patch: { venmoShareConsent: true, venmoHandle: '@AlexP' },
+      });
+      assert.equal(writeCalls, writesBeforeNoOp, 'Identical no-op patch must not rewrite users/member-profiles.json');
+
+      await updateMemberProfileEntry({
+        memberName: 'Alex Parent',
+        patch: { venmoShareConsent: true, venmoHandle: '@AlexUpdated' },
+      });
+      assert.equal(writeCalls, writesBeforeNoOp + 1);
+      const savedKeys = Object.keys(memJson.get('users/member-profiles.json').members);
+      assert.deepEqual(savedKeys, ['parent alex'], 'Updating via First Last must reuse existing Last First profile key');
+      assert.equal(memJson.get('users/member-profiles.json').members['parent alex'].venmoHandle, '@AlexUpdated');
+
+      // 3. Persisted twh-member-ids hydration works offline without hitting TWH
+      cache.twhMemberIdMap = null;
+      cache.twhMemberIdMapTimestamp = 0;
+      cache.twhMemberIdRolesLoaded.clear();
+      cache.twhMemberIdItemsByKey.clear();
+      storage.getCache = async (k) => (k === 'twh-member-ids'
+        ? {
+          cachedAt: new Date().toISOString(),
+          roles: ['adult'],
+          items: [{ memberId: '4242', name: 'Parent, Alex', isAdult: true, menuItemId: 45883, formId: 127 }],
+        }
+        : null);
+      const hydratedIds = await getTwhMemberIdMap({ role: 'adult' });
+      assert.equal(hydratedIds.get('adult:alex parent')?.memberId, '4242');
+
+      // 4. POST /api/me/profile/warmup gates and graceful skips
+      const scoutWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: scoutCookie },
+        body: JSON.stringify({}),
+      });
+      assert.equal(scoutWarmRes.status, 200);
+      assert.equal((await scoutWarmRes.json()).reason, 'not_adult');
+
+      const legacyWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberName: 'Stranger, Bob' }),
+      });
+      assert.equal(legacyWarmRes.status, 400, 'Legacy targetMemberName-only warmup request must return 400');
+
+      const unauthTargetWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberId: 'adult:9999' }),
+      });
+      assert.equal(unauthTargetWarmRes.status, 403);
+
+      const uncfgWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberId: 'adult:4242' }),
+      });
+      assert.equal(uncfgWarmRes.status, 200);
+      assert.equal((await uncfgWarmRes.json()).reason, 'twh_unconfigured');
+
+      // 5. buildEasyFormSubmitOptions (multipart/form-data vs URL-encoded) and extractTwhFormValidationError
+      const multipartHtml = `
+        <form id="easyform" enctype="multipart/form-data" method="post" action="/FormDetail.aspx">
+          <input type="text" name="ENTRY53051" value="2024 Subaru Outback">
+          <input type="file" name="ENTRY223362">
+        </form>
+      `;
+      const $mp = cheerio.load(multipartHtml);
+      const mpRes = buildEasyFormSubmitOptions($mp, $mp('form#easyform'), { ENTRY53051: '2024 Subaru Outback', Selected_Action: 'save exit' });
+      assert.equal(mpRes.isMultipart, true);
+      assert.ok(mpRes.postOptions.body instanceof FormData, 'multipart/form-data EasyForms must submit native FormData');
+      assert.equal(mpRes.postOptions.body.get('ENTRY53051'), '2024 Subaru Outback');
+      assert.ok(mpRes.postOptions.body.get('ENTRY223362') !== null, 'File input field must be attached as empty Blob in FormData');
+
+      const stdHtml = '<form id="easyform" method="post"><input type="text" name="ENTRY1" value="ok"></form>';
+      const $std = cheerio.load(stdHtml);
+      const stdPayload = { ENTRY1: 'ok' };
+      const stdRes = buildEasyFormSubmitOptions($std, $std('form#easyform'), stdPayload);
+      assert.equal(stdRes.isMultipart, false);
+      assert.equal(stdRes.postOptions.form, stdPayload);
+
+      assert.equal(
+        extractTwhFormValidationError('<html><script>alert("Registered Gender is required.");</script></html>'),
+        'Registered Gender is required.',
+      );
+      assert.equal(
+        extractTwhFormValidationError('<html><div class="alert alert-danger">Phone number format is invalid.</div></html>'),
+        'Phone number format is invalid.',
+      );
+      const missingGenderHtml = `
+        <form id="easyform">
+          <input type="hidden" name="RVALENTRY195658" value="Y">
+          <input type="radio" name="ENTRY195658" value="M">
+          <input type="radio" name="ENTRY195658" value="F">
+        </form>
+      `;
+      assert.ok(
+        extractTwhFormValidationError(missingGenderHtml).includes('Registered Gender'),
+        'Missing required unchecked radio RVALENTRY195658 must surface Registered Gender message',
+      );
+
+      // 6. applyEasyFormOnLoadRules honors Form 127 onLoad easySetRequired('ENTRY195658', false)
+      const onLoadFormHtml = `
+        <form id="easyform">
+          <input type="hidden" name="RVALENTRY193725" value="Y">
+          <input type="hidden" name="RVALENTRY195658" value="Y">
+          <input type="radio" name="ENTRY195658" value="M">
+          <input type="radio" name="ENTRY195658" value="F">
+        </form>
+        <script>
+          function init() {
+            if (onLoad)
+            {
+               easySetRequired('ENTRY195658', false);
+            }
+          }
+        </script>
+      `;
+      const $onLoad = cheerio.load(onLoadFormHtml);
+      const onLoadPayload = { RVALENTRY193725: 'Y', RVALENTRY195658: 'Y' };
+      const adjustedRvals = applyEasyFormOnLoadRules($onLoad, onLoadPayload);
+      assert.deepEqual(adjustedRvals, ['RVALENTRY195658']);
+      assert.equal(onLoadPayload.RVALENTRY195658, 'N', 'Adult gender RVAL must flip to N per TWH onLoad script');
+      assert.equal(onLoadPayload.RVALENTRY193725, 'Y', 'Other required RVAL fields must remain Y');
+      assert.equal(
+        extractTwhFormValidationError(onLoadFormHtml),
+        '',
+        'Unchecked ENTRY195658 must not trigger validation error when TWH onLoad marks it optional',
+      );
+
+      // 7. ID-first roster ingestion, legacy profile migration & ID-only /api/me/profile target authorization
+      assert.equal(alexRec.twhMemberId, 'adult:4242', 'Persisted twh-member-ids hydration should attach IDs to cached roster automatically');
+      cache.twhMemberIdMap = new Map([
+        ['adult:alex parent', { memberId: '591', name: 'Parent, Alex', isAdult: true, menuItemId: 45883, formId: 127 }],
+        ['scout:jordan scout', { memberId: '589', name: 'Scout, Jordan', isAdult: false, menuItemId: 45882, formId: 110 }],
+      ]);
+      attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
+      assert.equal(alexRec.twhMemberId, 'adult:591');
+      assert.equal(alexRec.twhNumericId, '591');
+      assert.equal(samRec.twhMemberId, 'scout:589');
+      assert.ok(cache.rosterSummary.membersById instanceof Map && cache.rosterSummary.membersById.get('adult:591') === alexRec);
+      assert.equal(resolveRosterMemberByIdentity(cache.rosterSummary, { twhMemberId: 'adult:591', name: '' }), alexRec);
+      assert.equal(buildCanonicalMemberId(alexRec), 'adult:591');
+
+      memJson.set('users/member-profiles.json', {
+        updatedAt: '2026-12-08T00:00:00.000Z',
+        members: {
+          'parent alex': {
+            name: 'Parent, Alex',
+            venmoShareConsent: true,
+            venmoHandle: '@LegacyAlex',
+            boosterStatus: '',
+            dismissedNotifications: { 'venmo:2050:drv:scout': { dismissedAt: '2026-12-08T00:00:00.000Z' } },
+            updatedAt: '2026-12-08T00:00:00.000Z',
+          },
+        },
+      });
+      await updateMemberProfileEntry({
+        memberId: 'adult:591',
+        twhMemberId: 'adult:591',
+        userId: 'palex',
+        memberName: 'Parent, Alex',
+        patch: { venmoShareConsent: true, venmoHandle: '@Migrated' },
+      });
+      const migratedDoc = memJson.get('users/member-profiles.json');
+      assert.equal(Boolean(migratedDoc.members['parent alex']), false, 'Legacy name key must be removed upon ID migration');
+      assert.equal(migratedDoc.members['adult:591'].venmoHandle, '@Migrated');
+      assert.ok(migratedDoc.members['adult:591'].dismissedNotifications['venmo:2050:drv:scout'], 'Migration must preserve dismissed notifications');
+      const byIdOnly = getMemberProfileEntry(migratedDoc, { twhMemberId: 'adult:591' });
+      assert.equal(byIdOnly.venmoHandle, '@Migrated');
+
+      const scoutByIdRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberId: 'scout:589', boosterStatus: 'needs_booster' }),
+      });
+      assert.equal(scoutByIdRes.status, 200, 'POST /api/me/profile must authorize linked scout by targetMemberId alone');
+      const scoutByIdJson = await scoutByIdRes.json();
+      assert.equal(scoutByIdJson.targetMemberId, 'scout:589');
+      assert.equal(scoutByIdJson.profile.boosterStatus, 'needs_booster');
+
+      // 8. Phase 2 ID-first sidecars, family attendance, /api/home ID notifications, buildDueReminders & frontend ID payloads
+      const mockEventState = {
+        eventId: '3050',
+        drivers: {
+          'adult:777': {
+            driverId: 'adult:777',
+            twhMemberId: 'adult:777',
+            driverName: 'Driver, Dana',
+            drivingToFrom: 'To and From',
+            passengerSeats: 3,
+            toRiderIds: ['scout:589'],
+            fromRiderIds: ['scout:589'],
+            toRiders: ['Scout, Jordan'],
+            fromRiders: ['Scout, Jordan'],
+          },
+          'Legacy, Driver': {
+            driverName: 'Legacy, Driver',
+            attending: 'Y',
+            passengerSeats: 2,
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Scout, Jordan', attending: 'Y' },
+          'parent pat': { name: 'Parent, Pat', attending: 'N' },
+        },
+      };
+      assert.equal(findDriverSidecarKey(mockEventState, { twhMemberId: 'adult:777' }), 'adult:777');
+      assert.equal(findDriverSidecar(mockEventState, { memberId: 'adult:777' })?.driverName, 'Driver, Dana');
+      assert.equal(findDriverSidecar(mockEventState, { name: 'Legacy, Driver' })?.passengerSeats, 2);
+      assert.equal(findFamilyAttendanceEntry(mockEventState.familyAttendance, { twhMemberId: 'scout:589' })?.attending, 'Y');
+      assert.equal(findFamilyAttendanceEntry(mockEventState.familyAttendance, { name: 'Parent, Pat' })?.attending, 'N');
+
+      const authorizedFam = resolveAuthorizedFamilyMembers({
+        userId: 'palex',
+        memberId: 'adult:591',
+        twhMemberId: 'adult:591',
+        name: 'Parent, Alex',
+        isAdult: true,
+      }, cache.rosterSummary);
+      assert.equal(authorizedFam[0].memberId, 'adult:591');
+      assert.equal(authorizedFam[0].twhMemberId, 'adult:591');
+      assert.equal(authorizedFam[1].memberId, 'scout:589');
+      assert.equal(authorizedFam[1].twhMemberId, 'scout:589');
+
+      const danaRec = { userId: 'ddana', memberId: 'adult:777', twhMemberId: 'adult:777', name: 'Driver, Dana', displayName: 'Dana Driver', isAdult: true, cellPhone: '925-555-7777', email: 'dana@example.com' };
+      cache.rosterSummary.membersById.set('adult:777', danaRec);
+      cache.rosterSummary.membersByName.set('driver, dana', danaRec);
+      cache.rosterSummary.membersByName.set('dana driver', danaRec);
+      alexRec.email = 'alex@example.com';
+      cache.eventsTimestamp = Date.now();
+      cache.events = [{ id: '3050', title: 'Redwood Ridge Hike', eventType: 'Hike', start: '2099-06-15 08:00 AM', isCarpoolCandidate: true }];
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map();
+      storage.listEventStateIds = async () => new Set(['3050']);
+      storage.getEventState = async (evId) => (String(evId) === '3050' ? JSON.parse(JSON.stringify(mockEventState)) : { eventId: String(evId), drivers: {} });
+
+      // Ensure /api/home uses ID keys (comp:..., ride:3050:adult:777:scout:589) and honors legacy name-keyed dismissals
+      const homeIdRes = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: adultCookie } });
+      assert.equal(homeIdRes.status, 200);
+      const homeIdJson = await homeIdRes.json();
+      assert.ok(homeIdJson.notifications.some((n) => n.id === 'comp:med:adult:591'), 'Tier 1 compliance alert must use canonical member ID key');
+      assert.ok(homeIdJson.notifications.some((n) => n.id === 'comp:contact:scout:589'), 'Tier 1 scout contact alert must use canonical scout TWH ID key');
+      const idRideNotif = homeIdJson.notifications.find((n) => n.id === 'ride:3050:adult:777:scout:589');
+      assert.ok(idRideNotif && idRideNotif.driverId === 'adult:777' && idRideNotif.scoutId === 'scout:589', 'ID-keyed event sidecar must hydrate Tier 2 ride notification with ID keys');
+
+      memJson.get('users/member-profiles.json').members['adult:591'].dismissedNotifications = {
+        'ride:3050:driver dana:scout jordan': { dismissedAt: '2026-12-08T00:00:00.000Z' },
+      };
+      const homeLegacyDismissRes = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: adultCookie } });
+      const homeLegacyDismissJson = await homeLegacyDismissRes.json();
+      assert.ok(!homeLegacyDismissJson.notifications.some((n) => n.id === 'ride:3050:adult:777:scout:589'), 'Legacy name-keyed dismissal must continue suppressing matching ID-keyed notification');
+
+      const remResult = buildDueReminders({
+        rosterSummary: cache.rosterSummary,
+        adultTrainingMap: cache.adultTrainingMap,
+        jobsState: { sentKeys: {} },
+      });
+      const alexRem = remResult.dueReminders.find((r) => r.memberId === 'adult:591');
+      assert.ok(alexRem && alexRem.key.endsWith(':adult:591'), 'buildDueReminders must use canonical ID in dedupe key');
+      const dedupedRem = buildDueReminders({
+        rosterSummary: cache.rosterSummary,
+        adultTrainingMap: cache.adultTrainingMap,
+        jobsState: { sentKeys: { [alexRem.key.replace(':adult:591', ':parent alex')]: { sentAt: new Date().toISOString() } } },
+      });
+      assert.ok(!dedupedRem.dueReminders.some((r) => r.memberId === 'adult:591'), 'Legacy name-keyed reminder sentKey must prevent duplicate send during 14-day window');
+
+      // Verify frontend HTML pages switched completely off targetMemberName / memberName to ID payloads
+      for (const page of ['seatbelt-law.html', 'index.html', 'carpool.html', 'driver.html']) {
+        const html = fs.readFileSync(path.join(__dirname, '..', 'public', page), 'utf8');
+        assert.ok(!html.includes('targetMemberName'), `${page} must not contain legacy targetMemberName`);
+      }
+      const seatbeltHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'seatbelt-law.html'), 'utf8');
+      assert.ok(seatbeltHtml.includes('data-member-id') && seatbeltHtml.includes('targetMemberId'));
+      const carpoolPageHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'carpool.html'), 'utf8');
+      assert.ok(carpoolPageHtml.includes('data-fam-member-id') && !carpoolPageHtml.includes('data-fam-member="'));
+      const driverPageHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'driver.html'), 'utf8');
+      assert.ok(driverPageHtml.includes('toRiderIds') && driverPageHtml.includes('fromRiderIds'));
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.getCache = origGetCache;
+      storage.getEventState = origGetEventState;
+      storage.listEventStateIds = origListEventIds;
+      if (origTwhUrl === undefined) delete process.env.TWH_TROOP_URL;
+      else process.env.TWH_TROOP_URL = origTwhUrl;
+      if (origTwhUser === undefined) delete process.env.TWH_USERNAME;
+      else process.env.TWH_USERNAME = origTwhUser;
+      if (origTwhPass === undefined) delete process.env.TWH_PASSWORD;
+      else process.env.TWH_PASSWORD = origTwhPass;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.twhMemberIdMap = prevMemberIdMap;
+      cache.twhMemberIdMapTimestamp = prevMemberIdTs;
+      cache.twhMemberIdRolesLoaded = prevRolesLoaded;
+      cache.twhMemberIdItemsByKey = prevItemsByKey;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
   });
 });

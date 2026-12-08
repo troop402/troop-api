@@ -150,11 +150,25 @@
     if (backdropEl) backdropEl.classList.remove('open');
   }
 
-  function findPersonDetails(name, kindHint, data) {
+  function sameMember(a, b) {
+    if (!a || !b) return false;
+    const twhA = typeof a === 'object' ? String(a.twhMemberId || '').trim().toLowerCase() : '';
+    const twhB = typeof b === 'object' ? String(b.twhMemberId || '').trim().toLowerCase() : '';
+    if (twhA && twhB) return twhA === twhB;
+    const idA = typeof a === 'object' ? String(a.twhMemberId || a.memberId || '').trim().toLowerCase() : '';
+    const idB = typeof b === 'object' ? String(b.twhMemberId || b.memberId || '').trim().toLowerCase() : '';
+    if (idA && idB && idA === idB) return true;
+    const nameA = typeof a === 'object' ? (a.name || a.displayName || '') : String(a);
+    const nameB = typeof b === 'object' ? (b.name || b.displayName || '') : String(b);
+    return samePerson(nameA, nameB);
+  }
+
+  function findPersonDetails(name, kindHint, data, memberId = '') {
     const d = data || activeData;
-    const drv = (d?.drivers || []).find((x) => samePerson(x.name, name));
-    const sc = (d?.scouts || []).find((s) => samePerson(s.name, name));
-    const ad = (d?.adults || []).find((a) => samePerson(a.name, name));
+    const targetRef = { twhMemberId: /^(adult|scout):\d+$/i.test(memberId) ? memberId : '', memberId, name };
+    const drv = (d?.drivers || []).find((x) => (memberId ? sameMember(x, targetRef) : samePerson(x.name, name)));
+    const sc = (d?.scouts || []).find((s) => (memberId ? sameMember(s, targetRef) : samePerson(s.name, name)));
+    const ad = (d?.adults || []).find((a) => (memberId ? sameMember(a, targetRef) : samePerson(a.name, name)));
 
     if (kindHint === 'driver' && drv) {
       const phones = [drv.cellPhone, drv.homePhone, drv.phone].filter(Boolean);
@@ -242,13 +256,13 @@
     });
   }
 
-  function openPersonPop(targetEl, name, kindHint, data) {
+  function openPersonPop(targetEl, name, kindHint, data, memberId = '') {
     ensurePopoverMounted();
     if (popHoverTimer) {
       clearTimeout(popHoverTimer);
       popHoverTimer = null;
     }
-    const info = findPersonDetails(name, kindHint, data);
+    const info = findPersonDetails(name, kindHint, data, memberId);
     popNameEl.textContent = info.name;
     popRoleEl.textContent = info.role;
     const lines = [];
@@ -284,7 +298,8 @@
     const pills = names.map((nm) => {
       const sc = scouts.find((s) => samePerson(s.name, nm));
       const bIcon = sc?.boosterStatus === 'needs_booster' ? ' 🪑' : '';
-      return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(nm)}" data-pop-kind="rider">${esc(compactName(nm, data))}${bIcon}</button>`;
+      const mId = sc?.twhMemberId || sc?.memberId || '';
+      return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(nm)}" data-pop-member-id="${esc(mId)}" data-pop-kind="rider">${esc(compactName(nm, data))}${bIcon}</button>`;
     });
     if (openCount > 0) pills.push(`<span class="troop-rider-pill-open">+${openCount} open</span>`);
     if (!pills.length) return '<span style="font-size:0.78rem;color:var(--troop-muted);font-style:italic;">No riders assigned</span>';
@@ -298,7 +313,6 @@
     const filterVal = state.filter || 'all';
     const drivers = data.drivers || [];
     const scouts = data.scouts || [];
-    const me = user?.name || '';
     const showCompliance = canSeeGroupCompliance(data, user);
 
     const needsRide = scouts.filter((s) => s.attending !== 'N' && (s.rideStatus === 'unassigned' || !s.assignedDriverTo || !s.assignedDriverFrom));
@@ -325,14 +339,15 @@
            <div class="troop-rider-pills">${needsRide.map((s) => {
              const tag = (!s.assignedDriverTo && !s.assignedDriverFrom) ? '' : (!s.assignedDriverTo ? ' (TO)' : ' (FROM)');
              const bIcon = s.boosterStatus === 'needs_booster' ? ' 🪑' : '';
-             return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name, data))}${esc(tag)}${bIcon}</button>`;
+             const mId = s.twhMemberId || s.memberId || '';
+             return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(s.name)}" data-pop-member-id="${esc(mId)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name, data))}${esc(tag)}${bIcon}</button>`;
            }).join('')}</div>`;
     } else {
       const visible = filterVal === 'open' ? openDrivers : drivers;
       bodyHtml = !visible.length
         ? '<div style="color:var(--troop-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
         : visible.map((d) => {
-          const isMe = samePerson(d.name, me);
+          const isMe = sameMember(d, user);
           const toN = getDriverLegRiders(d, 'TO', data);
           const fromN = getDriverLegRiders(d, 'FROM', data);
           const seats = getDriverPassengerSeats(d);
@@ -358,6 +373,7 @@
           if (veh) subParts.push(`<span>🚗 ${esc(veh)}</span>`);
           const sublineHtml = subParts.length ? `<div class="troop-car-subline">${subParts.join('')}</div>` : '';
           const compHtml = buildComplianceWarningHtml(d, showCompliance);
+          const drvId = d.twhMemberId || d.memberId || '';
 
           return `
             <div class="${cardCls}">
@@ -365,7 +381,7 @@
               <div class="troop-car-main">
                 <div class="troop-car-head">
                   <div class="troop-car-driver">
-                    <button type="button" class="troop-person-btn" data-pop-person="${esc(d.name)}" data-pop-kind="driver">${esc(compactName(d.name, data))}${isMe ? ' (You)' : ''}</button>
+                    <button type="button" class="troop-person-btn" data-pop-person="${esc(d.name)}" data-pop-member-id="${esc(drvId)}" data-pop-kind="driver">${esc(compactName(d.name, data))}${isMe ? ' (You)' : ''}</button>
                     ${venmoHtml}
                   </div>
                   ${pill}
@@ -395,14 +411,15 @@
     });
     containerEl.querySelectorAll('[data-pop-person]').forEach((btn) => {
       const pName = btn.getAttribute('data-pop-person');
+      const pMemberId = btn.getAttribute('data-pop-member-id') || '';
       const pKind = btn.getAttribute('data-pop-kind');
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        openPersonPop(btn, pName, pKind, data);
+        openPersonPop(btn, pName, pKind, data, pMemberId);
       });
       btn.addEventListener('mouseenter', () => {
         if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
-          openPersonPop(btn, pName, pKind, data);
+          openPersonPop(btn, pName, pKind, data, pMemberId);
         }
       });
       btn.addEventListener('mouseleave', () => {

@@ -8,27 +8,31 @@ This file is a project memory file for AI-assisted work. It exists to carry forw
 The project was born out of a practical operational need: Troop 402 needed a lightweight backend service to automate access to TroopWebHost (TWH) roster and membership data without manual spreadsheet downloads and without incurring recurring infrastructure costs.
 
 The core vision established during early brainstorming:
-- **Zero-Cost Operation:** Run indefinitely on free-tier hosting (Render web service) without subscription fees.
-- **No Heavy Browser Automation:** Avoid resource-heavy headless browser frameworks (Playwright, Puppeteer, Chromium) or Docker containers. Maintain a tiny footprint (<50 MB RAM) to comfortably survive Render's 512 MB ceiling and 0.1 vCPU limits.
+- **Zero-Cost Operation:** Run indefinitely on free-tier hosting (**Google Cloud Run** Always Free tier in `us-west1`, where outbound SMTP/email works cleanly unlike Render Free) without subscription fees.
+- **No Heavy Browser Automation:** Avoid resource-heavy headless browser frameworks (Playwright, Puppeteer, Chromium). Maintain a tiny Node.js footprint (<50–100 MB RAM) to run cleanly inside Cloud Run's Always Free container limits (`Dockerfile`, 512 MiB ceiling).
 - **TroopWebHost as System of Record:** Read data from TWH directly rather than replacing it.
-- **Developer Workflow:** Developed in VS Code with AI pair programming on the user's local Unraid machine, version-controlled via GitHub (`main` branch), protected by CI, and auto-deployed to Render on push to `origin/main`.
-  - **Local Development Policy ("dev" = Local Unraid):** The user is only ever running "dev" on local. When the user says "dev", that explicitly and exclusively means their local Unraid development environment running via npm (`npm run dev`). By default, all active iteration, commits, refactoring, and testing remain strictly local in this development environment on the local `main` branch. The AI MUST NOT push to GitHub (`origin/main`), open a PR, or deploy to live/production (Render) unless the user explicitly instructs to push to live.
+- **Developer Workflow:** Developed in VS Code with AI pair programming on the user's local Unraid machine, version-controlled via GitHub (`main` branch), protected by CI, and deployed live to Google Cloud Run (`us-west1`).
+  - **Local Development Policy ("dev" = Local Unraid) & Branching:** The user is only ever running "dev" on local. When the user says "dev", that explicitly and exclusively means their local Unraid development environment running via npm (`npm run dev`). Active solo iteration, commits, refactoring, and testing remain strictly local directly on local `main` (do **not** create `dev/*` or `feat/*` branches unless explicitly requested). The AI MUST NOT push to GitHub (`origin/main`), open a PR, or deploy to live/production (Google Cloud Run) without explicit user instruction.
   - **Summary URL Delivery:** Whenever changes are summarized, the AI assistant supplies clickable URLs to the relevant endpoints:
-    - **Local dev** (Unraid box on **PORT 3080**, query parameter `?id=:id` required):
-      - Events Home: `http://unraid:3080/`
+    - **Local dev** (Unraid box on **PORT 3080**, query parameter `?id=:id` required for event pages):
+      - Home: `http://unraid:3080/`
+      - Events: `http://unraid:3080/events.html`
       - My Car Wizard: `http://unraid:3080/driver.html?id=:id`
       - Coordinator: `http://unraid:3080/coordinator.html?id=:id`
       - Carpool View: `http://unraid:3080/carpool.html?id=:id`
-      - Site Admin Console (`/manager` redirects here): `http://unraid:3080/admin.html`
+      - Tools & Settings: `http://unraid:3080/admin.html`
+      - FAQs: `http://unraid:3080/faq.html`
       - Living Style Guide: `http://unraid:3080/style-guide.html`
-    - **Live Render** (after PR merge to `main`):
-      - Events Home: `https://troop402-api.onrender.com/`
-      - My Car Wizard: `https://troop402-api.onrender.com/driver.html?id=:id`
-      - Coordinator: `https://troop402-api.onrender.com/coordinator.html?id=:id`
-      - Carpool View: `https://troop402-api.onrender.com/carpool.html?id=:id`
-      - Site Admin Console: `https://troop402-api.onrender.com/admin.html`
-      - Living Style Guide: `https://troop402-api.onrender.com/style-guide.html`
-- **Alpha Framing:** The project is in active alpha development (`0.2.0-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
+    - **Live Google Cloud Run (Primary — outbound email enabled):**
+      - Home: `https://troop-api-1059716507952.us-west1.run.app/`
+      - Events: `https://troop-api-1059716507952.us-west1.run.app/events.html`
+      - My Car Wizard: `https://troop-api-1059716507952.us-west1.run.app/driver.html?id=:id`
+      - Coordinator: `https://troop-api-1059716507952.us-west1.run.app/coordinator.html?id=:id`
+      - Carpool View: `https://troop-api-1059716507952.us-west1.run.app/carpool.html?id=:id`
+      - Tools & Settings: `https://troop-api-1059716507952.us-west1.run.app/admin.html`
+      - FAQs: `https://troop-api-1059716507952.us-west1.run.app/faq.html`
+      - Living Style Guide: `https://troop-api-1059716507952.us-west1.run.app/style-guide.html`
+- **Alpha Framing:** The project is in active alpha development (`0.3.2-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
 
 ---
 
@@ -58,7 +62,7 @@ When live-testing against real credentials in PR #2, inspecting the raw bytes re
 The initial prototype accepted credentials in the request body from the frontend. This was quickly deprecated for security:
 * Production credentials live in server environment variables: `TWH_TROOP_URL`, `TWH_USERNAME`, `TWH_PASSWORD`.
 * The browser UI (`public/index.html`) simply triggers the export without handling sensitive credentials.
-* Secret environments are segregated: Codespaces secrets (local development/testing), GitHub Actions repository secrets (CI validation), and Render environment variables (production).
+* Secret environments are segregated: local `.env` / Codespaces secrets (development/testing), GitHub Actions repository secrets (CI validation), and Google Cloud Run environment variables (production).
 
 ---
 
@@ -77,12 +81,12 @@ To prevent AI regressions while keeping CI fast and independent:
      - Test 2 executes the full export flow via the running API server and validates CSV content.
    - Generates JUnit XML test results and visual GitHub Actions summaries via `dorny/test-reporter`.
 
-### 3.2 Deployment Pipeline (Render + GitHub Actions)
-* Changes are developed on feature branches and merged via Pull Requests.
+### 3.2 Deployment Pipeline (Google Cloud Run + GitHub Actions)
+* Solo development iterates directly on local `main` (no `dev/*` or `feat/*` branches by default unless requested); commits are pushed or PR'd only on explicit user instruction.
 * GitHub Actions (`.github/workflows/validate.yml`) runs on PRs and on pushes to `main`.
 * A GitHub branch ruleset protects `main`, requiring the `validate` check to pass before merging.
-* Render is configured with **Auto-Deploy: After CI Checks Pass**. It deploys only after GitHub Actions succeeds.
-* Render pings `GET /healthz` to confirm the new container booted before routing live traffic.
+* **Google Cloud Run** (`https://troop-api-1059716507952.us-west1.run.app`, `us-west1`) is the primary live deployment (where outbound SMTP/email works cleanly), built via Cloud Build from `Dockerfile` with `Min instances = 0` and `Max instances = 1` to stay in the Always Free tier while keeping in-memory OTP login codes on a single instance.
+* Cloud Run pings `GET /healthz` to confirm the new container booted before routing live traffic.
 
 ---
 
@@ -93,35 +97,37 @@ To prevent architectural drift and regressions across sessions, the repository m
 * **`PROJECT_CONTEXT.md` (this file):** The historical memory of decisions, discoveries, architecture, and trade-offs.
 * **`PROJECT_CONTRACT.md`:** The plain-language, numbered contract specifying active behavioral promises and endpoint requirements.
 * **`openapi/openapi.yaml`:** Machine-readable API contract (OpenAPI 3.0), validated during CI via Redocly.
-* **Version Control Policy:** Milestone releases `v0.1.0-alpha` (pre-security baseline) and `v0.2.0-alpha` (bidirectional website persistence and coordinator workflow) are tagged on `main`. Active development on branch `feat/security-auth` implements the two-tier security architecture and coordinator authentication for the upcoming release milestone. The repository owner handles version tags and release merges.
+* **Version Control Policy:** Milestone releases `v0.1.0-alpha` (pre-security baseline), `v0.2.0-alpha` (bidirectional website persistence and coordinator workflow), `v0.3.0-alpha` (4-capability auth, My Car wizard, Admin Console), `v0.3.1-alpha` (`.troop-*` white-label branding, Home Hub, FAQs, Compliance reminders, PR #40), and `v0.3.2-alpha` (ID-first member architecture, Form 127/110 `multipart/form-data` & `onLoad` gender rule fixes, atomic profile saves, alpha by-name API cleanup) are tagged on `main`. Solo development iterates directly on local `main` without creating `dev/*` or `feat/*` branches unless explicitly requested; the repository owner directs pushes, PRs, and version tags.
 
 ---
 
 ## 5. Current State & Roadmap
 
-### Current Status: `0.2.0-alpha` (`main` through PR #34 / `ee92c51`)
+### Current Status: `0.3.2-alpha` (`main` — PR for `v0.3.2-alpha`)
 * **4-Capability Global Auth & Persistent Cookie Sessions**:
-  - Users log in at `/login` using **TroopWebHost credentials** (`POST /api/auth/login/twh`), **Phone + Family Selector** (`POST /api/auth/login/phone/start` + `/select`), or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`).
+  - Users log in at `/login` using **TroopWebHost credentials** (`POST /api/auth/login/twh`), **Phone + Family Selector** (`POST /api/auth/login/phone/start` + `/select`), **6-digit Email OTP**, or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`).
   - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are resolved dynamically from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster). Programmatic `x-troop-key` headers remain supported for read-only viewer endpoints (`COORDINATOR_PASSWORD` has been retired).
   - Shared top bar (`public/shared/auth.js`, `public/shared/ui.css`, `public/shared/person-utils.js`) provides unified navigation, mobile drawer, top-bar sync status pill (`↻` / `✓` / `✨` / `⚠`), and Site Admin **View As Role** preview switching (`POST /api/auth/preview-role`).
 * **Pluggable Persistent Storage (`storage.js`)**:
   - Supports `fs`, `github` (via private `troop-api-data` repo), `hybrid` (local disk + GitHub Pull/Push sync), and `memory` fallback across canonical paths: `config/app-settings.json`, `cache/roster-bundle.json`, `events/event-settings.json`, `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl`, and `audit/audit-event-<id>.jsonl`.
-* **Live-Query Freshness Policy + Progressive 6-Month Event & Signup Discovery**:
-  - Server-side carpool caching remains OFF (`carpoolTtlMs: 0`) so live user edits never suffer stale delays.
-  - Events Home (`/`, `public/index.html`) loads in 3 progressive stages inside one outer `trackSync`: (1) `localStorage` + Stage 1 server `sidecarSummaries` (`GET /api/events`, default `180`-day horizon), (2) Stage 2a live TWH `Menu_Item_ID=59976` (*Planned Participation In Future Events*) discovery + sidecar check (`GET /api/events/my-signups`), and (3) Stage 2b chunk-of-3 `/api/events/my-summary` hydration (`skipTraining: true`).
-* **Unified Mobile-First UI & Site Admin Console**:
-  - `/index.html`: Unified authenticated Events Home with `My Car` / `Signed-Up Scout` highlighted summary cards, `🚗🚗 All Cars` shared drawer (`all-cars-drawer.js`), `🚘 My Car` link, and `📊 Reports ▾` menu, using canonical server `ev.isCarpoolCandidate` + manual overrides.
-  - `/driver.html?id=:id`: Mobile-first 3-step `🚘 My Car` wizard strictly self-scoped via `POST /api/events/:id/my-driver-update`.
-  - `/carpool.html?id=:id`: Shareable event carpool view & sortable/searchable attending scouts waitlist table.
-  - `/coordinator.html?id=:id`: Desktop spreadsheet Coordinator Worksheet (`1-9` slots, optimistic concurrency, pre-warmed forms, `🕒 History` JSONL audit drawer, `.xlsx` exports).
-  - `/admin.html` (`/manager` redirects here): Site-Admin-only 6-tab console (**📦 Storage & Sync**, **👥 Roster & Cache**, **🏕️ Events & Overrides**, **📜 Audit Logs**, **✉️ Notifications**, and **⚙️ Settings** backed by `config/app-settings.json`).
+* **Carpool Cache + Progressive 6-Month Event & Signup Discovery**:
+  - Server-side carpool caching defaults to **60 seconds** (`carpoolTtlMs` = 60s), immediately invalidated on local writeback and bypassed when `?forceRefresh=true` is requested.
+  - Home (`/`, `public/index.html`) and Events (`/events.html`) load progressively inside `trackSync`, pairing Stage 1 server `sidecarSummaries` (`GET /api/events`, default `180`-day horizon) with live TWH `Menu_Item_ID=59976` (*Planned Participation In Future Events*) discovery and chunked `/api/events/my-summary` hydration (`skipTraining: true`).
+* **Unified Mobile-First UI, FAQs & Role-Scoped Tools & Settings**:
+  - `/` (`index.html`): Mobile-first Home dashboard with primary event spotlight, family compliance & attendance controls, driver Venmo prompt, and direct quick actions.
+  - `/events.html`: Full upcoming Events list with `My Car` / `Signed-Up Scout` highlighted summary cards, shared `All Cars` drawer (`all-cars-drawer.js`), `My Car` links, and `More ▾` tools.
+  - `/driver.html?id=:id`: Mobile-first `My Car` wizard strictly self-scoped via `POST /api/events/:id/my-driver-update`.
+  - `/carpool.html?id=:id`: Shareable event carpool view, event resources scroller, All Cars cards, My Ride spotlight, and sortable/searchable attending scouts waitlist table.
+  - `/coordinator.html?id=:id`: Desktop spreadsheet Coordinator Worksheet (`1-9` slots, optimistic concurrency, pre-warmed forms, logistics modal, `History` JSONL audit drawer, `.xlsx` exports).
+  - `/admin.html`: Role-scoped **Tools & Settings** console where Coordinators manage Events, Roster, Audit Logs, FAQs, and Reminders, and Site Admins retain exclusive access to Settings (`config/app-settings.json`) and Storage & Sync.
+  - `/faq.html`: Permalink FAQ hub including California AB 435 5-Step Seat Belt Fit Test guidance.
   - `/style-guide.html`: Living Visual Style Guide enforced by `tests/smoke.test.js` Style-Guide-First CI parity checks.
-* **Pluggable Conflict Email Notifications (`notifications.js`)**:
-  - Dispatches coordinator conflict emails on rider reassignment (and Admin test emails) via **Resend HTTPS API** or **Gmail / SMTP** (`nodemailer`), gracefully falling back to in-app JSONL audit logs when unconfigured.
+* **Pluggable Conflict & Reminder Email Notifications (`notifications.js`)**:
+  - Dispatches coordinator conflict emails, compliance/deadline reminder emails, and email login/setup codes via **Gmail / SMTP** (`nodemailer`) or **Resend HTTPS API**, gracefully falling back to in-app audit logs when unconfigured.
 * **Hosting & Environment**:
   - Target Troop: `https://www.troopwebhost.org/Troop402lafayette/` (Troop 402 Lafayette, CA).
-  - Live Render deployment: `https://troop402-api.onrender.com` (auto-deploys from `main` after GitHub Actions CI checks pass).
-  - Test suite: **89/89** deterministic smoke & contract guardrail tests passing + Redocly OpenAPI lint + live TWH integration tests.
+  - **Primary Live Deployment (Google Cloud Run, outbound email enabled):** `https://troop-api-1059716507952.us-west1.run.app`
+  - Test suite: **90/90** deterministic smoke & contract guardrail tests passing + Redocly OpenAPI lint + live TWH integration tests.
 
 
 ---
@@ -129,11 +135,11 @@ To prevent architectural drift and regressions across sessions, the repository m
 ## 6. Long-Term Architecture & Strategic Roadmap
 
 ### Phase 4: Free Database Backing & Asynchronous Sync
-To enable the application to behave like a fast, responsive website without user-facing Render cold starts:
+To enable the application to behave like a fast, responsive website without user-facing serverless / Cloud Run cold starts:
 1. **Free-Tier Database**: Introduce a zero-cost managed database (e.g. Supabase, Turso SQLite, or Neon PostgreSQL) for persistent storage of rosters, events, and carpool logs.
 2. **Asynchronous Background Ingestion**: 
    - Public frontend / user queries read directly from the database or lightweight edge functions with instantaneous sub-second response times and zero cold starts.
-   - The Render Node.js instance functions as an on-demand scraper/worker: it only needs to spin up when an explicit refresh or scheduled sync runs in the background to ingest updated tables from TroopWebHost into the database.
+   - The serverless / Cloud Run Node.js instance functions as an on-demand scraper/worker: it only needs to spin up when an explicit refresh or scheduled sync runs in the background to ingest updated tables from TroopWebHost into the database.
 3. **Data History & Analytics**: Store historical attendance and driver metrics across past events to better plan carpool needs and monitor scout participation over time.
 
 ### Phase 5: Architectural Decoupling (Frontend Extraction)
@@ -597,8 +603,8 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
 ### 9.35 Persistent App Settings (`config/app-settings.json`), Live-Cache Policy & Shelved Follow-Up Plan
 * **Persistent Admin Operational Settings (PR #34)**:
   - Introduced `config/app-settings.json` (`GET`/`POST /api/admin/settings`, audited to `audit/audit-event-settings.jsonl`, synced via `config` dir in `storage.js`, editable in Admin **⚙️ Settings** tab): `eventHorizonDays` (180), `pastEventGraceHours` (24), `defaultDepartureLocation` (`Scout Cabin`), `coordinatorNotifyEmails` (merged with env), `eventsCacheTtlMinutes` (120), `rosterCacheTtlHours` (12), `adultTrainingCacheTtlMinutes` (120), `eventFormWarmupTtlMinutes` (3), `twhSessionTtlMinutes` (20), and `futureParticipationMenuItemId` (59976).
-* **Caching & Render Free-Tier Decision**:
-  - User explicitly reaffirmed keeping server-side carpool caching **OFF** (`carpoolTtlMs: 0`) so live user-entered edits remain immediately visible without stale delays. Also noted that background timer/worker loops keeping a Render free-tier web instance awake against idle spin-down policies are inappropriate/unnecessary now that `Menu_Item_ID=59976` delivers fast discovery on live data.
+* **Caching & Render Free-Tier Decision (Historical PR #34)**:
+  - User explicitly reaffirmed keeping server-side carpool caching **OFF** (`carpoolTtlMs: 0`) so live user-entered edits remain immediately visible without stale delays. Also noted that background timer/worker loops keeping a Render free-tier web instance awake against idle spin-down policies are inappropriate/unnecessary now that `Menu_Item_ID=59976` delivers fast discovery on live data. *(Historical PR #34 note: primary live hosting later moved to Google Cloud Run, and a 60s carpool cache with writeback invalidation was added in `v0.3.1-alpha`.)*
 * **📌 Shelved Follow-Up Plan — Remind User to Revisit Together Next Pass**:
   1. **Encrypted Secrets at Rest in Persistent Storage (User-Proposed Pattern)**:
      - Store a single master key in an env var (e.g., `APP_SECRETS_MASTER_KEY`) to perform **authenticated symmetric encryption (`AES-256-GCM` via Node `node:crypto`)** with per-save random 12-byte IV (`{ alg: 'aes-256-gcm', iv, tag, ciphertext }`) for secrets stored in `config/` (`SMTP_PASS`, `GMAIL_APP_PASSWORD`, `RESEND_API_KEY`).
@@ -637,7 +643,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - **Troop/Coordinator Sidecar Metadata (`events/event-<id>-state.json`):** Expected round-trip driver miles & projected gas costs/share, equipment/gear transport flags & requirements (tents, patrol boxes, backpacks, water-sport rentals, etc.), driver sign-up deadline, and minimum extra seat buffer requirements.
   - **TWH Event Fields Inspection (and Potential Write-Back):** Scrape and surface existing TWH event detail fields not yet pulled (TWH sign-up deadline, street address, directions, and event document attachments), flag missing/empty fields for coordinators, and evaluate controlled write-back into the corresponding TWH event fields later.
 
-**Implemented in `v0.3.1-alpha` (Local `dev/v0.3.1-alpha`):**
+**Implemented in `v0.3.1-alpha` (Merged via PR #40, tagged `v0.3.1-alpha`):**
 - Completed `.t402-*` -> `.troop-*` CSS/token migration and white-label branding (`getAppBranding()` defaulting to `Troop Data`, dynamic `organizationName`/`appName`/`publicBaseUrl` settings, dynamic `/manifest.webmanifest`, dynamic email headers/subjects).
 - Split `/` (mobile-first Member Home Hub: `GET /api/home`, Tier 1 sticky compliance alerts, Tier 2 dismissable audited `venmo:*` prompts, Primary Event spotlight, Family Compliance Hub, adult self-edit TWH write-back via Forms `127`/`110` with email changes routed to coordinator request emails, Venmo consent checkbox gate, scout CA AB 435 booster toggle) from `/events.html` (full Events list) and `/faq.html` (permalink FAQ catalog w/ CA AB 435 5-Step Seat Belt Fit Test).
 - Expanded `/admin.html` into role-scoped `⚙️ Tools & Settings`: Coordinators manage Events (`📌 Pin`, `📦 Logistics`), Roster, human-readable Audit Logs, FAQs (`GET/POST /api/faqs`), and Compliance/Deadline Reminders (`GET /api/reminders/preview`, `POST /api/reminders/send` + optional piggyback sweep defaulting OFF); Site Admins retain exclusive access to Settings and `/api/storage/*`.

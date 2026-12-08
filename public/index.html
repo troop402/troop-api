@@ -341,7 +341,35 @@
       let homeData = null;
       let selectedProfileIdx = 0;
       let profileEditOpen = false;
+      let profileEditorDirty = false;
+      const profileWarmupTimestamps = new Map();
       let toastTimer = null;
+
+      function normalizeVenmoInput(raw) {
+        const clean = String(raw || '').trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 39);
+        return clean ? `@${clean}` : '';
+      }
+
+      function getTargetMemberKey(target) {
+        return String(target?.twhMemberId || target?.memberId || '').trim();
+      }
+
+      function triggerProfileWarmup(target) {
+        const targetId = getTargetMemberKey(target);
+        if (!homeData?.canSelfEdit || !profileEditOpen || !targetId) return;
+        const key = targetId.toLowerCase();
+        const now = Date.now();
+        const prevTs = profileWarmupTimestamps.get(key) || 0;
+        if (now - prevTs < 90_000) return;
+        profileWarmupTimestamps.set(key, now);
+        window.TroopAuth.apiFetch('/api/me/profile/warmup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targetMemberId: targetId,
+          }),
+        }).catch(() => {});
+      }
 
       const toastEl = document.getElementById('troopToast');
       const toastTitleEl = document.getElementById('troopToastTitle');
@@ -649,9 +677,16 @@
         tabsEl.querySelectorAll('[data-prof-tab]').forEach((btn) => {
           btn.addEventListener('click', () => {
             selectedProfileIdx = parseInt(btn.getAttribute('data-prof-tab'), 10) || 0;
+            profileEditorDirty = false;
             populateProfileEditor();
+            triggerProfileWarmup((homeData?.familyCompliance || [])[selectedProfileIdx]);
           });
         });
+
+        // Preserve active unsaved edits if background refreshHomeData() completes mid-edit
+        if (profileEditOpen && profileEditorDirty) {
+          return;
+        }
 
         const target = family[selectedProfileIdx];
         const c = target.contact || {};
@@ -686,6 +721,17 @@
         }
       }
 
+      document.getElementById('profileTwhForm')?.addEventListener('input', () => {
+        profileEditorDirty = true;
+        const statusEl = document.getElementById('profileSaveStatus');
+        if (statusEl && statusEl.textContent) statusEl.textContent = '';
+      });
+      document.getElementById('profileTwhForm')?.addEventListener('change', () => {
+        profileEditorDirty = true;
+        const statusEl = document.getElementById('profileSaveStatus');
+        if (statusEl && statusEl.textContent) statusEl.textContent = '';
+      });
+
       document.getElementById('profVenmoConsent')?.addEventListener('change', (e) => {
         const checked = Boolean(e.target.checked);
         document.getElementById('profVenmoHandleWrap').classList.toggle('hidden', !checked);
@@ -698,6 +744,11 @@
         profileEditOpen = !profileEditOpen;
         document.getElementById('profileEditWrap').classList.toggle('hidden', !profileEditOpen);
         document.getElementById('toggleEditProfileBtn').textContent = profileEditOpen ? '✕ Close Editor' : '✏️ Edit Details';
+        if (profileEditOpen) {
+          profileEditorDirty = false;
+          populateProfileEditor();
+          triggerProfileWarmup((homeData?.familyCompliance || [])[selectedProfileIdx]);
+        }
       });
 
       document.getElementById('profileTwhForm')?.addEventListener('submit', async (e) => {
@@ -708,12 +759,10 @@
 
         const btn = document.getElementById('saveProfileBtn');
         const statusEl = document.getElementById('profileSaveStatus');
-        btn.disabled = true;
-        btn.textContent = 'Saving…';
-        statusEl.textContent = '';
 
         try {
           const c = target.contact || {};
+          const p = target.profile || {};
           const rawUpdates = {
             cellPhone: document.getElementById('profCellPhone').value.trim(),
             homePhone: document.getElementById('profHomePhone').value.trim(),
@@ -738,19 +787,45 @@
               twhUpdates[k] = v;
             }
           }
-          const payload = { targetMemberName: target.name };
-          if (Object.keys(twhUpdates).length > 0) {
+          const payload = {
+            targetMemberId: target.twhMemberId || target.memberId || '',
+          };
+          const hasTwhUpdates = Object.keys(twhUpdates).length > 0;
+          if (hasTwhUpdates) {
             payload.twhUpdates = twhUpdates;
           }
+
+          let hasLocalProfileChanges = false;
           if (target.isAdult) {
             if (target.isSelf) {
               const consent = Boolean(document.getElementById('profVenmoConsent').checked);
-              payload.venmoShareConsent = consent;
-              payload.venmoHandle = consent ? document.getElementById('profVenmoHandle').value.trim() : '';
+              const rawHandle = document.getElementById('profVenmoHandle').value.trim();
+              const normalizedNextHandle = consent ? normalizeVenmoInput(rawHandle) : '';
+              const prevConsent = Boolean(p.venmoShareConsent);
+              const prevNormalizedHandle = prevConsent ? normalizeVenmoInput(p.venmoHandle || '') : '';
+              if (consent !== prevConsent || normalizedNextHandle !== prevNormalizedHandle) {
+                payload.venmoShareConsent = consent;
+                payload.venmoHandle = consent ? rawHandle : '';
+                hasLocalProfileChanges = true;
+              }
             }
           } else {
-            payload.boosterStatus = document.getElementById('profBoosterStatus').value;
+            const nextBooster = document.getElementById('profBoosterStatus').value;
+            if (nextBooster !== (p.boosterStatus || '')) {
+              payload.boosterStatus = nextBooster;
+              hasLocalProfileChanges = true;
+            }
           }
+
+          if (!hasTwhUpdates && !hasLocalProfileChanges) {
+            statusEl.textContent = 'No changes to save';
+            profileEditorDirty = false;
+            return;
+          }
+
+          btn.disabled = true;
+          btn.textContent = hasTwhUpdates ? 'Saving to TroopWebHost…' : 'Saving…';
+          statusEl.textContent = '';
 
           const res = await window.TroopAuth.apiFetch('/api/me/profile', {
             method: 'POST',
@@ -759,9 +834,34 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || 'Failed to save profile.');
+
+          if (hasTwhUpdates) {
+            target.contact = target.contact || {};
+            for (const [k, v] of Object.entries(twhUpdates)) {
+              if (k === 'seatBelts') {
+                target.contact.seatBelts = v === '' ? 0 : Number(v);
+              } else {
+                target.contact[k] = v;
+              }
+            }
+            if (twhUpdates.cellPhone !== undefined || twhUpdates.homePhone !== undefined) {
+              target.contact.phone = [target.contact.cellPhone, target.contact.homePhone].filter(Boolean).join(' / ');
+            }
+          }
+          if (data.profile) {
+            target.profile = {
+              ...(target.profile || {}),
+              venmoShareConsent: Boolean(data.profile.venmoShareConsent),
+              venmoHandle: data.profile.venmoShareConsent ? (data.profile.venmoHandle || '') : '',
+              boosterStatus: data.profile.boosterStatus || '',
+            };
+          }
+          profileEditorDirty = false;
+          try { localStorage.setItem(CACHE_KEY, JSON.stringify(homeData)); } catch {}
+          renderAll();
           showToast('✓ Profile Saved', `Updated profile for ${target.displayName}.`, 'success');
           statusEl.textContent = 'Saved ✓';
-          await refreshHomeData();
+          window.TroopAuth.trackSync('Home…', refreshHomeData).catch(() => {});
         } catch (err) {
           statusEl.textContent = err.message || 'Save failed';
           showToast('Save Error', err.message || 'Could not update profile.', 'warning');
@@ -826,7 +926,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              targetMemberName: target ? target.name : '',
+              targetMemberId: target ? (target.twhMemberId || target.memberId || '') : '',
               requestedEmail: document.getElementById('emailReqInput').value.trim(),
               reason: document.getElementById('emailReqReason').value.trim(),
             }),

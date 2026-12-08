@@ -484,6 +484,35 @@
           && pa.last.toLowerCase() === pb.last.toLowerCase();
       }
 
+      function getObjMemberId(obj) {
+        if (!obj || typeof obj !== 'object') return '';
+        return String(obj.twhMemberId || obj.memberId || obj.driverId || '').trim();
+      }
+      function sameMember(a, b) {
+        if (!a || !b) return false;
+        const twhA = typeof a === 'object' ? String(a.twhMemberId || '').trim().toLowerCase() : '';
+        const twhB = typeof b === 'object' ? String(b.twhMemberId || '').trim().toLowerCase() : '';
+        if (twhA && twhB) return twhA === twhB;
+        const idA = typeof a === 'object' ? getObjMemberId(a) : (/^(adult|scout):\d+$|^user:[^\s]+$|^bsa:\d+$/i.test(String(a)) ? String(a).trim() : '');
+        const idB = typeof b === 'object' ? getObjMemberId(b) : (/^(adult|scout):\d+$|^user:[^\s]+$|^bsa:\d+$/i.test(String(b)) ? String(b).trim() : '');
+        if (idA && idB && idA.toLowerCase() === idB.toLowerCase()) return true;
+        const uA = typeof a === 'object' ? String(a.userId || a.updatedBy?.userId || '').trim().toLowerCase() : '';
+        const uB = typeof b === 'object' ? String(b.userId || b.updatedBy?.userId || '').trim().toLowerCase() : '';
+        if (uA && uB && uA === uB) return true;
+        const nameA = typeof a === 'object' ? (a.name || a.driverName || a.displayName || '') : String(a);
+        const nameB = typeof b === 'object' ? (b.name || b.driverName || b.displayName || '') : String(b);
+        return samePerson(nameA, nameB);
+      }
+      function findRiderId(nm) {
+        const clean = String(nm || '').trim();
+        if (!clean) return '';
+        const match = (carpoolData?.scouts || []).find((s) => samePerson(s.name, clean))
+          || (carpoolData?.adults || []).find((a) => samePerson(a.name, clean))
+          || (carpoolData?.roster || []).find((r) => samePerson(r.name, clean))
+          || (Array.isArray(currentUser?.relatedScouts) ? currentUser.relatedScouts.find((r) => r && typeof r === 'object' && samePerson(r.name || r.displayName, clean)) : null);
+        return getObjMemberId(match);
+      }
+
       function canonicalizeRider(nm) {
         const clean = String(nm || '').trim();
         if (!clean) return '';
@@ -575,9 +604,8 @@
       function getOtherDriverAssignments() {
         const toMap = new Map();
         const fromMap = new Map();
-        const me = currentUser?.name || '';
         for (const drv of (carpoolData?.drivers || [])) {
-          if (!drv.name || samePerson(drv.name, me)) continue;
+          if ((!drv.name && !drv.memberId && !drv.twhMemberId) || sameMember(drv, currentUser)) continue;
           for (const nm of getDriverLegRiders(drv, 'TO')) toMap.set(normName(nm), drv.name);
           for (const nm of getDriverLegRiders(drv, 'FROM')) fromMap.set(normName(nm), drv.name);
         }
@@ -822,13 +850,12 @@
         const { toMap, fromMap } = getOtherDriverAssignments();
         const cmap = leg === 'TO' ? toMap : fromMap;
         const q = (searchVal || '').trim().toLowerCase();
-        const me = currentUser?.name || '';
 
         const items = [];
         const seen = [];
-        const add = (nm, attending, isAdult) => {
+        const add = (nm, attending, isAdult, obj = null) => {
           const canon = canonicalizeRider(nm);
-          if (!canon || samePerson(canon, me)) return;
+          if (!canon || sameMember(obj || { name: canon }, currentUser)) return;
           if (seen.some((x) => samePerson(x, canon))) return;
           seen.push(canon);
           items.push({ name: canon, attending, isAdult });
@@ -837,7 +864,7 @@
         // Always keep currently selected riders visible
         set.forEach((r) => {
           const rm = (carpoolData?.roster || []).find((m) => samePerson(m.name, r));
-          add(r, isAttendingEvent(r), Boolean(rm?.isAdult));
+          add(r, isAttendingEvent(r), Boolean(rm?.isAdult), rm);
         });
 
         // Default view (before typing): ONLY attending scouts who still need a ride on this leg
@@ -846,21 +873,21 @@
           if (s.attending === 'N') return;
           const alreadyInOtherCar = cmap.has(normName(s.name));
           if (!q) {
-            if (!alreadyInOtherCar) add(s.name, true, false);
+            if (!alreadyInOtherCar) add(s.name, true, false, s);
           } else if (s.name.toLowerCase().includes(q) || compactName(s.name).toLowerCase().includes(q)) {
-            add(s.name, true, false);
+            add(s.name, true, false, s);
           }
         });
 
         if (q) {
           (carpoolData?.adults || []).forEach((a) => {
             if (a.name && (a.name.toLowerCase().includes(q) || compactName(a.name).toLowerCase().includes(q))) {
-              add(a.name, true, true);
+              add(a.name, true, true, a);
             }
           });
           (carpoolData?.roster || []).forEach((m) => {
             if (m.name && (m.name.toLowerCase().includes(q) || compactName(m.name).toLowerCase().includes(q))) {
-              add(m.name, isAttendingEvent(m.name), Boolean(m.isAdult));
+              add(m.name, isAttendingEvent(m.name), Boolean(m.isAdult), m);
             }
           });
         }
@@ -1199,7 +1226,6 @@
       function renderAllCarsDrawer() {
         const drivers = carpoolData?.drivers || [];
         const scouts = carpoolData?.scouts || [];
-        const me = currentUser?.name || '';
         const needsRide = scouts.filter((s) => s.attending !== 'N' && (s.rideStatus === 'unassigned' || !s.assignedDriverTo || !s.assignedDriverFrom));
         const openDrivers = drivers.filter((d) => {
           const seats = getDriverPassengerSeats(d);
@@ -1230,7 +1256,7 @@
           bodyHtml = !visible.length
             ? '<div style="color:var(--troop-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
             : visible.map((d) => {
-              const isMe = samePerson(d.name, me);
+              const isMe = sameMember(d, currentUser);
               const toN = getDriverLegRiders(d, 'TO');
               const fromN = getDriverLegRiders(d, 'FROM');
               const seats = getDriverPassengerSeats(d);
@@ -1323,12 +1349,16 @@
 
         const isNotDriving = wiz.plan === 'Not Driving';
         const { effToSeats, effFromSeats, maxSeats, effToRiders, effFromRiders } = getEffectivePlanState();
+        const toRiderIds = isNotDriving ? [] : effToRiders.map(findRiderId).filter(Boolean);
+        const fromRiderIds = isNotDriving ? [] : effFromRiders.map(findRiderId).filter(Boolean);
         const payload = {
           attending: wiz.attending,
           drivingToFrom: wiz.plan,
           passengerSeats: isNotDriving ? 0 : maxSeats,
           toSeats: effToSeats,
           fromSeats: effFromSeats,
+          toRiderIds,
+          fromRiderIds,
           toRiders: effToRiders,
           fromRiders: effFromRiders,
           departureToTime: (!isNotDriving && wiz.toJoggers.has('time')) ? getOutboundWhenLabel() : '',
@@ -1550,11 +1580,15 @@
           document.title = `My Car — ${eventInfo.title} — ${(window.TroopAuth?.getBranding?.()?.displayName || 'Troop Data')}`;
           document.getElementById('step1StatusText').textContent = `Signed in as ${currentUser.name || currentUser.displayName || 'Driver'}. Updates apply only to your own signup.`;
 
-          const myDrv = (data.drivers || []).find((d) => samePerson(d.name, currentUser.name)) || null;
-          const myAdult = (data.adults || []).find((a) => samePerson(a.name, currentUser.name)) || null;
+          const myDrv = (data.drivers || []).find((d) => sameMember(d, currentUser)) || null;
+          const myAdult = (data.adults || []).find((a) => sameMember(a, currentUser)) || null;
           const sidecarDrivers = data.sidecar?.drivers || {};
-          const sidecarKey = Object.keys(sidecarDrivers).find((k) => samePerson(k, currentUser.name));
-          const mySidecar = sidecarKey ? sidecarDrivers[sidecarKey] : null;
+          const mySidecar = (currentUser.twhMemberId && sidecarDrivers[currentUser.twhMemberId])
+            || (currentUser.memberId && sidecarDrivers[currentUser.memberId])
+            || Object.entries(sidecarDrivers).find(([k, entry]) => (
+              sameMember(entry, currentUser) || (!/^(adult|scout):\d+$/i.test(k) && samePerson(k, currentUser.name))
+            ))?.[1]
+            || null;
 
           if (myDrv) {
             wiz.baselineComment = myDrv.comment || '';
