@@ -3367,6 +3367,7 @@
       if (familyList.length > 0) {
         const famRowsHtml = familyList.map((m, idx) => {
           const curAtt = ['Y', 'N', '?'].includes(m.attending) ? m.attending : '?';
+          const mId = String(m.twhMemberId || m.memberId || '').trim();
           return `
             <div class="troop-family-att-row" data-fam-idx="${idx}">
               <div class="troop-family-att-member">
@@ -3374,9 +3375,9 @@
                 <span class="troop-family-att-role">${escapeHtml(m.role || (m.isAdult ? 'Adult' : 'Scout'))}</span>
               </div>
               <div class="troop-att-seg" role="group" aria-label="Attendance for ${escapeHtml(m.displayName || m.name)}">
-                <button type="button" class="troop-att-btn ${curAtt === 'Y' ? 'active' : ''}" data-fam-member="${escapeHtml(m.name)}" data-att-val="Y" aria-pressed="${curAtt === 'Y'}">Yes</button>
-                <button type="button" class="troop-att-btn ${curAtt === 'N' ? 'active' : ''}" data-fam-member="${escapeHtml(m.name)}" data-att-val="N" aria-pressed="${curAtt === 'N'}">No</button>
-                <button type="button" class="troop-att-btn ${curAtt === '?' ? 'active' : ''}" data-fam-member="${escapeHtml(m.name)}" data-att-val="?" aria-pressed="${curAtt === '?'}">?</button>
+                <button type="button" class="troop-att-btn ${curAtt === 'Y' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="Y" aria-pressed="${curAtt === 'Y'}" ${!mId ? 'disabled' : ''}>Yes</button>
+                <button type="button" class="troop-att-btn ${curAtt === 'N' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="N" aria-pressed="${curAtt === 'N'}" ${!mId ? 'disabled' : ''}>No</button>
+                <button type="button" class="troop-att-btn ${curAtt === '?' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="?" aria-pressed="${curAtt === '?'}" ${!mId ? 'disabled' : ''}>?</button>
               </div>
             </div>
           `;
@@ -3450,17 +3451,19 @@
         const savedAtt = new Map();
         const draftAtt = new Map();
         familyList.forEach((m) => {
+          const mId = String(m.twhMemberId || m.memberId || '').trim();
+          if (!mId) return;
           const val = ['Y', 'N', '?'].includes(m.attending) ? m.attending : '?';
-          savedAtt.set(m.name, val);
-          draftAtt.set(m.name, val);
+          savedAtt.set(mId, val);
+          draftAtt.set(mId, val);
         });
         const saveBtn = document.getElementById('saveFamilyAttBtn');
         const statusEl = document.getElementById('familyAttStatus');
 
         const syncDirtyUi = () => {
           let dirtyCount = 0;
-          for (const [nm, val] of draftAtt.entries()) {
-            if (savedAtt.get(nm) !== val) dirtyCount += 1;
+          for (const [mId, val] of draftAtt.entries()) {
+            if (savedAtt.get(mId) !== val) dirtyCount += 1;
           }
           if (saveBtn) {
             saveBtn.disabled = dirtyCount === 0;
@@ -3472,12 +3475,12 @@
           }
         };
 
-        mobileContainer.querySelectorAll('.troop-att-btn[data-fam-member]').forEach((btn) => {
+        mobileContainer.querySelectorAll('.troop-att-btn[data-fam-member-id]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const memberName = btn.getAttribute('data-fam-member');
+            const memberId = btn.getAttribute('data-fam-member-id');
             const nextVal = btn.getAttribute('data-att-val');
-            if (!memberName || !['Y', 'N', '?'].includes(nextVal)) return;
-            draftAtt.set(memberName, nextVal);
+            if (!memberId || !['Y', 'N', '?'].includes(nextVal)) return;
+            draftAtt.set(memberId, nextVal);
             const seg = btn.closest('.troop-att-seg');
             if (seg) {
               seg.querySelectorAll('.troop-att-btn').forEach((b) => {
@@ -3492,9 +3495,9 @@
 
         saveBtn?.addEventListener('click', async () => {
           const updates = [];
-          for (const [memberName, attending] of draftAtt.entries()) {
-            if (savedAtt.get(memberName) !== attending) {
-              updates.push({ memberName, attending });
+          for (const [memberId, attending] of draftAtt.entries()) {
+            if (savedAtt.get(memberId) !== attending) {
+              updates.push({ memberId, attending });
             }
           }
           if (updates.length === 0) return;

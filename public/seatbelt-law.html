@@ -319,7 +319,7 @@
                 type="checkbox"
                 id="scoutBoosterCb_${idx}"
                 class="scout-booster-cb"
-                data-member-name="${esc(sc.name)}"
+                data-member-id="${esc(sc.twhMemberId || sc.memberId || '')}"
                 data-display-name="${esc(sc.displayName)}"
                 ${isChecked ? 'checked' : ''}
               >
@@ -334,9 +334,10 @@
 
         listEl.querySelectorAll('.scout-booster-cb').forEach((cb, idx) => {
           cb.addEventListener('change', async () => {
-            const targetName = cb.getAttribute('data-member-name') || '';
+            const targetId = cb.getAttribute('data-member-id') || '';
             const statusEl = document.getElementById(`scoutBoosterStatus_${idx}`);
             const nextChecked = Boolean(cb.checked);
+            if (!targetId) return;
             cb.disabled = true;
             if (statusEl) {
               statusEl.className = 'scout-booster-status';
@@ -347,7 +348,7 @@
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                  targetMemberName: targetName,
+                  targetMemberId: targetId,
                   boosterStatus: nextChecked ? 'needs_booster' : '',
                 }),
               });

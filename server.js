@@ -611,9 +611,17 @@ const cache = {
   locationById: new Map(), // 60-min TTL
   eventDocumentsList: null, // 30-min TTL
   eventDocumentsTimestamp: 0,
-  twhMemberIdMap: null, // 60-min TTL
+  twhMemberIdMap: null, // 7-day persisted TWH member ID map
   twhMemberIdMapTimestamp: 0,
+  twhMemberIdRolesLoaded: new Set(),
+  twhMemberIdItemsByKey: new Map(),
+  profileFormWarmupByKey: new Map(), // 2-min pre-warmed TWH profile edit HTML
 };
+
+const TWH_MEMBER_IDS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PROFILE_FORM_WARMUP_TTL_MS = 2 * 60 * 1000;
+const activeProfileWarmupPromises = new Map();
+let profileRosterRefreshTimer = null;
 
 let activeRosterPromise = null;
 let activeAdultTrainingPromise = null;
@@ -2288,20 +2296,252 @@ function computeRosterSummary(
   const crossRef = computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, membersByName);
   const security = computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersByName);
 
+  const membersById = new Map();
+  const membersByUserId = new Map();
+  const uniqueMembers = Array.from(new Set(membersByName.values()));
+  for (const memberObj of uniqueMembers) {
+    if (!memberObj) continue;
+    const secUser = security?.usersByName?.get(String(memberObj.name || '').toLowerCase()) || null;
+    if (secUser?.userId) {
+      memberObj.userId = secUser.userId;
+      membersByUserId.set(String(secUser.userId).trim().toLowerCase(), memberObj);
+    }
+    memberObj.memberId = buildCanonicalMemberId(memberObj);
+    if (memberObj.memberId) {
+      membersById.set(memberObj.memberId, memberObj);
+    }
+    if (secUser) {
+      secUser.memberId = memberObj.memberId;
+    }
+  }
+
   return {
     totalMembers: records.length,
     scoutsCount,
     adultsCount,
     membersByName,
+    membersById,
+    membersByUserId,
     crossRef,
     security,
   };
+}
+
+function isCanonicalMemberIdString(val) {
+  return /^(adult|scout):\d+$|^user:[^\s]+$|^bsa:\d+$/i.test(String(val || '').trim());
+}
+
+function normalizeMemberRef(memberRef) {
+  if (!memberRef) return { memberId: '', twhMemberId: '', userId: '', name: '' };
+  if (typeof memberRef === 'string') {
+    const s = memberRef.trim();
+    if (isCanonicalMemberIdString(s)) {
+      return {
+        memberId: /^(adult|scout):\d+$/i.test(s)
+          ? s.toLowerCase()
+          : (/^user:/i.test(s) ? `user:${s.slice(5).toLowerCase()}` : s),
+        twhMemberId: /^(adult|scout):\d+$/i.test(s) ? s.toLowerCase() : '',
+        userId: /^user:/i.test(s) ? s.slice(5) : '',
+        name: '',
+      };
+    }
+    return { memberId: '', twhMemberId: '', userId: '', name: s };
+  }
+  const rawMemberId = String(memberRef.memberId || memberRef.driverId || memberRef.riderId || '').trim();
+  const rawTwhId = String(memberRef.twhMemberId || '').trim();
+  const normTwhId = /^(adult|scout):\d+$/i.test(rawTwhId)
+    ? rawTwhId.toLowerCase()
+    : (/^(adult|scout):\d+$/i.test(rawMemberId) ? rawMemberId.toLowerCase() : '');
+  const rawUserId = String(memberRef.userId || '').trim();
+  const normMemberId = normTwhId
+    || (rawUserId && /^user:/i.test(rawMemberId) ? `user:${rawUserId.toLowerCase()}` : rawMemberId);
+  return {
+    memberId: normMemberId,
+    twhMemberId: normTwhId,
+    userId: rawUserId || (/^user:/i.test(rawMemberId) ? rawMemberId.slice(5) : ''),
+    name: String(
+      memberRef.name
+      || memberRef.driverName
+      || memberRef.riderName
+      || memberRef.matchedName
+      || memberRef.originalName
+      || memberRef.displayName
+      || '',
+    ).trim(),
+  };
+}
+
+function matchesMemberIdentity(a, b) {
+  if (!a || !b) return false;
+  const refA = normalizeMemberRef(a);
+  const refB = normalizeMemberRef(b);
+  if (refA.twhMemberId && refB.twhMemberId) {
+    return refA.twhMemberId === refB.twhMemberId;
+  }
+  if (refA.memberId && refB.memberId && isCanonicalMemberIdString(refA.memberId) && isCanonicalMemberIdString(refB.memberId)) {
+    if (refA.memberId === refB.memberId) return true;
+    if (/^(adult|scout):\d+$/i.test(refA.memberId) && /^(adult|scout):\d+$/i.test(refB.memberId)) {
+      return false;
+    }
+  }
+  if ((refA.twhMemberId && refB.memberId === refA.twhMemberId)
+    || (refB.twhMemberId && refA.memberId === refB.twhMemberId)) {
+    return true;
+  }
+  if (refA.userId && refB.userId) {
+    return refA.userId.toLowerCase() === refB.userId.toLowerCase();
+  }
+  if (refA.name && refB.name) {
+    return areExactSamePersonName(refA.name, refB.name);
+  }
+  return false;
+}
+
+function buildCanonicalMemberId(member) {
+  if (!member || typeof member !== 'object') return '';
+  if (member.twhMemberId) return String(member.twhMemberId).trim();
+  if (member.userId) return `user:${String(member.userId).trim().toLowerCase()}`;
+  const bsaDigits = String(member.bsaId || '').replace(/\D/g, '');
+  if (bsaDigits) return `bsa:${bsaDigits}`;
+  return normalizeFullName(member.name || member.displayName || '');
+}
+
+function attachTwhMemberIdsToRosterSummary(summary) {
+  if (!summary?.membersByName || !(cache.twhMemberIdMap instanceof Map) || cache.twhMemberIdMap.size === 0) {
+    return summary;
+  }
+  if (!(summary.membersById instanceof Map)) summary.membersById = new Map();
+  if (!(summary.membersByUserId instanceof Map)) summary.membersByUserId = new Map();
+
+  const uniqueMembers = Array.from(new Set(summary.membersByName.values()));
+  for (const memberObj of uniqueMembers) {
+    if (!memberObj || !memberObj.name) continue;
+    const entry = lookupTwhMemberIdEntry(cache.twhMemberIdMap, memberObj.name, Boolean(memberObj.isAdult));
+    if (entry && entry.memberId) {
+      const rk = memberObj.isAdult ? 'adult' : 'scout';
+      const twhMemberId = `${rk}:${entry.memberId}`;
+      memberObj.twhNumericId = String(entry.memberId);
+      memberObj.twhMemberId = twhMemberId;
+      memberObj.twhFormId = entry.formId;
+      memberObj.twhMenuItemId = entry.menuItemId;
+      memberObj.memberId = twhMemberId;
+      summary.membersById.set(twhMemberId, memberObj);
+    } else if (!memberObj.memberId) {
+      memberObj.memberId = buildCanonicalMemberId(memberObj);
+    }
+    if (memberObj.memberId && !summary.membersById.has(memberObj.memberId)) {
+      summary.membersById.set(memberObj.memberId, memberObj);
+    }
+    if (memberObj.userId) {
+      const uidLower = String(memberObj.userId).trim().toLowerCase();
+      summary.membersByUserId.set(uidLower, memberObj);
+      const secRec = summary.security?.usersByUserId?.get(uidLower);
+      if (secRec) {
+        secRec.memberId = memberObj.memberId;
+        secRec.twhMemberId = memberObj.twhMemberId || secRec.twhMemberId || null;
+        secRec.twhNumericId = memberObj.twhNumericId || secRec.twhNumericId || null;
+      }
+    }
+  }
+
+  const enrichLinkTarget = (item, isAdultTarget) => {
+    if (!item || !item.name) return;
+    const m = resolveRosterMemberByIdentity(summary, item.name);
+    if (m && Boolean(m.isAdult) === Boolean(isAdultTarget)) {
+      if (m.memberId) item.memberId = m.memberId;
+      if (m.twhMemberId) item.twhMemberId = m.twhMemberId;
+      if (m.twhNumericId) item.twhNumericId = m.twhNumericId;
+      if (m.userId) item.userId = m.userId;
+    }
+  };
+  if (summary.crossRef?.adultToScouts instanceof Map) {
+    for (const list of summary.crossRef.adultToScouts.values()) {
+      if (Array.isArray(list)) list.forEach((sc) => enrichLinkTarget(sc, false));
+    }
+  }
+  if (summary.crossRef?.scoutToParents instanceof Map) {
+    for (const list of summary.crossRef.scoutToParents.values()) {
+      if (Array.isArray(list)) list.forEach((p) => enrichLinkTarget(p, true));
+    }
+  }
+  return summary;
+}
+
+function resolveRosterMemberByIdentity(rosterSummary, ref) {
+  if (!rosterSummary || !ref) return null;
+  const lookupByName = (candidateName) => {
+    const membersByName = rosterSummary.membersByName;
+    if (!(membersByName instanceof Map) || !candidateName) return null;
+    const direct = membersByName.get(String(candidateName).toLowerCase());
+    if (direct) return direct;
+    for (const v of getNameVariations(candidateName)) {
+      if (membersByName.has(v)) return membersByName.get(v);
+    }
+    return null;
+  };
+  if (typeof ref === 'string') {
+    const s = ref.trim();
+    if (isCanonicalMemberIdString(s)) {
+      const byIdHit = rosterSummary.membersById?.get(s) || rosterSummary.membersById?.get(s.toLowerCase());
+      if (byIdHit) return byIdHit;
+      if (/^user:/i.test(s)) {
+        const uidHit = rosterSummary.membersByUserId?.get(s.slice(5).toLowerCase());
+        if (uidHit) return uidHit;
+      }
+    }
+    return lookupByName(s);
+  }
+  const norm = normalizeMemberRef(ref);
+  const byId = rosterSummary.membersById;
+  if (byId instanceof Map) {
+    if (norm.twhMemberId && byId.has(norm.twhMemberId)) return byId.get(norm.twhMemberId);
+    if (norm.memberId && byId.has(norm.memberId)) return byId.get(norm.memberId);
+  }
+  const byUid = rosterSummary.membersByUserId;
+  if (norm.userId && byUid instanceof Map && byUid.has(norm.userId.toLowerCase())) {
+    return byUid.get(norm.userId.toLowerCase());
+  }
+  if ((norm.twhMemberId || norm.memberId || norm.userId) && rosterSummary.membersByName instanceof Map) {
+    for (const m of rosterSummary.membersByName.values()) {
+      if (!m) continue;
+      if (norm.twhMemberId && m.twhMemberId === norm.twhMemberId) return m;
+      if (norm.memberId && (m.memberId === norm.memberId || m.twhMemberId === norm.memberId)) return m;
+      if (norm.userId && m.userId && String(m.userId).trim().toLowerCase() === norm.userId.toLowerCase()) return m;
+    }
+  }
+  if (norm.name) {
+    return lookupByName(norm.name);
+  }
+  return null;
+}
+
+function resolveCanonicalStorageId(ref, rosterSummary = null) {
+  if (!ref) return '';
+  const rosterRec = rosterSummary ? resolveRosterMemberByIdentity(rosterSummary, ref) : null;
+  if (rosterRec) {
+    return rosterRec.twhMemberId || rosterRec.memberId || buildCanonicalMemberId(rosterRec);
+  }
+  if (typeof ref === 'string') {
+    const s = ref.trim();
+    if (isCanonicalMemberIdString(s)) return normalizeMemberRef(s).memberId;
+    return normalizeFullName(s);
+  }
+  const norm = normalizeMemberRef(ref);
+  if (norm.twhMemberId) return norm.twhMemberId;
+  if (norm.memberId) return norm.memberId;
+  if (norm.userId) return `user:${norm.userId.toLowerCase()}`;
+  const bsaDigits = String(ref.bsaId || '').replace(/\D/g, '');
+  if (bsaDigits) return `bsa:${bsaDigits}`;
+  return normalizeFullName(norm.name);
 }
 
 async function hydrateRosterFromStorage() {
   try {
     const bundle = await storage.getCache('roster-bundle');
     if (!bundle || !bundle.rosterCsv) return null;
+    if (cache.twhMemberIdRolesLoaded.size === 0) {
+      await hydrateTwhMemberIdMapFromStorage().catch(() => false);
+    }
     const rosterBuffer = Buffer.from(bundle.rosterCsv, 'utf8');
     const crossRef52053Buffer = bundle.crossRef52053Csv ? Buffer.from(bundle.crossRef52053Csv, 'utf8') : null;
     const crossRef52055Buffer = bundle.crossRef52055Csv ? Buffer.from(bundle.crossRef52055Csv, 'utf8') : null;
@@ -2314,6 +2554,7 @@ async function hydrateRosterFromStorage() {
       userPerm45973Buffer,
       taskRole46073Buffer,
     );
+    attachTwhMemberIdsToRosterSummary(summary);
     const ts = bundle.cachedAt ? new Date(bundle.cachedAt).getTime() : Date.now();
     cache.rosterBuffer = rosterBuffer;
     cache.crossRef52053Buffer = crossRef52053Buffer;
@@ -2383,6 +2624,10 @@ async function getRosterData(forceRefresh = false) {
       userPerm45973Buffer,
       taskRole46073Buffer,
     );
+    if (cache.twhMemberIdRolesLoaded.size === 0 && !isTestEnvironment) {
+      await hydrateTwhMemberIdMapFromStorage().catch(() => false);
+    }
+    attachTwhMemberIdsToRosterSummary(summary);
 
     cache.rosterBuffer = rosterBuffer;
     cache.crossRef52053Buffer = crossRef52053Buffer;
@@ -2583,16 +2828,71 @@ async function readMemberProfiles() {
   return { members: {}, updatedAt: null };
 }
 
-function getMemberProfileKey(memberName) {
-  return normalizeFullName(memberName);
+function getCanonicalPersonKey(memberName) {
+  return normalizeFullName(memberName).split(' ').filter(Boolean).sort().join(' ');
 }
 
-function getMemberProfileEntry(profilesDoc, memberName) {
-  const key = getMemberProfileKey(memberName);
-  const raw = key && profilesDoc?.members ? profilesDoc.members[key] : null;
+function findMemberProfileKey(profilesDoc, memberRef) {
+  const members = profilesDoc?.members;
+  if (!members || typeof members !== 'object') return null;
+  const ref = normalizeMemberRef(memberRef);
+  if (!ref.twhMemberId && !ref.memberId && !ref.userId && !ref.name) return null;
+
+  if (ref.twhMemberId && Object.prototype.hasOwnProperty.call(members, ref.twhMemberId)) {
+    return ref.twhMemberId;
+  }
+  if (ref.memberId && Object.prototype.hasOwnProperty.call(members, ref.memberId)) {
+    return ref.memberId;
+  }
+  if (ref.userId) {
+    const uidKey = `user:${ref.userId.toLowerCase()}`;
+    if (Object.prototype.hasOwnProperty.call(members, uidKey)) {
+      return uidKey;
+    }
+  }
+
+  for (const [k, entry] of Object.entries(members)) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (ref.twhMemberId && entry.twhMemberId === ref.twhMemberId) return k;
+    if (ref.memberId && (entry.memberId === ref.memberId || entry.twhMemberId === ref.memberId)) return k;
+    if (ref.userId && entry.userId && String(entry.userId).trim().toLowerCase() === ref.userId.toLowerCase()) return k;
+  }
+
+  if (!ref.name) return null;
+
+  const directKey = normalizeFullName(ref.name);
+  if (directKey && Object.prototype.hasOwnProperty.call(members, directKey)) {
+    return directKey;
+  }
+
+  for (const variation of getNameVariations(ref.name)) {
+    const varKey = normalizeFullName(variation);
+    if (varKey && Object.prototype.hasOwnProperty.call(members, varKey)) {
+      return varKey;
+    }
+  }
+
+  for (const [k, entry] of Object.entries(members)) {
+    if (entry?.name && areExactSamePersonName(entry.name, ref.name)) {
+      return k;
+    }
+    if (!entry?.name && !isCanonicalMemberIdString(k) && areExactSamePersonName(k, ref.name)) {
+      return k;
+    }
+  }
+  return null;
+}
+
+function getMemberProfileEntry(profilesDoc, memberRef) {
+  const ref = normalizeMemberRef(memberRef);
+  const matchedKey = findMemberProfileKey(profilesDoc, ref);
+  const raw = matchedKey && profilesDoc?.members ? profilesDoc.members[matchedKey] : null;
   if (!raw || typeof raw !== 'object') {
     return {
-      name: String(memberName || '').trim(),
+      memberId: ref.twhMemberId || ref.memberId || null,
+      twhMemberId: ref.twhMemberId || null,
+      userId: ref.userId || null,
+      name: ref.name,
       venmoShareConsent: false,
       venmoHandle: '',
       boosterStatus: '',
@@ -2602,7 +2902,10 @@ function getMemberProfileEntry(profilesDoc, memberName) {
   }
   const consent = Boolean(raw.venmoShareConsent);
   return {
-    name: raw.name || String(memberName || '').trim(),
+    memberId: raw.memberId || ref.twhMemberId || ref.memberId || matchedKey,
+    twhMemberId: raw.twhMemberId || ref.twhMemberId || null,
+    userId: raw.userId || ref.userId || null,
+    name: raw.name || ref.name,
     venmoShareConsent: consent,
     venmoHandle: consent ? normalizeVenmoHandle(raw.venmoHandle || '') : '',
     boosterStatus: ['needs_booster', 'passes_5step'].includes(raw.boosterStatus) ? raw.boosterStatus : '',
@@ -2613,11 +2916,23 @@ function getMemberProfileEntry(profilesDoc, memberName) {
   };
 }
 
-async function updateMemberProfileEntry({ memberName, patch = {}, actor = {} }) {
-  const key = getMemberProfileKey(memberName);
-  if (!key) throw new Error('Member name is required.');
+async function updateMemberProfileEntry({
+  memberId = '',
+  twhMemberId = '',
+  userId = '',
+  memberName = '',
+  patch = {},
+  actor = {},
+}) {
+  const ref = normalizeMemberRef({ memberId, twhMemberId, userId, name: memberName });
+  const canonicalIdKey = ref.twhMemberId || ref.memberId || (ref.userId ? `user:${ref.userId.toLowerCase()}` : '');
+  const fallbackKey = normalizeFullName(ref.name);
+  if (!canonicalIdKey && !fallbackKey) throw new Error('Member ID or name is required.');
+
   const doc = await readMemberProfiles();
-  const prev = getMemberProfileEntry(doc, memberName);
+  const existingKey = findMemberProfileKey(doc, ref);
+  const prev = getMemberProfileEntry(doc, ref);
+  const preferredKey = canonicalIdKey || existingKey || fallbackKey;
   const nowIso = new Date().toISOString();
 
   const nextConsent = patch.venmoShareConsent !== undefined
@@ -2632,8 +2947,24 @@ async function updateMemberProfileEntry({ memberName, patch = {}, actor = {} }) 
     ? { ...prev.dismissedNotifications, ...patch.dismissedNotifications }
     : prev.dismissedNotifications;
 
+  const consentChanged = nextConsent !== prev.venmoShareConsent;
+  const handleChanged = nextHandle !== prev.venmoHandle;
+  const boosterChanged = nextBooster !== prev.boosterStatus;
+  const dismissedChanged = Boolean(
+    patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object'
+    && Object.keys(patch.dismissedNotifications).some((dk) => prev.dismissedNotifications[dk] !== nextDismissed[dk]),
+  );
+
+  const needsMigration = Boolean(existingKey && preferredKey && existingKey !== preferredKey);
+  if (existingKey && !needsMigration && !consentChanged && !handleChanged && !boosterChanged && !dismissedChanged) {
+    return prev;
+  }
+
   const entry = {
-    name: prev.name || String(memberName || '').trim(),
+    memberId: canonicalIdKey || prev.memberId || preferredKey,
+    twhMemberId: ref.twhMemberId || prev.twhMemberId || null,
+    userId: ref.userId || prev.userId || null,
+    name: prev.name || ref.name || '',
     venmoShareConsent: nextConsent,
     venmoHandle: nextHandle,
     boosterStatus: nextBooster,
@@ -2641,16 +2972,19 @@ async function updateMemberProfileEntry({ memberName, patch = {}, actor = {} }) 
     updatedAt: nowIso,
     updatedBy: {
       userId: actor?.userId || null,
-      displayName: actor?.displayName || actor?.name || memberName,
+      displayName: actor?.displayName || actor?.name || ref.name || canonicalIdKey,
     },
   };
 
-  doc.members[key] = entry;
+  if (needsMigration) {
+    delete doc.members[existingKey];
+  }
+  doc.members[preferredKey] = entry;
   doc.updatedAt = nowIso;
   await storage.writeJson(
     MEMBER_PROFILES_PATH,
     doc,
-    `users: update profile for ${entry.name}`,
+    `users: update profile for ${entry.name || preferredKey}`,
   );
   return entry;
 }
@@ -3165,12 +3499,12 @@ async function getAdultTrainingData(forceRefresh = false) {
   return activeAdultTrainingPromise;
 }
 
-function buildEasyFormBasePayload($, form) {
+function buildEasyFormBasePayload($, form, { includeDisabled = false } = {}) {
   const payload = {};
   form.find('input, select, textarea').each((_, el) => {
     const $el = $(el);
     const name = $el.attr('name');
-    if (!name || $el.is(':disabled')) return;
+    if (!name || (!includeDisabled && $el.is(':disabled'))) return;
     const type = ($el.attr('type') || el.tagName).toLowerCase();
     if (type === 'radio') {
       if ($el.attr('checked') !== undefined) {
@@ -3181,7 +3515,7 @@ function buildEasyFormBasePayload($, form) {
         payload[name] = $el.val() || 'Y';
       }
     } else if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') {
-      // Omit non-data action/file buttons
+      // Omit non-data action/file buttons (multipart builders re-attach empty file fields)
     } else if (el.tagName.toLowerCase() === 'select') {
       const selOpt = $el.find('option:selected').first();
       payload[name] = selOpt.length ? (selOpt.attr('value') ?? selOpt.val() ?? '') : ($el.val() ?? '');
@@ -3190,6 +3524,138 @@ function buildEasyFormBasePayload($, form) {
     }
   });
   return payload;
+}
+
+function parseOnLoadRequiredRules($) {
+  const rules = new Map();
+  if (!$) return rules;
+  const inlineScripts = $('script:not([src])')
+    .map((_, el) => $(el).html() || '')
+    .get()
+    .join('\n');
+  if (!inlineScripts) return rules;
+
+  const blockRegex = /if\s*\(\s*onLoad\s*\)\s*\{([^}]*)\}|if\s*\(\s*onLoad\s*\)\s*(easySetRequired\([^)]*\))/gi;
+  let blockMatch;
+  while ((blockMatch = blockRegex.exec(inlineScripts)) !== null) {
+    const body = blockMatch[1] || blockMatch[2] || '';
+    const callRegex = /easySetRequired\s*\(\s*(['"])([A-Za-z0-9_]+)\1\s*,\s*(true|false)\s*\)/gi;
+    let callMatch;
+    while ((callMatch = callRegex.exec(body)) !== null) {
+      rules.set(callMatch[2], callMatch[3].toLowerCase() === 'true');
+    }
+  }
+  return rules;
+}
+
+function applyEasyFormOnLoadRules($, payload) {
+  const adjusted = [];
+  if (!payload || typeof payload !== 'object') return adjusted;
+  const rules = parseOnLoadRequiredRules($);
+  for (const [fieldName, isRequired] of rules.entries()) {
+    const rvalKey = `RVAL${fieldName}`;
+    if (Object.prototype.hasOwnProperty.call(payload, rvalKey)) {
+      const nextVal = isRequired ? 'Y' : 'N';
+      if (payload[rvalKey] !== nextVal) {
+        payload[rvalKey] = nextVal;
+        adjusted.push(rvalKey);
+      }
+    }
+  }
+  return adjusted;
+}
+
+function buildEasyFormSubmitOptions($, form, payload) {
+  const enctype = String(form?.attr?.('enctype') || '').toLowerCase();
+  if (!enctype.includes('multipart/form-data')) {
+    return { isMultipart: false, postOptions: { form: payload } };
+  }
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(payload || {})) {
+    fd.append(k, String(v ?? ''));
+  }
+  const seenFiles = new Set();
+  form.find('input[type="file"]').each((_, el) => {
+    const fileName = $(el).attr('name');
+    if (!fileName || seenFiles.has(fileName)) return;
+    seenFiles.add(fileName);
+    fd.append(fileName, new Blob([]), '');
+  });
+  return { isMultipart: true, postOptions: { body: fd } };
+}
+
+function extractTwhFormValidationError(html) {
+  if (!html || typeof html !== 'string') return '';
+  const $ = cheerio.load(html);
+
+  const inlineScripts = $('script:not([src])')
+    .map((_, el) => $(el).html() || '')
+    .get()
+    .join('\n');
+  const alertMatch = inlineScripts.match(/alert\(\s*(['"])([\s\S]*?)\1\s*\)/);
+  if (alertMatch && alertMatch[2]) {
+    const msg = alertMatch[2]
+      .replace(/\\r\\n|\\n|\\r/g, ' ')
+      .replace(/\\(['"])/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (msg) return msg.slice(0, 220);
+  }
+
+  for (const sel of ['.alert-danger', '.alert-warning', '[id*="Error" i]', 'span[style*="color:red" i]', 'span[style*="color: red" i]', 'font[color="red" i]']) {
+    const el = $(sel).filter((_, node) => {
+      const txt = $(node).text().replace(/\s+/g, ' ').trim();
+      return txt.length > 0 && txt.length < 400;
+    }).first();
+    if (el.length) {
+      return el.text().replace(/\s+/g, ' ').trim().slice(0, 220);
+    }
+  }
+
+  const knownRequiredLabels = {
+    ENTRY195658: 'Registered Gender',
+    ENTRY193725: 'First Name',
+    ENTRY193728: 'Last Name',
+  };
+  const missingLabels = [];
+  const form = $('form#easyform');
+  const onLoadRules = parseOnLoadRequiredRules($);
+  if (form.length) {
+    form.find('input[name^="RVALENTRY"][value="Y"]').each((_, el) => {
+      const rvalName = $(el).attr('name') || '';
+      const entryName = rvalName.replace(/^RVAL/, '');
+      if (onLoadRules.get(entryName) === false) return; // TWH's own browser onLoad makes this optional
+      const controls = form.find(`[name="${entryName}"]`);
+      if (!controls.length) return;
+      const firstCtrl = controls.first();
+      const ctrlType = (firstCtrl.attr('type') || firstCtrl[0]?.tagName || '').toLowerCase();
+      let hasVal = false;
+      if (ctrlType === 'radio' || ctrlType === 'checkbox') {
+        hasVal = controls.toArray().some((c) => $(c).attr('checked') !== undefined);
+      } else if (firstCtrl[0]?.tagName?.toLowerCase() === 'select') {
+        const selOpt = firstCtrl.find('option:selected').first();
+        hasVal = Boolean(selOpt.length && String(selOpt.attr('value') ?? selOpt.val() ?? '').trim());
+      } else {
+        hasVal = Boolean(String(firstCtrl.val() ?? '').trim());
+      }
+      if (!hasVal) {
+        const ctrlId = firstCtrl.attr('id') || entryName;
+        const forLbl = $(`label[for="${ctrlId}"]`).text().replace(/\s+/g, ' ').replace(/^\*\s*/, '').trim();
+        const rowLbl = firstCtrl.closest('tr').find('td, th, label, span').first().text().replace(/\s+/g, ' ').replace(/^\*\s*/, '').trim();
+        const cleanLbl = knownRequiredLabels[entryName]
+          || (forLbl && forLbl.length <= 60 ? forLbl : '')
+          || (rowLbl && rowLbl.length <= 60 ? rowLbl : '')
+          || entryName;
+        if (!missingLabels.includes(cleanLbl)) {
+          missingLabels.push(cleanLbl);
+        }
+      }
+    });
+  }
+  if (missingLabels.length > 0) {
+    return `Missing required TroopWebHost field: ${missingLabels.join(', ')} (set it on TroopWebHost first)`.slice(0, 220);
+  }
+  return '';
 }
 
 function extractTwhDetailPairs($, scopeEl) {
@@ -3511,9 +3977,16 @@ async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
     headers: { Referer: `${rootUrl}/Index.htm` },
     timeout: { request: 20000 },
   });
-  let list = parseFormListMemberLinks(res.body, opts);
+  const bodyStr = String(res.body || '');
+  const $ = cheerio.load(bodyStr);
+  if (bodyStr.includes('FormLogin') || ($('table').length === 0 && !bodyStr.includes('FormList'))) {
+    const err = new Error('TroopWebHost session expired while fetching member directory.');
+    err.isSessionExpired = true;
+    throw err;
+  }
 
-  const $ = cheerio.load(res.body);
+  let list = parseFormListMemberLinks(bodyStr, opts);
+
   const hasPagination = $('select[name="SelectRowsPerPage"], a[href*="GoToSectionPageNumber"]').length > 0;
   if (hasPagination) {
     const form = $('form#easyform');
@@ -3529,11 +4002,18 @@ async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
           headers: { Referer: listUrl },
           timeout: { request: 25000 },
         });
-        const expanded = parseFormListMemberLinks(allRes.body, opts);
+        const allBody = String(allRes.body || '');
+        if (allBody.includes('FormLogin')) {
+          const err = new Error('TroopWebHost session expired while expanding member directory.');
+          err.isSessionExpired = true;
+          throw err;
+        }
+        const expanded = parseFormListMemberLinks(allBody, opts);
         if (expanded.length >= list.length) {
           list = expanded;
         }
-      } catch {
+      } catch (err) {
+        if (err?.isSessionExpired) throw err;
         // Keep initial page rows if ALL post fails
       }
     }
@@ -3541,23 +4021,9 @@ async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
   return list;
 }
 
-async function getTwhMemberIdMap(forceRefresh = false) {
-  const TTL_MS = 60 * 60 * 1000;
-  if (!forceRefresh && cache.twhMemberIdMap instanceof Map && Date.now() - cache.twhMemberIdMapTimestamp < TTL_MS) {
-    return cache.twhMemberIdMap;
-  }
-
-  const config = getTroopWebHostConfig();
-  const session = await authenticateTroopWebHost(config);
-  const { client, loginUrl, rootUrl } = session;
-
-  const [adultsList, scoutsList] = await Promise.all([
-    fetchAllFormListMembers(client, loginUrl, rootUrl, { isAdult: true, menuItemId: 45883, formId: 127 }),
-    fetchAllFormListMembers(client, loginUrl, rootUrl, { isAdult: false, menuItemId: 45882, formId: 110 }),
-  ]);
-
+function rebuildTwhMemberIdMapFromItems() {
   const map = new Map();
-  for (const item of [...adultsList, ...scoutsList]) {
+  for (const item of cache.twhMemberIdItemsByKey.values()) {
     const rolePrefix = item.isAdult ? 'adult:' : 'scout:';
     for (const v of getNameVariations(item.name)) {
       if (!map.has(`${rolePrefix}${v}`)) {
@@ -3569,12 +4035,250 @@ async function getTwhMemberIdMap(forceRefresh = false) {
     }
   }
   cache.twhMemberIdMap = map;
-  cache.twhMemberIdMapTimestamp = Date.now();
   return map;
 }
 
-async function updateMemberProfileInTWH({ memberName, isAdult, updates = {} }) {
-  if (!memberName) throw new Error('Member name is required.');
+async function hydrateTwhMemberIdMapFromStorage() {
+  try {
+    const saved = await storage.getCache('twh-member-ids');
+    if (!saved || !Array.isArray(saved.items) || saved.items.length === 0) return false;
+    const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
+    if (!savedAtMs || Date.now() - savedAtMs >= TWH_MEMBER_IDS_TTL_MS) return false;
+
+    cache.twhMemberIdItemsByKey.clear();
+    cache.twhMemberIdRolesLoaded.clear();
+    for (const item of saved.items) {
+      if (!item || !item.memberId || !item.name) continue;
+      const rk = item.isAdult ? 'adult' : 'scout';
+      cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
+      if (!Array.isArray(saved.roles)) {
+        cache.twhMemberIdRolesLoaded.add(rk);
+      }
+    }
+    if (Array.isArray(saved.roles)) {
+      for (const r of saved.roles) {
+        if (r === 'adult' || r === 'scout') {
+          cache.twhMemberIdRolesLoaded.add(r);
+        }
+      }
+    }
+    if (cache.twhMemberIdItemsByKey.size === 0) return false;
+    rebuildTwhMemberIdMapFromItems();
+    cache.twhMemberIdMapTimestamp = savedAtMs;
+    if (cache.rosterSummary) {
+      attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function persistTwhMemberIdMapToStorage() {
+  if (isTestEnvironment) return;
+  try {
+    const payload = {
+      cachedAt: new Date(cache.twhMemberIdMapTimestamp || Date.now()).toISOString(),
+      roles: Array.from(cache.twhMemberIdRolesLoaded),
+      items: Array.from(cache.twhMemberIdItemsByKey.values()),
+    };
+    storage.setCache('twh-member-ids', payload).catch(() => {});
+  } catch {
+    // Non-blocking best-effort persistence
+  }
+}
+
+async function getTwhMemberIdMap(opts = false) {
+  const { forceRefresh = false, role = 'all' } = typeof opts === 'boolean'
+    ? { forceRefresh: opts, role: 'all' }
+    : (opts || {});
+
+  const hasNeededRoles = (r) => (
+    r === 'all'
+      ? (cache.twhMemberIdRolesLoaded.has('adult') && cache.twhMemberIdRolesLoaded.has('scout'))
+      : cache.twhMemberIdRolesLoaded.has(r)
+  );
+  const isFreshInMem = () => Boolean(
+    cache.twhMemberIdMap instanceof Map
+    && Date.now() - cache.twhMemberIdMapTimestamp < TWH_MEMBER_IDS_TTL_MS,
+  );
+
+  if (!forceRefresh) {
+    if (isFreshInMem() && (hasNeededRoles(role) || cache.twhMemberIdRolesLoaded.size === 0 && role === 'all')) {
+      if (hasNeededRoles(role)) return cache.twhMemberIdMap;
+    }
+    if (cache.twhMemberIdRolesLoaded.size === 0) {
+      await hydrateTwhMemberIdMapFromStorage();
+    }
+    if (isFreshInMem() && hasNeededRoles(role)) {
+      return cache.twhMemberIdMap;
+    }
+  }
+
+  const wantRoles = role === 'adult'
+    ? ['adult']
+    : (role === 'scout' ? ['scout'] : ['adult', 'scout']);
+  const rolesToFetch = forceRefresh
+    ? wantRoles
+    : wantRoles.filter((rk) => !cache.twhMemberIdRolesLoaded.has(rk) || !isFreshInMem());
+
+  if (rolesToFetch.length === 0 && cache.twhMemberIdMap instanceof Map) {
+    return cache.twhMemberIdMap;
+  }
+
+  const config = getTroopWebHostConfig();
+  let session = await authenticateTroopWebHost(config);
+
+  const runFetch = async (sess) => Promise.all(
+    rolesToFetch.map((rk) => (
+      rk === 'adult'
+        ? fetchAllFormListMembers(sess.client, sess.loginUrl, sess.rootUrl, { isAdult: true, menuItemId: 45883, formId: 127 })
+        : fetchAllFormListMembers(sess.client, sess.loginUrl, sess.rootUrl, { isAdult: false, menuItemId: 45882, formId: 110 })
+    )),
+  );
+
+  let results;
+  try {
+    results = await runFetch(session);
+  } catch (err) {
+    if (!err?.isSessionExpired) throw err;
+    invalidateTwhSession();
+    session = await authenticateTroopWebHost(config, true);
+    results = await runFetch(session);
+  }
+
+  if (forceRefresh && role === 'all') {
+    cache.twhMemberIdItemsByKey.clear();
+    cache.twhMemberIdRolesLoaded.clear();
+  }
+
+  rolesToFetch.forEach((rk, idx) => {
+    for (const existingKey of Array.from(cache.twhMemberIdItemsByKey.keys())) {
+      if (existingKey.startsWith(`${rk}:`)) {
+        cache.twhMemberIdItemsByKey.delete(existingKey);
+      }
+    }
+    for (const item of results[idx] || []) {
+      cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
+    }
+    cache.twhMemberIdRolesLoaded.add(rk);
+  });
+
+  const map = rebuildTwhMemberIdMapFromItems();
+  cache.twhMemberIdMapTimestamp = Date.now();
+  if (cache.rosterSummary) {
+    attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
+  }
+  persistTwhMemberIdMapToStorage();
+  return map;
+}
+
+function lookupTwhMemberIdEntry(idMap, memberName, isAdult) {
+  if (!(idMap instanceof Map) || !memberName) return null;
+  const rolePrefix = isAdult ? 'adult:' : 'scout:';
+  for (const v of getNameVariations(memberName)) {
+    if (idMap.has(`${rolePrefix}${v}`)) return idMap.get(`${rolePrefix}${v}`);
+  }
+  for (const v of getNameVariations(memberName)) {
+    if (idMap.has(v)) return idMap.get(v);
+  }
+  return null;
+}
+
+async function fetchMemberEditFormHtml({ config, targetEntry }) {
+  let session = await authenticateTroopWebHost(config);
+  const attemptGet = async (sess) => {
+    const detailUrl = new URL(
+      `/FormDetail.aspx?Menu_Item_ID=${targetEntry.menuItemId}&Form_ID=${targetEntry.formId}&FK=0&ID=${targetEntry.memberId}&Stack=2`,
+      sess.loginUrl,
+    ).toString();
+    const res = await sess.client.get(detailUrl, {
+      headers: { Referer: `${sess.rootUrl}/Index.htm` },
+      timeout: { request: 20000 },
+    });
+    const body = String(res.body || '');
+    const $ = cheerio.load(body);
+    const form = $('form#easyform');
+    const loginBounce = !form.length || body.includes('FormLogin');
+    return { body, $, form, detailUrl, loginBounce };
+  };
+
+  let fetched = await attemptGet(session);
+  if (fetched.loginBounce) {
+    invalidateTwhSession();
+    session = await authenticateTroopWebHost(config, true);
+    fetched = await attemptGet(session);
+  }
+  if (!fetched.form.length) {
+    throw new Error('TroopWebHost member edit form could not be loaded.');
+  }
+  const actionUrl = fetched.form.attr('action')
+    ? new URL(fetched.form.attr('action'), fetched.detailUrl).toString()
+    : fetched.detailUrl;
+  return {
+    html: fetched.body,
+    detailUrl: fetched.detailUrl,
+    actionUrl,
+    fetchedAt: Date.now(),
+  };
+}
+
+async function warmMemberProfileEditForm({ memberName = '', isAdult, twhNumericId = null }) {
+  const roleKey = isAdult ? 'adult' : 'scout';
+  let targetEntry = null;
+  if (twhNumericId && /^\d+$/.test(String(twhNumericId).trim())) {
+    targetEntry = {
+      memberId: String(twhNumericId).trim(),
+      name: memberName,
+      isAdult: Boolean(isAdult),
+      menuItemId: isAdult ? 45883 : 45882,
+      formId: isAdult ? 127 : 110,
+    };
+  } else {
+    if (!memberName) return { warmed: false, skipped: true };
+    let idMap = await getTwhMemberIdMap({ forceRefresh: false, role: roleKey });
+    targetEntry = lookupTwhMemberIdEntry(idMap, memberName, isAdult);
+    if (!targetEntry) {
+      idMap = await getTwhMemberIdMap({ forceRefresh: true, role: roleKey });
+      targetEntry = lookupTwhMemberIdEntry(idMap, memberName, isAdult);
+    }
+  }
+  if (!targetEntry) {
+    return { warmed: false, reason: 'member_not_found' };
+  }
+
+  const warmKey = `${roleKey}:${targetEntry.memberId}`;
+  const existing = cache.profileFormWarmupByKey.get(warmKey);
+  if (existing && (Date.now() - existing.fetchedAt < PROFILE_FORM_WARMUP_TTL_MS)) {
+    return { warmed: true, fromCache: true, memberId: targetEntry.memberId };
+  }
+  if (activeProfileWarmupPromises.has(warmKey)) {
+    await activeProfileWarmupPromises.get(warmKey);
+    return { warmed: true, fromCache: false, deduped: true, memberId: targetEntry.memberId };
+  }
+
+  const warmupPromise = (async () => {
+    const config = getTroopWebHostConfig();
+    const formData = await fetchMemberEditFormHtml({ config, targetEntry });
+    cache.profileFormWarmupByKey.set(warmKey, formData);
+    return formData;
+  })().finally(() => {
+    activeProfileWarmupPromises.delete(warmKey);
+  });
+
+  activeProfileWarmupPromises.set(warmKey, warmupPromise);
+  await warmupPromise;
+  return { warmed: true, fromCache: false, memberId: targetEntry.memberId };
+}
+
+async function updateMemberProfileInTWH({
+  memberName = '',
+  isAdult,
+  twhNumericId = null,
+  twhMemberId = null,
+  updates = {},
+}) {
+  if (!memberName && !twhNumericId) throw new Error('Member ID or name is required.');
   if (updates.email !== undefined || updates.email2 !== undefined) {
     throw new Error('Email addresses cannot be edited directly. Use Request Email Change to notify a coordinator.');
   }
@@ -3592,127 +4296,175 @@ async function updateMemberProfileInTWH({ memberName, isAdult, updates = {} }) {
   }
 
   const config = getTroopWebHostConfig();
-  const session = await authenticateTroopWebHost(config);
-  const { client, loginUrl, rootUrl } = session;
+  let targetEntry = null;
+  if (twhNumericId && /^\d+$/.test(String(twhNumericId).trim())) {
+    targetEntry = {
+      memberId: String(twhNumericId).trim(),
+      name: memberName,
+      isAdult: Boolean(isAdult),
+      menuItemId: isAdult ? 45883 : 45882,
+      formId: isAdult ? 127 : 110,
+    };
+  } else {
+    let idMap = await getTwhMemberIdMap({ forceRefresh: false, role: roleKey });
+    targetEntry = lookupTwhMemberIdEntry(idMap, memberName, isAdult);
+    if (!targetEntry) {
+      idMap = await getTwhMemberIdMap({ forceRefresh: true, role: roleKey });
+      targetEntry = lookupTwhMemberIdEntry(idMap, memberName, isAdult);
+    }
+  }
+  if (!targetEntry) {
+    throw new Error(`Member "${memberName || twhMemberId}" could not be located in TroopWebHost member directory.`);
+  }
 
-  const rolePrefix = isAdult ? 'adult:' : 'scout:';
-  const lookupEntry = (m) => {
-    for (const v of getNameVariations(memberName)) {
-      if (m.has(`${rolePrefix}${v}`)) return m.get(`${rolePrefix}${v}`);
+  const warmKey = `${roleKey}:${targetEntry.memberId}`;
+  if (activeProfileWarmupPromises.has(warmKey)) {
+    await activeProfileWarmupPromises.get(warmKey).catch(() => null);
+  }
+
+  let formData = cache.profileFormWarmupByKey.get(warmKey);
+  let usedWarmedForm = false;
+  if (formData && (Date.now() - formData.fetchedAt < PROFILE_FORM_WARMUP_TTL_MS)) {
+    cache.profileFormWarmupByKey.delete(warmKey);
+    usedWarmedForm = true;
+  } else {
+    formData = await fetchMemberEditFormHtml({ config, targetEntry });
+  }
+
+  const submitForm = async (formObj) => {
+    const $ = cheerio.load(formObj.html);
+    const form = $('form#easyform');
+    if (!form.length) {
+      throw new Error('TroopWebHost member edit form could not be loaded.');
     }
-    for (const v of getNameVariations(memberName)) {
-      if (m.has(v)) return m.get(v);
+
+    const payload = buildEasyFormBasePayload($, form, { includeDisabled: true });
+    applyEasyFormOnLoadRules($, payload);
+    const changedFields = [];
+
+    for (const [fieldKey, rawVal] of Object.entries(filteredUpdates)) {
+      const spec = allowMap[fieldKey];
+      let cleanVal = spec.isInt
+        ? String(Math.max(0, Math.min(20, parseInt(rawVal, 10) || 0)))
+        : String(rawVal ?? '').trim().slice(0, spec.maxLen);
+
+      if (/Phone$/i.test(fieldKey) && cleanVal) {
+        cleanVal = cleanAndDedupePhones(cleanVal);
+      }
+
+      let inputName = form.find(`[name="${spec.defaultEntry}"]`).length ? spec.defaultEntry : '';
+      if (!inputName && spec.labelRegex) {
+        form.find('input[name^="ENTRY"], select[name^="ENTRY"], textarea[name^="ENTRY"]').each((_, el) => {
+          if (inputName) return;
+          const type = ($(el).attr('type') || '').toLowerCase();
+          if (type === 'hidden') return;
+          const rowLbl = $(el).closest('tr').find('td, th, label, span').first().text().replace(/\s+/g, ' ').trim();
+          if (spec.labelRegex.test(rowLbl)) {
+            inputName = $(el).attr('name') || '';
+          }
+        });
+      }
+      if (!inputName || payload[inputName] === undefined) {
+        continue;
+      }
+      if (String(payload[inputName]) !== String(cleanVal)) {
+        payload[inputName] = cleanVal;
+        changedFields.push(fieldKey);
+      }
     }
-    return null;
+
+    if (changedFields.length === 0) {
+      return { noChanges: true, changedFields: [] };
+    }
+
+    const saveExitBtn = form.find('input[name="save exit"], button[name="save exit"]').first();
+    payload.Selected_Action = saveExitBtn.length ? 'save exit' : 'save';
+    payload.Selected_Button_ID = saveExitBtn.attr('id') || 'BUTTON1';
+
+    const { postOptions } = buildEasyFormSubmitOptions($, form, payload);
+    const session = await authenticateTroopWebHost(config);
+    const postRes = await session.client.post(formObj.actionUrl, {
+      ...postOptions,
+      followRedirect: false,
+      headers: { Referer: formObj.detailUrl },
+      timeout: { request: 25000 },
+    });
+
+    const postBody = String(postRes.body || '');
+    const isRedirect = postRes.statusCode === 302 || Boolean(postRes.headers?.location);
+    const isInitError = postBody.includes('Initialization Error');
+    const isLoginBounce = postBody.includes('FormLogin');
+    // Save & Exit on TWH FormDetail redirects (HTTP 302) on success; HTTP 200 re-renders indicate validation failure
+    const okStatus = isRedirect && !isInitError && !isLoginBounce;
+    const validationError = (!okStatus && !isInitError && !isLoginBounce)
+      ? extractTwhFormValidationError(postBody)
+      : '';
+    return { noChanges: false, changedFields, okStatus, isInitError, isLoginBounce, validationError, statusCode: postRes.statusCode };
   };
-  let idMap = await getTwhMemberIdMap(false);
-  let targetEntry = lookupEntry(idMap);
-  if (!targetEntry) {
-    idMap = await getTwhMemberIdMap(true);
-    targetEntry = lookupEntry(idMap);
-  }
-  if (!targetEntry) {
-    throw new Error(`Member "${memberName}" could not be located in TroopWebHost member directory.`);
-  }
 
-  const detailUrl = new URL(
-    `/FormDetail.aspx?Menu_Item_ID=${targetEntry.menuItemId}&Form_ID=${targetEntry.formId}&FK=0&ID=${targetEntry.memberId}&Stack=2`,
-    loginUrl,
-  ).toString();
-
-  const res = await client.get(detailUrl, {
-    headers: { Referer: `${rootUrl}/Index.htm` },
-    timeout: { request: 20000 },
-  });
-  const $ = cheerio.load(res.body);
-  const form = $('form#easyform');
-  if (!form.length) {
-    throw new Error('TroopWebHost member edit form could not be loaded.');
-  }
-
-  const actionUrl = form.attr('action')
-    ? new URL(form.attr('action'), detailUrl).toString()
-    : detailUrl;
-  const payload = buildEasyFormBasePayload($, form);
-  const changedFields = [];
-
-  for (const [fieldKey, rawVal] of Object.entries(filteredUpdates)) {
-    const spec = allowMap[fieldKey];
-    let cleanVal = spec.isInt
-      ? String(Math.max(0, Math.min(20, parseInt(rawVal, 10) || 0)))
-      : String(rawVal ?? '').trim().slice(0, spec.maxLen);
-
-    if (/Phone$/i.test(fieldKey) && cleanVal) {
-      cleanVal = cleanAndDedupePhones(cleanVal);
-    }
-
-    let inputName = form.find(`[name="${spec.defaultEntry}"]`).length ? spec.defaultEntry : '';
-    if (!inputName && spec.labelRegex) {
-      form.find('input[name^="ENTRY"], select[name^="ENTRY"], textarea[name^="ENTRY"]').each((_, el) => {
-        if (inputName) return;
-        const type = ($(el).attr('type') || '').toLowerCase();
-        if (type === 'hidden') return;
-        const rowLbl = $(el).closest('tr').find('td, th, label, span').first().text().replace(/\s+/g, ' ').trim();
-        if (spec.labelRegex.test(rowLbl)) {
-          inputName = $(el).attr('name') || '';
-        }
-      });
-    }
-    if (!inputName || payload[inputName] === undefined) {
-      continue;
-    }
-    if (String(payload[inputName]) !== String(cleanVal)) {
-      payload[inputName] = cleanVal;
-      changedFields.push(fieldKey);
-    }
-  }
-
-  if (changedFields.length === 0) {
+  let submitRes = await submitForm(formData);
+  if (submitRes.noChanges) {
     return { updated: false, changedFields: [], memberId: targetEntry.memberId };
   }
 
-  const saveExitBtn = form.find('input[name="save exit"], button[name="save exit"]').first();
-  payload.Selected_Action = saveExitBtn.length ? 'save exit' : 'save';
-  payload.Selected_Button_ID = saveExitBtn.attr('id') || 'BUTTON1';
-
-  const postRes = await client.post(actionUrl, {
-    form: payload,
-    followRedirect: false,
-    headers: { Referer: detailUrl },
-    timeout: { request: 25000 },
-  });
-
-  const isInitError = typeof postRes.body === 'string' && postRes.body.includes('Initialization Error');
-  const okStatus = postRes.statusCode === 302 || (postRes.statusCode >= 200 && postRes.statusCode < 300 && !String(postRes.body || '').includes('FormLogin'));
-  if (!okStatus || isInitError) {
-    throw new Error(`TroopWebHost rejected profile update (HTTP ${postRes.statusCode}).`);
+  const shouldRetryFresh = submitRes.isLoginBounce
+    || (usedWarmedForm && !submitRes.okStatus && (submitRes.isInitError || !submitRes.validationError));
+  if (shouldRetryFresh) {
+    if (submitRes.isLoginBounce) {
+      invalidateTwhSession();
+    }
+    const freshFormData = await fetchMemberEditFormHtml({ config, targetEntry });
+    submitRes = await submitForm(freshFormData);
+    if (submitRes.noChanges) {
+      return { updated: false, changedFields: [], memberId: targetEntry.memberId };
+    }
   }
 
-  if (cache.rosterSummary?.membersByName instanceof Map) {
-    const memberRec = cache.rosterSummary.membersByName.get(String(memberName).toLowerCase())
-      || (() => {
-        for (const v of getNameVariations(memberName)) {
-          if (cache.rosterSummary.membersByName.has(v)) return cache.rosterSummary.membersByName.get(v);
-        }
-        return null;
-      })();
-    if (memberRec) {
-      for (const k of changedFields) {
-        const val = filteredUpdates[k];
-        if (k === 'seatBelts') {
-          memberRec.seatBelts = Math.max(0, Math.min(20, parseInt(val, 10) || 0));
-        } else if (k === 'cellPhone' || k === 'homePhone' || k === 'workPhone') {
-          memberRec[k] = cleanAndDedupePhones(val);
-          memberRec.phone = cleanAndDedupePhones(memberRec.cellPhone, memberRec.homePhone);
-        } else if (k === 'emergencyContact1Phone' || k === 'emergencyContact2Phone') {
-          memberRec[k] = cleanAndDedupePhones(val);
-          memberRec.parentPhone = cleanAndDedupePhones(memberRec.emergencyContact1Phone, memberRec.emergencyContact2Phone);
-        } else {
-          const rKey = allowMap[k].rosterKey;
-          memberRec[rKey] = String(val ?? '').trim();
-        }
+  if (!submitRes.okStatus || submitRes.isInitError) {
+    if (submitRes.validationError) {
+      const err = new Error(`TroopWebHost rejected profile update: ${submitRes.validationError}`);
+      err.statusCode = 400;
+      throw err;
+    }
+    throw new Error(`TroopWebHost rejected profile update (HTTP ${submitRes.statusCode}).`);
+  }
+
+  const changedFields = submitRes.changedFields;
+  const resolvedTwhId = twhMemberId || `${roleKey}:${targetEntry.memberId}`;
+  const memberRec = resolveRosterMemberByIdentity(cache.rosterSummary, {
+    twhMemberId: resolvedTwhId,
+    memberId: resolvedTwhId,
+    name: memberName,
+  });
+  if (memberRec) {
+    for (const k of changedFields) {
+      const val = filteredUpdates[k];
+      if (k === 'seatBelts') {
+        memberRec.seatBelts = Math.max(0, Math.min(20, parseInt(val, 10) || 0));
+      } else if (k === 'cellPhone' || k === 'homePhone' || k === 'workPhone') {
+        memberRec[k] = cleanAndDedupePhones(val);
+        memberRec.phone = cleanAndDedupePhones(memberRec.cellPhone, memberRec.homePhone);
+      } else if (k === 'emergencyContact1Phone' || k === 'emergencyContact2Phone') {
+        memberRec[k] = cleanAndDedupePhones(val);
+        memberRec.parentPhone = cleanAndDedupePhones(memberRec.emergencyContact1Phone, memberRec.emergencyContact2Phone);
+      } else {
+        const rKey = allowMap[k].rosterKey;
+        memberRec[rKey] = String(val ?? '').trim();
       }
-      cache.rosterTimestamp = 0;
+    }
+    cache.rosterTimestamp = 0;
+  }
+
+  if (!isTestEnvironment) {
+    if (profileRosterRefreshTimer) {
+      clearTimeout(profileRosterRefreshTimer);
+    }
+    profileRosterRefreshTimer = setTimeout(() => {
+      profileRosterRefreshTimer = null;
+      getRosterData(true).catch(() => {});
+    }, 5000);
+    if (typeof profileRosterRefreshTimer.unref === 'function') {
+      profileRosterRefreshTimer.unref();
     }
   }
 
@@ -5771,13 +6523,15 @@ async function fetchEventCarpoolDetails({
     const rawScouts = parseCsv(scoutsCsv);
 
     // Get roster members map and cross-reference maps if available to enrich contact details
+    let rosterSummary = null;
     let membersMap = new Map();
     let rosterMembers = [];
     let crossRefMaps = { scoutToParents: new Map(), adultToScouts: new Map() };
     try {
       const rosterData = await getRosterData(false);
+      rosterSummary = rosterData.summary;
       membersMap = rosterData.summary.membersByName;
-      rosterMembers = Array.from(rosterData.summary.membersByName.values());
+      rosterMembers = Array.from(new Set(rosterData.summary.membersByName.values()));
       if (rosterData.summary.crossRef) {
         crossRefMaps = rosterData.summary.crossRef;
       }
@@ -5787,9 +6541,12 @@ async function fetchEventCarpoolDetails({
 
     const adults = rawAdults.map((row) => {
       const name = row.Participant || '';
-      const rosterInfo = membersMap.get(name.toLowerCase()) || {};
+      const rosterInfo = membersMap.get(name.toLowerCase()) || resolveRosterMemberByIdentity(rosterSummary, name) || {};
       const trainingInfo = adultTrainingMap.get(name.toLowerCase()) || null;
       return {
+        memberId: rosterInfo.memberId || null,
+        twhMemberId: rosterInfo.twhMemberId || null,
+        userId: rosterInfo.userId || null,
         name,
         leadership: row.Leadership || rosterInfo.leadership || '',
         sytStatus: row['SYT Status'] || 'None',
@@ -5804,7 +6561,7 @@ async function fetchEventCarpoolDetails({
 
     const baseScouts = rawScouts.map((row) => {
       const name = row.Participant || '';
-      const rosterInfo = membersMap.get(name.toLowerCase()) || {};
+      const rosterInfo = membersMap.get(name.toLowerCase()) || resolveRosterMemberByIdentity(rosterSummary, name) || {};
 
       let bsaRegistered = 'No';
       const bsaEnds = rosterInfo.bsaRegistrationEnds || '';
@@ -5822,6 +6579,9 @@ async function fetchEventCarpoolDetails({
       }
 
       return {
+        memberId: rosterInfo.memberId || null,
+        twhMemberId: rosterInfo.twhMemberId || null,
+        userId: rosterInfo.userId || null,
         name,
         patrol: row.Patrol || rosterInfo.patrol || '',
         comment: row.Comment || '',
@@ -5861,7 +6621,7 @@ async function fetchEventCarpoolDetails({
         totalSeatsOffered += Math.max(0, seats - 1);
       }
 
-      const rosterInfo = membersMap.get(name.toLowerCase()) || {};
+      const rosterInfo = membersMap.get(name.toLowerCase()) || resolveRosterMemberByIdentity(rosterSummary, name) || {};
       const matchingAdult = adults.find((a) => a.name.toLowerCase() === name.toLowerCase());
       const trainingInfo = adultTrainingMap.get(name.toLowerCase()) || null;
 
@@ -5881,6 +6641,9 @@ async function fetchEventCarpoolDetails({
       }
 
       return {
+        memberId: rosterInfo.memberId || null,
+        twhMemberId: rosterInfo.twhMemberId || null,
+        userId: rosterInfo.userId || null,
         name,
         attending: row['Attending?'] || 'N',
         drivingToFrom,
@@ -6099,9 +6862,16 @@ async function fetchEventCarpoolDetails({
       : 0;
 
     for (const d of drivers) {
-      const rosterInfo = membersMap.get(String(d.name || '').toLowerCase()) || {};
+      const rosterInfo = resolveRosterMemberByIdentity(rosterSummary, d) || {};
       const trainingInfo = resolveAdultTrainingInfo(adultTrainingMap, d.name);
-      const prof = getMemberProfileEntry(profilesDoc, d.name);
+      const prof = getMemberProfileEntry(profilesDoc, {
+        memberId: rosterInfo.memberId || d.memberId,
+        twhMemberId: rosterInfo.twhMemberId || d.twhMemberId,
+        userId: rosterInfo.userId || d.userId,
+        name: d.name,
+      });
+      d.memberId = d.memberId || rosterInfo.memberId || null;
+      d.twhMemberId = d.twhMemberId || rosterInfo.twhMemberId || null;
       d.venmoShareConsent = prof.venmoShareConsent;
       d.venmoHandle = prof.venmoShareConsent ? prof.venmoHandle : '';
       d.eventCompliance = evaluateMemberCompliance(
@@ -6122,7 +6892,7 @@ async function fetchEventCarpoolDetails({
     }
 
     for (const a of adults) {
-      const rosterInfo = membersMap.get(String(a.name || '').toLowerCase()) || {};
+      const rosterInfo = resolveRosterMemberByIdentity(rosterSummary, a) || {};
       const trainingInfo = resolveAdultTrainingInfo(adultTrainingMap, a.name);
       a.eventCompliance = evaluateMemberCompliance(
         {
@@ -6141,8 +6911,15 @@ async function fetchEventCarpoolDetails({
     }
 
     for (const s of scouts) {
-      const rosterInfo = membersMap.get(String(s.name || '').toLowerCase()) || {};
-      const prof = getMemberProfileEntry(profilesDoc, s.name);
+      const rosterInfo = resolveRosterMemberByIdentity(rosterSummary, s) || {};
+      const prof = getMemberProfileEntry(profilesDoc, {
+        memberId: rosterInfo.memberId || s.memberId,
+        twhMemberId: rosterInfo.twhMemberId || s.twhMemberId,
+        userId: rosterInfo.userId || s.userId,
+        name: s.name,
+      });
+      s.memberId = s.memberId || rosterInfo.memberId || null;
+      s.twhMemberId = s.twhMemberId || rosterInfo.twhMemberId || null;
       s.boosterStatus = prof.boosterStatus || '';
       s.eventCompliance = evaluateMemberCompliance(
         {
@@ -6189,6 +6966,8 @@ async function fetchEventCarpoolDetails({
       adults,
       scouts,
       roster: (rosterMembers || []).map((m) => ({
+        memberId: m.memberId || null,
+        twhMemberId: m.twhMemberId || null,
         name: m.name,
         isAdult: Boolean(m.isAdult),
         patrol: m.patrol || '',
@@ -6230,16 +7009,30 @@ function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMet
     }
     : baseCaps;
 
+  const rosterSummary = cache.rosterSummary;
+  const rosterMember = resolveRosterMemberByIdentity(rosterSummary, {
+    userId: userRecord.userId,
+    memberId: userRecord.memberId,
+    twhMemberId: userRecord.twhMemberId,
+    name: userRecord.name,
+  });
+
   let relatedScouts = [];
   if (crossRefMaps?.adultToScouts && userRecord.name) {
     for (const v of getNameVariations(userRecord.name)) {
       const found = crossRefMaps.adultToScouts.get(v);
       if (found && found.length > 0) {
-        relatedScouts = found.map((s) => ({
-          name: s.name,
-          displayName: s.displayName || toDisplayName(s.name),
-          patrol: s.patrol || '',
-        }));
+        relatedScouts = found.map((s) => {
+          const sRoster = resolveRosterMemberByIdentity(rosterSummary, s) || s;
+          return {
+            memberId: sRoster.memberId || s.memberId || null,
+            twhMemberId: sRoster.twhMemberId || s.twhMemberId || null,
+            userId: sRoster.userId || s.userId || null,
+            name: s.name,
+            displayName: s.displayName || toDisplayName(s.name),
+            patrol: s.patrol || '',
+          };
+        });
         break;
       }
     }
@@ -6250,6 +7043,8 @@ function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMet
     sessionType: 'user_session',
     authMethod,
     userId: userRecord.userId,
+    memberId: rosterMember?.memberId || userRecord.memberId || buildCanonicalMemberId(userRecord),
+    twhMemberId: rosterMember?.twhMemberId || userRecord.twhMemberId || null,
     name: userRecord.name,
     displayName: userRecord.displayName || toDisplayName(userRecord.name),
     isAdult: Boolean(userRecord.isAdult),
@@ -7450,10 +8245,15 @@ function formatCompactDisplayName(fullName, nameMap = {}) {
 
 function getUserMatchIdentity(user) {
   const myName = String(user?.name || user?.displayName || '').trim();
-  const relatedNames = (Array.isArray(user?.relatedScouts) ? user.relatedScouts : [])
-    .map((r) => (typeof r === 'string' ? r : (r?.name || r?.displayName || '')))
-    .filter(Boolean);
-  return { myName, relatedNames };
+  const myTwhId = String(user?.twhMemberId || '').trim();
+  const myUserId = String(user?.userId || '').trim();
+  const myId = myTwhId || String(user?.memberId || '').trim() || (myUserId ? `user:${myUserId.toLowerCase()}` : '');
+  const relatedScouts = (Array.isArray(user?.relatedScouts) ? user.relatedScouts : [])
+    .map((r) => (typeof r === 'string' ? { name: r } : (r || {})))
+    .filter((r) => r.name || r.twhMemberId || r.memberId);
+  const relatedIds = relatedScouts.map((r) => r.twhMemberId || r.memberId).filter(Boolean);
+  const relatedNames = relatedScouts.map((r) => r.name || r.displayName || '').filter(Boolean);
+  return { myId, myTwhId, myUserId, myName, relatedScouts, relatedIds, relatedNames };
 }
 
 function enrichEventsWithCarpoolSettings(rawEvents, settings = {}) {
@@ -7474,10 +8274,85 @@ function enrichEventsWithCarpoolSettings(rawEvents, settings = {}) {
   });
 }
 
-function findMatchingDriverSidecar(eventState, myName) {
-  if (!myName || !eventState?.drivers) return null;
-  const key = Object.keys(eventState.drivers).find((k) => areExactSamePersonName(k, myName));
-  return key ? eventState.drivers[key] : null;
+function findDriverSidecarKey(eventState, identity) {
+  const drivers = eventState?.drivers;
+  if (!drivers || typeof drivers !== 'object' || !identity) return null;
+  const ref = normalizeMemberRef(identity);
+  if (!ref.twhMemberId && !ref.memberId && !ref.userId && !ref.name) return null;
+
+  if (ref.twhMemberId && Object.prototype.hasOwnProperty.call(drivers, ref.twhMemberId)) {
+    return ref.twhMemberId;
+  }
+  if (ref.memberId && Object.prototype.hasOwnProperty.call(drivers, ref.memberId)) {
+    return ref.memberId;
+  }
+  if (ref.userId) {
+    const uidKey = `user:${ref.userId.toLowerCase()}`;
+    if (Object.prototype.hasOwnProperty.call(drivers, uidKey)) {
+      return uidKey;
+    }
+  }
+
+  for (const [k, entry] of Object.entries(drivers)) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (ref.twhMemberId && (entry.twhMemberId === ref.twhMemberId || entry.driverId === ref.twhMemberId)) return k;
+    if (ref.memberId && (entry.driverId === ref.memberId || entry.twhMemberId === ref.memberId)) return k;
+    const entryUid = String(entry.userId || entry.updatedBy?.userId || '').trim().toLowerCase();
+    if (ref.userId && entryUid && entryUid === ref.userId.toLowerCase()) return k;
+  }
+
+  if (!ref.name) return null;
+  for (const [k, entry] of Object.entries(drivers)) {
+    const candidateName = entry?.driverName || (!isCanonicalMemberIdString(k) ? k : '');
+    if (candidateName && areExactSamePersonName(candidateName, ref.name)) {
+      return k;
+    }
+  }
+  return null;
+}
+
+function findDriverSidecar(eventState, identity) {
+  const key = findDriverSidecarKey(eventState, identity);
+  return key && eventState?.drivers ? eventState.drivers[key] : null;
+}
+
+function findFamilyAttendanceKey(savedFamAtt, member) {
+  if (!savedFamAtt || typeof savedFamAtt !== 'object' || !member) return null;
+  const ref = normalizeMemberRef(member);
+  if (ref.twhMemberId && Object.prototype.hasOwnProperty.call(savedFamAtt, ref.twhMemberId)) {
+    return ref.twhMemberId;
+  }
+  if (ref.memberId && Object.prototype.hasOwnProperty.call(savedFamAtt, ref.memberId)) {
+    return ref.memberId;
+  }
+  if (ref.userId) {
+    const uidKey = `user:${ref.userId.toLowerCase()}`;
+    if (Object.prototype.hasOwnProperty.call(savedFamAtt, uidKey)) {
+      return uidKey;
+    }
+  }
+  for (const [k, entry] of Object.entries(savedFamAtt)) {
+    if (!entry || typeof entry !== 'object') continue;
+    if (ref.twhMemberId && (entry.twhMemberId === ref.twhMemberId || entry.memberId === ref.twhMemberId)) return k;
+    if (ref.memberId && (entry.memberId === ref.memberId || entry.twhMemberId === ref.memberId)) return k;
+  }
+  if (!ref.name) return null;
+  const legacyNormKey = normalizeFullName(ref.name);
+  if (legacyNormKey && Object.prototype.hasOwnProperty.call(savedFamAtt, legacyNormKey)) {
+    return legacyNormKey;
+  }
+  for (const [k, entry] of Object.entries(savedFamAtt)) {
+    const candidateName = entry?.name || (!isCanonicalMemberIdString(k) ? k : '');
+    if (candidateName && areExactSamePersonName(candidateName, ref.name)) {
+      return k;
+    }
+  }
+  return null;
+}
+
+function findFamilyAttendanceEntry(savedFamAtt, member) {
+  const key = findFamilyAttendanceKey(savedFamAtt, member);
+  return key && savedFamAtt ? savedFamAtt[key] : null;
 }
 
 app.get('/api/events', requireAppAuth, async (req, res) => {
@@ -7500,7 +8375,7 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
     const events = enrichEventsWithCarpoolSettings(rawEvents, settings);
 
     // Stage 1 Instant Sidecar Pass: immediately hydrate saved My Car cards & event logistics from disk sidecars
-    const { myName } = getUserMatchIdentity(req.user);
+    const { myId, myName } = getUserMatchIdentity(req.user);
     const sidecarSummaries = {};
     if (existingSidecarIds.size > 0) {
       const candidateSidecars = events.filter((ev) => existingSidecarIds.has(String(ev.id)));
@@ -7510,8 +8385,8 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
           if (eventState?.logistics) {
             ev.logistics = normalizeEventLogistics(eventState.logistics, appSettings.defaultGasCostPerMile);
           }
-          if (!myName || !ev.isCarpoolCandidate) return;
-          const mySidecar = findMatchingDriverSidecar(eventState, myName);
+          if ((!myId && !myName) || !ev.isCarpoolCandidate) return;
+          const mySidecar = findDriverSidecar(eventState, req.user);
           if (!mySidecar) return;
           const { myCar, isDriving } = buildCanonicalMyCarSummary({
             myDriver: null,
@@ -7646,7 +8521,7 @@ app.get('/api/events/my-signups', requireUserAuth, async (req, res) => {
     const carpoolById = new Map(carpoolEvents.map((ev) => [String(ev.id), ev]));
     const carpoolEventIds = carpoolEvents.map((ev) => String(ev.id));
 
-    const { myName, relatedNames } = getUserMatchIdentity(req.user);
+    const { myId, myName, relatedScouts, relatedNames } = getUserMatchIdentity(req.user);
     const participation = await fetchPlannedFutureParticipation({
       eventsList: events,
       menuItemId: appSettings.futureParticipationMenuItemId,
@@ -7666,8 +8541,13 @@ app.get('/api/events/my-signups', requireUserAuth, async (req, res) => {
     const myAdultPresentByEvent = new Set();
 
     for (const row of participation.rows) {
-      const isMe = Boolean(myName && areExactSamePersonName(row.participant, myName));
-      const isMyScout = relatedNames.some((rn) => areExactSamePersonName(row.participant, rn));
+      const rowRoster = cache.rosterSummary ? resolveRosterMemberByIdentity(cache.rosterSummary, row.participant) : null;
+      const isMe = rowRoster
+        ? matchesMemberIdentity(rowRoster, req.user)
+        : Boolean(myName && areExactSamePersonName(row.participant, myName));
+      const isMyScout = rowRoster
+        ? relatedScouts.some((rs) => matchesMemberIdentity(rowRoster, rs))
+        : relatedNames.some((rn) => areExactSamePersonName(row.participant, rn));
       if (!isMe && !isMyScout) continue;
 
       for (const rawEvId of row.eventIds) {
@@ -7681,8 +8561,13 @@ app.get('/api/events/my-signups', requireUserAuth, async (req, res) => {
         if (isMyScout || String(row.kind).toLowerCase() === 'scout') {
           if (!scoutsByEvent.has(evId)) scoutsByEvent.set(evId, []);
           const list = scoutsByEvent.get(evId);
-          if (!list.some((s) => areExactSamePersonName(s.name, row.participant))) {
+          const alreadyListed = list.some((s) => (
+            rowRoster ? matchesMemberIdentity(s, rowRoster) : areExactSamePersonName(s.name, row.participant)
+          ));
+          if (!alreadyListed) {
             list.push({
+              memberId: rowRoster?.memberId || null,
+              twhMemberId: rowRoster?.twhMemberId || null,
               name: row.participant,
               compact: formatCompactDisplayName(row.participant),
               rideStatus: 'unassigned',
@@ -7696,12 +8581,12 @@ app.get('/api/events/my-signups', requireUserAuth, async (req, res) => {
 
     // Also include any event where user has a saved sidecar (e.g., Driving Only with Attending=N)
     const sidecarSummaryById = {};
-    if (myName && existingSidecarIds.size > 0) {
+    if ((myId || myName) && existingSidecarIds.size > 0) {
       const sidecarCandidates = carpoolEventIds.filter((id) => existingSidecarIds.has(id));
       await Promise.all(sidecarCandidates.map(async (evId) => {
         try {
           const eventState = await storage.getEventState(evId);
-          const mySidecar = findMatchingDriverSidecar(eventState, myName);
+          const mySidecar = findDriverSidecar(eventState, req.user);
           if (!mySidecar) return;
           const { myCar, isDriving } = buildCanonicalMyCarSummary({
             myDriver: null,
@@ -7760,7 +8645,7 @@ app.get('/api/events/my-summary', requireUserAuth, async (req, res) => {
 
   const appSettings = await getAppSettings();
   const existingSidecarIds = await storage.listEventStateIds().catch(() => new Set());
-  const { myName, relatedNames } = getUserMatchIdentity(req.user);
+  const { relatedScouts } = getUserMatchIdentity(req.user);
 
   const summaries = {};
   const CONCURRENCY = 3;
@@ -7781,16 +8666,18 @@ app.get('/api/events/my-summary', requireUserAuth, async (req, res) => {
         const adults = Array.isArray(carpool.adults) ? carpool.adults : [];
         const scouts = Array.isArray(carpool.scouts) ? carpool.scouts : [];
 
-        const myDriver = myName ? drivers.find((d) => areExactSamePersonName(d.name, myName)) : null;
-        const myAdult = myName ? adults.find((a) => areExactSamePersonName(a.name, myName)) : null;
-        const mySidecar = findMatchingDriverSidecar(eventState, myName);
+        const myDriver = drivers.find((d) => matchesMemberIdentity(d, req.user)) || null;
+        const myAdult = adults.find((a) => matchesMemberIdentity(a, req.user)) || null;
+        const mySidecar = findDriverSidecar(eventState, req.user);
 
         const myScouts = scouts
           .filter((s) => s.attending !== 'N' && (
-            (myName && areExactSamePersonName(s.name, myName))
-            || relatedNames.some((rn) => areExactSamePersonName(s.name, rn))
+            matchesMemberIdentity(s, req.user)
+            || relatedScouts.some((rs) => matchesMemberIdentity(s, rs))
           ))
           .map((s) => ({
+            memberId: s.memberId || null,
+            twhMemberId: s.twhMemberId || null,
             name: s.name,
             compact: formatCompactDisplayName(s.name, nameMap),
             rideStatus: s.rideStatus || 'unassigned',
@@ -8042,23 +8929,41 @@ function parseTwhEventFormParticipationMap(html) {
 function resolveAuthorizedFamilyMembers(user = {}, rosterSummary = null) {
   const myName = String(user?.name || user?.displayName || '').trim();
   const isAdult = Boolean(user?.isAdult);
-  const membersByName = rosterSummary?.membersByName instanceof Map ? rosterSummary.membersByName : new Map();
   const crossRef = rosterSummary?.crossRef || { adultToScouts: new Map(), scoutToParents: new Map() };
 
-  const selfRoster = resolveRosterMember(membersByName, myName);
+  const selfRoster = resolveRosterMemberByIdentity(rosterSummary, {
+    twhMemberId: user?.twhMemberId,
+    memberId: user?.memberId,
+    userId: user?.userId,
+    name: myName,
+  });
   const selfCanon = selfRoster?.name || myName;
   const family = [];
-  const seenKeys = new Set();
+  const seenIds = new Set();
+  const seenNameKeys = new Set();
 
-  const addMember = (candidateName, role, memberIsAdult, isSelf) => {
-    const raw = String(candidateName || '').trim();
-    if (!raw) return;
-    const rosterRec = resolveRosterMember(membersByName, raw);
-    const canonName = rosterRec?.name || raw;
-    const vars = getNameVariations(canonName);
-    if (vars.some((v) => seenKeys.has(v))) return;
-    vars.forEach((v) => seenKeys.add(v));
+  const addMember = (candidateRef, role, memberIsAdult, isSelf) => {
+    const refObj = typeof candidateRef === 'string'
+      ? (isCanonicalMemberIdString(candidateRef) ? { memberId: candidateRef } : { name: candidateRef })
+      : (candidateRef || {});
+    const rosterRec = resolveRosterMemberByIdentity(rosterSummary, refObj);
+    const canonName = String(rosterRec?.name || refObj.name || refObj.displayName || '').trim();
+    const memberId = rosterRec?.memberId || refObj.memberId || buildCanonicalMemberId(rosterRec || { ...refObj, name: canonName });
+    const twhMemberId = rosterRec?.twhMemberId || refObj.twhMemberId || null;
+    const userId = rosterRec?.userId || refObj.userId || null;
+    if (!canonName && !twhMemberId && !memberId) return;
+
+    const dedupId = twhMemberId || memberId;
+    const vars = canonName ? getNameVariations(canonName) : [];
+    if (dedupId && seenIds.has(dedupId)) return;
+    if (!dedupId && vars.some((v) => seenNameKeys.has(v))) return;
+    if (dedupId) seenIds.add(dedupId);
+    vars.forEach((v) => seenNameKeys.add(v));
+
     family.push({
+      memberId: memberId || null,
+      twhMemberId,
+      userId,
       name: canonName,
       displayName: rosterRec?.displayName || toDisplayName(canonName),
       compact: formatCompactDisplayName(canonName),
@@ -8068,46 +8973,50 @@ function resolveAuthorizedFamilyMembers(user = {}, rosterSummary = null) {
     });
   };
 
-  if (selfCanon) {
-    addMember(selfCanon, 'You', isAdult, true);
+  if (selfRoster || selfCanon || user?.twhMemberId || user?.memberId) {
+    addMember({
+      memberId: selfRoster?.memberId || user?.memberId,
+      twhMemberId: selfRoster?.twhMemberId || user?.twhMemberId,
+      userId: selfRoster?.userId || user?.userId,
+      name: selfCanon,
+    }, 'You', isAdult, true);
   }
 
-  if (isAdult && selfCanon) {
+  if (isAdult && (selfCanon || selfRoster)) {
     const scouts = [];
     const linked = Array.isArray(user?.relatedScouts) ? user.relatedScouts : [];
     linked.forEach((sc) => {
-      const nm = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
-      if (nm) scouts.push(nm);
+      if (sc) scouts.push(sc);
     });
-    for (const v of getNameVariations(selfCanon)) {
-      const list = crossRef.adultToScouts?.get(v);
-      if (Array.isArray(list)) {
-        list.forEach((sc) => {
-          const nm = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
-          if (nm) scouts.push(nm);
-        });
+    if (selfCanon) {
+      for (const v of getNameVariations(selfCanon)) {
+        const list = crossRef.adultToScouts?.get(v);
+        if (Array.isArray(list)) {
+          list.forEach((sc) => { if (sc) scouts.push(sc); });
+        }
       }
     }
 
     // Collect household co-parents linked to the same scouts before listing scouts
-    for (const scoutNm of scouts) {
-      const sRoster = resolveRosterMember(membersByName, scoutNm);
-      const sKey = sRoster?.name || scoutNm;
+    for (const sc of scouts) {
+      const scObj = typeof sc === 'string' ? { name: sc } : sc;
+      const sRoster = resolveRosterMemberByIdentity(rosterSummary, scObj);
+      const sKey = sRoster?.name || scObj?.name || '';
+      if (!sKey) continue;
       for (const sv of getNameVariations(sKey)) {
         const parents = crossRef.scoutToParents?.get(sv);
         if (Array.isArray(parents)) {
           parents.forEach((p) => {
-            const pName = typeof p === 'string' ? p : (p?.name || p?.displayName || '');
-            if (pName && !areExactSamePersonName(pName, selfCanon)) {
-              addMember(pName, 'Parent', true, false);
+            if (p && !matchesMemberIdentity(p, selfRoster || { ...user, name: selfCanon })) {
+              addMember(p, 'Parent', true, false);
             }
           });
         }
       }
     }
 
-    for (const scoutNm of scouts) {
-      addMember(scoutNm, 'Scout', false, false);
+    for (const sc of scouts) {
+      addMember(sc, 'Scout', false, false);
     }
   }
 
@@ -8196,16 +9105,15 @@ function buildEventMySummary({
   const scouts = Array.isArray(carpool?.scouts) ? carpool.scouts : [];
   const nameMap = carpool?.nameMap || {};
 
-  const myName = String(user?.name || user?.displayName || '').trim();
   const myEmail = String(user?.verifiedEmail || user?.email || '').trim().toLowerCase();
-  const findMemberRow = (list, targetName, fallbackEmail = '') => list.find((r) => (
-    areExactSamePersonName(r.name, targetName)
+  const findMemberRow = (list, targetRef, fallbackEmail = '') => list.find((r) => (
+    matchesMemberIdentity(r, targetRef)
     || (fallbackEmail && String(r.email || '').trim().toLowerCase() === fallbackEmail)
   )) || null;
 
-  const myDriver = myName ? findMemberRow(drivers, myName, myEmail) : null;
-  const myAdult = myName ? findMemberRow(adults, myName, myEmail) : null;
-  const mySidecar = myName ? findMatchingDriverSidecar(eventState, myName) : null;
+  const myDriver = findMemberRow(drivers, user, myEmail);
+  const myAdult = findMemberRow(adults, user, myEmail);
+  const mySidecar = findDriverSidecar(eventState, user);
 
   const { myCar, isDriving } = buildCanonicalMyCarSummary({
     myDriver,
@@ -8222,7 +9130,7 @@ function buildEventMySummary({
 
   const myFamily = family.map((m) => {
     let attending = '';
-    if (participationMap) {
+    if (participationMap && m.name) {
       for (const v of getNameVariations(m.name)) {
         if (participationMap.has(v)) {
           attending = participationMap.get(v);
@@ -8230,9 +9138,9 @@ function buildEventMySummary({
         }
       }
     }
-    const scoutRow = !m.isAdult ? findMemberRow(scouts, m.name) : null;
-    const drvRow = m.isAdult ? findMemberRow(drivers, m.name) : null;
-    const adultRow = m.isAdult ? findMemberRow(adults, m.name) : null;
+    const scoutRow = !m.isAdult ? findMemberRow(scouts, m) : null;
+    const drvRow = m.isAdult ? findMemberRow(drivers, m) : null;
+    const adultRow = m.isAdult ? findMemberRow(adults, m) : null;
 
     if (!attending) {
       if (drvRow?.attending === 'N' || adultRow?.attending === 'N' || scoutRow?.attending === 'N') {
@@ -8240,7 +9148,7 @@ function buildEventMySummary({
       } else if (drvRow || adultRow || scoutRow) {
         attending = 'Y';
       } else {
-        const stored = savedFamAtt[getMemberProfileKey(m.name)]?.attending;
+        const stored = findFamilyAttendanceEntry(savedFamAtt, m)?.attending;
         attending = ['Y', 'N', '?'].includes(stored) ? stored : '?';
       }
     }
@@ -9041,7 +9949,8 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
   }
 
   const {
-    driverName,
+    driverId,
+    driverName: rawDriverName,
     updatedComment,
     passengerSeats,
     drivingToFrom,
@@ -9050,8 +9959,20 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
     force,
   } = req.body || {};
 
+  let driverName = String(rawDriverName || '').trim();
+  const requestedDriverId = String(driverId || '').trim();
+  if (requestedDriverId) {
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const rosterDrv = resolveRosterMemberByIdentity(cache.rosterSummary, requestedDriverId);
+    if (rosterDrv?.name) {
+      driverName = rosterDrv.name;
+    }
+  }
+
   if (!driverName) {
-    return res.status(400).json({ error: 'driverName is required.' });
+    return res.status(400).json({ error: 'driverId or driverName is required.' });
   }
 
   if (updatedComment && typeof updatedComment === 'string' && updatedComment.length > 100) {
@@ -9198,6 +10119,7 @@ function formatDriverSelfServiceComment({
 }
 
 function detectDriverRiderConflicts({
+  driverId = '',
   driverName = '',
   toRiders = [],
   fromRiders = [],
@@ -9205,27 +10127,41 @@ function detectDriverRiderConflicts({
 } = {}) {
   const conflicts = [];
   const seen = new Set();
+  const selfRef = {
+    memberId: driverId,
+    twhMemberId: /^(adult|scout):\d+$/i.test(String(driverId || '').trim()) ? String(driverId).trim().toLowerCase() : '',
+    name: driverName,
+  };
 
   const checkLeg = (requestedList, legKeys, legLabel) => {
     for (const rider of (Array.isArray(requestedList) ? requestedList : [])) {
-      const cleanRider = String(rider || '').trim();
+      const rRef = normalizeMemberRef(rider);
+      const cleanRider = rRef.name || rRef.memberId;
       if (!cleanRider) continue;
       for (const drv of (Array.isArray(existingDrivers) ? existingDrivers : [])) {
-        if (!drv || !drv.name) continue;
-        if (areExactSamePersonName(drv.name, driverName)) continue;
+        if (!drv || (!drv.name && !drv.memberId && !drv.twhMemberId)) continue;
+        if (matchesMemberIdentity(drv, selfRef)) continue;
         const legAssigned = legKeys.flatMap((k) => (Array.isArray(drv[k]) ? drv[k] : []));
         const match = legAssigned.find((assigned) => {
-          const assignedName = typeof assigned === 'string' ? assigned : (assigned?.name || assigned?.matchedName || '');
-          return assignedName && areExactSamePersonName(assignedName, cleanRider);
+          if (!assigned) return false;
+          if (typeof assigned === 'object') {
+            return matchesMemberIdentity(assigned, rRef);
+          }
+          const assignedName = String(assigned || '').trim();
+          return Boolean(assignedName && rRef.name && areExactSamePersonName(assignedName, rRef.name));
         });
         if (match) {
-          const key = `${cleanRider.toLowerCase()}|${legLabel}|${drv.name.toLowerCase()}`;
+          const dedupId = (rRef.twhMemberId || rRef.memberId || cleanRider).toLowerCase();
+          const drvDedupId = (drv.twhMemberId || drv.memberId || drv.name || '').toLowerCase();
+          const key = `${dedupId}|${legLabel}|${drvDedupId}`;
           if (!seen.has(key)) {
             seen.add(key);
             conflicts.push({
-              riderName: cleanRider,
+              riderId: rRef.twhMemberId || rRef.memberId || null,
+              riderName: rRef.name || cleanRider,
               leg: legLabel,
-              previousDriver: drv.name,
+              previousDriverId: drv.twhMemberId || drv.memberId || null,
+              previousDriver: drv.name || '',
             });
           }
         }
@@ -9244,20 +10180,52 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
   }
 
+  if (!cache.rosterSummary) {
+    await hydrateRosterFromStorage().catch(() => null);
+  }
   const user = req.user || {};
-  const userName = String(user.name || '').trim();
-  if (!userName) {
-    return res.status(403).json({ error: 'Authenticated user profile is missing a member name.' });
+  const rawUserName = String(user.name || user.displayName || '').trim();
+  const selfRoster = resolveRosterMemberByIdentity(cache.rosterSummary, {
+    twhMemberId: user.twhMemberId,
+    memberId: user.memberId,
+    userId: user.userId,
+    name: rawUserName,
+  });
+  const userName = selfRoster?.name || rawUserName;
+  const selfTwhId = selfRoster?.twhMemberId || user.twhMemberId || '';
+  const selfUserId = selfRoster?.userId || user.userId || '';
+  const selfDriverId = selfTwhId
+    || selfRoster?.memberId
+    || user.memberId
+    || (selfUserId ? `user:${selfUserId.toLowerCase()}` : '')
+    || normalizeFullName(userName);
+
+  if (!userName && !selfDriverId) {
+    return res.status(403).json({ error: 'Authenticated user profile is missing a member identity.' });
   }
 
   const body = req.body || {};
-  const requestedDriverName = body.driverName ? String(body.driverName).trim() : userName;
+  const requestedDriverId = String(body.driverId || '').trim();
+  if (!requestedDriverId && body.driverName !== undefined) {
+    return res.status(400).json({
+      error: 'driverName is no longer supported; omit driverId or pass your own driverId.',
+    });
+  }
 
   // Strictly enforce self-scoping: drivers may ONLY edit their own carpool entry
-  if (!areExactSamePersonName(requestedDriverName, userName)) {
-    return res.status(403).json({
-      error: `Self-service updates are scoped strictly to your own account (${userName}). You cannot modify ${requestedDriverName}.`,
-    });
+  if (requestedDriverId) {
+    const matchesSelf = Boolean(
+      (selfTwhId && requestedDriverId.toLowerCase() === selfTwhId.toLowerCase())
+      || (selfDriverId && requestedDriverId === selfDriverId)
+      || (user.twhMemberId && requestedDriverId.toLowerCase() === String(user.twhMemberId).toLowerCase())
+      || (user.memberId && requestedDriverId === user.memberId)
+      || (selfUserId && requestedDriverId.toLowerCase() === `user:${selfUserId.toLowerCase()}`),
+    );
+    if (!matchesSelf) {
+      return res.status(403).json({
+        error: `Self-service updates are scoped strictly to your own account (${selfDriverId}). You cannot modify ${requestedDriverId}.`,
+      });
+    }
   }
 
   const {
@@ -9268,6 +10236,8 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
     fromSeats,
     toRiders = [],
     fromRiders = [],
+    toRiderIds = [],
+    fromRiderIds = [],
     departureToTime = '',
     departureToPlace = '',
     departureFromTime = '',
@@ -9293,8 +10263,54 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
     : (fromSeats !== undefined ? clampSeats(fromSeats) : fallbackSeats);
   const normalizedSeats = isNotDriving ? 0 : Math.max(normalizedToSeats, normalizedFromSeats);
 
-  const cleanToRiders = isNotDriving ? [] : (Array.isArray(toRiders) ? toRiders.map((s) => String(s || '').trim()).filter(Boolean) : []);
-  const cleanFromRiders = isNotDriving ? [] : (Array.isArray(fromRiders) ? fromRiders.map((s) => String(s || '').trim()).filter(Boolean) : []);
+  const resolveRiderList = (rawIds, rawNames) => {
+    if (isNotDriving) return { ids: [], names: [], refs: [] };
+    const ids = [];
+    const names = [];
+    const refs = [];
+    const seenIds = new Set();
+    const seenNames = new Set();
+
+    const pushItem = (rec, fallbackId, fallbackName) => {
+      const rId = rec?.twhMemberId || rec?.memberId || fallbackId || '';
+      const rName = rec?.name || fallbackName || '';
+      if (!rId && !rName) return;
+      const nameKey = rName ? normalizeFullName(rName) : '';
+      if (rId && seenIds.has(rId)) return;
+      if (!rId && nameKey && seenNames.has(nameKey)) return;
+      if (nameKey && seenNames.has(nameKey)) return;
+      if (rId) seenIds.add(rId);
+      if (nameKey) seenNames.add(nameKey);
+      if (rId) ids.push(rId);
+      if (rName) names.push(rName);
+      refs.push({
+        memberId: rId || null,
+        twhMemberId: rec?.twhMemberId || (/^(adult|scout):\d+$/i.test(rId) ? rId.toLowerCase() : null),
+        name: rName,
+      });
+    };
+
+    for (const rawId of (Array.isArray(rawIds) ? rawIds : [])) {
+      const cleanId = String(rawId || '').trim();
+      if (!cleanId) continue;
+      const rec = resolveRosterMemberByIdentity(cache.rosterSummary, cleanId);
+      pushItem(rec, cleanId, rec?.name || '');
+    }
+    for (const rawNm of (Array.isArray(rawNames) ? rawNames : [])) {
+      const cleanNm = String(rawNm || '').trim();
+      if (!cleanNm) continue;
+      const rec = isCanonicalMemberIdString(cleanNm)
+        ? resolveRosterMemberByIdentity(cache.rosterSummary, cleanNm)
+        : resolveRosterMemberByIdentity(cache.rosterSummary, { name: cleanNm });
+      pushItem(rec, isCanonicalMemberIdString(cleanNm) ? cleanNm : '', isCanonicalMemberIdString(cleanNm) ? (rec?.name || '') : cleanNm);
+    }
+    return { ids, names, refs };
+  };
+
+  const resolvedTo = resolveRiderList(toRiderIds, toRiders);
+  const resolvedFrom = resolveRiderList(fromRiderIds, fromRiders);
+  const cleanToRiders = resolvedTo.names;
+  const cleanFromRiders = resolvedFrom.names;
 
   const updatedComment = formatDriverSelfServiceComment({
     toRiders: cleanToRiders,
@@ -9328,9 +10344,10 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
 
     const existingDrivers = carpool?.drivers || [];
     const conflicts = detectDriverRiderConflicts({
+      driverId: selfDriverId,
       driverName: userName,
-      toRiders: cleanToRiders,
-      fromRiders: cleanFromRiders,
+      toRiders: resolvedTo.refs.length ? resolvedTo.refs : cleanToRiders,
+      fromRiders: resolvedFrom.refs.length ? resolvedFrom.refs : cleanFromRiders,
       existingDrivers,
     });
 
@@ -9357,18 +10374,33 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
     });
 
     const canonicalDriverName = twhResult.driverName || userName;
+    const canonicalDriverKey = selfTwhId || selfDriverId || normalizeFullName(canonicalDriverName);
 
-    // Persist rich per-leg sidecar details in storage.js -> events/event-<id>-state.json
+    // Persist rich ID-keyed per-leg sidecar details in storage.js -> events/event-<id>-state.json
     const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
     const driversSidecar = { ...(prevState.drivers || {}) };
-    const prevDriverSidecar = driversSidecar[canonicalDriverName] || null;
+    const existingSidecarKey = findDriverSidecarKey(prevState, {
+      twhMemberId: selfTwhId,
+      memberId: selfDriverId,
+      userId: selfUserId,
+      name: canonicalDriverName,
+    });
+    const prevDriverSidecar = existingSidecarKey ? driversSidecar[existingSidecarKey] : null;
+    if (existingSidecarKey && existingSidecarKey !== canonicalDriverKey) {
+      delete driversSidecar[existingSidecarKey];
+    }
     const nextDriverSidecar = {
+      driverId: canonicalDriverKey,
+      twhMemberId: selfTwhId || prevDriverSidecar?.twhMemberId || null,
+      userId: selfUserId || prevDriverSidecar?.userId || null,
       driverName: canonicalDriverName,
       attending: String(attending).toUpperCase() === 'N' ? 'N' : 'Y',
       drivingToFrom: isNotDriving ? 'Not Driving' : drivingToFrom,
       passengerSeats: normalizedSeats,
       toSeats: normalizedToSeats,
       fromSeats: normalizedFromSeats,
+      toRiderIds: resolvedTo.ids,
+      fromRiderIds: resolvedFrom.ids,
       toRiders: cleanToRiders,
       fromRiders: cleanFromRiders,
       departureToTime: String(departureToTime || '').trim().slice(0, 120),
@@ -9382,12 +10414,13 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
       conflicts,
       updatedAt: new Date().toISOString(),
       updatedBy: {
-        userId: user.userId || null,
+        userId: selfUserId || user.userId || null,
+        memberId: canonicalDriverKey,
         name: userName,
         role: user.primaryRole?.label || 'Driver',
       },
     };
-    driversSidecar[canonicalDriverName] = nextDriverSidecar;
+    driversSidecar[canonicalDriverKey] = nextDriverSidecar;
 
     const nextState = {
       ...prevState,
@@ -9441,6 +10474,7 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
 
     return res.json({
       success: true,
+      driverId: canonicalDriverKey,
       driverName: canonicalDriverName,
       updatedComment,
       passengerSeats: normalizedSeats,
@@ -9473,18 +10507,29 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
     const family = resolveAuthorizedFamilyMembers(req.user || {}, cache.rosterSummary);
     const canonicalUpdates = [];
     for (const item of rawUpdates) {
-      const reqName = String(item?.memberName || '').trim();
+      const reqId = String(item?.memberId || '').trim();
       const att = String(item?.attending || '').trim().toUpperCase();
-      if (!reqName || !['Y', 'N', '?'].includes(att)) {
-        return res.status(400).json({ error: 'Each update requires memberName and attending ("Y", "N", or "?").' });
+      if (!reqId || !['Y', 'N', '?'].includes(att)) {
+        return res.status(400).json({ error: 'Each update requires memberId and attending ("Y", "N", or "?").' });
       }
-      const authorizedMember = family.find((m) => areExactSamePersonName(m.name, reqName));
+      const reqIdLower = reqId.toLowerCase();
+      const authorizedMember = family.find((m) => (
+        (m.twhMemberId && reqIdLower === m.twhMemberId.toLowerCase())
+        || (m.memberId && (reqId === m.memberId || (isCanonicalMemberIdString(m.memberId) && reqIdLower === m.memberId.toLowerCase())))
+        || (m.userId && reqIdLower === `user:${m.userId.toLowerCase()}`)
+      ));
       if (!authorizedMember) {
         return res.status(403).json({
-          error: `Forbidden: "${reqName}" is not part of your authorized household.`,
+          error: `Forbidden: Member "${reqId}" is not part of your authorized household.`,
         });
       }
-      canonicalUpdates.push({ memberName: authorizedMember.name, attending: att });
+      const canonicalId = authorizedMember.twhMemberId || authorizedMember.memberId || buildCanonicalMemberId(authorizedMember);
+      canonicalUpdates.push({
+        memberId: canonicalId,
+        twhMemberId: authorizedMember.twhMemberId || null,
+        memberName: authorizedMember.name,
+        attending: att,
+      });
     }
 
     getTroopWebHostConfig();
@@ -9494,7 +10539,21 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
     const nextFamilyAtt = { ...(prevState.familyAttendance || {}) };
     const nowIso = new Date().toISOString();
     for (const u of canonicalUpdates) {
-      nextFamilyAtt[getMemberProfileKey(u.memberName)] = {
+      const oldKey = findFamilyAttendanceKey(nextFamilyAtt, {
+        memberId: u.memberId,
+        twhMemberId: u.twhMemberId,
+        name: u.memberName,
+      });
+      if (oldKey && oldKey !== u.memberId) {
+        delete nextFamilyAtt[oldKey];
+      }
+      const legacyNameKey = normalizeFullName(u.memberName);
+      if (legacyNameKey && legacyNameKey !== u.memberId) {
+        delete nextFamilyAtt[legacyNameKey];
+      }
+      nextFamilyAtt[u.memberId] = {
+        memberId: u.memberId,
+        twhMemberId: u.twhMemberId || null,
         name: u.memberName,
         attending: u.attending,
         updatedAt: nowIso,
@@ -9611,6 +10670,8 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
 
       if (isMissingEmail || isMissingPhone) {
         missingContactMembers.push({
+          memberId: m.memberId || null,
+          twhMemberId: m.twhMemberId || null,
           name: m.name,
           displayName: m.displayName || toDisplayName(m.name),
           isAdult: Boolean(m.isAdult),
@@ -9983,6 +11044,9 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
     cache.eventDocumentsTimestamp = 0;
     cache.twhMemberIdMap = null;
     cache.twhMemberIdMapTimestamp = 0;
+    cache.twhMemberIdRolesLoaded.clear();
+    cache.twhMemberIdItemsByKey.clear();
+    cache.profileFormWarmupByKey.clear();
     cachedEventForms.clear();
     invalidateTwhSession();
 
@@ -10087,16 +11151,6 @@ app.post('/api/storage/push', requireAdminAuth, async (req, res) => {
 // Member Home, Notifications, Self-Service Profile, FAQs, Pinning, Logistics & Reminders (v0.3.1-alpha)
 // ============================================================
 
-function resolveRosterMember(membersByName, candidateName) {
-  if (!membersByName || !candidateName) return null;
-  const direct = membersByName.get(String(candidateName).toLowerCase());
-  if (direct) return direct;
-  for (const v of getNameVariations(candidateName)) {
-    if (membersByName.has(v)) return membersByName.get(v);
-  }
-  return null;
-}
-
 function resolveAdultTrainingInfo(trainingMap, memberName) {
   if (!(trainingMap instanceof Map) || !memberName) return null;
   const direct = trainingMap.get(String(memberName).trim().toLowerCase());
@@ -10184,8 +11238,10 @@ function buildDueReminders({
     if (reasons.length === 0) continue;
 
     const cats = reasons.map((r) => r.category).sort().join('+');
-    const key = `rem:${cats}:${getMemberProfileKey(m.name)}`;
-    const prevSent = sentKeys[key];
+    const memberIdKey = m.twhMemberId || m.memberId || buildCanonicalMemberId(m);
+    const key = `rem:${cats}:${memberIdKey}`;
+    const legacyKey = `rem:${cats}:${normalizeFullName(m.name)}`;
+    const prevSent = sentKeys[key] || sentKeys[legacyKey];
     const prevTs = prevSent?.sentAt ? Date.parse(prevSent.sentAt) : (typeof prevSent === 'string' ? Date.parse(prevSent) : 0);
     if (prevTs && nowMs - prevTs < dedupeMs) {
       skippedRecentlySentCount += 1;
@@ -10194,6 +11250,8 @@ function buildDueReminders({
 
     dueReminders.push({
       key,
+      memberId: memberIdKey,
+      twhMemberId: m.twhMemberId || null,
       memberName: m.name,
       displayName: m.displayName || toDisplayName(m.name),
       isAdult: Boolean(m.isAdult),
@@ -10389,17 +11447,38 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     const user = req.user || {};
     const myName = String(user.name || user.displayName || '').trim();
     const isAdult = Boolean(user.isAdult);
-    const selfRoster = resolveRosterMember(membersByName, myName) || {
+    const selfRoster = resolveRosterMemberByIdentity(rosterSummary, {
+      memberId: user.memberId,
+      twhMemberId: user.twhMemberId,
+      userId: user.userId,
+      name: myName,
+    }) || {
+      memberId: user.memberId || buildCanonicalMemberId({ userId: user.userId, name: myName }),
+      twhMemberId: user.twhMemberId || null,
+      userId: user.userId || null,
       name: myName,
       displayName: user.displayName || myName,
       isAdult,
       email: user.verifiedEmail || '',
     };
-    const selfProfile = getMemberProfileEntry(profilesDoc, selfRoster.name || myName);
+    const selfProfile = getMemberProfileEntry(profilesDoc, {
+      memberId: selfRoster.memberId,
+      twhMemberId: selfRoster.twhMemberId,
+      userId: selfRoster.userId || user.userId,
+      name: selfRoster.name || myName,
+    });
 
     const familyRecords = [];
     const buildMemberView = (mInfo, isSelf) => {
-      const mProf = isSelf ? selfProfile : getMemberProfileEntry(profilesDoc, mInfo.name);
+      const mId = mInfo.memberId || buildCanonicalMemberId(mInfo) || null;
+      const mProf = isSelf
+        ? selfProfile
+        : getMemberProfileEntry(profilesDoc, {
+          memberId: mId,
+          twhMemberId: mInfo.twhMemberId,
+          userId: mInfo.userId,
+          name: mInfo.name,
+        });
       const tInfo = mInfo.isAdult ? resolveAdultTrainingInfo(trainingMap, mInfo.name) : null;
       const compliance = evaluateMemberCompliance(mInfo, {
         adultTrainingInfo: tInfo,
@@ -10407,6 +11486,9 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         annualMedFormDeadline: appSettings.annualMedFormDeadline,
       });
       return {
+        memberId: mId,
+        twhMemberId: mInfo.twhMemberId || null,
+        userId: mInfo.userId || null,
         name: mInfo.name,
         displayName: mInfo.displayName || toDisplayName(mInfo.name),
         isAdult: Boolean(mInfo.isAdult),
@@ -10446,14 +11528,18 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
 
     familyRecords.push(buildMemberView({ ...selfRoster, isAdult }, true));
 
-    const scoutNamesSet = new Set();
+    const scoutCanonicalSet = new Set();
+    const scoutIdsSet = new Set();
     if (!isAdult && myName) {
-      scoutNamesSet.add(getMemberProfileKey(myName));
+      const ck = getCanonicalPersonKey(myName);
+      if (ck) scoutCanonicalSet.add(ck);
+      if (selfRoster.twhMemberId) scoutIdsSet.add(selfRoster.twhMemberId);
+      if (selfRoster.memberId) scoutIdsSet.add(selfRoster.memberId);
     }
     if (isAdult) {
       const linked = Array.isArray(user.relatedScouts) ? user.relatedScouts : [];
       const fromCrossRef = [];
-      for (const v of getNameVariations(myName)) {
+      for (const v of getNameVariations(selfRoster.name || myName)) {
         const list = crossRef.adultToScouts?.get(v);
         if (Array.isArray(list) && list.length > 0) {
           fromCrossRef.push(...list);
@@ -10461,23 +11547,36 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         }
       }
       const combinedScouts = [...linked, ...fromCrossRef];
+      const seenScoutIds = new Set();
       const seenScoutKeys = new Set();
       for (const sc of combinedScouts) {
-        const sName = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
-        const key = getMemberProfileKey(sName);
-        if (!key || seenScoutKeys.has(key)) continue;
-        seenScoutKeys.add(key);
-        scoutNamesSet.add(key);
-        const sRoster = resolveRosterMember(membersByName, sName) || {
+        const scObj = typeof sc === 'string' ? { name: sc } : (sc || {});
+        const sName = scObj.name || scObj.displayName || '';
+        const sRoster = resolveRosterMemberByIdentity(rosterSummary, scObj) || {
+          memberId: scObj.memberId || buildCanonicalMemberId(scObj) || null,
+          twhMemberId: scObj.twhMemberId || null,
+          userId: scObj.userId || null,
           name: sName,
-          displayName: sc?.displayName || toDisplayName(sName),
+          displayName: scObj.displayName || toDisplayName(sName),
           isAdult: false,
-          patrol: sc?.patrol || '',
-          rank: sc?.rank || '',
-          age: sc?.age || '',
-          phone: sc?.phone || '',
-          email: sc?.email || '',
+          patrol: scObj.patrol || '',
+          rank: scObj.rank || '',
+          age: scObj.age || '',
+          phone: scObj.phone || '',
+          email: scObj.email || '',
         };
+        const dedupId = sRoster.twhMemberId || sRoster.memberId || '';
+        const canonKey = getCanonicalPersonKey(sRoster.name || sName);
+        if ((dedupId && seenScoutIds.has(dedupId)) || (!dedupId && canonKey && seenScoutKeys.has(canonKey)) || (!dedupId && !canonKey)) {
+          continue;
+        }
+        if (dedupId) seenScoutIds.add(dedupId);
+        if (canonKey) {
+          seenScoutKeys.add(canonKey);
+          scoutCanonicalSet.add(canonKey);
+        }
+        if (sRoster.twhMemberId) scoutIdsSet.add(sRoster.twhMemberId);
+        if (sRoster.memberId) scoutIdsSet.add(sRoster.memberId);
         familyRecords.push(buildMemberView({ ...sRoster, isAdult: false }, false));
       }
     }
@@ -10512,9 +11611,11 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     for (const member of familyRecords) {
       const comp = member.compliance;
       const who = member.isSelf ? 'Your' : `${member.displayName}'s`;
+      const mIdKey = member.twhMemberId || member.memberId || normalizeFullName(member.name);
       if (comp.bsa.status === 'expired' || comp.bsa.status === 'missing') {
         notifications.push({
-          id: `comp:bsa:${getMemberProfileKey(member.name)}`,
+          id: `comp:bsa:${mIdKey}`,
+          memberId: mIdKey,
           tier: 1,
           dismissable: false,
           severity: 'danger',
@@ -10531,7 +11632,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       if (comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' || comp.medical.partA.status === 'missing' || comp.medical.partB.status === 'missing') {
         const expDate = comp.medical.partA.expiresAt || comp.medical.partB.expiresAt;
         notifications.push({
-          id: `comp:med:${getMemberProfileKey(member.name)}`,
+          id: `comp:med:${mIdKey}`,
+          memberId: mIdKey,
           tier: 1,
           dismissable: false,
           severity: 'danger',
@@ -10546,7 +11648,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         });
       } else if (comp.medical.annualMedDeadlineDue) {
         notifications.push({
-          id: `comp:med-deadline:${getMemberProfileKey(member.name)}`,
+          id: `comp:med-deadline:${mIdKey}`,
+          memberId: mIdKey,
           tier: 1,
           dismissable: false,
           severity: 'warning',
@@ -10563,7 +11666,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           const item = comp.training[tk];
           if (item && (item.status === 'expired' || item.status === 'missing')) {
             notifications.push({
-              id: `comp:${tk}:${getMemberProfileKey(member.name)}`,
+              id: `comp:${tk}:${mIdKey}`,
+              memberId: mIdKey,
               tier: 1,
               dismissable: false,
               severity: 'danger',
@@ -10582,7 +11686,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         const missingParts = missingList.join(' & ');
         const missingVerb = missingList.length > 1 ? 'are' : 'is';
         notifications.push({
-          id: `comp:contact:${getMemberProfileKey(member.name)}`,
+          id: `comp:contact:${mIdKey}`,
+          memberId: mIdKey,
           tier: 1,
           dismissable: false,
           severity: 'warning',
@@ -10625,8 +11730,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       );
 
       // Check driver/signed-up priority for primaryEvent spotlight
-      const mySidecar = findMatchingDriverSidecar(sidecarState, myName);
-      const myCachedDriver = cachedCarpool?.drivers?.find((d) => areExactSamePersonName(d.name, myName)) || null;
+      const mySidecar = findDriverSidecar(sidecarState, selfRoster);
+      const myCachedDriver = cachedCarpool?.drivers?.find((d) => matchesMemberIdentity(d, selfRoster)) || null;
       const isDrivingEv = Boolean(
         (mySidecar && !/^not\s*driving$/i.test(mySidecar.drivingToFrom || '') && Number(mySidecar.passengerSeats) > 0)
         || (myCachedDriver && Number(myCachedDriver.seats) > 0 && myCachedDriver.attending === 'Y'),
@@ -10635,57 +11740,123 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         drivingFirstEvent = { ...ev, isDriving: true, isSignedUp: true, logistics: evLogistics };
       }
 
-      // Check scout assignments across cached carpool drivers + sidecar drivers
+      // Check scout assignments across cached carpool drivers + ID-keyed/legacy sidecar drivers
       const candidateDrivers = [];
       if (Array.isArray(cachedCarpool?.drivers)) {
         for (const d of cachedCarpool.drivers) {
           candidateDrivers.push({
+            memberId: d.memberId || null,
+            twhMemberId: d.twhMemberId || null,
+            userId: d.userId || null,
             name: d.name,
             phone: cleanAndDedupePhones(d.cellPhone || d.phone || ''),
-            toRiders: (d.claimedScoutsTo || []).map((r) => (typeof r === 'string' ? r : r?.name)),
-            fromRiders: (d.claimedScoutsFrom || []).map((r) => (typeof r === 'string' ? r : r?.name)),
+            toRiders: (d.claimedScoutsTo || []).map((r) => (typeof r === 'string'
+              ? { name: r }
+              : { memberId: r?.memberId || null, twhMemberId: r?.twhMemberId || null, name: r?.originalName || r?.name || '' })),
+            fromRiders: (d.claimedScoutsFrom || []).map((r) => (typeof r === 'string'
+              ? { name: r }
+              : { memberId: r?.memberId || null, twhMemberId: r?.twhMemberId || null, name: r?.originalName || r?.name || '' })),
           });
         }
       }
       if (sidecarState?.drivers && typeof sidecarState.drivers === 'object') {
-        for (const [dName, dSide] of Object.entries(sidecarState.drivers)) {
-          if (candidateDrivers.some((x) => areExactSamePersonName(x.name, dName))) continue;
+        for (const [dKey, dSide] of Object.entries(sidecarState.drivers)) {
+          if (!dSide || typeof dSide !== 'object') continue;
+          const sideDriverId = dSide.twhMemberId || dSide.driverId || (isCanonicalMemberIdString(dKey) ? dKey : '');
+          const sideRosterDrv = sideDriverId ? resolveRosterMemberByIdentity(rosterSummary, sideDriverId) : null;
+          const sideDriverName = dSide.driverName || sideRosterDrv?.name || (!isCanonicalMemberIdString(dKey) ? dKey : '');
+          const sideDriverRef = {
+            memberId: sideDriverId || sideRosterDrv?.memberId || null,
+            twhMemberId: dSide.twhMemberId || sideRosterDrv?.twhMemberId || null,
+            userId: dSide.userId || dSide.updatedBy?.userId || sideRosterDrv?.userId || null,
+            name: sideDriverName,
+          };
+          if (candidateDrivers.some((x) => matchesMemberIdentity(x, sideDriverRef))) continue;
+          const collectSideRiders = (idArr, nameArr) => {
+            const out = [];
+            const seenR = new Set();
+            for (const rid of (Array.isArray(idArr) ? idArr : [])) {
+              const rRec = resolveRosterMemberByIdentity(rosterSummary, rid);
+              const keyR = rRec?.twhMemberId || rRec?.memberId || rid;
+              if (!keyR || seenR.has(keyR)) continue;
+              seenR.add(keyR);
+              out.push({ memberId: rRec?.memberId || rid, twhMemberId: rRec?.twhMemberId || (/^(adult|scout):\d+$/i.test(String(rid)) ? String(rid).toLowerCase() : null), name: rRec?.name || '' });
+            }
+            for (const rNm of (Array.isArray(nameArr) ? nameArr : [])) {
+              const rRec = resolveRosterMemberByIdentity(rosterSummary, { name: rNm });
+              const keyR = rRec?.twhMemberId || rRec?.memberId || normalizeFullName(rNm);
+              if (!keyR || seenR.has(keyR)) continue;
+              seenR.add(keyR);
+              out.push({ memberId: rRec?.memberId || null, twhMemberId: rRec?.twhMemberId || null, name: rRec?.name || rNm });
+            }
+            return out;
+          };
           candidateDrivers.push({
-            name: dName,
+            memberId: sideDriverRef.memberId,
+            twhMemberId: sideDriverRef.twhMemberId,
+            userId: sideDriverRef.userId,
+            name: sideDriverName,
             phone: '',
-            toRiders: Array.isArray(dSide.toRiders) ? dSide.toRiders : [],
-            fromRiders: Array.isArray(dSide.fromRiders) ? dSide.fromRiders : [],
+            toRiders: collectSideRiders(dSide.toRiderIds, dSide.toRiders),
+            fromRiders: collectSideRiders(dSide.fromRiderIds, dSide.fromRiders),
           });
         }
       }
 
       for (const drv of candidateDrivers) {
-        const drvProf = getMemberProfileEntry(profilesDoc, drv.name);
-        const rosterDrv = resolveRosterMember(membersByName, drv.name);
+        const rosterDrv = resolveRosterMemberByIdentity(rosterSummary, {
+          memberId: drv.memberId,
+          twhMemberId: drv.twhMemberId,
+          userId: drv.userId,
+          name: drv.name,
+        });
+        const resolvedDrvName = rosterDrv?.name || drv.name || '';
+        const drvProf = getMemberProfileEntry(profilesDoc, {
+          memberId: rosterDrv?.memberId || drv.memberId,
+          twhMemberId: rosterDrv?.twhMemberId || drv.twhMemberId,
+          userId: rosterDrv?.userId || drv.userId,
+          name: resolvedDrvName,
+        });
         const driverPhone = cleanAndDedupePhones(
           drv.phone || rosterDrv?.cellPhone || rosterDrv?.phone || rosterDrv?.homePhone || '',
         ).split(' / ')[0].trim();
-        const drvKey = getMemberProfileKey(drv.name);
-        const isSelfDriver = Boolean(myName && areExactSamePersonName(drv.name, myName));
+        const drvIdKey = rosterDrv?.twhMemberId || rosterDrv?.memberId || drv.twhMemberId || drv.memberId || normalizeFullName(resolvedDrvName);
+        const isSelfDriver = matchesMemberIdentity(selfRoster, rosterDrv || drv);
         const allRiders = [...(drv.toRiders || []), ...(drv.fromRiders || [])].filter(Boolean);
-        for (const rName of allRiders) {
-          const rKey = getMemberProfileKey(rName);
-          if (!scoutNamesSet.has(rKey)) continue;
+        for (const rItem of allRiders) {
+          const rName = typeof rItem === 'string' ? rItem : (rItem?.originalName || rItem?.name || '');
+          const riderRoster = resolveRosterMemberByIdentity(rosterSummary, rItem);
+          const resolvedRName = riderRoster?.name || rName;
+          const rCanonKey = getCanonicalPersonKey(resolvedRName);
+          const matchesId = Boolean(
+            (riderRoster?.twhMemberId && scoutIdsSet.has(riderRoster.twhMemberId))
+            || (riderRoster?.memberId && scoutIdsSet.has(riderRoster.memberId))
+            || (typeof rItem === 'object' && rItem?.twhMemberId && scoutIdsSet.has(rItem.twhMemberId))
+            || (typeof rItem === 'object' && rItem?.memberId && scoutIdsSet.has(rItem.memberId)),
+          );
+          if (!matchesId && (!rCanonKey || !scoutCanonicalSet.has(rCanonKey))) continue;
           if (!signedUpFirstEvent) {
             signedUpFirstEvent = { ...ev, isDriving: false, isSignedUp: true, logistics: evLogistics };
           }
           if (isSelfDriver) continue;
+          const scoutRec = familyRecords.find((f) => matchesMemberIdentity(f, riderRoster || rItem));
+          const rIdKey = scoutRec?.twhMemberId || scoutRec?.memberId || riderRoster?.twhMemberId || riderRoster?.memberId || normalizeFullName(scoutRec?.name || resolvedRName);
           const hasVenmo = Boolean(drvProf.venmoShareConsent && drvProf.venmoHandle);
-          const notifKey = hasVenmo ? `venmo:${evId}:${drvKey}:${rKey}` : `ride:${evId}:${drvKey}:${rKey}`;
-          if (dismissedMap[notifKey]) continue;
+          const notifKey = hasVenmo ? `venmo:${evId}:${drvIdKey}:${rIdKey}` : `ride:${evId}:${drvIdKey}:${rIdKey}`;
+          const legacyDrvKey = normalizeFullName(resolvedDrvName);
+          const legacyRiderKey = normalizeFullName(scoutRec ? scoutRec.name : resolvedRName);
+          const legacyNotifKey = (legacyDrvKey && legacyRiderKey)
+            ? (hasVenmo ? `venmo:${evId}:${legacyDrvKey}:${legacyRiderKey}` : `ride:${evId}:${legacyDrvKey}:${legacyRiderKey}`)
+            : '';
+          if (dismissedMap[notifKey] || (legacyNotifKey && dismissedMap[legacyNotifKey])) continue;
           if (notifications.some((n) => n.id === notifKey)) continue;
-          const drvDisplay = toDisplayName(drv.name);
-          const scoutRec = familyRecords.find((f) => getMemberProfileKey(f.name) === rKey);
-          const scoutDisplay = scoutRec ? scoutRec.displayName : toDisplayName(rName);
+          const drvDisplay = toDisplayName(resolvedDrvName);
+          const scoutDisplay = scoutRec ? scoutRec.displayName : toDisplayName(resolvedRName);
           const cleanHandle = hasVenmo ? drvProf.venmoHandle.replace(/^@/, '') : '';
+          const riderMatchRef = scoutRec || riderRoster || rItem;
           const legs = [];
-          if ((drv.toRiders || []).some((x) => getMemberProfileKey(x) === rKey)) legs.push('TO');
-          if ((drv.fromRiders || []).some((x) => getMemberProfileKey(x) === rKey)) legs.push('FROM');
+          if ((drv.toRiders || []).some((x) => matchesMemberIdentity(x, riderMatchRef) || (rCanonKey && getCanonicalPersonKey(typeof x === 'string' ? x : (x?.originalName || x?.name || '')) === rCanonKey))) legs.push('TO');
+          if ((drv.fromRiders || []).some((x) => matchesMemberIdentity(x, riderMatchRef) || (rCanonKey && getCanonicalPersonKey(typeof x === 'string' ? x : (x?.originalName || x?.name || '')) === rCanonKey))) legs.push('FROM');
           const detailParts = [];
           if (driverPhone) detailParts.push(`Phone: ${driverPhone}`);
           if (hasVenmo) {
@@ -10703,8 +11874,10 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
             category: hasVenmo ? 'Gas Share' : 'Carpool Ride',
             eventId: evId,
             eventTitle: ev.title,
+            driverId: drvIdKey,
             driverName: drvDisplay,
             driverPhone,
+            scoutId: rIdKey,
             scoutName: scoutDisplay,
             venmoHandle: hasVenmo ? drvProf.venmoHandle : '',
             venmoUrl: hasVenmo ? `https://venmo.com/u/${encodeURIComponent(cleanHandle)}` : '',
@@ -10725,8 +11898,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       }
       : null);
 
-    if (primaryEvent && stateByEventId.has(String(primaryEvent.id)) && myName) {
-      const sc = findMatchingDriverSidecar(stateByEventId.get(String(primaryEvent.id)), myName);
+    if (primaryEvent && stateByEventId.has(String(primaryEvent.id))) {
+      const sc = findDriverSidecar(stateByEventId.get(String(primaryEvent.id)), selfRoster);
       if (sc) {
         const { myCar } = buildCanonicalMyCarSummary({
           myDriver: null,
@@ -10792,10 +11965,22 @@ app.post('/api/notifications/dismiss', requireUserAuth, async (req, res) => {
       });
     }
 
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
     const actorName = String(req.user?.name || req.user?.displayName || '').trim();
+    const selfRoster = resolveRosterMemberByIdentity(cache.rosterSummary, {
+      memberId: req.user?.memberId,
+      twhMemberId: req.user?.twhMemberId,
+      userId: req.user?.userId,
+      name: actorName,
+    });
     const nowIso = new Date().toISOString();
     const updated = await updateMemberProfileEntry({
-      memberName: actorName,
+      memberId: selfRoster?.memberId || req.user?.memberId || '',
+      twhMemberId: selfRoster?.twhMemberId || req.user?.twhMemberId || '',
+      userId: selfRoster?.userId || req.user?.userId || '',
+      memberName: selfRoster?.name || actorName,
       patch: {
         dismissedNotifications: {
           [key]: {
@@ -10834,47 +12019,124 @@ app.post('/api/notifications/dismiss', requireUserAuth, async (req, res) => {
   }
 });
 
+function resolveAuthorizedProfileTarget(user = {}, body = {}, rosterSummary = null) {
+  const myName = String(user.name || user.displayName || '').trim();
+  const isAdult = Boolean(user.isAdult);
+  const selfRoster = resolveRosterMemberByIdentity(rosterSummary, {
+    memberId: user.memberId,
+    twhMemberId: user.twhMemberId,
+    userId: user.userId,
+    name: myName,
+  });
+  const selfCanonicalName = selfRoster?.name || myName;
+  const selfTwhId = selfRoster?.twhMemberId || user.twhMemberId || '';
+  const selfMemberId = selfRoster?.memberId || user.memberId || buildCanonicalMemberId({ userId: user.userId, name: selfCanonicalName });
+  const selfUserId = selfRoster?.userId || user.userId || '';
+  const selfNumericId = selfRoster?.twhNumericId || (selfTwhId.match(/^(?:adult|scout):(\d+)$/)?.[1] || '');
+
+  const reqId = String(body?.targetMemberId || '').trim();
+  const legacyName = String(body?.targetMemberName || '').trim();
+  if (!reqId && legacyName) {
+    return {
+      authorized: false,
+      statusCode: 400,
+      error: 'targetMemberName is no longer supported; pass targetMemberId.',
+    };
+  }
+
+  const reqIdLower = reqId.toLowerCase();
+  const matchesSelfById = Boolean(reqId && (
+    (selfTwhId && reqIdLower === selfTwhId.toLowerCase())
+    || (selfMemberId && (reqId === selfMemberId || (isCanonicalMemberIdString(selfMemberId) && reqIdLower === selfMemberId.toLowerCase())))
+    || (selfUserId && reqIdLower === `user:${selfUserId.toLowerCase()}`)
+  ));
+  if (!reqId || matchesSelfById) {
+    return {
+      authorized: true,
+      isTargetSelf: true,
+      targetIsAdult: isAdult,
+      memberId: selfMemberId,
+      twhMemberId: selfTwhId || null,
+      twhNumericId: selfNumericId || null,
+      userId: selfUserId || null,
+      name: selfCanonicalName,
+      displayName: selfRoster?.displayName || user.displayName || toDisplayName(selfCanonicalName),
+    };
+  }
+
+  if (!isAdult) {
+    return { authorized: false, statusCode: 403, error: 'Forbidden: You may only edit your own profile.' };
+  }
+
+  const linked = Array.isArray(user.relatedScouts) ? [...user.relatedScouts] : [];
+  const crossRef = rosterSummary?.crossRef;
+  if (crossRef?.adultToScouts && selfCanonicalName) {
+    for (const v of getNameVariations(selfCanonicalName)) {
+      const list = crossRef.adultToScouts.get(v);
+      if (Array.isArray(list)) linked.push(...list);
+    }
+  }
+
+  let matchedScout = null;
+  for (const sc of linked) {
+    if (!sc) continue;
+    const scObj = typeof sc === 'string' ? { name: sc } : sc;
+    const scRoster = resolveRosterMemberByIdentity(rosterSummary, {
+      twhMemberId: scObj.twhMemberId,
+      memberId: scObj.memberId,
+      userId: scObj.userId,
+      name: scObj.name || scObj.displayName || '',
+    }) || scObj;
+    const scTwhId = scRoster.twhMemberId || scObj.twhMemberId || '';
+    const scMemberId = scRoster.memberId || scObj.memberId || buildCanonicalMemberId(scRoster);
+    const scUserId = scRoster.userId || scObj.userId || '';
+    const scName = scRoster.name || scObj.name || scObj.displayName || '';
+
+    if (
+      (scTwhId && reqIdLower === scTwhId.toLowerCase())
+      || (scMemberId && (reqId === scMemberId || (isCanonicalMemberIdString(scMemberId) && reqIdLower === scMemberId.toLowerCase())))
+      || (scUserId && reqIdLower === `user:${scUserId.toLowerCase()}`)
+    ) {
+      matchedScout = { scRoster, scTwhId, scMemberId, scUserId, scName };
+      break;
+    }
+  }
+
+  if (!matchedScout) {
+    return { authorized: false, statusCode: 403, error: 'Forbidden: Target member is not your linked scout.' };
+  }
+  const scoutNumericId = matchedScout.scRoster?.twhNumericId || (matchedScout.scTwhId.match(/^scout:(\d+)$/)?.[1] || '');
+  return {
+    authorized: true,
+    isTargetSelf: false,
+    targetIsAdult: false,
+    memberId: matchedScout.scMemberId,
+    twhMemberId: matchedScout.scTwhId || null,
+    twhNumericId: scoutNumericId || null,
+    userId: matchedScout.scUserId || null,
+    name: matchedScout.scName,
+    displayName: matchedScout.scRoster?.displayName || toDisplayName(matchedScout.scName),
+  };
+}
+
 app.post('/api/me/profile', requireUserAuth, async (req, res) => {
   try {
     const user = req.user || {};
     const myName = String(user.name || user.displayName || '').trim();
     const isAdult = Boolean(user.isAdult);
     const body = (req.body && typeof req.body === 'object') ? req.body : {};
-    const requestedTarget = String(body.targetMemberName || myName).trim();
 
     if (!cache.rosterSummary) {
       await hydrateRosterFromStorage().catch(() => null);
     }
-    const membersByName = cache.rosterSummary?.membersByName || new Map();
-    const crossRef = cache.rosterSummary?.crossRef || { adultToScouts: new Map() };
-
-    let isTargetSelf = areExactSamePersonName(requestedTarget, myName);
-    let targetIsAdult = isAdult;
-    let resolvedTargetName = myName;
-
-    if (!isTargetSelf) {
-      if (!isAdult) {
-        return res.status(403).json({ error: 'Forbidden: You may only edit your own profile.' });
-      }
-      const linked = Array.isArray(user.relatedScouts) ? [...user.relatedScouts] : [];
-      for (const v of getNameVariations(myName)) {
-        const list = crossRef.adultToScouts?.get(v);
-        if (Array.isArray(list)) linked.push(...list);
-      }
-      const matchedScout = linked.find((sc) => {
-        const nm = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
-        return areExactSamePersonName(nm, requestedTarget);
-      });
-      if (!matchedScout) {
-        return res.status(403).json({ error: 'Forbidden: Target member is not your linked scout.' });
-      }
-      resolvedTargetName = typeof matchedScout === 'string' ? matchedScout : (matchedScout.name || requestedTarget);
-      targetIsAdult = false;
-    } else {
-      const rosterSelf = resolveRosterMember(membersByName, myName);
-      if (rosterSelf?.name) resolvedTargetName = rosterSelf.name;
+    const target = resolveAuthorizedProfileTarget(user, body, cache.rosterSummary);
+    if (!target.authorized) {
+      return res.status(target.statusCode || 403).json({ error: target.error });
     }
+    const { isTargetSelf, targetIsAdult } = target;
+    const resolvedTargetName = target.name;
 
+    // Validate all inputs and permissions before performing ANY write
     const profilePatch = {};
     if (body.venmoShareConsent !== undefined) {
       if (!isTargetSelf || !isAdult) {
@@ -10892,19 +12154,9 @@ app.post('/api/me/profile', requireUserAuth, async (req, res) => {
       profilePatch.boosterStatus = String(body.boosterStatus || '').trim();
     }
 
-    let savedProfile = null;
-    if (Object.keys(profilePatch).length > 0) {
-      savedProfile = await updateMemberProfileEntry({
-        memberName: resolvedTargetName,
-        patch: profilePatch,
-        actor: user,
-      });
-    }
-
     const twhUpdates = (body.twhUpdates && typeof body.twhUpdates === 'object' && !Array.isArray(body.twhUpdates))
       ? body.twhUpdates
       : null;
-    let twhResult = null;
     if (twhUpdates && Object.keys(twhUpdates).length > 0) {
       if (!isAdult) {
         return res.status(403).json({ error: 'Scouts cannot edit TroopWebHost records directly. Ask a parent/guardian.' });
@@ -10914,14 +12166,44 @@ app.post('/api/me/profile', requireUserAuth, async (req, res) => {
           error: 'Email addresses cannot be edited directly. Use "Request Email Change" to notify a coordinator.',
         });
       }
+    }
+
+    // Execute external TroopWebHost update FIRST so failed TWH writes never leave partial profile saves
+    let twhResult = null;
+    if (twhUpdates && Object.keys(twhUpdates).length > 0) {
       twhResult = await updateMemberProfileInTWH({
         memberName: resolvedTargetName,
         isAdult: targetIsAdult,
+        twhNumericId: target.twhNumericId,
+        twhMemberId: target.twhMemberId,
         updates: twhUpdates,
       });
     }
 
-    if ((twhResult && twhResult.changedFields?.length > 0) || Object.keys(profilePatch).length > 0) {
+    let savedProfile = null;
+    let profileChanged = false;
+    if (Object.keys(profilePatch).length > 0) {
+      const targetRef = {
+        memberId: target.memberId,
+        twhMemberId: target.twhMemberId,
+        userId: target.userId,
+        name: resolvedTargetName,
+      };
+      const profilesBefore = await readMemberProfiles().catch(() => ({ members: {} }));
+      const prevKey = findMemberProfileKey(profilesBefore, targetRef);
+      const prevUpdatedAt = prevKey ? profilesBefore.members[prevKey]?.updatedAt : null;
+      savedProfile = await updateMemberProfileEntry({
+        memberId: target.memberId,
+        twhMemberId: target.twhMemberId,
+        userId: target.userId,
+        memberName: resolvedTargetName,
+        patch: profilePatch,
+        actor: user,
+      });
+      profileChanged = !prevKey || Boolean(savedProfile?.updatedAt && savedProfile.updatedAt !== prevUpdatedAt);
+    }
+
+    if ((twhResult && twhResult.changedFields?.length > 0) || profileChanged) {
       if (twhResult && twhResult.changedFields?.length > 0) {
         cache.carpoolByEventId.clear();
       } else if (savedProfile) {
@@ -10930,7 +12212,7 @@ app.post('/api/me/profile', requireUserAuth, async (req, res) => {
           if (!data) continue;
           if (Array.isArray(data.drivers)) {
             for (const d of data.drivers) {
-              if (areExactSamePersonName(d.name, resolvedTargetName)) {
+              if (matchesMemberIdentity(d, target)) {
                 d.venmoShareConsent = savedProfile.venmoShareConsent;
                 d.venmoHandle = savedProfile.venmoShareConsent ? savedProfile.venmoHandle : '';
               }
@@ -10938,7 +12220,7 @@ app.post('/api/me/profile', requireUserAuth, async (req, res) => {
           }
           if (Array.isArray(data.scouts)) {
             for (const s of data.scouts) {
-              if (areExactSamePersonName(s.name, resolvedTargetName)) {
+              if (matchesMemberIdentity(s, target)) {
                 s.boosterStatus = savedProfile.boosterStatus || '';
               }
             }
@@ -10948,8 +12230,8 @@ app.post('/api/me/profile', requireUserAuth, async (req, res) => {
       const actorDisplay = user.displayName || myName;
       const details = [];
       if (twhResult?.changedFields?.length) details.push(`TWH fields: ${twhResult.changedFields.join(', ')}`);
-      if (profilePatch.venmoShareConsent !== undefined) details.push(`Venmo consent: ${profilePatch.venmoShareConsent ? 'opted in' : 'opted out'}`);
-      if (profilePatch.boosterStatus !== undefined) details.push(`Booster: ${profilePatch.boosterStatus || 'unset'}`);
+      if (profileChanged && profilePatch.venmoShareConsent !== undefined) details.push(`Venmo consent: ${profilePatch.venmoShareConsent ? 'opted in' : 'opted out'}`);
+      if (profileChanged && profilePatch.boosterStatus !== undefined) details.push(`Booster: ${profilePatch.boosterStatus || 'unset'}`);
       storage.appendAuditEntry('member-profiles', {
         eventId: 'member-profiles',
         entryType: 'profile',
@@ -10961,20 +12243,56 @@ app.post('/api/me/profile', requireUserAuth, async (req, res) => {
           authMethod: user.authMethod || 'session',
         },
         targetMember: resolvedTargetName,
+        targetMemberId: target.twhMemberId || target.memberId || null,
         changedFields: twhResult?.changedFields || [],
-        summary: `${actorDisplay} updated profile for ${toDisplayName(resolvedTargetName)} (${details.join('; ')})`,
+        summary: `${actorDisplay} updated profile for ${toDisplayName(resolvedTargetName)} (${details.join('; ') || 'updated'})`,
       }).catch(() => {});
     }
 
     return res.json({
       ok: true,
       targetMember: resolvedTargetName,
+      targetMemberId: target.twhMemberId || target.memberId || null,
       profile: savedProfile,
       twh: twhResult,
     });
   } catch (error) {
-    const status = /Email addresses cannot/i.test(error.message || '') ? 400 : 500;
+    const status = Number.isInteger(error?.statusCode)
+      ? error.statusCode
+      : (/Email addresses cannot/i.test(error.message || '') ? 400 : 500);
     return res.status(status).json({ error: error.message || 'Failed to update profile.' });
+  }
+});
+
+app.post('/api/me/profile/warmup', requireUserAuth, async (req, res) => {
+  try {
+    const user = req.user || {};
+    if (!user.isAdult) {
+      return res.json({ ok: true, skipped: true, reason: 'not_adult' });
+    }
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const target = resolveAuthorizedProfileTarget(user, req.body || {}, cache.rosterSummary);
+    if (!target.authorized) {
+      return res.status(target.statusCode || 403).json({ error: target.error });
+    }
+
+    try {
+      getTroopWebHostConfig();
+    } catch {
+      return res.json({ ok: true, skipped: true, reason: 'twh_unconfigured' });
+    }
+
+    const result = await warmMemberProfileEditForm({
+      memberName: target.name,
+      isAdult: target.targetIsAdult,
+      twhNumericId: target.twhNumericId,
+    });
+    return res.json({ ok: true, ...result });
+  } catch (error) {
+    console.warn('[Profile Warmup] Non-fatal warmup warning:', error?.message || error);
+    return res.json({ ok: false, warmed: false, error: error?.message || 'Warmup failed' });
   }
 });
 
@@ -10982,7 +12300,6 @@ app.post('/api/me/email-change-request', requireUserAuth, async (req, res) => {
   try {
     const user = req.user || {};
     const myName = String(user.name || user.displayName || '').trim();
-    const targetMemberName = String(req.body?.targetMemberName || myName).trim();
     const requestedEmail = String(req.body?.requestedEmail || '').trim().toLowerCase();
     const reason = String(req.body?.reason || '').trim().slice(0, 400);
 
@@ -10990,14 +12307,17 @@ app.post('/api/me/email-change-request', requireUserAuth, async (req, res) => {
       return res.status(400).json({ error: 'A valid new email address is required.' });
     }
 
-    const isSelf = areExactSamePersonName(targetMemberName, myName);
-    if (!isSelf) {
-      const linked = Array.isArray(user.relatedScouts) ? user.relatedScouts : [];
-      const matched = user.isAdult && linked.some((sc) => areExactSamePersonName(typeof sc === 'string' ? sc : (sc?.name || ''), targetMemberName));
-      if (!matched) {
-        return res.status(403).json({ error: 'Forbidden: Target member must be yourself or your linked scout.' });
-      }
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
     }
+    const target = resolveAuthorizedProfileTarget(user, req.body || {}, cache.rosterSummary);
+    if (!target.authorized) {
+      return res.status(target.statusCode || 403).json({
+        error: target.statusCode === 400 ? target.error : 'Forbidden: Target member must be yourself or your linked scout.',
+      });
+    }
+    const targetMemberName = target.name || myName;
+    const targetMemberId = target.twhMemberId || target.memberId || null;
 
     const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
     const branding = getAppBranding(appSettings);
@@ -11047,6 +12367,7 @@ app.post('/api/me/email-change-request', requireUserAuth, async (req, res) => {
         authMethod: user.authMethod || 'session',
       },
       targetMember: targetMemberName,
+      targetMemberId,
       requestedEmail,
       reason,
       emailDelivered: Boolean(sendRes?.delivered),
@@ -11057,6 +12378,7 @@ app.post('/api/me/email-change-request', requireUserAuth, async (req, res) => {
       ok: true,
       emailDelivered: Boolean(sendRes?.delivered),
       targetMember: targetDisplay,
+      targetMemberId,
       requestedEmail,
     });
   } catch (error) {
@@ -11455,6 +12777,20 @@ export {
   buildDueReminders,
   readFaqs,
   readMemberProfiles,
+  getMemberProfileEntry,
+  updateMemberProfileEntry,
+  getTwhMemberIdMap,
+  buildCanonicalMemberId,
+  attachTwhMemberIdsToRosterSummary,
+  resolveRosterMemberByIdentity,
+  findDriverSidecar,
+  findDriverSidecarKey,
+  findFamilyAttendanceEntry,
+  matchesMemberIdentity,
+  resolveCanonicalStorageId,
+  applyEasyFormOnLoadRules,
+  buildEasyFormSubmitOptions,
+  extractTwhFormValidationError,
   parseFormListMemberLinks,
   sanitizeCarpoolForViewer,
   resolveAuthorizedFamilyMembers,
