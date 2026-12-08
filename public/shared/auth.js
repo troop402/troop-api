@@ -1,9 +1,10 @@
 /**
- * Shared Troop 402 Global Authentication Bar, Account Menu,
+ * Shared Troop Data Global Authentication Bar, Account Menu,
  * Mobile Navigation Drawer, Background Sync Indicator & API Fetch Wrapper.
  */
 (function (global) {
   let currentUser = null;
+  let currentBranding = { displayName: 'Troop Data', shortName: 'Troop Data', organizationName: '' };
   let readyPromise = null;
   let activeSyncCount = 0;
   let syncHideTimer = null;
@@ -27,15 +28,15 @@
     }
     const caps = user?.capabilities || {};
     if (caps.canAdmin) {
-      return { label: 'Site Admin', cls: 't402-role-admin' };
+      return { label: 'Site Admin', cls: 'troop-role-admin' };
     }
     if (caps.canCoordinate) {
-      return { label: 'Coordinator', cls: 't402-role-coordinator' };
+      return { label: 'Coordinator', cls: 'troop-role-coordinator' };
     }
     if (caps.canDrive) {
-      return { label: 'Driver', cls: 't402-role-driver' };
+      return { label: 'Driver', cls: 'troop-role-driver' };
     }
-    return { label: 'Scout', cls: 't402-role-viewer' };
+    return { label: 'Scout', cls: 'troop-role-viewer' };
   }
 
   function getInitials(displayName) {
@@ -76,10 +77,10 @@
   }
 
   function applySyncPillDOM() {
-    const pill = document.getElementById('t402SyncStatus');
+    const pill = document.getElementById('troopSyncStatus');
     if (!pill) return;
-    const iconEl = pill.querySelector('.t402-sync-icon');
-    const textEl = pill.querySelector('.t402-sync-text');
+    const iconEl = pill.querySelector('.troop-sync-icon');
+    const textEl = pill.querySelector('.troop-sync-text');
     const { state, message } = lastSyncState;
 
     pill.setAttribute('data-state', state || 'idle');
@@ -142,10 +143,10 @@
   }
 
   function closeMenus() {
-    const accountMenu = document.getElementById('t402AccountMenu');
-    const accountBtn = document.getElementById('t402AccountBtn');
-    const mobileNav = document.getElementById('t402MobileNav');
-    const hamburgerBtn = document.getElementById('t402HamburgerBtn');
+    const accountMenu = document.getElementById('troopAccountMenu');
+    const accountBtn = document.getElementById('troopAccountBtn');
+    const mobileNav = document.getElementById('troopMobileNav');
+    const hamburgerBtn = document.getElementById('troopHamburgerBtn');
     if (accountMenu) accountMenu.classList.remove('open');
     if (accountBtn) accountBtn.setAttribute('aria-expanded', 'false');
     if (mobileNav) mobileNav.classList.remove('open');
@@ -156,7 +157,7 @@
     if (!user) return;
     if (window.location.pathname === '/login' || window.location.pathname === '/login.html') return;
 
-    ['t402GlobalAuthBar', 't402AuthBarSpacer', 't402MobileNav'].forEach((id) => {
+    ['troopGlobalAuthBar', 'troopAuthBarSpacer', 'troopMobileNav'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -168,19 +169,27 @@
     const initials = getInitials(displayName);
 
     const navLinks = [
-      { href: '/', label: '🦉 Events', active: path === '/' || path === '/index.html' },
+      { href: '/', label: '🏠 Home', active: path === '/' || path === '/index.html' },
+      {
+        href: '/events.html',
+        label: '🦉 Events',
+        active: path === '/events.html' || path === '/carpool.html' || path === '/driver.html' || path === '/coordinator.html',
+      },
+      { href: '/faq.html', label: '❓ FAQs', active: path === '/faq.html' },
     ];
+    if (caps.canCoordinate || caps.canAdmin) {
+      navLinks.push({ href: '/admin.html', label: '⚙️ Tools &amp; Settings', active: path === '/admin.html' || path === '/admin' });
+    }
     if (caps.canAdmin) {
-      navLinks.push({ href: '/admin.html', label: '⚙️ Admin', active: path === '/admin.html' || path === '/admin' });
       navLinks.push({ href: '/style-guide.html', label: '🎨 Style Guide', active: path === '/style-guide.html' });
     }
 
     const desktopNavHtml = navLinks
-      .map((item) => `<a href="${item.href}" class="t402-nav-link ${item.active ? 'active' : ''}">${item.label}</a>`)
+      .map((item) => `<a href="${item.href}" class="troop-nav-link ${item.active ? 'active' : ''}">${item.label}</a>`)
       .join('');
 
     const demoPill = user.authMethod === 'demo'
-      ? `<span class="t402-role-badge t402-role-demo" title="Demo session">Demo</span>`
+      ? `<span class="troop-role-badge troop-role-demo" title="Demo session">Demo</span>`
       : '';
 
     const activePreview = user.isRealAdmin ? (user.previewRole || 'admin') : null;
@@ -190,83 +199,86 @@
       viewer: 'Scout',
     };
     const previewBannerHtml = user.isRealAdmin && user.previewRole
-      ? `<div class="t402-preview-pill" title="Previewing as ${escapeHtml(previewLabelMap[user.previewRole] || user.previewRole)}">
+      ? `<div class="troop-preview-pill" title="Previewing as ${escapeHtml(previewLabelMap[user.previewRole] || user.previewRole)}">
            <span>👁️ ${escapeHtml(previewLabelMap[user.previewRole] || user.previewRole)}</span>
-           <button type="button" class="t402-preview-exit" id="t402ExitPreviewBtn">Exit</button>
+           <button type="button" class="troop-preview-exit" id="troopExitPreviewBtn">Exit</button>
          </div>`
       : '';
 
     const adminPreviewSectionHtml = user.isRealAdmin
-      ? `<div class="t402-preview-section">
-           <div class="t402-preview-label">Admin View As</div>
-           <div class="t402-preview-grid">
-             <button type="button" class="t402-preview-opt ${activePreview === 'admin' ? 'active' : ''}" data-preview-role="admin">Site Admin</button>
-             <button type="button" class="t402-preview-opt ${activePreview === 'coordinator' ? 'active' : ''}" data-preview-role="coordinator">Coordinator</button>
-             <button type="button" class="t402-preview-opt ${activePreview === 'driver' ? 'active' : ''}" data-preview-role="driver">Driver</button>
-             <button type="button" class="t402-preview-opt ${activePreview === 'viewer' ? 'active' : ''}" data-preview-role="viewer">Scout</button>
+      ? `<div class="troop-preview-section">
+           <div class="troop-preview-label">Admin View As</div>
+           <div class="troop-preview-grid">
+             <button type="button" class="troop-preview-opt ${activePreview === 'admin' ? 'active' : ''}" data-preview-role="admin">Site Admin</button>
+             <button type="button" class="troop-preview-opt ${activePreview === 'coordinator' ? 'active' : ''}" data-preview-role="coordinator">Coordinator</button>
+             <button type="button" class="troop-preview-opt ${activePreview === 'driver' ? 'active' : ''}" data-preview-role="driver">Driver</button>
+             <button type="button" class="troop-preview-opt ${activePreview === 'viewer' ? 'active' : ''}" data-preview-role="viewer">Scout</button>
            </div>
          </div>`
       : '';
 
-    const authMethodLabel = user.authMethod === 'twh'
-      ? 'TroopWebHost Login'
-      : user.authMethod === 'phone'
-        ? 'Phone Login'
-        : user.authMethod === 'demo'
-          ? 'Demo Mode'
-          : 'Signed In';
+    const authMethodLabel = user.authMethod === 'email_otp'
+      ? 'Email Code'
+      : user.authMethod === 'twh'
+        ? 'TroopWebHost Login'
+        : user.authMethod === 'phone'
+          ? 'Phone Login'
+          : user.authMethod === 'demo'
+            ? 'Demo Mode'
+            : 'Signed In';
 
+    const brandName = (currentBranding && (currentBranding.organizationName || currentBranding.displayName)) || 'Troop Data';
     const bar = document.createElement('header');
-    bar.id = 't402GlobalAuthBar';
-    bar.className = 't402-auth-bar';
+    bar.id = 'troopGlobalAuthBar';
+    bar.className = 'troop-auth-bar';
     bar.innerHTML = `
-      <div class="t402-auth-bar-inner">
-        <div class="t402-auth-left">
-          <button type="button" class="t402-hamburger-btn" id="t402HamburgerBtn" aria-label="Toggle navigation" aria-expanded="false" aria-controls="t402MobileNav">☰</button>
-          <a href="/" class="t402-auth-brand">🦉 <span>Troop 402</span></a>
-          <nav class="t402-auth-nav" aria-label="Primary">${desktopNavHtml}</nav>
+      <div class="troop-auth-bar-inner">
+        <div class="troop-auth-left">
+          <button type="button" class="troop-hamburger-btn" id="troopHamburgerBtn" aria-label="Toggle navigation" aria-expanded="false" aria-controls="troopMobileNav">☰</button>
+          <a href="/" class="troop-auth-brand">🦉 <span>${escapeHtml(brandName)}</span></a>
+          <nav class="troop-auth-nav" aria-label="Primary">${desktopNavHtml}</nav>
         </div>
-        <div class="t402-auth-right">
+        <div class="troop-auth-right">
           ${previewBannerHtml}
-          <div id="t402SyncStatus" class="t402-sync-pill" data-state="idle" role="status" aria-live="polite">
-            <span class="t402-sync-icon">↻</span>
-            <span class="t402-sync-text">Syncing…</span>
+          <div id="troopSyncStatus" class="troop-sync-pill" data-state="idle" role="status" aria-live="polite">
+            <span class="troop-sync-icon">↻</span>
+            <span class="troop-sync-text">Syncing…</span>
           </div>
-          <button type="button" class="t402-account-btn" id="t402AccountBtn" aria-haspopup="true" aria-expanded="false" aria-controls="t402AccountMenu" title="${escapeHtml(displayName)} (${escapeHtml(badge.label)})">
-            <span class="t402-avatar ${badge.cls}">${escapeHtml(initials)}</span>
-            <span class="t402-user-name">${escapeHtml(displayName)}</span>
-            <span class="t402-role-badge ${badge.cls}">${escapeHtml(badge.label)}</span>
+          <button type="button" class="troop-account-btn" id="troopAccountBtn" aria-haspopup="true" aria-expanded="false" aria-controls="troopAccountMenu" title="${escapeHtml(displayName)} (${escapeHtml(badge.label)})">
+            <span class="troop-avatar ${badge.cls}">${escapeHtml(initials)}</span>
+            <span class="troop-user-name">${escapeHtml(displayName)}</span>
+            <span class="troop-role-badge ${badge.cls}">${escapeHtml(badge.label)}</span>
             ${demoPill}
-            <span class="t402-caret" aria-hidden="true">▾</span>
+            <span class="troop-caret" aria-hidden="true">▾</span>
           </button>
-          <div class="t402-account-menu" id="t402AccountMenu" role="menu">
-            <div class="t402-account-menu-head">
-              <span class="t402-avatar ${badge.cls}" style="width:36px;height:36px;font-size:0.85rem;">${escapeHtml(initials)}</span>
+          <div class="troop-account-menu" id="troopAccountMenu" role="menu">
+            <div class="troop-account-menu-head">
+              <span class="troop-avatar ${badge.cls}" style="width:36px;height:36px;font-size:0.85rem;">${escapeHtml(initials)}</span>
               <div style="min-width:0;">
-                <div class="t402-account-menu-name">${escapeHtml(displayName)}</div>
-                <div class="t402-account-menu-sub">${escapeHtml(user.userId ? `@${user.userId}` : authMethodLabel)} • ${escapeHtml(authMethodLabel)}</div>
+                <div class="troop-account-menu-name">${escapeHtml(displayName)}</div>
+                <div class="troop-account-menu-sub">${escapeHtml(user.userId ? `@${user.userId} • ${authMethodLabel}` : authMethodLabel)}</div>
               </div>
             </div>
-            <div class="t402-account-menu-badges">
-              <span class="t402-role-badge ${badge.cls}">${escapeHtml(badge.label)}</span>
+            <div class="troop-account-menu-badges">
+              <span class="troop-role-badge ${badge.cls}">${escapeHtml(badge.label)}</span>
               ${demoPill}
             </div>
             ${adminPreviewSectionHtml}
-            <button type="button" class="t402-logout-btn" id="t402LogoutBtn">Log Out / Switch Account</button>
+            <button type="button" class="troop-logout-btn" id="troopLogoutBtn">Log Out / Switch Account</button>
           </div>
         </div>
       </div>
     `;
 
     const mobileNav = document.createElement('nav');
-    mobileNav.id = 't402MobileNav';
-    mobileNav.className = 't402-mobile-nav';
+    mobileNav.id = 'troopMobileNav';
+    mobileNav.className = 'troop-mobile-nav';
     mobileNav.setAttribute('aria-label', 'Mobile Navigation');
     mobileNav.innerHTML = desktopNavHtml;
 
     const spacer = document.createElement('div');
-    spacer.id = 't402AuthBarSpacer';
-    spacer.className = 't402-auth-spacer';
+    spacer.id = 'troopAuthBarSpacer';
+    spacer.className = 'troop-auth-spacer';
 
     async function switchPreviewRole(role) {
       try {
@@ -289,10 +301,10 @@
       document.body.insertBefore(mobileNav, spacer);
       document.body.insertBefore(bar, mobileNav);
 
-      const logoutBtn = document.getElementById('t402LogoutBtn');
+      const logoutBtn = document.getElementById('troopLogoutBtn');
       if (logoutBtn) logoutBtn.addEventListener('click', logout);
 
-      const exitPreviewBtn = document.getElementById('t402ExitPreviewBtn');
+      const exitPreviewBtn = document.getElementById('troopExitPreviewBtn');
       if (exitPreviewBtn) {
         exitPreviewBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -308,9 +320,9 @@
         });
       });
 
-      const accountBtn = document.getElementById('t402AccountBtn');
-      const accountMenu = document.getElementById('t402AccountMenu');
-      const hamburgerBtn = document.getElementById('t402HamburgerBtn');
+      const accountBtn = document.getElementById('troopAccountBtn');
+      const accountMenu = document.getElementById('troopAccountMenu');
+      const hamburgerBtn = document.getElementById('troopHamburgerBtn');
 
       if (accountBtn && accountMenu) {
         accountBtn.addEventListener('click', (e) => {
@@ -363,6 +375,14 @@
       if (!res.ok) return null;
       const data = await res.json();
       currentUser = data.user || null;
+      if (data.branding && typeof data.branding === 'object') {
+        currentBranding = data.branding;
+        if (currentBranding.displayName && document.title) {
+          document.title = document.title
+            .replace(/Troop 402(?: Carpool)?/g, currentBranding.displayName)
+            .replace(/Troop Data/g, currentBranding.displayName);
+        }
+      }
       renderAuthBar(currentUser);
       return currentUser;
     } catch {
@@ -393,11 +413,11 @@
   let lastPointerType = 'mouse';
 
   function closeAllInfoTooltips(exceptWrap = null) {
-    document.querySelectorAll('.t402-info-wrap.t402-tip-open').forEach((wrap) => {
+    document.querySelectorAll('.troop-info-wrap.troop-tip-open').forEach((wrap) => {
       if (exceptWrap && wrap === exceptWrap) return;
-      wrap.classList.remove('t402-tip-open', 't402-tip-pinned');
-      const tip = wrap.querySelector('.t402-tooltip');
-      const btn = wrap.querySelector('.t402-info-btn');
+      wrap.classList.remove('troop-tip-open', 'troop-tip-pinned');
+      const tip = wrap.querySelector('.troop-tooltip');
+      const btn = wrap.querySelector('.troop-info-btn');
       if (tip) tip.classList.remove('open');
       if (btn) btn.setAttribute('aria-expanded', 'false');
     });
@@ -405,7 +425,7 @@
 
   function positionInfoTooltip(wrap, tip) {
     if (!wrap || !tip) return;
-    const anchor = wrap.querySelector('.t402-info-btn') || wrap;
+    const anchor = wrap.querySelector('.troop-info-btn') || wrap;
     const rect = anchor.getBoundingClientRect();
     const wrapRect = wrap.getBoundingClientRect();
     const pad = 12;
@@ -446,12 +466,12 @@
       tooltipListenersBound = true;
       document.addEventListener('pointerdown', (e) => {
         lastPointerType = e.pointerType || 'mouse';
-        if (!e.target.closest('.t402-info-wrap') && !e.target.closest('.t402-tooltip')) {
+        if (!e.target.closest('.troop-info-wrap') && !e.target.closest('.troop-tooltip')) {
           closeAllInfoTooltips();
         }
       }, true);
       document.addEventListener('click', (e) => {
-        if (!e.target.closest('.t402-info-wrap') && !e.target.closest('.t402-tooltip')) {
+        if (!e.target.closest('.troop-info-wrap') && !e.target.closest('.troop-tooltip')) {
           closeAllInfoTooltips();
         }
       });
@@ -459,25 +479,25 @@
         if (e.key === 'Escape') closeAllInfoTooltips();
       });
       window.addEventListener('scroll', () => {
-        document.querySelectorAll('.t402-info-wrap.t402-tip-open').forEach((wrap) => {
-          positionInfoTooltip(wrap, wrap.querySelector('.t402-tooltip'));
+        document.querySelectorAll('.troop-info-wrap.troop-tip-open').forEach((wrap) => {
+          positionInfoTooltip(wrap, wrap.querySelector('.troop-tooltip'));
         });
       }, true);
       window.addEventListener('resize', () => {
-        document.querySelectorAll('.t402-info-wrap.t402-tip-open').forEach((wrap) => {
-          positionInfoTooltip(wrap, wrap.querySelector('.t402-tooltip'));
+        document.querySelectorAll('.troop-info-wrap.troop-tip-open').forEach((wrap) => {
+          positionInfoTooltip(wrap, wrap.querySelector('.troop-tooltip'));
         });
       });
     }
 
-    root.querySelectorAll('.t402-info-wrap').forEach((wrap) => {
-      if (wrap.getAttribute('data-t402-tip-bound') === '1') return;
-      const btn = wrap.querySelector('.t402-info-btn');
-      const tip = wrap.querySelector('.t402-tooltip');
+    root.querySelectorAll('.troop-info-wrap').forEach((wrap) => {
+      if (wrap.getAttribute('data-troop-tip-bound') === '1') return;
+      const btn = wrap.querySelector('.troop-info-btn');
+      const tip = wrap.querySelector('.troop-tooltip');
       if (!btn || !tip) return;
-      wrap.setAttribute('data-t402-tip-bound', '1');
+      wrap.setAttribute('data-troop-tip-bound', '1');
 
-      const labelEl = wrap.querySelector('.t402-info-label');
+      const labelEl = wrap.querySelector('.troop-info-label');
       let closeTimer = null;
 
       const cancelClose = () => {
@@ -490,8 +510,8 @@
       const openTip = ({ pinned = false } = {}) => {
         cancelClose();
         closeAllInfoTooltips(wrap);
-        wrap.classList.add('t402-tip-open');
-        if (pinned) wrap.classList.add('t402-tip-pinned');
+        wrap.classList.add('troop-tip-open');
+        if (pinned) wrap.classList.add('troop-tip-pinned');
         tip.classList.add('open');
         btn.setAttribute('aria-expanded', 'true');
         positionInfoTooltip(wrap, tip);
@@ -499,14 +519,14 @@
 
       const closeTip = () => {
         cancelClose();
-        wrap.classList.remove('t402-tip-open', 't402-tip-pinned');
+        wrap.classList.remove('troop-tip-open', 'troop-tip-pinned');
         tip.classList.remove('open');
         btn.setAttribute('aria-expanded', 'false');
       };
 
       const scheduleClose = () => {
         cancelClose();
-        if (wrap.classList.contains('t402-tip-pinned')) return;
+        if (wrap.classList.contains('troop-tip-pinned')) return;
         closeTimer = setTimeout(() => {
           closeTip();
         }, 130);
@@ -514,7 +534,7 @@
 
       wrap.addEventListener('mouseenter', () => {
         if (lastPointerType === 'touch') return;
-        openTip({ pinned: wrap.classList.contains('t402-tip-pinned') });
+        openTip({ pinned: wrap.classList.contains('troop-tip-pinned') });
       });
       wrap.addEventListener('mouseleave', scheduleClose);
       tip.addEventListener('mouseenter', cancelClose);
@@ -523,7 +543,7 @@
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (wrap.classList.contains('t402-tip-open') && wrap.classList.contains('t402-tip-pinned')) {
+        if (wrap.classList.contains('troop-tip-open') && wrap.classList.contains('troop-tip-pinned')) {
           closeTip();
         } else {
           openTip({ pinned: true });
@@ -531,7 +551,7 @@
       });
 
       btn.addEventListener('focus', () => {
-        openTip({ pinned: wrap.classList.contains('t402-tip-pinned') });
+        openTip({ pinned: wrap.classList.contains('troop-tip-pinned') });
       });
       btn.addEventListener('blur', () => {
         scheduleClose();
@@ -544,7 +564,7 @@
           if (!isTouchUI) return;
           e.preventDefault();
           e.stopPropagation();
-          if (wrap.classList.contains('t402-tip-open') && wrap.classList.contains('t402-tip-pinned')) {
+          if (wrap.classList.contains('troop-tip-open') && wrap.classList.contains('troop-tip-pinned')) {
             closeTip();
           } else {
             openTip({ pinned: true });
@@ -557,6 +577,7 @@
   global.TroopAuth = {
     ready,
     getUser: () => currentUser,
+    getBranding: () => currentBranding,
     apiFetch,
     logout,
     redirectToLogin,

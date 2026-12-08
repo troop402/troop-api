@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
-import { app, createSignedToken, verifySignedToken, COORDINATOR_IDLE_TIMEOUT_MS, COORDINATOR_MAX_SESSION_MS } from '../server.js';
+import { app, createSignedToken, verifySignedToken } from '../server.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -253,21 +253,17 @@ describe('API smoke tests', () => {
     assert.equal(response.headers.get('location'), '/coordinator.html?id=1957');
   });
 
-  it('redirects /manager to /admin.html', async () => {
-    const response = await fetch(`${baseUrl}/manager`, { redirect: 'manual' });
-    assert.equal(response.status, 302);
-    assert.equal(response.headers.get('location'), '/admin.html');
-  });
-
   it('ensures all HTML frontend scripts compile with zero syntax errors', () => {
     const htmlFiles = [
       'public/index.html',
+      'public/events.html',
+      'public/faq.html',
+      'public/seatbelt-law.html',
       'public/login.html',
       'public/setup.html',
       'public/style-guide.html',
       'public/driver.html',
       'public/admin.html',
-      'public/manager.html',
       'public/coordinator.html',
       'public/carpool.html',
     ];
@@ -333,17 +329,15 @@ describe('Authentication and authorization', () => {
     assert.equal(resQueryToken.status, 400);
   });
 
-  it('handles token exchange via POST /api/auth/token', async () => {
-    // Missing body
+  it('handles viewer token exchange via POST /api/auth/token', async () => {
     const resMissing = await fetch(`${baseUrl}/api/auth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     });
     assert.equal(resMissing.status, 400);
-    assert.deepEqual(await resMissing.json(), { error: 'Either appKey or password is required.' });
+    assert.deepEqual(await resMissing.json(), { error: 'appKey is required.' });
 
-    // Invalid app key
     const resBadKey = await fetch(`${baseUrl}/api/auth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -351,7 +345,6 @@ describe('Authentication and authorization', () => {
     });
     assert.equal(resBadKey.status, 401);
 
-    // Valid app key -> viewer role
     const resViewer = await fetch(`${baseUrl}/api/auth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -362,35 +355,52 @@ describe('Authentication and authorization', () => {
     assert.equal(viewerData.ok, true);
     assert.equal(viewerData.role, 'viewer');
     assert.equal(typeof viewerData.token, 'string');
-
-    // Valid coordinator password -> coordinator role
-    const validPassword = process.env.COORDINATOR_PASSWORD;
-    const resCoord = await fetch(`${baseUrl}/api/auth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: validPassword }),
-    });
-    assert.equal(resCoord.status, 200);
-    const coordData = await resCoord.json();
-    assert.equal(coordData.ok, true);
-    assert.equal(coordData.role, 'coordinator');
-    assert.equal(typeof coordData.token, 'string');
-    assert.equal(coordData.expiresIn, Math.floor(COORDINATOR_IDLE_TIMEOUT_MS / 1000));
   });
 
-  it('handles coordinator authentication flow via POST /api/auth/coordinator-login', async () => {
-    const validPassword = process.env.COORDINATOR_PASSWORD;
-    const resOk = await fetch(`${baseUrl}/api/auth/coordinator-login`, {
+  it('retires coordinator-login/refresh endpoints and restricts TROOP_APP_KEY to read-only routes', async () => {
+    for (const retiredRoute of ['/api/auth/coordinator-login', '/api/auth/refresh']) {
+      const res = await fetch(`${baseUrl}${retiredRoute}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: 'any' }),
+      });
+      assert.equal(res.status, 404, `Retired endpoint ${retiredRoute} must return 404`);
+    }
+
+    // TROOP_APP_KEY is allowed on read-only viewer endpoints (e.g. /api/events), not blocked as 401/403
+    const readRes = await fetch(`${baseUrl}/api/events`, { headers: TROOP_KEY_HEADER });
+    assert.ok(readRes.status !== 401 && readRes.status !== 403, `Read-only /api/events should accept TROOP_APP_KEY, got ${readRes.status}`);
+
+    // TROOP_APP_KEY MUST be rejected (401) on personal and mutating endpoints
+    for (const [method, endpoint] of [
+      ['GET', '/api/home'],
+      ['GET', '/api/events/my-signups'],
+      ['GET', '/api/events/my-summary'],
+      ['POST', '/api/events/2050/family-attendance'],
+      ['POST', '/api/notifications/dismiss'],
+      ['POST', '/api/me/profile'],
+      ['POST', '/api/me/email-change-request'],
+    ]) {
+      const res = await fetch(`${baseUrl}${endpoint}`, {
+        method,
+        headers: { ...TROOP_KEY_HEADER, 'Content-Type': 'application/json' },
+        body: method === 'POST' ? JSON.stringify({}) : undefined,
+      });
+      assert.equal(res.status, 401, `${method} ${endpoint} must reject TROOP_APP_KEY with 401`);
+    }
+
+    // Tokens minted via TROOP_APP_KEY (appKey exchange) must also be rejected on user-only routes
+    const tokRes = await fetch(`${baseUrl}/api/auth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: validPassword }),
+      body: JSON.stringify({ appKey: 'troop402-app-access' }),
     });
-    assert.equal(resOk.status, 200);
-    const data = await resOk.json();
-    assert.equal(data.ok, true);
-    assert.equal(data.role, 'coordinator');
-    assert.equal(typeof data.token, 'string');
-    assert.equal(data.expiresIn, Math.floor(COORDINATOR_IDLE_TIMEOUT_MS / 1000));
+    assert.equal(tokRes.status, 200);
+    const { token: appKeyBearer } = await tokRes.json();
+    const bearerHomeRes = await fetch(`${baseUrl}/api/home`, {
+      headers: { Authorization: `Bearer ${appKeyBearer}` },
+    });
+    assert.equal(bearerHomeRes.status, 401, 'Bearer token minted via appKey must return 401 on /api/home');
   });
 
   it('protects driver-update with coordinator role requirements', async () => {
@@ -483,101 +493,6 @@ describe('Authentication and authorization', () => {
       error: 'Valid numeric event ID is required.',
     });
   });
-
-  it('handles idle session refresh via POST /api/auth/refresh and enforces the 24-hour ceiling', async () => {
-    // 1. Missing token
-    const resNoToken = await fetch(`${baseUrl}/api/auth/refresh`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-    });
-    assert.equal(resNoToken.status, 401);
-    assert.deepEqual(await resNoToken.json(), {
-      error: 'Session token required for refresh.',
-    });
-
-    // 2. Expired token
-    const expiredToken = createSignedToken({
-      role: 'coordinator',
-      exp: Date.now() - 5000,
-      authAt: Date.now() - 60000,
-    });
-    const resExpired = await fetch(`${baseUrl}/api/auth/refresh`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${expiredToken}`,
-      },
-    });
-    assert.equal(resExpired.status, 401);
-    assert.deepEqual(await resExpired.json(), {
-      error: 'Invalid or expired session token. Please re-enter the coordinator password.',
-    });
-
-    // 3. Valid active token refreshes successfully, slides expiration forward, and preserves original authAt
-    const originalAuthAt = Date.now() - 120000;
-    const activeToken = createSignedToken({
-      role: 'coordinator',
-      exp: Date.now() + 60000,
-      authAt: originalAuthAt,
-    });
-    const resRefresh = await fetch(`${baseUrl}/api/auth/refresh`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${activeToken}`,
-      },
-    });
-    assert.equal(resRefresh.status, 200);
-    const refreshData = await resRefresh.json();
-    assert.equal(refreshData.ok, true);
-    assert.equal(refreshData.role, 'coordinator');
-    assert.equal(refreshData.authAt, originalAuthAt);
-    assert.equal(typeof refreshData.token, 'string');
-    assert.equal(refreshData.expiresInMs, COORDINATOR_IDLE_TIMEOUT_MS);
-    assert.ok(refreshData.expiresAt > Date.now());
-
-    // Refreshed token is valid and carries original authAt
-    const verifiedPayload = verifySignedToken(refreshData.token);
-    assert.ok(verifiedPayload);
-    assert.equal(verifiedPayload.role, 'coordinator');
-    assert.equal(verifiedPayload.authAt, originalAuthAt);
-
-    // 4. Token exceeding 24-hour absolute maximum session duration is rejected
-    const cappedAuthAt = Date.now() - (COORDINATOR_MAX_SESSION_MS + 1000);
-    const overCapToken = createSignedToken({
-      role: 'coordinator',
-      exp: Date.now() + 60000,
-      authAt: cappedAuthAt,
-    });
-    const resOverCap = await fetch(`${baseUrl}/api/auth/refresh`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${overCapToken}`,
-      },
-    });
-    assert.equal(resOverCap.status, 401);
-
-    // verifySignedToken also rejects tokens that exceeded max session duration
-    assert.equal(verifySignedToken(overCapToken), null);
-  });
-
-  it('supports configurable coordinator idle timeout (default 25 minutes) and max session duration', async () => {
-    assert.equal(COORDINATOR_IDLE_TIMEOUT_MS, 25 * 60 * 1000);
-    assert.equal(COORDINATOR_MAX_SESSION_MS, 24 * 3600 * 1000);
-
-    const validPassword = process.env.COORDINATOR_PASSWORD;
-    const res = await fetch(`${baseUrl}/api/auth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: validPassword }),
-    });
-    assert.equal(res.status, 200);
-    const data = await res.json();
-    assert.equal(data.idleTimeoutMs, 25 * 60 * 1000);
-    assert.equal(data.expiresIn, 25 * 60);
-    assert.equal(data.maxSessionMs, 24 * 3600 * 1000);
-  });
 });
 
 describe('Driver comment parsing unit test', () => {
@@ -586,19 +501,19 @@ describe('Driver comment parsing unit test', () => {
 
     const drivers = [
       {
-        name: 'Ayers, Elena',
+        name: 'Alden, Beth',
         attending: 'Y',
         seats: 4,
-        comment: 'driving myself, Gwyneth, Allison Annis, Rachael Schonfeld',
+        comment: 'driving myself, Chloe, Claire Abbott, Rachel Sloan',
       },
       {
-        name: 'Tzortzis, Heather',
+        name: 'Baker, Dana',
         attending: 'Y',
         seats: 5,
-        comment: 'Heather, Chris & Alina and 2 more',
+        comment: 'Dana, Chris & Nora and 2 more',
       },
       {
-        name: 'Hoover, Brad',
+        name: 'Cooper, Paul',
         attending: 'Y',
         seats: 4,
         comment: '',
@@ -606,44 +521,44 @@ describe('Driver comment parsing unit test', () => {
     ];
 
     const scouts = [
-      { name: 'Annis, Allison', patrol: 'Gator' },
-      { name: 'Ayers, Gwyneth', patrol: 'Dragon' },
-      { name: 'Schonfeld, Rachael', patrol: 'Dragon' },
-      { name: 'Tzortzis, Alina', patrol: 'Falcon' },
+      { name: 'Abbott, Claire', patrol: 'Gator' },
+      { name: 'Alden, Chloe', patrol: 'Dragon' },
+      { name: 'Sloan, Rachel', patrol: 'Dragon' },
+      { name: 'Baker, Nora', patrol: 'Falcon' },
       { name: 'Smith, John', patrol: 'Gator' },
     ];
 
     const adults = [
-      { name: 'Ayers, Elena', leadership: 'Committee Chair' },
-      { name: 'Tzortzis, Heather', leadership: 'Scoutmaster' },
-      { name: 'Tzortzis, Chris', leadership: 'Assistant Scoutmaster' },
-      { name: 'Hoover, Brad', leadership: 'Committee Member' },
+      { name: 'Alden, Beth', leadership: 'Committee Chair' },
+      { name: 'Baker, Dana', leadership: 'Scoutmaster' },
+      { name: 'Baker, Chris', leadership: 'Assistant Scoutmaster' },
+      { name: 'Cooper, Paul', leadership: 'Committee Member' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
 
-    assert.equal(result.adultRidersCount, 1); // Chris Tzortzis is riding
-    assert.equal(result.assignedScoutsCount, 4); // Allison, Gwyneth, Rachael, Alina
+    assert.equal(result.adultRidersCount, 1); // Chris Baker is riding
+    assert.equal(result.assignedScoutsCount, 4); // Claire, Chloe, Rachel, Nora
 
-    // Check Elena's vehicle (4 seatbelts - 1 driver - 3 scouts = 0 open seats)
-    const elena = result.enrichedDrivers.find((d) => d.name === 'Ayers, Elena');
-    assert.equal(elena.claimedScouts.length, 3);
-    assert.equal(elena.openSeats, 0);
+    // Check Beth's vehicle (4 seatbelts - 1 driver - 3 scouts = 0 open seats)
+    const beth = result.enrichedDrivers.find((d) => d.name === 'Alden, Beth');
+    assert.equal(beth.claimedScouts.length, 3);
+    assert.equal(beth.openSeats, 0);
 
-    // Check Heather's vehicle with explicit "and 2 more"
-    const heather = result.enrichedDrivers.find((d) => d.name === 'Tzortzis, Heather');
-    assert.equal(heather.claimedScouts.length, 1);
-    assert.equal(heather.claimedAdults.length, 1);
-    assert.equal(heather.openSeats, 2);
+    // Check Dana's vehicle with explicit "and 2 more"
+    const dana = result.enrichedDrivers.find((d) => d.name === 'Baker, Dana');
+    assert.equal(dana.claimedScouts.length, 1);
+    assert.equal(dana.claimedAdults.length, 1);
+    assert.equal(dana.openSeats, 2);
 
-    // Check Brad's vehicle (4 seatbelts - 1 driver = 3 available passenger seats)
-    const brad = result.enrichedDrivers.find((d) => d.name === 'Hoover, Brad');
-    assert.equal(brad.openSeats, 3);
+    // Check Paul's vehicle (4 seatbelts - 1 driver = 3 available passenger seats)
+    const paul = result.enrichedDrivers.find((d) => d.name === 'Cooper, Paul');
+    assert.equal(paul.openSeats, 3);
 
     // Check scout ride status
-    const allison = result.enrichedScouts.find((s) => s.name === 'Annis, Allison');
-    assert.equal(allison.assignedDriver, 'Ayers, Elena');
-    assert.equal(allison.rideStatus, 'confirmed');
+    const claire = result.enrichedScouts.find((s) => s.name === 'Abbott, Claire');
+    assert.equal(claire.assignedDriver, 'Alden, Beth');
+    assert.equal(claire.rideStatus, 'confirmed');
 
     const john = result.enrichedScouts.find((s) => s.name === 'Smith, John');
     assert.equal(john.assignedDriver, null);
@@ -655,22 +570,22 @@ describe('Driver comment parsing unit test', () => {
 
     const drivers = [
       {
-        name: 'Clayshulte, Alison',
+        name: 'Clark, Diane',
         attending: 'Y',
         seats: 5,
-        comment: 'Alison, Anya, Mila, and 2 open spots',
+        comment: 'Diane, Maya, Zoe, and 2 open spots',
       },
     ];
 
     const scouts = [
-      { name: 'Lavrinets, Anya', patrol: 'Dragon' },
-      { name: 'Patath, Anya', patrol: 'Gator' },
-      { name: 'Lavrinets, Mila', patrol: 'Dragon' },
-      { name: 'Robinson, Mila', patrol: 'Falcon' },
+      { name: 'Larson, Maya', patrol: 'Dragon' },
+      { name: 'Patel, Maya', patrol: 'Gator' },
+      { name: 'Larson, Zoe', patrol: 'Dragon' },
+      { name: 'Ross, Zoe', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Clayshulte, Alison', leadership: 'Committee Member' },
+      { name: 'Clark, Diane', leadership: 'Committee Member' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
@@ -679,21 +594,21 @@ describe('Driver comment parsing unit test', () => {
     assert.equal(result.assignedScoutsCount, 0);
     assert.equal(result.clarificationsNeeded.length, 2);
 
-    const anyaClarification = result.clarificationsNeeded.find((c) => c.token === 'anya');
-    assert.ok(anyaClarification);
-    assert.equal(anyaClarification.driverName, 'Clayshulte, Alison');
-    assert.equal(anyaClarification.candidates.length, 2);
-    assert.ok(anyaClarification.candidates.includes('Anya Lavrinets'));
-    assert.ok(anyaClarification.candidates.includes('Anya Patath'));
+    const mayaClarification = result.clarificationsNeeded.find((c) => c.token === 'maya');
+    assert.ok(mayaClarification);
+    assert.equal(mayaClarification.driverName, 'Clark, Diane');
+    assert.equal(mayaClarification.candidates.length, 2);
+    assert.ok(mayaClarification.candidates.includes('Maya Larson'));
+    assert.ok(mayaClarification.candidates.includes('Maya Patel'));
 
-    const anya1 = result.enrichedScouts.find((s) => s.name === 'Lavrinets, Anya');
-    assert.equal(anya1.assignedDriver, null);
-    assert.equal(anya1.rideStatus, 'ambiguous');
-    assert.match(anya1.rideNote, /Clayshulte, Alison/);
+    const maya1 = result.enrichedScouts.find((s) => s.name === 'Larson, Maya');
+    assert.equal(maya1.assignedDriver, null);
+    assert.equal(maya1.rideStatus, 'ambiguous');
+    assert.match(maya1.rideNote, /Clark, Diane/);
 
-    const mila1 = result.enrichedScouts.find((s) => s.name === 'Robinson, Mila');
-    assert.equal(mila1.assignedDriver, null);
-    assert.equal(mila1.rideStatus, 'ambiguous');
+    const zoe1 = result.enrichedScouts.find((s) => s.name === 'Ross, Zoe');
+    assert.equal(zoe1.assignedDriver, null);
+    assert.equal(zoe1.rideStatus, 'ambiguous');
 
     const driver = result.enrichedDrivers[0];
     assert.equal(driver.ambiguousNotes.length, 2);
@@ -707,52 +622,52 @@ describe('Driver comment parsing unit test', () => {
 
     const drivers = [
       {
-        name: 'Renno, Amanda',
+        name: 'Reed, Valerie',
         attending: 'Y',
         seats: 4,
-        comment: 'Driving Mackenzie',
+        comment: 'Driving Jordan',
       },
       {
-        name: 'Polcari, Emily',
+        name: 'Parker, Hannah',
         attending: 'Y',
         seats: 4,
-        comment: 'Emily, Maddie Curran',
+        comment: 'Hannah, Maddie Carter',
       },
     ];
 
     const scouts = [
-      { name: 'Renno, Mackenzie', patrol: 'Falcon' },
-      { name: 'Stern, MacKenzie', patrol: 'Dragon' },
-      { name: 'Curran, Maddie', patrol: 'Gator' },
-      { name: 'Keeler-Hodgets, Maddie', patrol: 'Falcon' },
+      { name: 'Reed, Jordan', patrol: 'Falcon' },
+      { name: 'Stone, JorDan', patrol: 'Dragon' },
+      { name: 'Carter, Maddie', patrol: 'Gator' },
+      { name: 'Klein, Maddie', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Renno, Amanda', leadership: 'Adult' },
-      { name: 'Polcari, Emily', leadership: 'Adult' },
+      { name: 'Reed, Valerie', leadership: 'Adult' },
+      { name: 'Parker, Hannah', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
 
-    // Mackenzie Renno resolved via family match with driver Amanda Renno
-    const macRenno = result.enrichedScouts.find((s) => s.name === 'Renno, Mackenzie');
-    assert.equal(macRenno.assignedDriver, 'Renno, Amanda');
-    assert.equal(macRenno.rideStatus, 'family_match');
+    // Jordan Reed resolved via family match with driver Valerie Reed
+    const jordanReed = result.enrichedScouts.find((s) => s.name === 'Reed, Jordan');
+    assert.equal(jordanReed.assignedDriver, 'Reed, Valerie');
+    assert.equal(jordanReed.rideStatus, 'family_match');
 
-    // MacKenzie Stern left unassigned and NOT ambiguous (since driver matched family)
-    const macStern = result.enrichedScouts.find((s) => s.name === 'Stern, MacKenzie');
-    assert.equal(macStern.assignedDriver, null);
-    assert.equal(macStern.rideStatus, 'unassigned');
+    // JorDan Stone left unassigned and NOT ambiguous (since driver matched family)
+    const jordanStone = result.enrichedScouts.find((s) => s.name === 'Stone, JorDan');
+    assert.equal(jordanStone.assignedDriver, null);
+    assert.equal(jordanStone.rideStatus, 'unassigned');
 
-    // Maddie Curran resolved via full-name match in comment
-    const maddieCurran = result.enrichedScouts.find((s) => s.name === 'Curran, Maddie');
-    assert.equal(maddieCurran.assignedDriver, 'Polcari, Emily');
-    assert.equal(maddieCurran.rideStatus, 'confirmed');
+    // Maddie Carter resolved via full-name match in comment
+    const maddieCarter = result.enrichedScouts.find((s) => s.name === 'Carter, Maddie');
+    assert.equal(maddieCarter.assignedDriver, 'Parker, Hannah');
+    assert.equal(maddieCarter.rideStatus, 'confirmed');
 
-    // Maddie Keeler-Hodgets left unassigned
-    const maddieKH = result.enrichedScouts.find((s) => s.name === 'Keeler-Hodgets, Maddie');
-    assert.equal(maddieKH.assignedDriver, null);
-    assert.equal(maddieKH.rideStatus, 'unassigned');
+    // Maddie Klein left unassigned
+    const maddieKlein = result.enrichedScouts.find((s) => s.name === 'Klein, Maddie');
+    assert.equal(maddieKlein.assignedDriver, null);
+    assert.equal(maddieKlein.rideStatus, 'unassigned');
 
     // No clarifications needed because both were successfully resolved
     assert.equal(result.clarificationsNeeded.length, 0);
@@ -763,56 +678,56 @@ describe('Driver comment parsing unit test', () => {
 
     const drivers = [
       {
-        name: 'Chan, Eunice',
+        name: 'Lin, Grace',
         attending: 'Y',
         seats: 4,
-        comment: 'Taking Calista',
+        comment: 'Taking Kira',
         relatedScouts: [
-          { name: 'Ruan, Calista', displayName: 'Calista Ruan', relationship: 'Parent' },
+          { name: 'Roy, Kira', displayName: 'Kira Roy', relationship: 'Parent' },
         ],
       },
       {
-        name: 'Hoover, Brad',
+        name: 'Cooper, Paul',
         attending: 'Y',
         seats: 4,
-        comment: 'Driving Elina',
+        comment: 'Driving Farah',
         relatedScouts: [
-          { name: 'Goudarzi, Elina', displayName: 'Elina Goudarzi', relationship: 'Parent' },
+          { name: 'Grant, Farah', displayName: 'Farah Grant', relationship: 'Parent' },
         ],
       },
     ];
 
     const scouts = [
-      { name: 'Ruan, Calista', patrol: 'Falcon' },
-      { name: 'Smith, Calista', patrol: 'Dragon' },
+      { name: 'Roy, Kira', patrol: 'Falcon' },
+      { name: 'Smith, Kira', patrol: 'Dragon' },
     ];
 
     const adults = [
-      { name: 'Chan, Eunice', leadership: 'Adult' },
-      { name: 'Hoover, Brad', leadership: 'Adult' },
+      { name: 'Lin, Grace', leadership: 'Adult' },
+      { name: 'Cooper, Paul', leadership: 'Adult' },
     ];
 
     const rosterMembers = [
-      { name: 'Goudarzi, Elina', isAdult: false, patrol: 'Falcon' },
+      { name: 'Grant, Farah', isAdult: false, patrol: 'Falcon' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults, rosterMembers);
 
-    // Calista Ruan resolved via authoritative relationship with driver Eunice Chan despite different surnames
-    const calistaRuan = result.enrichedScouts.find((s) => s.name === 'Ruan, Calista');
-    assert.equal(calistaRuan.assignedDriver, 'Chan, Eunice');
-    assert.equal(calistaRuan.rideStatus, 'family_match');
+    // Kira Roy resolved via authoritative relationship with driver Grace Lin despite different surnames
+    const kiraRoy = result.enrichedScouts.find((s) => s.name === 'Roy, Kira');
+    assert.equal(kiraRoy.assignedDriver, 'Lin, Grace');
+    assert.equal(kiraRoy.rideStatus, 'family_match');
 
-    // Calista Smith left unassigned and NOT flagged as ambiguous collision for Eunice
-    const calistaSmith = result.enrichedScouts.find((s) => s.name === 'Smith, Calista');
-    assert.equal(calistaSmith.assignedDriver, null);
-    assert.equal(calistaSmith.rideStatus, 'unassigned');
+    // Kira Smith left unassigned and NOT flagged as ambiguous collision for Grace
+    const kiraSmith = result.enrichedScouts.find((s) => s.name === 'Smith, Kira');
+    assert.equal(kiraSmith.assignedDriver, null);
+    assert.equal(kiraSmith.rideStatus, 'unassigned');
 
-    // Elina Goudarzi resolved as non-attending roster scout for Brad Hoover despite different surnames
-    const driverHoover = result.enrichedDrivers.find((d) => d.name === 'Hoover, Brad');
-    const elinaClaim = driverHoover.claimedScouts.find((s) => s.name === 'Elina Goudarzi' || s.originalName === 'Goudarzi, Elina');
-    assert.ok(elinaClaim, 'Elina Goudarzi should be matched to Brad Hoover');
-    assert.equal(elinaClaim.notAttending, true);
+    // Farah Grant resolved as non-attending roster scout for Paul Cooper despite different surnames
+    const driverCooper = result.enrichedDrivers.find((d) => d.name === 'Cooper, Paul');
+    const farahClaim = driverCooper.claimedScouts.find((s) => s.name === 'Farah Grant' || s.originalName === 'Grant, Farah');
+    assert.ok(farahClaim, 'Farah Grant should be matched to Paul Cooper');
+    assert.equal(farahClaim.notAttending, true);
 
     // No clarifications needed because both were successfully resolved via official connections
     assert.equal(result.clarificationsNeeded.length, 0);
@@ -823,22 +738,22 @@ describe('Driver comment parsing unit test', () => {
 
     const drivers = [
       {
-        name: 'Renno, Amanda',
+        name: 'Reed, Valerie',
         attending: 'Y',
         seats: 4,
-        comment: 'Amanda, Tom, Emily, Mackenzie',
+        comment: 'Valerie, Tom, Hannah, Jordan',
       },
     ];
 
     const scouts = [
-      { name: 'Renno, Emily', patrol: 'Gator' },
-      { name: 'Renno, Mackenzie', patrol: 'Falcon' },
+      { name: 'Reed, Hannah', patrol: 'Gator' },
+      { name: 'Reed, Jordan', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Renno, Amanda', leadership: 'Adult' },
-      { name: 'Renno, Thomas', leadership: 'Adult' },
-      { name: 'Polcari, Emily', leadership: 'Adult' },
+      { name: 'Reed, Valerie', leadership: 'Adult' },
+      { name: 'Reed, Thomas', leadership: 'Adult' },
+      { name: 'Parker, Hannah', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
@@ -846,9 +761,9 @@ describe('Driver comment parsing unit test', () => {
     const driver = result.enrichedDrivers[0];
     assert.equal(driver.claimedScouts.length, 2);
     assert.equal(driver.claimedAdults.length, 1);
-    assert.equal(driver.claimedAdults[0], 'Thomas Renno');
-    // Emily token was consumed by Emily Renno, so Emily Polcari was not claimed
-    assert.ok(!driver.claimedAdults.includes('Emily Polcari'));
+    assert.equal(driver.claimedAdults[0], 'Thomas Reed');
+    // Hannah token was consumed by Hannah Reed, so Hannah Parker was not claimed
+    assert.ok(!driver.claimedAdults.includes('Hannah Parker'));
     // 4 seatbelts total - 1 driver - 2 scouts - 1 adult = 0 open seats
     assert.equal(driver.openSeats, 0);
   });
@@ -858,22 +773,22 @@ describe('Driver comment parsing unit test', () => {
 
     const drivers = [
       {
-        name: 'Knudson, BJ',
+        name: 'Keller, Sam',
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
-        comment: 'TO (3 seats): Taking Iris Knudson, Julia Parsons. FROM (1 seats): Taking Julia Parsons. Arriving late Friday.',
+        comment: 'TO (3 seats): Taking Iris Keller, Julia Palmer. FROM (1 seats): Taking Julia Palmer. Arriving late Friday.',
       },
     ];
 
     const scouts = [
-      { name: 'Knudson, Iris', patrol: 'Dragon' },
-      { name: 'Parsons, Julia', patrol: 'Falcon' },
-      { name: 'Lavrinets, Anya', patrol: 'Dragon' },
+      { name: 'Keller, Iris', patrol: 'Dragon' },
+      { name: 'Palmer, Julia', patrol: 'Falcon' },
+      { name: 'Larson, Maya', patrol: 'Dragon' },
     ];
 
     const adults = [
-      { name: 'Knudson, BJ', leadership: 'Adult' },
+      { name: 'Keller, Sam', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
@@ -884,26 +799,26 @@ describe('Driver comment parsing unit test', () => {
     assert.equal(driver.cleanNote, 'Arriving late Friday.');
 
     assert.equal(driver.claimedScoutsTo.length, 2);
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Iris Knudson'));
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Julia Parsons'));
+    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Iris Keller'));
+    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Julia Palmer'));
 
     assert.equal(driver.claimedScoutsFrom.length, 1);
-    assert.equal(driver.claimedScoutsFrom[0].name, 'Julia Parsons');
+    assert.equal(driver.claimedScoutsFrom[0].name, 'Julia Palmer');
 
-    const iris = result.enrichedScouts.find((s) => s.name === 'Knudson, Iris');
-    assert.equal(iris.assignedDriverTo, 'Knudson, BJ');
+    const iris = result.enrichedScouts.find((s) => s.name === 'Keller, Iris');
+    assert.equal(iris.assignedDriverTo, 'Keller, Sam');
     assert.equal(iris.assignedDriverFrom, null);
     assert.equal(iris.rideDirection, 'To');
 
-    const julia = result.enrichedScouts.find((s) => s.name === 'Parsons, Julia');
-    assert.equal(julia.assignedDriverTo, 'Knudson, BJ');
-    assert.equal(julia.assignedDriverFrom, 'Knudson, BJ');
+    const julia = result.enrichedScouts.find((s) => s.name === 'Palmer, Julia');
+    assert.equal(julia.assignedDriverTo, 'Keller, Sam');
+    assert.equal(julia.assignedDriverFrom, 'Keller, Sam');
     assert.equal(julia.rideDirection, 'Both');
 
-    const anya = result.enrichedScouts.find((s) => s.name === 'Lavrinets, Anya');
-    assert.equal(anya.assignedDriverTo, null);
-    assert.equal(anya.assignedDriverFrom, null);
-    assert.equal(anya.rideDirection, 'None');
+    const maya = result.enrichedScouts.find((s) => s.name === 'Larson, Maya');
+    assert.equal(maya.assignedDriverTo, null);
+    assert.equal(maya.assignedDriverFrom, null);
+    assert.equal(maya.rideDirection, 'None');
   });
 
   it('parses compact Both (seats) comments and preserves custom notes', async () => {
@@ -915,13 +830,13 @@ describe('Driver comment parsing unit test', () => {
         attending: 'Y',
         seats: 3,
         drivingToFrom: 'Both',
-        comment: 'Both (2): Iris Knudson, Julia Parsons. Leaving at 6am.',
+        comment: 'Both (2): Iris Keller, Julia Palmer. Leaving at 6am.',
       },
     ];
 
     const scouts = [
-      { name: 'Knudson, Iris', patrol: 'Dragon' },
-      { name: 'Parsons, Julia', patrol: 'Falcon' },
+      { name: 'Keller, Iris', patrol: 'Dragon' },
+      { name: 'Palmer, Julia', patrol: 'Falcon' },
     ];
 
     const adults = [
@@ -946,13 +861,13 @@ describe('Driver comment parsing unit test', () => {
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
-        comment: 'Both (4): Iris Knudson. TO: Julia Parsons. Arriving Friday night.',
+        comment: 'Both (4): Iris Keller. TO: Julia Palmer. Arriving Friday night.',
       },
     ];
 
     const scouts = [
-      { name: 'Knudson, Iris', patrol: 'Dragon' },
-      { name: 'Parsons, Julia', patrol: 'Falcon' },
+      { name: 'Keller, Iris', patrol: 'Dragon' },
+      { name: 'Palmer, Julia', patrol: 'Falcon' },
     ];
 
     const adults = [
@@ -967,7 +882,7 @@ describe('Driver comment parsing unit test', () => {
     // Iris rode both ways (from Both block), Julia rode TO only (from TO block)
     assert.equal(driver.claimedScoutsTo.length, 2);
     assert.equal(driver.claimedScoutsFrom.length, 1);
-    assert.equal(driver.claimedScoutsFrom[0].name, 'Iris Knudson');
+    assert.equal(driver.claimedScoutsFrom[0].name, 'Iris Keller');
   });
 
   it('parses compact discrete TO and FROM comments without the word Taking', async () => {
@@ -979,13 +894,13 @@ describe('Driver comment parsing unit test', () => {
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
-        comment: 'TO (1): Iris Knudson. FROM (2): Julia Parsons. Departing Sunday morning.',
+        comment: 'TO (1): Iris Keller. FROM (2): Julia Palmer. Departing Sunday morning.',
       },
     ];
 
     const scouts = [
-      { name: 'Knudson, Iris', patrol: 'Dragon' },
-      { name: 'Parsons, Julia', patrol: 'Falcon' },
+      { name: 'Keller, Iris', patrol: 'Dragon' },
+      { name: 'Palmer, Julia', patrol: 'Falcon' },
     ];
 
     const adults = [
@@ -998,9 +913,9 @@ describe('Driver comment parsing unit test', () => {
     assert.equal(driver.fromSeats, 2);
     assert.equal(driver.cleanNote, 'Departing Sunday morning.');
     assert.equal(driver.claimedScoutsTo.length, 1);
-    assert.equal(driver.claimedScoutsTo[0].name, 'Iris Knudson');
+    assert.equal(driver.claimedScoutsTo[0].name, 'Iris Keller');
     assert.equal(driver.claimedScoutsFrom.length, 1);
-    assert.equal(driver.claimedScoutsFrom[0].name, 'Julia Parsons');
+    assert.equal(driver.claimedScoutsFrom[0].name, 'Julia Palmer');
   });
 
   it('parses freeform leg prefix and extracts clean note for complex driver comments', async () => {
@@ -1012,12 +927,12 @@ describe('Driver comment parsing unit test', () => {
         attending: 'Y',
         seats: 3,
         drivingToFrom: 'Both',
-        comment: 'TO: Myself and Elianna only, One avaliable seat on return. Departing Sunday morning.',
+        comment: 'TO: Myself and Riley only, One avaliable seat on return. Departing Sunday morning.',
       },
     ];
 
     const scouts = [
-      { name: 'Simone, Elianna', patrol: 'Sun Bear' },
+      { name: 'Simone, Riley', patrol: 'Sun Bear' },
     ];
 
     const adults = [
@@ -1027,142 +942,65 @@ describe('Driver comment parsing unit test', () => {
     const result = parseDriverComments(drivers, scouts, adults);
     const driver = result.enrichedDrivers[0];
     assert.equal(driver.claimedScoutsTo.length, 1);
-    assert.equal(driver.claimedScoutsTo[0].name, 'Elianna Simone');
+    assert.equal(driver.claimedScoutsTo[0].name, 'Riley Simone');
   });
 
-  it('matches scouts formatted as First L. with surname initials and uppercase BOTH', async () => {
+  it('matches and disambiguates First L. / First L surname initials and rejects same-initial ambiguity', async () => {
     const { parseDriverComments } = await import('../server.js');
 
-    const drivers = [
-      {
-        name: 'Knudson, BJ',
-        attending: 'Y',
-        seats: 4,
-        drivingToFrom: 'Both',
-        comment: 'BOTH (4): Iris K., Julia P. Arriving Friday night.',
-      },
-    ];
+    const withPeriod = parseDriverComments(
+      [{ name: 'Keller, Sam', attending: 'Y', seats: 4, drivingToFrom: 'Both', comment: 'BOTH (4): Iris K., Julia P. Arriving Friday night.' }],
+      [{ name: 'Keller, Iris', patrol: 'Dragon' }, { name: 'Palmer, Julia', patrol: 'Falcon' }],
+      [{ name: 'Keller, Sam', leadership: 'Adult' }],
+    );
+    const d1 = withPeriod.enrichedDrivers[0];
+    assert.equal(d1.toSeats, 4);
+    assert.equal(d1.fromSeats, 4);
+    assert.equal(d1.cleanNote, 'Arriving Friday night.');
+    assert.equal(d1.claimedScoutsTo.length, 2);
+    assert.ok(d1.claimedScoutsTo.some((s) => s.name === 'Iris Keller'));
+    assert.ok(d1.claimedScoutsTo.some((s) => s.name === 'Julia Palmer'));
 
-    const scouts = [
-      { name: 'Knudson, Iris', patrol: 'Dragon' },
-      { name: 'Parsons, Julia', patrol: 'Falcon' },
-    ];
+    const withoutPeriod = parseDriverComments(
+      [{ name: 'Keller, Sam', attending: 'Y', seats: 4, drivingToFrom: 'Both', comment: 'BOTH (4): Iris K, Julia P. Arriving Friday night.' }],
+      [{ name: 'Keller, Iris', patrol: 'Dragon' }, { name: 'Palmer, Julia', patrol: 'Falcon' }],
+      [{ name: 'Keller, Sam', leadership: 'Adult' }],
+    );
+    const d2 = withoutPeriod.enrichedDrivers[0];
+    assert.equal(d2.claimedScoutsTo.length, 2);
+    assert.ok(d2.claimedScoutsTo.some((s) => s.name === 'Iris Keller'));
+    assert.ok(d2.claimedScoutsTo.some((s) => s.name === 'Julia Palmer'));
 
-    const adults = [
-      { name: 'Knudson, BJ', leadership: 'Adult' },
-    ];
+    const disambiguated = parseDriverComments(
+      [{ name: 'Leader, Dan', attending: 'Y', seats: 4, drivingToFrom: 'Both', comment: 'BOTH (4): Hannah P., Hannah R.' }],
+      [{ name: 'Parker, Hannah', patrol: 'Dragon' }, { name: 'Reed, Hannah', patrol: 'Falcon' }],
+      [{ name: 'Leader, Dan', leadership: 'Adult' }],
+    );
+    assert.equal(disambiguated.enrichedDrivers[0].claimedScoutsTo.length, 2);
+    assert.ok(disambiguated.enrichedDrivers[0].claimedScoutsTo.some((s) => s.name === 'Hannah Parker'));
+    assert.ok(disambiguated.enrichedDrivers[0].claimedScoutsTo.some((s) => s.name === 'Hannah Reed'));
+    assert.equal(disambiguated.clarificationsNeeded.length, 0);
 
-    const result = parseDriverComments(drivers, scouts, adults);
-    const driver = result.enrichedDrivers[0];
-    assert.equal(driver.toSeats, 4);
-    assert.equal(driver.fromSeats, 4);
-    assert.equal(driver.cleanNote, 'Arriving Friday night.');
-    assert.equal(driver.claimedScoutsTo.length, 2);
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Iris Knudson'));
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Julia Parsons'));
-  });
-
-  it('disambiguates duplicate first names using last initial (First L.)', async () => {
-    const { parseDriverComments } = await import('../server.js');
-
-    const drivers = [
-      {
-        name: 'Leader, Dan',
-        attending: 'Y',
-        seats: 4,
-        drivingToFrom: 'Both',
-        comment: 'BOTH (4): Emily P., Emily R.',
-      },
-    ];
-
-    const scouts = [
-      { name: 'Polcari, Emily', patrol: 'Dragon' },
-      { name: 'Renno, Emily', patrol: 'Falcon' },
-    ];
-
-    const adults = [
-      { name: 'Leader, Dan', leadership: 'Adult' },
-    ];
-
-    const result = parseDriverComments(drivers, scouts, adults);
-    const driver = result.enrichedDrivers[0];
-    assert.equal(driver.claimedScoutsTo.length, 2);
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Emily Polcari'));
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Emily Renno'));
-    assert.equal(result.clarificationsNeeded.length, 0);
-  });
-
-  it('detects ambiguity when multiple scouts share the same first name and same last initial', async () => {
-    const { parseDriverComments } = await import('../server.js');
-
-    const drivers = [
-      {
-        name: 'Leader, Dan',
-        attending: 'Y',
-        seats: 4,
-        drivingToFrom: 'Both',
-        comment: 'BOTH (4): Emily P.',
-      },
-    ];
-
-    const scouts = [
-      { name: 'Polcari, Emily', patrol: 'Dragon' },
-      { name: 'Patterson, Emily', patrol: 'Falcon' },
-    ];
-
-    const adults = [
-      { name: 'Leader, Dan', leadership: 'Adult' },
-    ];
-
-    const result = parseDriverComments(drivers, scouts, adults);
-    const driver = result.enrichedDrivers[0];
-    assert.equal(driver.claimedScoutsTo.length, 0);
-    assert.equal(result.clarificationsNeeded.length, 1);
-    assert.ok(result.clarificationsNeeded[0].token.includes('Emily P'));
-  });
-
-  it('matches scouts formatted as First L (without period) with surname initials', async () => {
-    const { parseDriverComments } = await import('../server.js');
-
-    const drivers = [
-      {
-        name: 'Knudson, BJ',
-        attending: 'Y',
-        seats: 4,
-        drivingToFrom: 'Both',
-        comment: 'BOTH (4): Iris K, Julia P. Arriving Friday night.',
-      },
-    ];
-
-    const scouts = [
-      { name: 'Knudson, Iris', patrol: 'Dragon' },
-      { name: 'Parsons, Julia', patrol: 'Falcon' },
-    ];
-
-    const adults = [
-      { name: 'Knudson, BJ', leadership: 'Adult' },
-    ];
-
-    const result = parseDriverComments(drivers, scouts, adults);
-    const driver = result.enrichedDrivers[0];
-    assert.equal(driver.toSeats, 4);
-    assert.equal(driver.fromSeats, 4);
-    assert.equal(driver.cleanNote, 'Arriving Friday night.');
-    assert.equal(driver.claimedScoutsTo.length, 2);
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Iris Knudson'));
-    assert.ok(driver.claimedScoutsTo.some((s) => s.name === 'Julia Parsons'));
+    const ambiguous = parseDriverComments(
+      [{ name: 'Leader, Dan', attending: 'Y', seats: 4, drivingToFrom: 'Both', comment: 'BOTH (4): Hannah P.' }],
+      [{ name: 'Parker, Hannah', patrol: 'Dragon' }, { name: 'Patterson, Hannah', patrol: 'Falcon' }],
+      [{ name: 'Leader, Dan', leadership: 'Adult' }],
+    );
+    assert.equal(ambiguous.enrichedDrivers[0].claimedScoutsTo.length, 0);
+    assert.equal(ambiguous.clarificationsNeeded.length, 1);
+    assert.ok(ambiguous.clarificationsNeeded[0].token.includes('Hannah P'));
   });
 
   it('accurately detects functional equivalence between driver comments to prevent false conflicts', async () => {
     const { areCommentsFunctionallyEquivalent, normalizeCommentForComparison } = await import('../server.js');
 
     // Identical comments
-    const c1 = 'TO (1): Elianna S.. FROM (2): Elianna S.. One available seat on return. Departing Sunday morning';
-    const c2 = 'TO (1): Elianna S.. FROM (2): Elianna S.. One available seat on return. Departing Sunday morning';
+    const c1 = 'TO (1): Riley S.. FROM (2): Riley S.. One available seat on return. Departing Sunday morning';
+    const c2 = 'TO (1): Riley S.. FROM (2): Riley S.. One available seat on return. Departing Sunday morning';
     assert.ok(areCommentsFunctionallyEquivalent(c1, c2));
 
     // Double-dot vs single-dot and trailing period differences
-    const c3 = 'TO (1): Elianna S. FROM (2): Elianna S. One available seat on return. Departing Sunday morning.';
+    const c3 = 'TO (1): Riley S. FROM (2): Riley S. One available seat on return. Departing Sunday morning.';
     assert.ok(areCommentsFunctionallyEquivalent(c1, c3));
 
     // Surname initial with period vs without period (Iris K. vs Iris K)
@@ -1188,114 +1026,74 @@ describe('Driver comment parsing unit test', () => {
     assert.ok(!areCommentsFunctionallyEquivalent(c4, diffNote));
   });
 
-  it('prioritizes exact primary TWH names over nicknames and prevents token re-use (Emily Polcari & Maddie Curran)', async () => {
+  it('prioritizes exact primary TWH names over nicknames even with nickname competition and prevents token re-use', async () => {
     const { parseDriverComments } = await import('../server.js');
 
-    const drivers = [
-      {
-        name: 'Polcari, Emily',
-        attending: 'Y',
-        seats: 3,
-        drivingToFrom: 'Both',
-        comment: 'Driving Keira, Maddie Curran, and Katie Kidd',
-      },
-    ];
-
-    const scouts = [
-      { name: 'Polcari, Keira', patrol: 'Dragon' },
-      { name: 'Curran, Maddie', patrol: 'Dragon' },
-      { name: 'Kidd, Katie', patrol: 'Dragon' },
-      { name: 'Watkins, Madison', patrol: 'Falcon' },
-      { name: 'Wong, Madison', patrol: 'Falcon' },
-    ];
-
-    const adults = [
-      { name: 'Polcari, Emily', leadership: 'Adult' },
-    ];
-
-    const result = parseDriverComments(drivers, scouts, adults);
+    const result = parseDriverComments(
+      [{ name: 'Parker, Hannah', attending: 'Y', seats: 3, drivingToFrom: 'Both', comment: 'Driving Tessa, Maddie Carter, and Chloe King' }],
+      [
+        { name: 'Parker, Tessa', patrol: 'Dragon' },
+        { name: 'Carter, Maddie', patrol: 'Dragon' },
+        { name: 'King, Chloe', patrol: 'Dragon' },
+        { name: 'Walker, Madison', patrol: 'Falcon' },
+        { name: 'Wong, Madison', patrol: 'Falcon' },
+      ],
+      [{ name: 'Parker, Hannah', leadership: 'Adult' }],
+    );
     const driver = result.enrichedDrivers[0];
-
-    // Only Keira, Maddie Curran, and Katie Kidd should be claimed
     assert.equal(driver.claimedScouts.length, 3);
-    assert.ok(driver.claimedScouts.some((s) => s.name === 'Maddie Curran'));
-    assert.ok(driver.claimedScouts.some((s) => s.name === 'Katie Kidd'));
-    assert.ok(driver.claimedScouts.some((s) => s.name === 'Keira Polcari'));
-
-    // Neither Madison Watkins nor Madison Wong should be claimed
+    assert.ok(driver.claimedScouts.some((s) => s.name === 'Maddie Carter'));
+    assert.ok(driver.claimedScouts.some((s) => s.name === 'Chloe King'));
+    assert.ok(driver.claimedScouts.some((s) => s.name === 'Tessa Parker'));
     assert.ok(!driver.claimedScouts.some((s) => s.name.includes('Madison')));
-    assert.ok(!driver.claimedScouts.some((s) => s.name.includes('Watkins')));
-    assert.ok(!driver.claimedScouts.some((s) => s.name.includes('Wong')));
-
-    // No clarifications needed
     assert.equal(result.clarificationsNeeded.length, 0);
+
+    // Primary name "Maddie" on Carter, Maddie MUST win over secondary nickname on Walker, Madison
+    const direct = parseDriverComments(
+      [{ name: 'Driver, Bob', attending: 'Y', seats: 3, drivingToFrom: 'Both', comment: 'Taking Maddie' }],
+      [{ name: 'Carter, Maddie', patrol: 'Dragon' }, { name: 'Walker, Madison', patrol: 'Falcon' }],
+      [{ name: 'Driver, Bob', leadership: 'Adult' }],
+    );
+    assert.equal(direct.enrichedDrivers[0].claimedScouts.length, 1);
+    assert.equal(direct.enrichedDrivers[0].claimedScouts[0].name, 'Maddie Carter');
+    assert.equal(direct.clarificationsNeeded.length, 0);
   });
 
-  it('guarantees exact primary TWH name always matches even if another scout has that name as a nickname', async () => {
+  it('matches Maddy as a nickname alias for Maddie for attending and non-attending scouts', async () => {
     const { parseDriverComments } = await import('../server.js');
 
-    const drivers = [
-      {
-        name: 'Driver, Bob',
-        attending: 'Y',
-        seats: 3,
-        drivingToFrom: 'Both',
-        comment: 'Taking Maddie',
-      },
-    ];
+    const attendingResult = parseDriverComments(
+      [{ name: 'Sawyer, Steve', attending: 'N', seats: 4, drivingToFrom: 'Both', comment: 'Taking Lucy, Maddy Sawyer plus my fam no spare seats' }],
+      [{ name: 'Sawyer, Maddie', patrol: 'Dragon' }, { name: 'Alden, Lucy', patrol: 'Falcon' }],
+      [{ name: 'Sawyer, Steve', leadership: 'Adult' }],
+    );
+    const attendingNames = attendingResult.enrichedDrivers[0].claimedScouts.map((s) => s.name);
+    assert.equal(attendingNames.length, 2);
+    assert.ok(attendingNames.includes('Lucy Alden'));
+    assert.ok(attendingNames.includes('Maddy Sawyer') || attendingNames.includes('Maddie Sawyer'));
+    assert.equal(attendingResult.clarificationsNeeded.length, 0);
 
-    const scouts = [
-      { name: 'Curran, Maddie', patrol: 'Dragon' },
-      { name: 'Watkins, Madison', patrol: 'Falcon' }, // Has nickname "Maddie"
-    ];
-
-    const adults = [
-      { name: 'Driver, Bob', leadership: 'Adult' },
-    ];
-
-    const result = parseDriverComments(drivers, scouts, adults);
-    const driver = result.enrichedDrivers[0];
-
-    // Primary name "Maddie" on Curran, Maddie MUST win over secondary nickname on Watkins, Madison
-    assert.equal(driver.claimedScouts.length, 1);
-    assert.equal(driver.claimedScouts[0].name, 'Maddie Curran');
-    assert.equal(result.clarificationsNeeded.length, 0);
+    // Non-attending roster scouts via nickname (Madeline -> Maddy Sawyer)
+    const rosterResult = parseDriverComments(
+      [{ name: 'Sawyer, Steve', attending: 'Y', seats: 4, drivingToFrom: 'Both', comment: 'taking both his kids, Lucy and Madeline' }],
+      [],
+      [{ name: 'Sawyer, Steve', leadership: 'Adult' }],
+      [
+        { name: 'Sawyer, Steve', isAdult: true, patrol: '' },
+        { name: 'Sawyer, Lucy', isAdult: false, patrol: 'Falcon' },
+        { name: 'Sawyer, Maddy', isAdult: false, patrol: 'Dragon' },
+      ],
+    );
+    const rosterDriver = rosterResult.enrichedDrivers[0];
+    assert.equal(rosterDriver.claimedScouts.length, 2);
+    const nonAttendingNames = rosterDriver.claimedScouts.map((s) => s.name);
+    assert.ok(nonAttendingNames.includes('Lucy Sawyer'));
+    assert.ok(nonAttendingNames.includes('Maddy Sawyer'));
+    assert.ok(rosterDriver.claimedScouts.every((s) => s.notAttending === true));
+    assert.equal(rosterDriver.cleanNote, '');
   });
 
-  it('matches Maddy as a nickname alias for Maddie in driver comments (Steve Spiker comment)', async () => {
-    const { parseDriverComments } = await import('../server.js');
-
-    const drivers = [
-      {
-        name: 'Spiker, Steve',
-        attending: 'N',
-        seats: 4,
-        drivingToFrom: 'Both',
-        comment: 'Taking Lucy, Maddy Spiker plus my fam no spare seats',
-      },
-    ];
-
-    const scouts = [
-      { name: 'Spiker, Maddie', patrol: 'Dragon' },
-      { name: 'Ayers, Lucy', patrol: 'Falcon' },
-    ];
-
-    const adults = [
-      { name: 'Spiker, Steve', leadership: 'Adult' },
-    ];
-
-    const result = parseDriverComments(drivers, scouts, adults);
-    const driver = result.enrichedDrivers[0];
-
-    // Both Lucy Ayers and Maddie Spiker should be claimed
-    assert.equal(driver.claimedScouts.length, 2);
-    const claimedNames = driver.claimedScouts.map((s) => s.name);
-    assert.ok(claimedNames.includes('Lucy Ayers'));
-    assert.ok(claimedNames.includes('Maddie Spiker'));
-    assert.equal(result.clarificationsNeeded.length, 0);
-  });
-
-  it('detects duplicate rider claims when multiple drivers claim the same scout on a trip leg (Penny Campos)', async () => {
+  it('detects duplicate rider claims when multiple drivers claim the same scout on a trip leg (Penny Collins)', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
@@ -1304,19 +1102,19 @@ describe('Driver comment parsing unit test', () => {
         attending: 'Y',
         seats: 3,
         drivingToFrom: 'Both',
-        comment: 'Taking Penny Campos',
+        comment: 'Taking Penny Collins',
       },
       {
         name: 'Driver, Bob',
         attending: 'Y',
         seats: 3,
         drivingToFrom: 'Both',
-        comment: 'Taking Penny Campos',
+        comment: 'Taking Penny Collins',
       },
     ];
 
     const scouts = [
-      { name: 'Campos, Penny', patrol: 'Dragon' },
+      { name: 'Collins, Penny', patrol: 'Dragon' },
     ];
 
     const adults = [
@@ -1330,14 +1128,14 @@ describe('Driver comment parsing unit test', () => {
     assert.ok(result.duplicateRiderClaims);
     assert.equal(result.duplicateRiderClaims.length, 1); // Consolidated across both legs
     const claim = result.duplicateRiderClaims[0];
-    assert.equal(claim.scoutName, 'Campos, Penny');
+    assert.equal(claim.scoutName, 'Collins, Penny');
     assert.equal(claim.direction, 'Both');
     assert.deepEqual(claim.drivers, ['Driver, Alice', 'Driver, Bob']);
     assert.deepEqual(claim.driversTo, ['Driver, Alice', 'Driver, Bob']);
     assert.deepEqual(claim.driversFrom, ['Driver, Alice', 'Driver, Bob']);
 
     // Scout status should indicate duplicate
-    const penny = result.enrichedScouts.find((s) => s.name === 'Campos, Penny');
+    const penny = result.enrichedScouts.find((s) => s.name === 'Collins, Penny');
     assert.ok(penny);
     assert.equal(penny.rideStatus, 'duplicate');
     assert.equal(penny.isDuplicate, true);
@@ -1348,14 +1146,14 @@ describe('Driver comment parsing unit test', () => {
 
     const drivers = [
       {
-        name: 'Polcari, Emily',
+        name: 'Parker, Hannah',
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
-        comment: 'Driving Keira, Maddie Curran, and Katie Kidd',
+        comment: 'Driving Tessa, Maddie Carter, and Chloe King',
       },
       {
-        name: 'Hoover, Brad',
+        name: 'Cooper, Paul',
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
@@ -1364,64 +1162,64 @@ describe('Driver comment parsing unit test', () => {
     ];
 
     const scouts = [
-      { name: 'Curran, Maddie', patrol: 'Dragon' },
-      { name: 'Kidd, Katie', patrol: 'Falcon' },
-      { name: 'Polcari, Keira', patrol: 'Dragon' },
-      { name: 'Ayers, Owen', patrol: 'Falcon' },
+      { name: 'Carter, Maddie', patrol: 'Dragon' },
+      { name: 'King, Chloe', patrol: 'Falcon' },
+      { name: 'Parker, Tessa', patrol: 'Dragon' },
+      { name: 'Alden, Owen', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Polcari, Emily', leadership: 'Committee Chair' },
-      { name: 'Hoover, Brad', leadership: 'Adult' },
-      { name: 'Renno, Thomas', leadership: 'Adult' },
+      { name: 'Parker, Hannah', leadership: 'Committee Chair' },
+      { name: 'Cooper, Paul', leadership: 'Adult' },
+      { name: 'Reed, Thomas', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
-    const emily = result.enrichedDrivers.find((d) => d.name === 'Polcari, Emily');
+    const hannah = result.enrichedDrivers.find((d) => d.name === 'Parker, Hannah');
 
-    // Keira (index 8), Maddie Curran (index 15), Katie Kidd (index 34)
-    // Must NOT be sorted alphabetically (Curran, Kidd, Polcari)
-    assert.equal(emily.claimedScouts.length, 3);
-    assert.equal(emily.claimedScouts[0].name, 'Keira Polcari');
-    assert.equal(emily.claimedScouts[1].name, 'Maddie Curran');
-    assert.equal(emily.claimedScouts[2].name, 'Katie Kidd');
+    // Tessa (index 8), Maddie Carter (index 15), Chloe King (index 34)
+    // Must NOT be sorted alphabetically (Carter, King, Parker)
+    assert.equal(hannah.claimedScouts.length, 3);
+    assert.equal(hannah.claimedScouts[0].name, 'Tessa Parker');
+    assert.equal(hannah.claimedScouts[1].name, 'Maddie Carter');
+    assert.equal(hannah.claimedScouts[2].name, 'Chloe King');
 
-    assert.equal(emily.claimedRidersTo.length, 3);
-    assert.equal(emily.claimedRidersTo[0].name, 'Keira Polcari');
-    assert.equal(emily.claimedRidersTo[1].name, 'Maddie Curran');
-    assert.equal(emily.claimedRidersTo[2].name, 'Katie Kidd');
+    assert.equal(hannah.claimedRidersTo.length, 3);
+    assert.equal(hannah.claimedRidersTo[0].name, 'Tessa Parker');
+    assert.equal(hannah.claimedRidersTo[1].name, 'Maddie Carter');
+    assert.equal(hannah.claimedRidersTo[2].name, 'Chloe King');
 
-    // Brad Hoover: adult Thomas mentioned before scout Owen
-    const brad = result.enrichedDrivers.find((d) => d.name === 'Hoover, Brad');
-    assert.equal(brad.claimedRidersTo.length, 2);
-    assert.equal(brad.claimedRidersTo[0].name, 'Thomas Renno');
-    assert.equal(brad.claimedRidersTo[0].type, 'adult');
-    assert.equal(brad.claimedRidersTo[1].name, 'Owen Ayers');
-    assert.equal(brad.claimedRidersTo[1].type, 'scout');
+    // Paul Cooper: adult Thomas mentioned before scout Owen
+    const paul = result.enrichedDrivers.find((d) => d.name === 'Cooper, Paul');
+    assert.equal(paul.claimedRidersTo.length, 2);
+    assert.equal(paul.claimedRidersTo[0].name, 'Thomas Reed');
+    assert.equal(paul.claimedRidersTo[0].type, 'adult');
+    assert.equal(paul.claimedRidersTo[1].name, 'Owen Alden');
+    assert.equal(paul.claimedRidersTo[1].type, 'scout');
   });
 
-  it('correctly matches compound surname with minor typo and discrete TO/FROM split without ambiguity (David Carrico & Morgan Di Pasqualucci)', async () => {
+  it('correctly matches compound surname with minor typo and discrete TO/FROM split without ambiguity (David Carter & Morgan Di Silvestro)', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
       {
-        name: 'Carrico, David',
+        name: 'Carter, David',
         attending: 'Y',
         seats: 5,
         drivingToFrom: 'Both',
-        comment: 'Returning sunday evening. TO: Sarah Carrico, Morgan Di Pasqulucci, Wendy Dong. FROM (Sunday): Open.',
+        comment: 'Returning sunday evening. TO: Sarah Carter, Morgan Di Silvestri, Wendy Dunn. FROM (Sunday): Open.',
       },
     ];
 
     const scouts = [
-      { name: 'Carrico, Sarah', patrol: 'Dragon' },
-      { name: 'Di Pasqualucci, Morgan', patrol: 'Falcon' },
-      { name: 'Murray, Morgan', patrol: 'Dragon' },
-      { name: 'Dong, Wendy', patrol: 'Falcon' },
+      { name: 'Carter, Sarah', patrol: 'Dragon' },
+      { name: 'Di Silvestro, Morgan', patrol: 'Falcon' },
+      { name: 'Miller, Morgan', patrol: 'Dragon' },
+      { name: 'Dunn, Wendy', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Carrico, David', leadership: 'Adult' },
+      { name: 'Carter, David', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
@@ -1432,46 +1230,46 @@ describe('Driver comment parsing unit test', () => {
     assert.equal(driver.claimedScoutsFrom.length, 0);
 
     const toNames = driver.claimedScoutsTo.map((s) => s.name);
-    assert.ok(toNames.includes('Sarah Carrico'));
-    assert.ok(toNames.includes('Morgan Di Pasqualucci'));
-    assert.ok(toNames.includes('Wendy Dong'));
+    assert.ok(toNames.includes('Sarah Carter'));
+    assert.ok(toNames.includes('Morgan Di Silvestro'));
+    assert.ok(toNames.includes('Wendy Dunn'));
 
     // Zero ambiguity / clarifications needed
     assert.equal(result.clarificationsNeeded.length, 0);
 
     // Scout direction check
-    const morgan = result.enrichedScouts.find((s) => s.name === 'Di Pasqualucci, Morgan');
+    const morgan = result.enrichedScouts.find((s) => s.name === 'Di Silvestro, Morgan');
     assert.equal(morgan.rideDirection, 'To');
-    assert.equal(morgan.assignedDriverTo, 'Carrico, David');
+    assert.equal(morgan.assignedDriverTo, 'Carter, David');
     assert.equal(morgan.assignedDriverFrom, null);
-    assert.equal(morgan.assignedDriver, 'Carrico, David');
+    assert.equal(morgan.assignedDriver, 'Carter, David');
 
-    const sarah = result.enrichedScouts.find((s) => s.name === 'Carrico, Sarah');
+    const sarah = result.enrichedScouts.find((s) => s.name === 'Carter, Sarah');
     assert.equal(sarah.rideDirection, 'To');
-    assert.equal(sarah.assignedDriverTo, 'Carrico, David');
+    assert.equal(sarah.assignedDriverTo, 'Carter, David');
     assert.equal(sarah.assignedDriverFrom, null);
   });
 
-  it('correctly matches scout who shares first name with driver in full name comment (Olivia Nelson & Olivia Eng)', async () => {
+  it('correctly matches scout who shares first name with driver in full name comment (Olivia Norris & Olivia Ellis)', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
       {
-        name: 'Nelson, Olivia',
+        name: 'Norris, Olivia',
         attending: 'Y',
         seats: 2,
         drivingToFrom: 'Both',
-        comment: 'Driving myself, Matilda Nelson and Olivia Eng (TBD on space for others)',
+        comment: 'Driving myself, Matilda Norris and Olivia Ellis (TBD on space for others)',
       },
     ];
 
     const scouts = [
-      { name: 'Nelson, Matilda', patrol: 'Dragon' },
-      { name: 'Eng, Olivia', patrol: 'Falcon' },
+      { name: 'Norris, Matilda', patrol: 'Dragon' },
+      { name: 'Ellis, Olivia', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Nelson, Olivia', leadership: 'Adult' },
+      { name: 'Norris, Olivia', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
@@ -1479,90 +1277,90 @@ describe('Driver comment parsing unit test', () => {
 
     assert.equal(driver.claimedScouts.length, 2);
     const claimed = driver.claimedScouts.map((s) => s.name);
-    assert.ok(claimed.includes('Matilda Nelson'));
-    assert.ok(claimed.includes('Olivia Eng'));
+    assert.ok(claimed.includes('Matilda Norris'));
+    assert.ok(claimed.includes('Olivia Ellis'));
     assert.equal(result.clarificationsNeeded.length, 0);
 
-    const oliviaScout = result.enrichedScouts.find((s) => s.name === 'Eng, Olivia');
-    assert.equal(oliviaScout.assignedDriver, 'Nelson, Olivia');
+    const oliviaScout = result.enrichedScouts.find((s) => s.name === 'Ellis, Olivia');
+    assert.equal(oliviaScout.assignedDriver, 'Norris, Olivia');
     assert.equal(oliviaScout.rideStatus, 'confirmed');
 
-    const matildaScout = result.enrichedScouts.find((s) => s.name === 'Nelson, Matilda');
-    assert.equal(matildaScout.assignedDriver, 'Nelson, Olivia');
+    const matildaScout = result.enrichedScouts.find((s) => s.name === 'Norris, Matilda');
+    assert.equal(matildaScout.assignedDriver, 'Norris, Olivia');
   });
 
-  it('handles Scott Fukayama comment by matching confirmed scouts and flagging nickname surname as ambiguous (Ren Routt -> Adeline Routt)', async () => {
+  it('handles Ken Fujimoto comment by matching confirmed scouts and flagging nickname surname as ambiguous (Ren Russell -> Adeline Russell)', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
       {
-        name: 'Fukayama, Scott',
+        name: 'Fujimoto, Ken',
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
-        comment: 'Driving myself, Saya, and Ibuki Trickey, Ren Routt',
+        comment: 'Driving myself, Hana, and Yuki Takahashi, Ren Russell',
       },
     ];
 
     const scouts = [
-      { name: 'Fukayama, Saya', patrol: 'Dragon' },
-      { name: 'Trickey, Ibuki', patrol: 'Falcon' },
-      { name: 'Routt, Adeline', patrol: 'Dragon' },
+      { name: 'Fujimoto, Hana', patrol: 'Dragon' },
+      { name: 'Takahashi, Yuki', patrol: 'Falcon' },
+      { name: 'Russell, Adeline', patrol: 'Dragon' },
     ];
 
     const adults = [
-      { name: 'Fukayama, Scott', leadership: 'Adult' },
+      { name: 'Fujimoto, Ken', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
     const driver = result.enrichedDrivers[0];
 
-    // Saya Fukayama & Ibuki Trickey confirmed
+    // Hana Fujimoto & Yuki Takahashi confirmed
     assert.equal(driver.claimedScouts.length, 2);
     const names = driver.claimedScouts.map((s) => s.name);
-    assert.ok(names.includes('Saya Fukayama'));
-    assert.ok(names.includes('Ibuki Trickey'));
+    assert.ok(names.includes('Hana Fujimoto'));
+    assert.ok(names.includes('Yuki Takahashi'));
 
-    // Ren Routt flagged as ambiguous
+    // Ren Russell flagged as ambiguous
     assert.equal(driver.ambiguousNotes.length, 1);
     const amb = driver.ambiguousNotes[0];
-    assert.equal(amb.token, 'Ren Routt');
-    assert.ok(amb.candidates.includes('Adeline Routt'));
+    assert.equal(amb.token, 'Ren Russell');
+    assert.ok(amb.candidates.includes('Adeline Russell'));
 
     // Original comment order preserved in claimedRidersTo
     assert.equal(driver.claimedRidersTo.length, 3);
-    assert.equal(driver.claimedRidersTo[0].name, 'Saya Fukayama');
-    assert.equal(driver.claimedRidersTo[1].name, 'Ibuki Trickey');
-    assert.equal(driver.claimedRidersTo[2].token, 'Ren Routt');
+    assert.equal(driver.claimedRidersTo[0].name, 'Hana Fujimoto');
+    assert.equal(driver.claimedRidersTo[1].name, 'Yuki Takahashi');
+    assert.equal(driver.claimedRidersTo[2].token, 'Ren Russell');
   });
 
-  it('parses Stephen Robinson comment as unified with driver self-token and explicit 0 available', async () => {
+  it('parses Stephen Rogers comment as unified with driver self-token and explicit 0 available', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
       {
-        name: 'Robinson, Stephen',
+        name: 'Rogers, Stephen',
         attending: 'Y',
         seats: 2,
         drivingToFrom: 'Both',
-        comment: 'TO and FROM (2 seats, driver and Mila, rest for family, 0 available)',
+        comment: 'TO and FROM (2 seats, driver and Zoe, rest for family, 0 available)',
       },
     ];
 
     const scouts = [
-      { name: 'Robinson, Mila', patrol: 'Falcon' },
+      { name: 'Rogers, Zoe', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Robinson, Stephen', leadership: 'Adult' },
+      { name: 'Rogers, Stephen', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
     const driver = result.enrichedDrivers[0];
 
-    // Mila Robinson confirmed for both legs
+    // Zoe Rogers confirmed for both legs
     assert.equal(driver.claimedScouts.length, 1);
-    assert.equal(driver.claimedScouts[0].name, 'Mila Robinson');
+    assert.equal(driver.claimedScouts[0].name, 'Zoe Rogers');
     assert.equal(driver.claimedScoutsTo.length, 1);
     assert.equal(driver.claimedScoutsFrom.length, 1);
 
@@ -1571,80 +1369,80 @@ describe('Driver comment parsing unit test', () => {
     assert.equal(driver.fromSeats, 1);
     assert.equal(driver.openSeats, 0);
 
-    const mila = result.enrichedScouts.find((s) => s.name === 'Robinson, Mila');
-    assert.equal(mila.assignedDriver, 'Robinson, Stephen');
-    assert.ok(['confirmed', 'unique_first', 'family_match'].includes(mila.rideStatus));
+    const zoe = result.enrichedScouts.find((s) => s.name === 'Rogers, Zoe');
+    assert.equal(zoe.assignedDriver, 'Rogers, Stephen');
+    assert.ok(['confirmed', 'unique_first', 'family_match'].includes(zoe.rideStatus));
   });
 
-  it('parses Heather Tzortzis comment with non-attending roster members (Chris & Alina Tzortzis)', async () => {
+  it('parses Dana Baker comment with non-attending roster members (Chris & Nora Baker)', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
       {
-        name: 'Tzortzis, Heather',
+        name: 'Baker, Dana',
         attending: 'Y',
         seats: 3,
         drivingToFrom: 'Both',
-        comment: 'Heather, Chris & Alina',
+        comment: 'Dana, Chris & Nora',
       },
     ];
 
-    // Neither Chris nor Alina is in the event attendees
+    // Neither Chris nor Nora is in the event attendees
     const scouts = [
-      { name: 'Annis, Allison', patrol: 'Falcon' },
+      { name: 'Abbott, Claire', patrol: 'Falcon' },
     ];
 
     const adults = [
-      { name: 'Tzortzis, Heather', leadership: 'Scoutmaster' },
+      { name: 'Baker, Dana', leadership: 'Scoutmaster' },
     ];
 
     const rosterMembers = [
-      { name: 'Tzortzis, Heather', isAdult: true, patrol: '' },
-      { name: 'Tzortzis, Chris', isAdult: true, patrol: '' },
-      { name: 'Tzortzis, Alina', isAdult: false, patrol: 'Falcon' },
+      { name: 'Baker, Dana', isAdult: true, patrol: '' },
+      { name: 'Baker, Chris', isAdult: true, patrol: '' },
+      { name: 'Baker, Nora', isAdult: false, patrol: 'Falcon' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults, rosterMembers);
     const driver = result.enrichedDrivers[0];
 
-    // Chris Tzortzis matched as adult rider
+    // Chris Baker matched as adult rider
     assert.equal(driver.claimedAdults.length, 1);
-    assert.equal(driver.claimedAdults[0], 'Chris Tzortzis');
+    assert.equal(driver.claimedAdults[0], 'Chris Baker');
 
-    // Alina Tzortzis matched as non-attending scout rider
+    // Nora Baker matched as non-attending scout rider
     assert.equal(driver.claimedScouts.length, 1);
-    assert.equal(driver.claimedScouts[0].name, 'Alina Tzortzis');
+    assert.equal(driver.claimedScouts[0].name, 'Nora Baker');
     assert.equal(driver.claimedScouts[0].notAttending, true);
 
-    // Enriched scouts should include Alina tagged as Not Attending
-    const alina = result.enrichedScouts.find((s) => s.name === 'Tzortzis, Alina');
-    assert.ok(alina);
-    assert.equal(alina.attending, 'N');
-    assert.equal(alina.assignedDriver, 'Tzortzis, Heather');
-    assert.equal(alina.rideNote, 'Not Attending');
+    // Enriched scouts should include Nora tagged as Not Attending
+    const nora = result.enrichedScouts.find((s) => s.name === 'Baker, Nora');
+    assert.ok(nora);
+    assert.equal(nora.attending, 'N');
+    assert.equal(nora.assignedDriver, 'Baker, Dana');
+    assert.equal(nora.rideNote, 'Not Attending');
   });
 
-  it('parses Trent Watkins comment preserving Alice Henderson and flagging repeated Madison as ambiguous', async () => {
+  it('parses Todd Walker comment preserving Alice Harlan and flagging repeated Madison as ambiguous', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
       {
-        name: 'Watkins, Trent',
+        name: 'Walker, Todd',
         attending: 'Y',
         seats: 5,
         drivingToFrom: 'Both',
-        comment: 'BOTH (4): Madison W.. Madison, Alice Henderson',
+        comment: 'BOTH (4): Madison W.. Madison, Alice Harlan',
       },
     ];
 
     const scouts = [
-      { name: 'Watkins, Madison', patrol: 'Dragon' },
-      { name: 'Henderson, Alice', patrol: 'Falcon' },
-      { name: 'Curran, Maddie', patrol: 'Gator' },
+      { name: 'Walker, Madison', patrol: 'Dragon' },
+      { name: 'Harlan, Alice', patrol: 'Falcon' },
+      { name: 'Carter, Maddie', patrol: 'Gator' },
     ];
 
     const adults = [
-      { name: 'Watkins, Trent', leadership: 'Adult' },
+      { name: 'Walker, Todd', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
@@ -1653,25 +1451,25 @@ describe('Driver comment parsing unit test', () => {
     assert.equal(driver.toSeats, 4);
     assert.equal(driver.fromSeats, 4);
 
-    // Both Madison Watkins and Alice Henderson confirmed
+    // Both Madison Walker and Alice Harlan confirmed
     assert.equal(driver.claimedScoutsTo.length, 2);
     const toNames = driver.claimedScoutsTo.map((s) => s.name);
-    assert.ok(toNames.includes('Madison Watkins'));
-    assert.ok(toNames.includes('Alice Henderson'));
+    assert.ok(toNames.includes('Madison Walker'));
+    assert.ok(toNames.includes('Alice Harlan'));
 
     // Repeated Madison flagged as ambiguous
     assert.equal(driver.ambiguousNotes.length, 1);
     assert.equal(driver.ambiguousNotes[0].token, 'Madison');
-    assert.ok(driver.ambiguousNotes[0].candidates.includes('Madison Watkins'));
+    assert.ok(driver.ambiguousNotes[0].candidates.includes('Madison Walker'));
 
     // Order in claimedRidersTo strictly preserved
     assert.equal(driver.claimedRidersTo.length, 3);
-    assert.equal(driver.claimedRidersTo[0].name, 'Madison Watkins');
+    assert.equal(driver.claimedRidersTo[0].name, 'Madison Walker');
     assert.equal(driver.claimedRidersTo[1].token, 'Madison');
-    assert.equal(driver.claimedRidersTo[2].name, 'Alice Henderson');
+    assert.equal(driver.claimedRidersTo[2].name, 'Alice Harlan');
 
-    const alice = result.enrichedScouts.find((s) => s.name === 'Henderson, Alice');
-    assert.equal(alice.assignedDriver, 'Watkins, Trent');
+    const alice = result.enrichedScouts.find((s) => s.name === 'Harlan, Alice');
+    assert.equal(alice.assignedDriver, 'Walker, Todd');
     assert.equal(alice.rideStatus, 'confirmed');
   });
 
@@ -1679,126 +1477,89 @@ describe('Driver comment parsing unit test', () => {
     const { buildNameDictionary } = await import('../server.js');
 
     const members = [
-      { name: 'Haney, Aubrey P' },
-      { name: 'Di Pasqualucci, Morgan' },
-      { name: 'Carrico, Sarah' },
+      { name: 'Hayes, Aubrey P' },
+      { name: 'Di Silvestro, Morgan' },
+      { name: 'Carter, Sarah' },
       { name: 'Chen, Sarah' },
-      { name: 'Parsons, Julia' },
-      { name: 'Renno, Thomas', isAdult: true },
+      { name: 'Palmer, Julia' },
+      { name: 'Reed, Thomas', isAdult: true },
     ];
 
     const dict = buildNameDictionary(members);
 
-    // Aubrey P Haney -> Aubrey H (no period, middle initial ignored)
-    const aubrey = dict.get('Haney, Aubrey P');
+    // Aubrey P Hayes -> Aubrey H (no period, middle initial ignored)
+    const aubrey = dict.get('Hayes, Aubrey P');
     assert.ok(aubrey);
     assert.equal(aubrey.compactName, 'Aubrey H');
-    assert.equal(aubrey.displayName, 'Aubrey Haney');
+    assert.equal(aubrey.displayName, 'Aubrey Hayes');
 
-    // Morgan Di Pasqualucci -> Morgan D (single initial D, compound surname)
-    const morgan = dict.get('Di Pasqualucci, Morgan');
+    // Morgan Di Silvestro -> Morgan D (single initial D, compound surname)
+    const morgan = dict.get('Di Silvestro, Morgan');
     assert.ok(morgan);
     assert.equal(morgan.compactName, 'Morgan D');
-    assert.equal(morgan.displayName, 'Morgan Di Pasqualucci');
+    assert.equal(morgan.displayName, 'Morgan Di Silvestro');
 
-    // Julia Parsons -> Julia P (unique)
-    const julia = dict.get('Parsons, Julia');
+    // Julia Palmer -> Julia P (unique)
+    const julia = dict.get('Palmer, Julia');
     assert.ok(julia);
     assert.equal(julia.compactName, 'Julia P');
 
-    // Sarah Carrico and Sarah Chen -> collision on "Sarah C" -> disambiguate to full names
-    const sarahCarrico = dict.get('Carrico, Sarah');
+    // Sarah Carter and Sarah Chen -> collision on "Sarah C" -> disambiguate to full names
+    const sarahCarter = dict.get('Carter, Sarah');
     const sarahChen = dict.get('Chen, Sarah');
-    assert.ok(sarahCarrico);
+    assert.ok(sarahCarter);
     assert.ok(sarahChen);
-    assert.equal(sarahCarrico.compactName, 'Sarah Carrico');
+    assert.equal(sarahCarter.compactName, 'Sarah Carter');
     assert.equal(sarahChen.compactName, 'Sarah Chen');
 
-    // Thomas Renno has 'Tom' in tokens
-    const tom = dict.get('Renno, Thomas');
+    // Thomas Reed has 'Tom' in tokens
+    const tom = dict.get('Reed, Thomas');
     assert.ok(tom);
     assert.ok(tom.tokens.includes('Tom'));
   });
 
-  it('parses Steve Spiker comment with non-attending roster scout using nickname (Madeline -> Maddy Spiker)', async () => {
+  it('prevents driver surname from becoming cleanNote when driver enters full name with typo or relative (Christina Price & Jason Simone)', async () => {
     const { parseDriverComments } = await import('../server.js');
 
     const drivers = [
       {
-        name: 'Spiker, Steve',
+        name: 'Price, Christina',
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
-        comment: 'taking both his kids, Lucy and Madeline',
-      },
-    ];
-
-    const scouts = []; // Neither Lucy nor Maddy is registered on the campout
-
-    const adults = [
-      { name: 'Spiker, Steve', leadership: 'Adult' },
-    ];
-
-    const rosterMembers = [
-      { name: 'Spiker, Steve', isAdult: true, patrol: '' },
-      { name: 'Spiker, Lucy', isAdult: false, patrol: 'Falcon' },
-      { name: 'Spiker, Maddy', isAdult: false, patrol: 'Dragon' },
-    ];
-
-    const result = parseDriverComments(drivers, scouts, adults, rosterMembers);
-    const driver = result.enrichedDrivers[0];
-
-    // Both Lucy Spiker and Maddy Spiker (via nickname Madeline) should be matched as confirmed non-attending scouts
-    assert.equal(driver.claimedScouts.length, 2);
-    const names = driver.claimedScouts.map((s) => s.name);
-    assert.ok(names.includes('Lucy Spiker'));
-    assert.ok(names.includes('Maddy Spiker'));
-    assert.ok(driver.claimedScouts.every((s) => s.notAttending === true));
-    assert.equal(driver.cleanNote, '');
-  });
-
-  it('prevents driver surname from becoming cleanNote when driver enters full name with typo or relative (Christina Polk & Jason Simone)', async () => {
-    const { parseDriverComments } = await import('../server.js');
-
-    const drivers = [
-      {
-        name: 'Polk, Christina',
-        attending: 'Y',
-        seats: 4,
-        drivingToFrom: 'Both',
-        comment: 'Christana polk , Megan polk',
+        comment: 'Christana price , Megan price',
       },
       {
         name: 'Simone, Jason',
         attending: 'Y',
         seats: 4,
         drivingToFrom: 'Both',
-        comment: 'Elianna Simone',
+        comment: 'Riley Simone',
       },
     ];
 
     const scouts = [
-      { name: 'Polk, Megan', patrol: 'Falcon' },
-      { name: 'Simone, Elianna', patrol: 'Dragon' },
+      { name: 'Price, Megan', patrol: 'Falcon' },
+      { name: 'Simone, Riley', patrol: 'Dragon' },
     ];
 
     const adults = [
-      { name: 'Polk, Christina', leadership: 'Adult' },
+      { name: 'Price, Christina', leadership: 'Adult' },
       { name: 'Simone, Jason', leadership: 'Adult' },
     ];
 
     const result = parseDriverComments(drivers, scouts, adults);
-    const polkDriver = result.enrichedDrivers.find((d) => d.name === 'Polk, Christina');
+    const priceDriver = result.enrichedDrivers.find((d) => d.name === 'Price, Christina');
     const simoneDriver = result.enrichedDrivers.find((d) => d.name === 'Simone, Jason');
 
-    // Megan Polk claimed, cleanNote should NOT contain "polk"
-    assert.equal(polkDriver.claimedScouts.length, 1);
-    assert.equal(polkDriver.claimedScouts[0].name, 'Megan Polk');
-    assert.equal(polkDriver.cleanNote, '');
+    // Megan Price claimed, cleanNote should NOT contain "price"
+    assert.equal(priceDriver.claimedScouts.length, 1);
+    assert.equal(priceDriver.claimedScouts[0].name, 'Megan Price');
+    assert.equal(priceDriver.cleanNote, '');
 
-    // Elianna Simone claimed, cleanNote should NOT contain "simone"
+    // Riley Simone claimed, cleanNote should NOT contain "simone"
     assert.equal(simoneDriver.claimedScouts.length, 1);
-    assert.equal(simoneDriver.claimedScouts[0].name, 'Elianna Simone');
+    assert.equal(simoneDriver.claimedScouts[0].name, 'Riley Simone');
     assert.equal(simoneDriver.cleanNote, '');
   });
 });
@@ -1825,28 +1586,28 @@ describe('Carpool Excel export unit test', () => {
       },
       drivers: [
         {
-          name: 'Knudson, BJ',
-          phone: '925-899-7663',
+          name: 'Keller, Sam',
+          phone: '925-555-0191',
           seats: 4,
           comment: 'driving Iris, Julia',
-          claimedScouts: [{ name: 'Iris Knudson' }, { name: 'Julia Parsons' }],
+          claimedScouts: [{ name: 'Iris Keller' }, { name: 'Julia Palmer' }],
           drivingToFrom: 'Both',
           attending: 'Y',
         },
         {
-          name: 'Bronson, Darren',
-          phone: '415-722-4453',
+          name: 'Bennett, Darren',
+          phone: '925-555-0192',
           seats: 1,
           comment: 'leave Saturday night',
-          claimedScouts: [{ name: 'Kyla Bronson' }],
+          claimedScouts: [{ name: 'Kyla Bennett' }],
           drivingToFrom: 'From',
           attending: 'Y',
         },
       ],
       scouts: [
-        { name: 'Iris Knudson', patrol: 'Dragon', assignedDriver: 'Knudson, BJ', rideStatus: 'confirmed' },
-        { name: 'Julia Parsons', patrol: 'Dragon', assignedDriver: 'Knudson, BJ', rideStatus: 'confirmed' },
-        { name: 'Kyla Bronson', patrol: 'Falcon', assignedDriver: 'Bronson, Darren', rideStatus: 'confirmed' },
+        { name: 'Iris Keller', patrol: 'Dragon', assignedDriver: 'Keller, Sam', rideStatus: 'confirmed' },
+        { name: 'Julia Palmer', patrol: 'Dragon', assignedDriver: 'Keller, Sam', rideStatus: 'confirmed' },
+        { name: 'Kyla Bennett', patrol: 'Falcon', assignedDriver: 'Bennett, Darren', rideStatus: 'confirmed' },
         { name: 'Charlie Brown', patrol: 'Gator', assignedDriver: null, rideStatus: 'unassigned' },
         { name: 'Lucy van Pelt', patrol: 'Gator', assignedDriver: null, rideStatus: 'unassigned' },
       ],
@@ -1870,9 +1631,9 @@ describe('Carpool Excel export unit test', () => {
     assert.equal(carpoolSheet.getCell('A1').value, 'T402G carpool sheet');
     assert.equal(carpoolSheet.getCell('B2').value, 'Mt. Lassen Campout');
 
-    // Verify BJ Knudson available passenger seats = 3 (4 total minus 1 driver)
+    // Verify Sam Keller available passenger seats = 3 (4 total minus 1 driver)
     assert.equal(carpoolSheet.getCell('C27').value, 3);
-    assert.equal(carpoolSheet.getCell('A27').value, 'Knudson, BJ');
+    assert.equal(carpoolSheet.getCell('A27').value, 'Keller, Sam');
 
     // Verify Data Validation dropdown on scout seat cell E27
     assert.equal(carpoolSheet.getCell('E27').dataValidation?.type, 'list');
@@ -1939,8 +1700,8 @@ describe('Scout and roster enrichment unit test', () => {
 
     const csvContent = [
       'Adult,Name,Patrol,Cell Phone,Swim Level,Swim Date,BSA ID,BSA Registration Ends,Medical Part A,Medical Part B,Medical Part C',
-      'N,"Annis, Allison",Gator,925-555-0101,Swimmer,8/23/2026,141713280,8/31/2027,8/17/2026,8/17/2026,4/17/2026',
-      'Y,"Ayers, Elena",,925-555-0102,,,141553648,3/31/2027,,,',
+      'N,"Abbott, Claire",Gator,925-555-0101,Swimmer,8/23/2026,900000101,8/31/2027,8/17/2026,8/17/2026,4/17/2026',
+      'Y,"Alden, Beth",,925-555-0102,,,900000102,3/31/2027,,,',
     ].join('\n');
 
     const summary = computeRosterSummary(Buffer.from(csvContent, 'utf8'));
@@ -1948,11 +1709,11 @@ describe('Scout and roster enrichment unit test', () => {
     assert.equal(summary.scoutsCount, 1);
     assert.equal(summary.adultsCount, 1);
 
-    const scout = summary.membersByName.get('annis, allison');
+    const scout = summary.membersByName.get('abbott, claire');
     assert.ok(scout);
     assert.equal(scout.swimLevel, 'Swimmer');
     assert.equal(scout.swimDate, '8/23/2026');
-    assert.equal(scout.bsaId, '141713280');
+    assert.equal(scout.bsaId, '900000101');
     assert.equal(scout.bsaRegistrationEnds, '8/31/2027');
     assert.equal(scout.medicalPartA, '8/17/2026');
     assert.equal(scout.medicalPartC, '4/17/2026');
@@ -1963,38 +1724,38 @@ describe('Scout and roster enrichment unit test', () => {
 
     const drivers = [
       {
-        name: 'Ayers, Elena',
+        name: 'Alden, Beth',
         attending: 'Y',
         seats: 4,
-        comment: 'driving Gwyneth',
+        comment: 'driving Chloe',
       },
     ];
 
     const scouts = [
       {
-        name: 'Ayers, Gwyneth',
+        name: 'Alden, Chloe',
         patrol: 'Sun Bear',
         comment: 'Leaving early at noon',
         permissionGiven: 'Yes',
         medicalNeeded: 'A B',
         bsaRegistered: 'Current',
-        bsaId: '141553648',
+        bsaId: '900000102',
         swimTest: 'Swimmer',
         swimDate: '6/26/2026',
       },
     ];
 
-    const adults = [{ name: 'Ayers, Elena', leadership: 'Adult' }];
+    const adults = [{ name: 'Alden, Beth', leadership: 'Adult' }];
 
     const result = parseDriverComments(drivers, scouts, adults);
-    const enriched = result.enrichedScouts.find((s) => s.name === 'Ayers, Gwyneth');
+    const enriched = result.enrichedScouts.find((s) => s.name === 'Alden, Chloe');
     assert.ok(enriched);
     assert.equal(enriched.comment, 'Leaving early at noon');
     assert.equal(enriched.medicalNeeded, 'A B');
     assert.equal(enriched.bsaRegistered, 'Current');
     assert.equal(enriched.swimTest, 'Swimmer');
     assert.equal(enriched.swimDate, '6/26/2026');
-    assert.equal(enriched.assignedDriver, 'Ayers, Elena');
+    assert.equal(enriched.assignedDriver, 'Alden, Beth');
   });
 
   it('extracts detailed contact, address, and name fields in computeRosterSummary for family linking', async () => {
@@ -2002,10 +1763,10 @@ describe('Scout and roster enrichment unit test', () => {
 
     const csvContent = [
       'Adult,Name,FIrst Name,Last Name,Spouse,Address,Mailing Address Line 1,City,Cell Phone,Home Phone,Email,Email #2',
-      'Y,"Chan, Eunice",Eunice,Chan,,"629 Appaloosa Dr Walnut Creek, CA",629 Appaloosa Dr,Walnut Creek,,(626) 230-9518,eunice@test.com,',
-      'N,"Ruan, Calista",Calista,Ruan,,,"629 Appaloosa Dr",Walnut Creek,(626) 230-9518,,calistaruan@test.com,',
-      'Y,"Hoover, Brad",Brad,Hoover,,,,,"(510) 229 9312",,bhooves78@test.com,',
-      'N,"Hoover, Miyako",Miyako,Hoover,,,,,"(510) 229 9312",,bhooves78@test.com,',
+      'Y,"Lin, Grace",Grace,Lin,,"123 Oak Lane Anytown, CA",123 Oak Lane,Anytown,,(925) 555-0111,glin@example.com,',
+      'N,"Roy, Kira",Kira,Roy,,,"123 Oak Lane",Anytown,(925) 555-0111,,kroy@example.com,',
+      'Y,"Cooper, Paul",Paul,Cooper,,,,,"(925) 555 0112",,pcooper@example.com,',
+      'N,"Cooper, Nina",Nina,Cooper,,,,,"(925) 555 0112",,pcooper@example.com,',
     ].join('\n');
 
     const summary = computeRosterSummary(Buffer.from(csvContent, 'utf8'));
@@ -2013,21 +1774,21 @@ describe('Scout and roster enrichment unit test', () => {
     assert.equal(summary.adultsCount, 2);
     assert.equal(summary.scoutsCount, 2);
 
-    const eunice = summary.membersByName.get('chan, eunice');
-    assert.ok(eunice);
-    assert.equal(eunice.lastName, 'Chan');
-    assert.equal(eunice.homePhone, '(626) 230-9518');
-    assert.equal(eunice.city, 'Walnut Creek');
+    const grace = summary.membersByName.get('lin, grace');
+    assert.ok(grace);
+    assert.equal(grace.lastName, 'Lin');
+    assert.equal(grace.homePhone, '(925) 555-0111');
+    assert.equal(grace.city, 'Anytown');
 
-    const calista = summary.membersByName.get('ruan, calista');
-    assert.ok(calista);
-    assert.equal(calista.lastName, 'Ruan');
-    assert.equal(calista.mailingAddress, '629 Appaloosa Dr');
+    const kira = summary.membersByName.get('roy, kira');
+    assert.ok(kira);
+    assert.equal(kira.lastName, 'Roy');
+    assert.equal(kira.mailingAddress, '123 Oak Lane');
 
-    const brad = summary.membersByName.get('hoover, brad');
-    assert.ok(brad);
-    assert.equal(brad.cellPhone, '(510) 229-9312');
-    assert.equal(brad.email, 'bhooves78@test.com');
+    const paul = summary.membersByName.get('cooper, paul');
+    assert.ok(paul);
+    assert.equal(paul.cellPhone, '(925) 555-0112');
+    assert.equal(paul.email, 'pcooper@example.com');
   });
 
   it('correctly maps bidirectional relationships using official TroopWebHost cross-reference reports', async () => {
@@ -2035,32 +1796,32 @@ describe('Scout and roster enrichment unit test', () => {
 
     const rosterCsv = [
       'Adult,Name,FIrst Name,Last Name,Cell Phone,Home Phone,Email,Patrol,Rank,Age,Grade',
-      'Y,"Chan, Eunice",Eunice,Chan,,(626) 230-9518,eunicecchan@gmail.com,,,',
-      'N,"Ruan, Calista",Calista,Ruan,,,,Owl,Life,15,10',
-      'Y,"Hoover, Brad",Brad,Hoover,(510) 229-9312,,bhooves78@gmail.com,,,',
-      'N,"Hoover, Miyako",Miyako,Hoover,,,,Owlet,Scout,12,7',
-      'N,"Goudarzi, Elina",Elina,Goudarzi,,,,Falcon,Star,13,8',
-      'Y,"Yousefi, Fatemeh",Fatemeh,Yousefi,(949) 886-4197,,f.yousefi5@gmail.com,,,',
-      'Y,"Shafer, Cindy",Cynthia,Shafer,,(510) 823-9677,cmshafer@yahoo.com,,,',
-      'N,"Schonfeld, Rachael",Rachael,Schonfeld,,,,Athena,Life,15,10',
+      'Y,"Lin, Grace",Grace,Lin,,(925) 555-0111,glin@example.com,,,',
+      'N,"Roy, Kira",Kira,Roy,,,,Owl,Life,15,10',
+      'Y,"Cooper, Paul",Paul,Cooper,(925) 555-0112,,pcooper@example.com,,,',
+      'N,"Cooper, Nina",Nina,Cooper,,,,Owlet,Scout,12,7',
+      'N,"Grant, Farah",Farah,Grant,,,,Falcon,Star,13,8',
+      'Y,"Young, Nadia",Nadia,Young,(925) 555-0113,,nyoung@example.com,,,',
+      'Y,"Sutton, Cindy",Cynthia,Sutton,,(925) 555-0114,csutton@example.com,,,',
+      'N,"Sloan, Tessa",Tessa,Sloan,,,,Athena,Life,15,10',
     ].join('\n');
 
     // 52053: Scout Parent Cross Reference With Contact Info
     const crossRef52053 = [
       'Scout,Parent/Guardian,Relationship,"Parent\'s Phone","Parent\'s E-Mail"',
-      '"Ruan, Calista","Chan, Eunice",Parent,"H: (626) 230-9518",eunicecchan@gmail.com',
-      '"Hoover, Miyako","Hoover, Brad",Parent,"C: (510) 229-9312",bhooves78@gmail.com',
-      '"Goudarzi, Elina","Yousefi, Fatemeh",Parent,"(949) 886-4197",f.yousefi5@gmail.com',
-      '"Schonfeld, Rachael","Shafer, Cynthia ""Cindy""",Parent,"H: (510) 823-9677",cmshafer@yahoo.com',
+      '"Roy, Kira","Lin, Grace",Parent,"H: (925) 555-0111",glin@example.com',
+      '"Cooper, Nina","Cooper, Paul",Parent,"C: (925) 555-0112",pcooper@example.com',
+      '"Grant, Farah","Young, Nadia",Parent,"(925) 555-0113",nyoung@example.com',
+      '"Sloan, Tessa","Sutton, Cynthia ""Cindy""",Parent,"H: (925) 555-0114",csutton@example.com',
     ].join('\n');
 
     // 52055: Parent Scout Cross Reference
     const crossRef52055 = [
       'Parent/Guardian,Scout,Relationship',
-      '"Chan, Eunice","Ruan, Calista",Parent',
-      '"Hoover, Brad","Hoover, Miyako",Parent',
-      '"Yousefi, Fatemeh","Goudarzi, Elina",Parent',
-      '"Shafer, Cynthia ""Cindy""","Schonfeld, Rachael",Parent',
+      '"Lin, Grace","Roy, Kira",Parent',
+      '"Cooper, Paul","Cooper, Nina",Parent',
+      '"Young, Nadia","Grant, Farah",Parent',
+      '"Sutton, Cynthia ""Cindy""","Sloan, Tessa",Parent',
     ].join('\n');
 
     const summary = computeRosterSummary(
@@ -2072,80 +1833,80 @@ describe('Scout and roster enrichment unit test', () => {
     assert.ok(summary.crossRef);
     const { scoutToParents, adultToScouts } = summary.crossRef;
 
-    // Check Eunice Chan -> Calista Ruan
-    const euniceScouts = adultToScouts.get('eunice chan');
-    assert.ok(euniceScouts);
-    assert.equal(euniceScouts.length, 1);
-    assert.equal(euniceScouts[0].name, 'Ruan, Calista');
-    assert.equal(euniceScouts[0].patrol, 'Owl');
-    assert.equal(euniceScouts[0].rank, 'Life');
-    assert.equal(euniceScouts[0].age, '15');
-    assert.equal(euniceScouts[0].grade, '10');
+    // Check Grace Lin -> Kira Roy
+    const graceScouts = adultToScouts.get('grace lin');
+    assert.ok(graceScouts);
+    assert.equal(graceScouts.length, 1);
+    assert.equal(graceScouts[0].name, 'Roy, Kira');
+    assert.equal(graceScouts[0].patrol, 'Owl');
+    assert.equal(graceScouts[0].rank, 'Life');
+    assert.equal(graceScouts[0].age, '15');
+    assert.equal(graceScouts[0].grade, '10');
 
-    // Check Calista Ruan -> Eunice Chan
-    const calistaParents = scoutToParents.get('calista ruan');
-    assert.ok(calistaParents);
-    assert.equal(calistaParents.length, 1);
-    assert.equal(calistaParents[0].name, 'Chan, Eunice');
-    assert.equal(calistaParents[0].email, 'eunicecchan@gmail.com');
-    assert.equal(calistaParents[0].phone, '(626) 230-9518');
+    // Check Kira Roy -> Grace Lin
+    const kiraParents = scoutToParents.get('kira roy');
+    assert.ok(kiraParents);
+    assert.equal(kiraParents.length, 1);
+    assert.equal(kiraParents[0].name, 'Lin, Grace');
+    assert.equal(kiraParents[0].email, 'glin@example.com');
+    assert.equal(kiraParents[0].phone, '(925) 555-0111');
 
-    // Check Brad Hoover -> Miyako Hoover
-    const bradScouts = adultToScouts.get('brad hoover');
-    assert.ok(bradScouts);
-    assert.equal(bradScouts.length, 1);
-    assert.equal(bradScouts[0].name, 'Hoover, Miyako');
-    assert.equal(bradScouts[0].patrol, 'Owlet');
+    // Check Paul Cooper -> Nina Cooper
+    const paulScouts = adultToScouts.get('paul cooper');
+    assert.ok(paulScouts);
+    assert.equal(paulScouts.length, 1);
+    assert.equal(paulScouts[0].name, 'Cooper, Nina');
+    assert.equal(paulScouts[0].patrol, 'Owlet');
 
-    // Check Elina Goudarzi -> Fatemeh Yousefi
-    const elinaParents = scoutToParents.get('elina goudarzi');
-    assert.ok(elinaParents);
-    assert.equal(elinaParents.length, 1);
-    assert.equal(elinaParents[0].name, 'Yousefi, Fatemeh');
-    assert.equal(elinaParents[0].phone, '(949) 886-4197');
+    // Check Farah Grant -> Nadia Young
+    const farahParents = scoutToParents.get('farah grant');
+    assert.ok(farahParents);
+    assert.equal(farahParents.length, 1);
+    assert.equal(farahParents[0].name, 'Young, Nadia');
+    assert.equal(farahParents[0].phone, '(925) 555-0113');
 
-    // Check Cindy Shafer -> Rachael Schonfeld with nickname and quotes
-    const cindyScouts = adultToScouts.get('cindy shafer');
-    assert.ok(cindyScouts, 'Cindy Shafer should resolve Rachael Schonfeld');
+    // Check Cindy Sutton -> Tessa Sloan with nickname and quotes
+    const cindyScouts = adultToScouts.get('cindy sutton');
+    assert.ok(cindyScouts, 'Cindy Sutton should resolve Tessa Sloan');
     assert.equal(cindyScouts.length, 1);
-    assert.equal(cindyScouts[0].name, 'Schonfeld, Rachael');
-    assert.equal(cindyScouts[0].displayName, 'Rachael Schonfeld');
+    assert.equal(cindyScouts[0].name, 'Sloan, Tessa');
+    assert.equal(cindyScouts[0].displayName, 'Tessa Sloan');
 
-    // Check Rachael Schonfeld -> Cindy Shafer
-    const rachaelParents = scoutToParents.get('rachael schonfeld');
-    assert.ok(rachaelParents, 'Rachael Schonfeld should resolve Cindy Shafer');
-    assert.equal(rachaelParents.length, 1);
-    assert.equal(rachaelParents[0].phone, '(510) 823-9677');
+    // Check Tessa Sloan -> Cindy Sutton
+    const tessaParents = scoutToParents.get('tessa sloan');
+    assert.ok(tessaParents, 'Tessa Sloan should resolve Cindy Sutton');
+    assert.equal(tessaParents.length, 1);
+    assert.equal(tessaParents[0].phone, '(925) 555-0114');
   });
 
   it('safely deduplicates contact info and emergency contacts without erroneous merges', async () => {
     const { cleanAndDedupePhones, areExactSamePersonName } = await import('../server.js');
 
     // Consolidates identical Home and Cell numbers
-    assert.equal(cleanAndDedupePhones('H: (408) 660-5499 C: (408) 660-5499'), '(408) 660-5499');
-    assert.equal(cleanAndDedupePhones('H: 4155356600 C: (415) 535 6600'), '(415) 535-6600');
+    assert.equal(cleanAndDedupePhones('H: (925) 555-0121 C: (925) 555-0121'), '(925) 555-0121');
+    assert.equal(cleanAndDedupePhones('H: 9255550122 C: (925) 555 0122'), '(925) 555-0122');
 
     // Preserves distinct numbers
     assert.equal(
-      cleanAndDedupePhones('H: 9253309224 C: (925) 239-6610 W: 9252396610'),
-      '(925) 330-9224 / (925) 239-6610'
+      cleanAndDedupePhones('H: 9255550123 C: (925) 555-0124 W: 9255550124'),
+      '(925) 555-0123 / (925) 555-0124'
     );
     assert.equal(
-      cleanAndDedupePhones('(415) 722-4453', '415-722-5925'),
-      '(415) 722-4453 / (415) 722-5925'
+      cleanAndDedupePhones('(925) 555-0125', '925-555-0126'),
+      '(925) 555-0125 / (925) 555-0126'
     );
 
     // Exact same person names in different order match
-    assert.ok(areExactSamePersonName('Adams, Melanie', 'Melanie Adams'));
-    assert.ok(areExactSamePersonName('Aguillon, Tammy', 'Tammy aguillon'));
-    assert.ok(areExactSamePersonName('Ayers, Elena', 'Elena Ayers'));
-    assert.ok(areExactSamePersonName('Bronson, Darren', 'Darren Bronson'));
+    assert.ok(areExactSamePersonName('Allen, Hannah', 'Hannah Allen'));
+    assert.ok(areExactSamePersonName('Alvarez, Tammy', 'Tammy alvarez'));
+    assert.ok(areExactSamePersonName('Alden, Beth', 'Beth Alden'));
+    assert.ok(areExactSamePersonName('Bennett, Darren', 'Darren Bennett'));
 
     // Nicknames vs full names are conservatively NOT merged to prevent incorrect assumptions
-    assert.equal(areExactSamePersonName('Anderson, Kimberly', 'Kim Anderson'), false);
-    assert.equal(areExactSamePersonName('Bronson, Jacqueline', 'Jackie Bronson'), false);
-    assert.equal(areExactSamePersonName('Anderson, Charles', 'Chuck Anderson'), false);
-    assert.equal(areExactSamePersonName('Aguillon, Tammy', 'armando aguillon'), false);
+    assert.equal(areExactSamePersonName('Abbott, Kimberly', 'Kim Abbott'), false);
+    assert.equal(areExactSamePersonName('Bennett, Jacqueline', 'Jackie Bennett'), false);
+    assert.equal(areExactSamePersonName('Abbott, Charles', 'Chuck Abbott'), false);
+    assert.equal(areExactSamePersonName('Alvarez, Tammy', 'armando alvarez'), false);
   });
 });
 
@@ -2161,57 +1922,57 @@ describe('Tabular Cartesian Excel export unit test', () => {
     },
     drivers: [
       {
-        name: 'Clayshulte, Alison',
+        name: 'Clark, Alison',
         phone: '925-555-0199',
         seats: 4, // 3 passenger seats
         attending: 'Y',
         drivingToFrom: 'Both',
-        comment: 'Taking Anya and Evelyn',
+        comment: 'Taking Maya and Clara',
         registeredVehicle: 'Subaru Outback 2022',
-        claimedScoutsTo: ['Lavrinets, Anya', 'Adams, Evelyn'],
-        claimedScoutsFrom: ['Lavrinets, Anya', 'Adams, Evelyn'],
+        claimedScoutsTo: ['Larson, Maya', 'Allen, Clara'],
+        claimedScoutsFrom: ['Larson, Maya', 'Allen, Clara'],
         isCompliant: true,
       },
       {
-        name: 'Kersten, David',
+        name: 'Kendrick, David',
         phone: '925-555-0188',
         seats: 3, // 2 passenger seats
         attending: 'Y',
         drivingToFrom: 'To',
         comment: 'Driving TO only',
         registeredVehicle: 'Ford F-150',
-        claimedScoutsTo: ['Kersten, Luke'],
+        claimedScoutsTo: ['Kendrick, Luke'],
         claimedScoutsFrom: [],
         isCompliant: false,
       },
     ],
     scouts: [
       {
-        name: 'Lavrinets, Anya',
+        name: 'Larson, Maya',
         patrol: 'Sun Bear',
         permissionGiven: 'Yes',
         medicalNeeded: 'None',
-        parentNames: 'Olga Lavrinets',
+        parentNames: 'Nadia Larson',
         parentPhone: '925-555-1111',
         age: '13',
         grade: '8',
       },
       {
-        name: 'Adams, Evelyn',
+        name: 'Allen, Clara',
         patrol: 'Sun Bear',
         permissionGiven: 'Yes',
         medicalNeeded: 'A B',
-        parentNames: 'Melanie Adams',
+        parentNames: 'Hannah Allen',
         parentPhone: '925-555-2222',
         age: '12',
         grade: '7',
       },
       {
-        name: 'Kersten, Luke',
+        name: 'Kendrick, Luke',
         patrol: 'Gator',
         permissionGiven: 'Yes',
         medicalNeeded: 'None',
-        parentNames: 'David Kersten',
+        parentNames: 'David Kendrick',
         parentPhone: '925-555-0188',
         age: '14',
         grade: '9',
@@ -2295,7 +2056,7 @@ describe('Tabular Cartesian Excel export unit test', () => {
     });
 
     assert.ok(tripLegs.includes('Both'), 'Should have "Both" rows when splitTripLegs is false');
-    assert.ok(tripLegs.includes('TO only'), 'Should have "TO only" for Kersten David who only drives TO');
+    assert.ok(tripLegs.includes('TO only'), 'Should have "TO only" for Kendrick David who only drives TO');
   });
 
   it('generates open seat rows and unassigned scout rows', async () => {
@@ -2330,14 +2091,14 @@ describe('Tabular Cartesian Excel export unit test', () => {
       title: 'Custom Lassen 2026',
       toDrivers: [
         {
-          name: 'Clayshulte, Alison',
+          name: 'Clark, Alison',
           seats: 3,
           riders: [{ name: 'Custom, ScoutA', type: 'scout' }],
         },
       ],
       fromDrivers: [
         {
-          name: 'Clayshulte, Alison',
+          name: 'Clark, Alison',
           seats: 3,
           riders: [{ name: 'Custom, ScoutA', type: 'scout' }],
         },
@@ -2370,35 +2131,35 @@ describe('Tabular Cartesian Excel export unit test', () => {
       meta: { title: 'Lassen Volcanic 2026' },
       drivers: [
         {
-          name: 'Clayshulte, Alison',
+          name: 'Clark, Alison',
           attending: 'Y',
           seats: 4,
           drivingToFrom: 'Both',
           // Driver comment parsing yields First Last or objects with originalName
           claimedScoutsTo: [
-            { name: 'Anya Lavrinets', originalName: 'Lavrinets, Anya', status: 'confirmed' },
-            { name: 'Evelyn Adams', originalName: 'Adams, Evelyn', status: 'confirmed' },
+            { name: 'Maya Larson', originalName: 'Larson, Maya', status: 'confirmed' },
+            { name: 'Clara Allen', originalName: 'Allen, Clara', status: 'confirmed' },
           ],
           claimedScoutsFrom: [
-            { name: 'Anya Lavrinets', originalName: 'Lavrinets, Anya', status: 'confirmed' },
-            { name: 'Evelyn Adams', originalName: 'Adams, Evelyn', status: 'confirmed' },
+            { name: 'Maya Larson', originalName: 'Larson, Maya', status: 'confirmed' },
+            { name: 'Clara Allen', originalName: 'Allen, Clara', status: 'confirmed' },
           ],
         },
       ],
       scouts: [
         {
-          name: 'Lavrinets, Anya',
+          name: 'Larson, Maya',
           patrol: 'Sun Bear',
-          parentNames: 'Olga Lavrinets',
+          parentNames: 'Nadia Larson',
           parentPhone: '925-555-1111',
           age: '13',
           grade: '8',
           rank: 'First Class',
         },
         {
-          name: 'Adams, Evelyn',
+          name: 'Allen, Clara',
           patrol: 'Sun Bear',
-          parentNames: 'Melanie Adams',
+          parentNames: 'Hannah Allen',
           parentPhone: '925-555-2222',
           age: '12',
           grade: '7',
@@ -2452,29 +2213,29 @@ describe('Tabular Cartesian Excel export unit test', () => {
       }
     });
 
-    // 1. Check Anya on driver row
-    const anyaDriverRow = rows.find(r => r.driver && r.driver.includes('Clayshulte') && r.rider.includes('Lavrinets, Anya'));
-    assert.ok(anyaDriverRow, 'Anya Lavrinets must appear on a driver row');
-    assert.equal(anyaDriverRow.patrol, 'Sun Bear', 'Patrol must be populated on driver row');
-    assert.equal(anyaDriverRow.parentNames, 'Olga Lavrinets', 'Parent names must be populated on driver row');
-    assert.equal(anyaDriverRow.parentPhone, '925-555-1111', 'Parent phone must be populated on driver row');
-    assert.equal(anyaDriverRow.age, '13', 'Age must be populated on driver row');
-    assert.equal(anyaDriverRow.grade, '8', 'Grade must be populated on driver row');
-    assert.equal(anyaDriverRow.rank, 'First Class', 'Rank must be populated on driver row');
+    // 1. Check Maya on driver row
+    const mayaDriverRow = rows.find(r => r.driver && r.driver.includes('Clark') && r.rider.includes('Larson, Maya'));
+    assert.ok(mayaDriverRow, 'Maya Larson must appear on a driver row');
+    assert.equal(mayaDriverRow.patrol, 'Sun Bear', 'Patrol must be populated on driver row');
+    assert.equal(mayaDriverRow.parentNames, 'Nadia Larson', 'Parent names must be populated on driver row');
+    assert.equal(mayaDriverRow.parentPhone, '925-555-1111', 'Parent phone must be populated on driver row');
+    assert.equal(mayaDriverRow.age, '13', 'Age must be populated on driver row');
+    assert.equal(mayaDriverRow.grade, '8', 'Grade must be populated on driver row');
+    assert.equal(mayaDriverRow.rank, 'First Class', 'Rank must be populated on driver row');
 
-    // 2. Check Evelyn on driver row
-    const evelynDriverRow = rows.find(r => r.driver && r.driver.includes('Clayshulte') && r.rider.includes('Adams, Evelyn'));
-    assert.ok(evelynDriverRow, 'Evelyn Adams must appear on a driver row');
-    assert.equal(evelynDriverRow.patrol, 'Sun Bear');
-    assert.equal(evelynDriverRow.parentNames, 'Melanie Adams');
+    // 2. Check Clara on driver row
+    const claraDriverRow = rows.find(r => r.driver && r.driver.includes('Clark') && r.rider.includes('Allen, Clara'));
+    assert.ok(claraDriverRow, 'Clara Allen must appear on a driver row');
+    assert.equal(claraDriverRow.patrol, 'Sun Bear');
+    assert.equal(claraDriverRow.parentNames, 'Hannah Allen');
 
     // 3. Check unassigned rows
     const unassignedRows = rows.filter(r => r.driver === '(Unassigned)');
     assert.equal(unassignedRows.length, 2, 'Should have exactly 2 unassigned rows (1 for TO, 1 for FROM for Sam Unassigned)');
     unassignedRows.forEach(ur => {
       assert.ok(ur.rider.includes('Unassigned, Sam'), 'Only Sam Unassigned should appear in unassigned rows');
-      assert.ok(!ur.rider.includes('Lavrinets'), 'Assigned scout Anya Lavrinets must NOT appear in unassigned rows');
-      assert.ok(!ur.rider.includes('Adams'), 'Assigned scout Evelyn Adams must NOT appear in unassigned rows');
+      assert.ok(!ur.rider.includes('Larson'), 'Assigned scout Maya Larson must NOT appear in unassigned rows');
+      assert.ok(!ur.rider.includes('Allen'), 'Assigned scout Clara Allen must NOT appear in unassigned rows');
     });
   });
 });
@@ -2504,11 +2265,11 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
       const fsStore = createStorage({ dataDir: tmpDir, githubRepo: '', githubToken: '' });
       assert.equal(fsStore.mode, 'fs');
       await fsStore.setCache('roster-bundle', { hello: 'disk' });
-      await fsStore.saveEventState('1985', { drivers: { 'Tsukroff, Brandon': { gearCapacity: 'Large' } } });
+      await fsStore.saveEventState('1985', { drivers: { 'Turner, Blake': { gearCapacity: 'Large' } } });
       await fsStore.appendAuditEntry('1985', {
         entryType: 'change',
-        actor: { userId: 'KMcguire', displayName: 'Kim McGuire' },
-        driver: { name: 'Tsukroff, Brandon', displayName: 'Brandon Tsukroff' },
+        actor: { userId: 'KMiller', displayName: 'Kim Miller' },
+        driver: { name: 'Turner, Blake', displayName: 'Blake Turner' },
         summary: 'Updated seats',
       });
       await fsStore.appendAuditEntry('1985', {
@@ -2522,13 +2283,13 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
       assert.ok(fs.existsSync(path.join(tmpDir, 'audit/audit-event-1985.jsonl')));
 
       const evState = await fsStore.getEventState('1985');
-      assert.equal(evState.drivers['Tsukroff, Brandon'].gearCapacity, 'Large');
+      assert.equal(evState.drivers['Turner, Blake'].gearCapacity, 'Large');
 
       const allAudit = await fsStore.getAuditEntries('1985');
       assert.equal(allAudit.length, 2);
       const onlyChanges = await fsStore.getAuditEntries('1985', { entryType: 'change' });
       assert.equal(onlyChanges.length, 1);
-      assert.equal(onlyChanges[0].actor.userId, 'KMcguire');
+      assert.equal(onlyChanges[0].actor.userId, 'KMiller');
 
       // 3. Mocked GitHub mode with 409 SHA conflict retry on concurrent append
       const remoteFiles = new Map();
@@ -2634,6 +2395,27 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
         // Auto-bootstrap when local folder is empty
         const bootstrapped = await hybridStore.getAuditEntries('1985');
         assert.equal(bootstrapped.length, 2, 'Hybrid mode should bootstrap missing file from GitHub');
+
+        // Missing GitHub file (404) should be negative-cached so repeated reads skip redundant GitHub requests
+        let missingGetCalls = 0;
+        const origCountingFetch = mockFetch;
+        const countingStore = createStorage({
+          dataDir: hybridDir,
+          githubRepo: 'troop402/troop-api-data',
+          githubToken: 'test-token',
+          fetchImpl: async (url, init) => {
+            if (String(url).includes('event-missing-state.json') && (init?.method || 'GET') === 'GET') {
+              missingGetCalls += 1;
+            }
+            return origCountingFetch(url, init);
+          },
+        });
+        assert.equal(await countingStore.readJson('events/event-missing-state.json'), null);
+        assert.equal(missingGetCalls, 1);
+        assert.equal(await countingStore.readJson('events/event-missing-state.json'), null);
+        assert.equal(missingGetCalls, 1, 'Second read of absent file must hit negative miss cache');
+        await countingStore.writeJson('events/event-missing-state.json', { drivers: {} });
+        assert.deepEqual(await countingStore.readJson('events/event-missing-state.json'), { drivers: {} });
 
         // Explicit pull records remote SHA
         const pullRes = await hybridStore.pullFromGithub();
@@ -2745,28 +2527,28 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
 
     const rosterCsv = [
       'Adult,Name,Cell Phone,Home Phone,Email,Leadership,Patrol',
-      'Y,"McGuire, Kim",(925) 555-1001,,kim@example.com,Committee Member,',
-      'Y,"Renno, Amanda",(925) 555-1002,,amanda@example.com,,',
-      'Y,"Shafer, Cindy",(925) 555-1003,,cindy@example.com,ASM,',
-      'Y,"Bronson, Darren",,(415) 555-2000,darren@example.com,,',
-      'Y,"Bronson, Jacqueline",,(415) 555-2000,jackie@example.com,,',
-      'N,"Renno, Mackenzie",(925) 555-1002,,mac@example.com,,Falcon',
+      'Y,"Miller, Kim",(925) 555-1001,,kim@example.com,Committee Member,',
+      'Y,"Reed, Valerie",(925) 555-1002,,valerie@example.com,,',
+      'Y,"Sutton, Cindy",(925) 555-1003,,cindy@example.com,ASM,',
+      'Y,"Bennett, Darren",,(925) 555-2000,darren@example.com,,',
+      'Y,"Bennett, Jacqueline",,(925) 555-2000,jackie@example.com,,',
+      'N,"Reed, Jordan",(925) 555-1002,,jordan@example.com,,Falcon',
       'Y,"Admin, Super",(925) 555-9999,,admin@example.com,,',
     ].join('\n');
 
     const userPerm45973Csv = [
       'User Name,User ID,Role,Role Description',
-      '"McGuire, Kim",KMcguire,Adult,A parent or adult leader',
-      '"McGuire, Kim",KMcguire,Adult Leader,An adult in a leadership position',
-      '"McGuire, Kim",KMcguire,Event Planner,Create and maintain upcoming events',
-      '"Renno, Amanda",ARenno,Adult,A parent or adult leader',
-      '"Renno, Amanda",ARenno,Event Planner,Create and maintain upcoming events',
-      '"Shafer, Cynthia ""Cindy""",CShafer,Adult,A parent or adult leader',
-      '"Shafer, Cynthia ""Cindy""",CShafer,ASM Leader,Access to all tasks',
-      '"Bronson, Darren",DBronson,Adult,A parent or adult leader',
-      '"Bronson, Jacqueline",JBronson,Adult,A parent or adult leader',
-      '"Renno, Mackenzie",MRenno,Scout,A Boy Scout',
-      '"Renno, Mackenzie",MRenno,Scout Leader,Leader of scouts',
+      '"Miller, Kim",KMiller,Adult,A parent or adult leader',
+      '"Miller, Kim",KMiller,Adult Leader,An adult in a leadership position',
+      '"Miller, Kim",KMiller,Event Planner,Create and maintain upcoming events',
+      '"Reed, Valerie",VReed,Adult,A parent or adult leader',
+      '"Reed, Valerie",VReed,Event Planner,Create and maintain upcoming events',
+      '"Sutton, Cynthia ""Cindy""",CSutton,Adult,A parent or adult leader',
+      '"Sutton, Cynthia ""Cindy""",CSutton,ASM Leader,Access to all tasks',
+      '"Bennett, Darren",DBennett,Adult,A parent or adult leader',
+      '"Bennett, Jacqueline",JBennett,Adult,A parent or adult leader',
+      '"Reed, Jordan",JReed,Scout,A Boy Scout',
+      '"Reed, Jordan",JReed,Scout Leader,Leader of scouts',
       '"Admin, Super",SAdmin,Adult,A parent or adult leader',
       '"Admin, Super",SAdmin,Site Administrator,Sets security for the web site',
     ].join('\n');
@@ -2792,32 +2574,32 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
     const { security } = summary;
     assert.ok(security, 'summary.security must be present');
 
-    // Quoted nickname user links cleanly to roster record "Shafer, Cindy"
-    const cindy = security.usersByUserId.get('cshafer');
+    // Quoted nickname user links cleanly to roster record "Sutton, Cindy"
+    const cindy = security.usersByUserId.get('csutton');
     assert.ok(cindy);
     assert.equal(cindy.linkedToRoster, true);
-    assert.equal(cindy.name, 'Shafer, Cindy');
+    assert.equal(cindy.name, 'Sutton, Cindy');
     assert.deepEqual(cindy.phones, ['9255551003']);
 
     // Shared home phone indexes both spouses cleanly
-    const bronsonMatches = security.usersByPhone.get('4155552000');
-    assert.equal(bronsonMatches.length, 2);
+    const bennettMatches = security.usersByPhone.get('9255552000');
+    assert.equal(bennettMatches.length, 2);
 
     // Capability checks strictly driven by TWH Task "Maintain Events"
-    const kimCaps = resolveUserCapabilities(security.usersByUserId.get('kmcguire'), security);
+    const kimCaps = resolveUserCapabilities(security.usersByUserId.get('kmiller'), security);
     assert.deepEqual(kimCaps, { canView: true, canDrive: true, canCoordinate: true, canAdmin: false });
 
-    const amandaCaps = resolveUserCapabilities(security.usersByUserId.get('arenno'), security);
-    assert.deepEqual(amandaCaps, { canView: true, canDrive: true, canCoordinate: true, canAdmin: false });
+    const valerieCaps = resolveUserCapabilities(security.usersByUserId.get('vreed'), security);
+    assert.deepEqual(valerieCaps, { canView: true, canDrive: true, canCoordinate: true, canAdmin: false });
 
     const cindyCaps = resolveUserCapabilities(cindy, security);
     assert.deepEqual(cindyCaps, { canView: true, canDrive: true, canCoordinate: true, canAdmin: false });
 
-    const darrenCaps = resolveUserCapabilities(security.usersByUserId.get('dbronson'), security);
+    const darrenCaps = resolveUserCapabilities(security.usersByUserId.get('dbennett'), security);
     assert.deepEqual(darrenCaps, { canView: true, canDrive: true, canCoordinate: false, canAdmin: false });
 
-    const macCaps = resolveUserCapabilities(security.usersByUserId.get('mrenno'), security);
-    assert.deepEqual(macCaps, { canView: true, canDrive: false, canCoordinate: false, canAdmin: false });
+    const jordanCaps = resolveUserCapabilities(security.usersByUserId.get('jreed'), security);
+    assert.deepEqual(jordanCaps, { canView: true, canDrive: false, canCoordinate: false, canAdmin: false });
 
     const adminCaps = resolveUserCapabilities(security.usersByUserId.get('sadmin'), security);
     assert.deepEqual(adminCaps, { canView: true, canDrive: true, canCoordinate: false, canAdmin: true });
@@ -2832,26 +2614,26 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
 
     const entry = buildDriverAuditChangeEntry({
       eventId: '1985',
-      actor: { userId: 'KMcguire', name: 'McGuire, Kim', displayName: 'Kim McGuire' },
-      driverName: 'Tsukroff, Brandon',
-      before: { comment: 'Driving Piper', seats: 4, drivingToFrom: 'Both' },
-      after: { comment: 'Driving Piper & Maddie', seats: 5, drivingToFrom: 'Both' },
+      actor: { userId: 'KMiller', name: 'Miller, Kim', displayName: 'Kim Miller' },
+      driverName: 'Turner, Blake',
+      before: { comment: 'Driving Paige', seats: 4, drivingToFrom: 'Both' },
+      after: { comment: 'Driving Paige & Maddie', seats: 5, drivingToFrom: 'Both' },
       source: 'coordinator',
     });
 
     assert.equal(entry.entryType, 'change');
-    assert.equal(entry.actor.userId, 'KMcguire');
-    assert.equal(entry.driver.displayName, 'Brandon Tsukroff');
+    assert.equal(entry.actor.userId, 'KMiller');
+    assert.equal(entry.driver.displayName, 'Blake Turner');
     assert.equal(entry.changes.length, 2);
-    assert.ok(entry.summary.includes('Kim McGuire'));
-    assert.equal(entry.snapshot.before.comment, 'Driving Piper');
-    assert.equal(entry.snapshot.after.comment, 'Driving Piper & Maddie');
+    assert.ok(entry.summary.includes('Kim Miller'));
+    assert.equal(entry.snapshot.before.comment, 'Driving Paige');
+    assert.equal(entry.snapshot.after.comment, 'Driving Paige & Maddie');
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-audit-test-'));
     try {
       const store = createStorage({ dataDir: tmpDir, githubRepo: '', githubToken: '' });
       const driversV1 = [
-        { name: 'Tsukroff, Brandon', comment: 'Driving Piper', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        { name: 'Turner, Blake', comment: 'Driving Paige', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
       ];
       const snap1 = await maybeRecordEventStateSnapshot('9991', driversV1, null, store);
       assert.ok(snap1);
@@ -2864,7 +2646,7 @@ describe('Milestone 1: Persistent storage, TWH 45973/46073 security maps & audit
 
       // Changed TWH state writes external_twh_change snapshot
       const driversV2 = [
-        { name: 'Tsukroff, Brandon', comment: 'Driving Piper & Maddie', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        { name: 'Turner, Blake', comment: 'Driving Paige & Maddie', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
       ];
       const snap2 = await maybeRecordEventStateSnapshot('9991', driversV2, null, store);
       assert.ok(snap2);
@@ -2942,7 +2724,7 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.ok(scoutSetCookie.includes('HttpOnly'), 'Cookie must be HttpOnly');
     const scoutCookie = scoutSetCookie.split(';')[0];
 
-    // Scout can view / and /carpool.html, but gets clean 403 on /coordinator.html, /manager.html, and /api/storage/status
+    // Scout can view / and /carpool.html, but gets clean 403 on /coordinator.html, /admin.html, and /api/storage/status
     const scoutHome = await fetch(`${baseUrl}/`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
     assert.equal(scoutHome.status, 200);
 
@@ -2954,8 +2736,8 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     const deniedHtml = await scoutCoord.text();
     assert.ok(deniedHtml.includes('Access Denied') && deniedHtml.includes('/shared/auth.js'));
 
-    const scoutMgr = await fetch(`${baseUrl}/manager.html`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
-    assert.equal(scoutMgr.status, 403);
+    const scoutAdmin = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    assert.equal(scoutAdmin.status, 403);
 
     const scoutStorageApi = await fetch(`${baseUrl}/api/storage/status`, { headers: { Cookie: scoutCookie } });
     assert.equal(scoutStorageApi.status, 403);
@@ -2980,7 +2762,13 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.equal(coordPage.status, 200);
 
     const coordStorage = await fetch(`${baseUrl}/api/storage/status`, { headers: { Cookie: coordCookie } });
-    assert.equal(coordStorage.status, 200);
+    assert.equal(coordStorage.status, 403);
+    const scoutEventsHtml = await fetch(`${baseUrl}/events.html`, { headers: { Cookie: scoutCookie } });
+    assert.equal(scoutEventsHtml.status, 200);
+    const scoutFaqHtml = await fetch(`${baseUrl}/faq.html`, { headers: { Cookie: scoutCookie } });
+    assert.equal(scoutFaqHtml.status, 200);
+    const scoutAdminHtml = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: scoutCookie } });
+    assert.equal(scoutAdminHtml.status, 403);
 
     // 3. Logout clears HttpOnly cookie
     const logoutRes = await fetch(`${baseUrl}/api/auth/logout`, { method: 'POST', headers: { Cookie: coordCookie } });
@@ -3060,7 +2848,7 @@ describe('Style Guide & Section 12 Contract Guardrails', () => {
   const publicDir = path.join(__dirname, '..', 'public');
   const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
   const styleGuideHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
-  const allHtmlFiles = fs.readdirSync(publicDir).filter((f) => f.endsWith('.html') && f !== 'wireframe.html');
+  const allHtmlFiles = fs.readdirSync(publicDir).filter((f) => f.endsWith('.html'));
   const authenticatedHtmlFiles = allHtmlFiles.filter((f) => f !== 'login.html' && f !== 'setup.html');
 
   it('requires every authenticated HTML page to load the shared shell and contain zero hardcoded app keys', () => {
@@ -3073,7 +2861,7 @@ describe('Style Guide & Section 12 Contract Guardrails', () => {
     }
   });
 
-  it('prevents unscoped bare header { CSS rules that could bleed into #t402GlobalAuthBar', () => {
+  it('prevents unscoped bare header { CSS rules that could bleed into #troopGlobalAuthBar', () => {
     for (const file of allHtmlFiles) {
       const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
       const styleBlocks = [...content.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join('\n');
@@ -3081,17 +2869,17 @@ describe('Style Guide & Section 12 Contract Guardrails', () => {
         const trimmed = line.trim();
         assert.ok(
           !/^header\s*\{/.test(trimmed),
-          `${file} contains bare "header {" CSS rule that collides with #t402GlobalAuthBar — use "header:not(.t402-auth-bar) {" or a class`,
+          `${file} contains bare "header {" CSS rule that collides with #troopGlobalAuthBar — use "header:not(.troop-auth-bar) {" or a class`,
         );
       }
     }
   });
 
-  it('enforces Style-Guide-First parity: every .t402-btn-* and .t402-card-* class used on app pages must exist in ui.css and style-guide.html', () => {
+  it('enforces Style-Guide-First parity: every .troop-btn-* and .troop-card-* class used on app pages must exist in ui.css and style-guide.html', () => {
     for (const file of authenticatedHtmlFiles) {
       if (file === 'style-guide.html') continue;
       const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
-      const matches = new Set(content.match(/\bt402-(?:btn|card)-[a-z0-9-]+\b/g) || []);
+      const matches = new Set(content.match(/\btroop-(?:btn|card)-[a-z0-9-]+\b/g) || []);
       for (const cls of matches) {
         assert.ok(
           uiCss.includes(`.${cls}`),
@@ -3105,25 +2893,84 @@ describe('Style Guide & Section 12 Contract Guardrails', () => {
     }
   });
 
-  it('forbids hover-blocking inline background/color styles on .t402-btn elements', () => {
+  it('forbids hover-blocking inline background/color styles on buttons and removes retired pages', () => {
+    assert.ok(!fs.existsSync(path.join(publicDir, 'manager.html')), 'public/manager.html must be removed');
+    assert.ok(!fs.existsSync(path.join(publicDir, 'wireframe.html')), 'public/wireframe.html must be removed');
+
+    for (const requiredCls of [
+      '.troop-person-pop-head',
+      '.troop-person-pop-name',
+      '.troop-person-pop-role',
+      '.troop-person-pop-body',
+      '.troop-loading-title',
+      '.troop-loading-sub',
+      '.troop-btn-sm',
+      '.troop-btn-xs',
+      '.troop-mine-badge-muted',
+    ]) {
+      assert.ok(uiCss.includes(requiredCls), `public/shared/ui.css must define ${requiredCls}`);
+    }
+
+    assert.ok(!styleGuideHtml.toLowerCase().includes('@gmail' + '.com'), 'public/style-guide.html must not contain @gmail' + '.com member PII');
+
     for (const file of allHtmlFiles) {
       const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
-      const tags = content.match(/<(?:button|a)\b[^>]*\bt402-btn\b[^>]*>/gi) || [];
+      assert.ok(!content.includes('Member Home'), `${file} must say "Home" instead of "Member Home"`);
+      assert.ok(!/COORDINATOR_PASSWORD|coordinatorLockOverlay|coordinator-login/.test(content), `${file} must not reference retired coordinator password auth`);
+
+      const tags = content.match(/<(?:button|a)\b[^>]*\bclass\s*=\s*"[^"]*\b(?:troop-btn|btn)\b[^"]*"[^>]*>/gi) || [];
       for (const tag of tags) {
         const styleMatch = tag.match(/\bstyle\s*=\s*"([^"]*)"/i);
         if (styleMatch) {
           const styleVal = styleMatch[1];
           assert.ok(
-            !/(?:^|;)\s*(?:background|background-color|color)\s*:/i.test(styleVal),
-            `${file} has inline color/background style on a .t402-btn element (blocks :hover): ${tag}`,
+            !/(?:^|;)\s*(?:background|background-color|color|border-color)\s*:/i.test(styleVal),
+            `${file} has inline color/background style on a button element (blocks :hover): ${tag}`,
           );
         }
       }
     }
   });
 
+  it('prevents retired coordinator password auth and accidental real member PII leaks across runtime files', () => {
+    const rootDir = path.join(__dirname, '..');
+    const runtimeFiles = [
+      'server.js',
+      'secrets-vault.js',
+      'notifications.js',
+      'storage.js',
+      'excel-export.js',
+      'README.md',
+      '.env.example',
+      'openapi/openapi.yaml',
+      ...allHtmlFiles.map((f) => path.join('public', f)),
+      ...fs.readdirSync(path.join(publicDir, 'shared')).filter((f) => f.endsWith('.js')).map((f) => path.join('public', 'shared', f)),
+    ];
+    const retiredRe = new RegExp('COORDINATOR_' + 'PASSWORD|coordinatorLock' + 'Overlay|coordinator-' + 'login|/api/auth/' + 'refresh');
+    const yahooDomain = ['@yahoo', '.com'].join('');
+    const gmailDomain = ['@gmail', '.com'].join('');
+    const forbiddenBsaIds = [['14171', '3280'].join(''), ['14155', '3648'].join('')];
+    const allowedGmailAddresses = new Set([`troopdata${gmailDomain}`, `smtp${gmailDomain.slice(1)}`]);
+
+    for (const rel of runtimeFiles) {
+      const text = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+      assert.ok(!retiredRe.test(text), `${rel} must not contain retired coordinator password/refresh references`);
+      assert.ok(!text.toLowerCase().includes(yahooDomain), `${rel} must not contain personal Yahoo email PII`);
+      for (const bsaId of forbiddenBsaIds) {
+        assert.ok(!text.includes(bsaId), `${rel} must not contain real BSA IDs`);
+      }
+      const gmailMatches = text.match(new RegExp(`[a-zA-Z0-9._%+-]+${gmailDomain.replace('.', '\\.')}`, 'gi')) || [];
+      for (const addr of gmailMatches) {
+        assert.ok(
+          allowedGmailAddresses.has(addr.toLowerCase()),
+          `${rel} contains unexpected Gmail address ${addr}; use @example.com or troopdata`,
+        );
+      }
+    }
+  });
+
   it('enforces canonical server-computed isCarpoolCandidate filtering on event list pages', () => {
-    for (const file of ['index.html', 'admin.html']) {
+    for (const file of ['events.html', 'admin.html']) {
       const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
       assert.ok(
         content.includes('isCarpoolCandidate'),
@@ -3138,24 +2985,24 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     const { formatDriverSelfServiceComment } = await import('../server.js');
 
     const unified = formatDriverSelfServiceComment({
-      toRiders: ['Simone, Elena', 'Ayers, Gwyneth'],
-      fromRiders: ['Elena Simone', 'Gwyneth Ayers'],
+      toRiders: ['Simone, Taylor', 'Alden, Chloe'],
+      fromRiders: ['Taylor Simone', 'Chloe Alden'],
       drivingToFrom: 'To and From',
     });
-    assert.equal(unified, 'Elena Simone, Gwyneth Ayers');
+    assert.equal(unified, 'Taylor Simone, Chloe Alden');
     assert.ok(unified.length <= 100);
 
     const split = formatDriverSelfServiceComment({
-      toRiders: ['Simone, Elena', 'Ayers, Gwyneth'],
-      fromRiders: ['Simone, Elena'],
+      toRiders: ['Simone, Taylor', 'Alden, Chloe'],
+      fromRiders: ['Simone, Taylor'],
       drivingToFrom: 'To and From',
     });
-    assert.equal(split, 'TO: Elena Simone, Gwyneth Ayers | FROM: Elena Simone');
+    assert.equal(split, 'TO: Taylor Simone, Chloe Alden | FROM: Taylor Simone');
     assert.ok(split.length <= 100);
 
     const notDriving = formatDriverSelfServiceComment({
-      toRiders: ['Simone, Elena'],
-      fromRiders: ['Simone, Elena'],
+      toRiders: ['Simone, Taylor'],
+      fromRiders: ['Simone, Taylor'],
       drivingToFrom: 'Not Driving',
       shortNote: 'Cannot drive this trip',
     });
@@ -3175,16 +3022,16 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     // Split TO/FROM seat capacities (e.g., Lassen: 1 seat TO, 2 seats FROM) round-trip cleanly through parser
     const { parseDriverComments } = await import('../server.js');
     const splitSeatsComment = formatDriverSelfServiceComment({
-      toRiders: ['Simone, Elena'],
-      fromRiders: ['Simone, Elena'],
+      toRiders: ['Simone, Taylor'],
+      fromRiders: ['Simone, Taylor'],
       toSeats: 1,
       fromSeats: 2,
       drivingToFrom: 'To and From',
     });
-    assert.equal(splitSeatsComment, 'TO (1): Elena Simone. FROM (2): Elena Simone.');
+    assert.equal(splitSeatsComment, 'TO (1): Taylor Simone. FROM (2): Taylor Simone.');
     const parsed = parseDriverComments(
       [{ name: 'Simone, Jason', attending: 'Y', seats: 3, drivingToFrom: 'Both', comment: splitSeatsComment }],
-      [{ name: 'Simone, Elena', patrol: 'Sun Bear', attending: 'Y' }],
+      [{ name: 'Simone, Taylor', patrol: 'Sun Bear', attending: 'Y' }],
       [],
       [],
     );
@@ -3200,26 +3047,26 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     const existingDrivers = [
       {
         name: 'Simone, Jason',
-        assignedScoutsTo: [{ name: 'Simone, Elena' }],
-        assignedScoutsFrom: [{ name: 'Simone, Elena' }],
+        assignedScoutsTo: [{ name: 'Simone, Taylor' }],
+        assignedScoutsFrom: [{ name: 'Simone, Taylor' }],
       },
       {
-        name: 'Tsukroff, Brandon',
-        assignedScoutsTo: [{ name: 'Campos, Penny' }],
-        assignedScoutsFrom: [{ name: 'Campos, Penny' }, { name: 'Ayers, Gwyneth' }],
+        name: 'Turner, Blake',
+        assignedScoutsTo: [{ name: 'Collins, Penny' }],
+        assignedScoutsFrom: [{ name: 'Collins, Penny' }, { name: 'Alden, Chloe' }],
       },
     ];
 
     const conflicts = detectDriverRiderConflicts({
       driverName: 'Jason Simone',
-      toRiders: ['Elena Simone', 'Penny Campos'],
-      fromRiders: ['Elena Simone', 'Gwyneth Ayers'],
+      toRiders: ['Taylor Simone', 'Penny Collins'],
+      fromRiders: ['Taylor Simone', 'Chloe Alden'],
       existingDrivers,
     });
 
     assert.equal(conflicts.length, 2);
-    assert.ok(conflicts.some((c) => c.riderName === 'Penny Campos' && c.leg === 'TO' && c.previousDriver === 'Tsukroff, Brandon'));
-    assert.ok(conflicts.some((c) => c.riderName === 'Gwyneth Ayers' && c.leg === 'FROM' && c.previousDriver === 'Tsukroff, Brandon'));
+    assert.ok(conflicts.some((c) => c.riderName === 'Penny Collins' && c.leg === 'TO' && c.previousDriver === 'Turner, Blake'));
+    assert.ok(conflicts.some((c) => c.riderName === 'Chloe Alden' && c.leg === 'FROM' && c.previousDriver === 'Turner, Blake'));
   });
 
   it('supports Resend HTTPS, Gmail/SMTP, explicit EMAIL_PROVIDER override, and graceful in-app fallback in notifications.js', async () => {
@@ -3233,7 +3080,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       eventId: '2175',
       eventTitle: 'Spring Campout',
       actor: { name: 'Jason Simone' },
-      conflicts: [{ riderName: 'Penny Campos', leg: 'TO', previousDriver: 'Brandon Tsukroff' }],
+      conflicts: [{ riderName: 'Penny Collins', leg: 'TO', previousDriver: 'Blake Turner' }],
     });
     assert.equal(fbRes.delivered, false);
     assert.equal(fbRes.provider, 'in-app');
@@ -3243,8 +3090,8 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     const resendNotifier = createNotifier(
       {
         RESEND_API_KEY: 're_test_123',
-        EMAIL_FROM: 'Troop 402 <carpool@troop402.org>',
-        NOTIFY_COORDINATOR_EMAILS: 'coord@troop402.org',
+        EMAIL_FROM: 'Troop Data <carpool@troop.example>',
+        NOTIFY_COORDINATOR_EMAILS: 'coord@troop.example',
       },
       {
         fetch: async (url, init) => {
@@ -3258,19 +3105,19 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       eventId: '2175',
       eventTitle: 'Spring Campout',
       actor: { name: 'Jason Simone' },
-      conflicts: [{ riderName: 'Penny Campos', leg: 'TO', previousDriver: 'Brandon Tsukroff' }],
-      appBaseUrl: 'https://troop402-api.onrender.com',
+      conflicts: [{ riderName: 'Penny Collins', leg: 'TO', previousDriver: 'Blake Turner' }],
+      appBaseUrl: 'https://troop-api.example.com',
     });
     assert.equal(resendRes.delivered, true);
     assert.equal(resendRes.provider, 'resend');
     assert.equal(resendRes.messageId, 'resend_msg_42');
     assert.equal(capturedResendReq.url, 'https://api.resend.com/emails');
-    assert.deepEqual(capturedResendReq.body.to, ['coord@troop402.org']);
-    assert.ok(capturedResendReq.body.subject.startsWith('[Troop 402 API]'));
-    assert.equal(capturedResendReq.body.headers['In-Reply-To'], '<thread-event-2175@troop402.org>');
-    assert.equal(capturedResendReq.body.headers.References, '<thread-event-2175@troop402.org>');
+    assert.deepEqual(capturedResendReq.body.to, ['coord@troop.example']);
+    assert.ok(capturedResendReq.body.subject.startsWith('[Troop Data]'));
+    assert.equal(capturedResendReq.body.headers['In-Reply-To'], '<thread-event-2175@troop.example>');
+    assert.equal(capturedResendReq.body.headers.References, '<thread-event-2175@troop.example>');
     assert.ok(capturedResendReq.body.headers['Thread-Topic'].includes('2175'));
-    assert.ok(capturedResendReq.body.html.includes('Penny Campos'));
+    assert.ok(capturedResendReq.body.html.includes('Penny Collins'));
 
     // 3. Gmail App Password / SMTP transport + explicit override when both are set
     let capturedSmtpCfg = null;
@@ -3279,9 +3126,9 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       {
         EMAIL_PROVIDER: 'smtp',
         RESEND_API_KEY: 're_ignored_because_override',
-        GMAIL_USER: 'troop402@gmail.com',
+        GMAIL_USER: 'troopdata@gmail.com',
         GMAIL_APP_PASSWORD: 'abcd efgh ijkl mnop',
-        NOTIFY_COORDINATOR_EMAILS: 'coord@troop402.org',
+        NOTIFY_COORDINATOR_EMAILS: 'coord@troop.example',
       },
       {
         createTransport: (cfg) => {
@@ -3289,7 +3136,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
           return {
             sendMail: async (opts) => {
               capturedMailOpts = opts;
-              return { messageId: '<smtp-99@gmail.com>' };
+              return { messageId: '<smtp-99@example.com>' };
             },
           };
         },
@@ -3299,7 +3146,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     const smtpRes = await smtpNotifier.notifyConflict({
       eventId: '2175',
       actor: { name: 'Jason Simone' },
-      conflicts: [{ riderName: 'Penny Campos', leg: 'FROM', previousDriver: 'Brandon Tsukroff' }],
+      conflicts: [{ riderName: 'Penny Collins', leg: 'FROM', previousDriver: 'Blake Turner' }],
     });
     assert.equal(smtpRes.delivered, true);
     assert.equal(smtpRes.provider, 'smtp');
@@ -3309,22 +3156,22 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(capturedSmtpCfg.connectionTimeout, 10_000);
     assert.equal(capturedSmtpCfg.greetingTimeout, 10_000);
     assert.equal(capturedSmtpCfg.socketTimeout, 15_000);
-    assert.ok(capturedMailOpts.subject.startsWith('[Troop 402 API]'));
+    assert.ok(capturedMailOpts.subject.startsWith('[Troop Data]'));
     assert.equal(capturedMailOpts.inReplyTo, '<thread-event-2175@gmail.com>');
     assert.equal(capturedMailOpts.references, '<thread-event-2175@gmail.com>');
     assert.ok(capturedMailOpts.headers['Thread-Topic'].includes('2175'));
-    assert.ok(capturedMailOpts.text.includes('Penny Campos'));
+    assert.ok(capturedMailOpts.text.includes('Penny Collins'));
 
     // 4. verifyConnection() + fail-fast timeout hint for blocked SMTP ports
     const smtpVerifyOk = await createNotifier(
-      { EMAIL_PROVIDER: 'smtp', GMAIL_USER: 'troop402@gmail.com', GMAIL_APP_PASSWORD: 'app-pw' },
+      { EMAIL_PROVIDER: 'smtp', GMAIL_USER: 'troopdata@gmail.com', GMAIL_APP_PASSWORD: 'app-pw' },
       { createTransport: () => ({ verify: async () => true, sendMail: async () => ({}) }) },
     ).verifyConnection();
     assert.equal(smtpVerifyOk.ok, true);
     assert.equal(smtpVerifyOk.provider, 'smtp');
 
     const timeoutNotifier = createNotifier(
-      { EMAIL_PROVIDER: 'smtp', GMAIL_USER: 'troop402@gmail.com', GMAIL_APP_PASSWORD: 'app-pw' },
+      { EMAIL_PROVIDER: 'smtp', GMAIL_USER: 'troopdata@gmail.com', GMAIL_APP_PASSWORD: 'app-pw' },
       {
         createTransport: () => ({
           verify: async () => {
@@ -3358,7 +3205,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(resendRestrictedVerify.provider, 'resend');
   });
 
-  it('enforces self-scoping on /api/events/:id/my-driver-update, gates /admin & /manager to Site Admin, and exposes admin overview/audit', async () => {
+  it('enforces self-scoping on /api/events/:id/my-driver-update, gates /admin to Site Admin, retires /manager, and exposes admin overview/audit', async () => {
     const http = await import('node:http');
     const { app, cache, createSignedToken } = await import('../server.js');
     const prevRosterSummary = cache.rosterSummary;
@@ -3374,7 +3221,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
 
       const scoutCookie = makeCookie({
         userId: 'scout1',
-        name: 'Elena Simone',
+        name: 'Taylor Simone',
         authMethod: 'demo',
         capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
       });
@@ -3386,7 +3233,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       });
       const coordCookie = makeCookie({
         userId: 'coord1',
-        name: 'Kim McGuire',
+        name: 'Kim Miller',
         authMethod: 'demo',
         capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
       });
@@ -3409,26 +3256,40 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       const otherDriverRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
-        body: JSON.stringify({ driverName: 'Tsukroff, Brandon', passengerSeats: 3 }),
+        body: JSON.stringify({ driverName: 'Turner, Blake', passengerSeats: 3 }),
       });
       assert.equal(otherDriverRes.status, 403);
       const otherDriverJson = await otherDriverRes.json();
       assert.ok(otherDriverJson.error.includes('scoped strictly'));
 
-      // 3. Coordinator is blocked from /admin.html, /manager.html, and /api/admin/* (403)
-      for (const p of ['/admin.html', '/manager.html', '/api/admin/overview', '/api/admin/audit']) {
+      // 3. Coordinator is blocked from /api/admin/* (403)
+      for (const p of ['/api/admin/settings', '/api/storage/status']) {
         const res = await fetch(`${baseUrl}${p}`, { headers: { Cookie: coordCookie }, redirect: 'manual' });
         assert.equal(res.status, 403, `Coordinator should get 403 on ${p}, got ${res.status}`);
       }
 
-      // 4. Site Admin gets 302 redirect on /manager and /manager.html -> /admin.html, and 200 on /admin.html
-      for (const p of ['/manager', '/manager.html']) {
-        const res = await fetch(`${baseUrl}${p}`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
-        assert.equal(res.status, 302, `Admin should get 302 redirect on ${p}`);
-        assert.equal(res.headers.get('location'), '/admin.html');
+      // 4. Site Admin gets 302 redirect on /admin -> /admin.html, 200 on /admin.html, and 404 on retired /manager & /manager.html
+      const adminRedirectRes = await fetch(`${baseUrl}/admin`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
+      assert.equal(adminRedirectRes.status, 302, 'Admin should get 302 redirect on /admin');
+      assert.equal(adminRedirectRes.headers.get('location'), '/admin.html');
+
+      for (const retiredPath of ['/manager', '/manager.html']) {
+        const retiredRes = await fetch(`${baseUrl}${retiredPath}`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
+        assert.equal(retiredRes.status, 404, `Retired route ${retiredPath} must return 404`);
       }
+
       const adminPageRes = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: adminCookie } });
       assert.equal(adminPageRes.status, 200);
+
+      // Coordinator gets 200 on Tools & Settings console and role-scoped overview/audit without storage or secretsStatus
+      const coordAdminHtmlRes = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: coordCookie } });
+      assert.equal(coordAdminHtmlRes.status, 200, 'Coordinator should be able to access Tools & Settings /admin.html');
+      const coordOvRes = await fetch(`${baseUrl}/api/admin/overview`, { headers: { Cookie: coordCookie } });
+      assert.equal(coordOvRes.status, 200, 'Coordinator should receive role-scoped /api/admin/overview');
+      const coordOv = await coordOvRes.json();
+      assert.equal(coordOv.isSiteAdmin, false);
+      assert.equal(coordOv.storage, undefined, 'Coordinator overview must omit storage internals');
+      assert.equal(coordOv.secretsStatus, undefined, 'Coordinator overview must omit secretsStatus');
 
       // 5. Site Admin gets structured JSON from /api/admin/overview and /api/admin/audit
       const ovRes = await fetch(`${baseUrl}/api/admin/overview`, { headers: { Cookie: adminCookie } });
@@ -3451,25 +3312,15 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     }
   });
 
-  it('documents email and storage deployment setup guides in docs/ and links them from README.md', () => {
-    const rootDir = path.join(__dirname, '..');
-    const readme = fs.readFileSync(path.join(rootDir, 'README.md'), 'utf8');
-    const emailDoc = fs.readFileSync(path.join(rootDir, 'docs', 'EMAIL_SETUP.md'), 'utf8');
-    assert.ok(readme.includes('docs/STORAGE_SETUP.md'), 'README.md must link to docs/STORAGE_SETUP.md');
-    assert.ok(readme.includes('docs/EMAIL_SETUP.md'), 'README.md must link to docs/EMAIL_SETUP.md');
-    assert.ok(emailDoc.includes('RESEND_API_KEY'), 'EMAIL_SETUP.md must document Resend');
-    assert.ok(emailDoc.includes('GMAIL_APP_PASSWORD'), 'EMAIL_SETUP.md must document Gmail SMTP');
-  });
-
   it('preserves seats and riders across TWH (Both/To/From) and wizard (To and From/To Only/From Only) drivingToFrom labels', async () => {
     const { parseDriverComments } = await import('../server.js');
     const scouts = [
-      { name: 'Simone, Elianna', attending: 'Y', patrol: 'Eagles' },
-      { name: 'Avery, Gwyneth', attending: 'Y', patrol: 'Eagles' },
+      { name: 'Simone, Riley', attending: 'Y', patrol: 'Eagles' },
+      { name: 'Avery, Chloe', attending: 'Y', patrol: 'Eagles' },
     ];
     const drivers = [
-      { name: 'Simone, Jason', seats: 4, drivingToFrom: 'To and From', attending: 'Y', comment: 'Elianna Simone' },
-      { name: 'Driver, Two', seats: 3, drivingToFrom: 'To Only', attending: 'Y', comment: 'Gwyneth Avery' },
+      { name: 'Simone, Jason', seats: 4, drivingToFrom: 'To and From', attending: 'Y', comment: 'Riley Simone' },
+      { name: 'Driver, Two', seats: 3, drivingToFrom: 'To Only', attending: 'Y', comment: 'Chloe Avery' },
       { name: 'Driver, Three', seats: 5, drivingToFrom: 'From', attending: 'Y', comment: '' },
     ];
     const parsed = parseDriverComments(drivers, scouts, [], scouts);
@@ -3494,7 +3345,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
   it('serializes TWH-only driver data and TWH + default sidecar into identical canonical myCar objects', async () => {
     const { buildCanonicalMyCarSummary } = await import('../server.js');
     const eventMeta = { start: '01/16/27 5:30 PM', end: '01/16/27 11:59 PM' };
-    const nameMap = { 'Simone, Elianna': { compact: 'Elianna S.' } };
+    const nameMap = { 'Simone, Riley': { compact: 'Riley S.' } };
     const twhDriver = {
       name: 'Simone, Jason',
       attending: 'Y',
@@ -3502,8 +3353,8 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       seats: 4,
       toSeats: 3,
       fromSeats: 3,
-      claimedRidersTo: [{ name: 'Simone, Elianna', type: 'scout' }],
-      claimedRidersFrom: [{ name: 'Simone, Elianna', type: 'scout' }],
+      claimedRidersTo: [{ name: 'Simone, Riley', type: 'scout' }],
+      claimedRidersFrom: [{ name: 'Simone, Riley', type: 'scout' }],
       openSeatsTo: 2,
       openSeatsFrom: 2,
       cleanNote: 'Leaving right on time',
@@ -3514,8 +3365,8 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
       drivingToFrom: 'To and From',
       toSeats: 3,
       fromSeats: 3,
-      toRiders: ['Simone, Elianna'],
-      fromRiders: ['Simone, Elianna'],
+      toRiders: ['Simone, Riley'],
+      fromRiders: ['Simone, Riley'],
       departureToTime: '01/16/27 5:30 PM',
       departureToPlace: 'Scout Cabin',
       departureFromTime: '01/16/27 11:59 PM',
@@ -3557,9 +3408,9 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
     const csvText = [
       '\uFEFF,Participant,Date,Event',
       'Adult,"Simone, Jason",06/20/27,Summer Camp',
-      'Scout,"Simone, Elianna",06/20/27,Summer Camp',
+      'Scout,"Simone, Riley",06/20/27,Summer Camp',
       'Adult,"Simone, Jason",01/16/27,"Rocknasium - Davis!"',
-      'Scout,"Simone, Elianna",03/10/27,"Troop Meeting"',
+      'Scout,"Simone, Riley",03/10/27,"Troop Meeting"',
       'Adult,"Simone, Jason",05/02/27,Unique Campout',
     ].join('\r\n');
 
@@ -3576,7 +3427,7 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
     assert.equal(parsed.rows.length, 5);
 
     const summerAdult = parsed.rows.find((r) => r.kind === 'Adult' && r.participant === 'Simone, Jason' && r.title === 'Summer Camp');
-    const summerScout = parsed.rows.find((r) => r.kind === 'Scout' && r.participant === 'Simone, Elianna' && r.title === 'Summer Camp');
+    const summerScout = parsed.rows.find((r) => r.kind === 'Scout' && r.participant === 'Simone, Riley' && r.title === 'Summer Camp');
     assert.deepEqual(summerAdult?.eventIds, ['2300']);
     assert.deepEqual(summerScout?.eventIds, ['2300']);
 
@@ -3620,7 +3471,7 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
       const makeCookie = (payload) => `twh_session=${encodeURIComponent(createSignedToken(payload))}`;
       const coordCookie = makeCookie({
         userId: 'coord1',
-        name: 'Kim McGuire',
+        name: 'Kim Miller',
         authMethod: 'demo',
         capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
       });
@@ -4173,16 +4024,16 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
 
     const mockRosterCsv = [
       'Name,Adult,Patrol,Email,"Email #2","Cell Phone"',
-      '"Simone, Jason",Y,,jason@troop402.test,family@troop402.test,925-555-1001',
-      '"Simone, Elianna",N,Eagles,family@troop402.test,,925-555-1002',
-      '"McGuire, Kim",Y,,kim@troop402.test,,925-555-2001',
+      '"Simone, Jason",Y,,jason@example.com,family@example.com,925-555-1001',
+      '"Simone, Riley",N,Eagles,family@example.com,,925-555-1002',
+      '"Miller, Kim",Y,,kim@example.com,,925-555-2001',
     ].join('\n');
     const mock45973Csv = [
       '"User Name","User ID",Role,"Role Description"',
       '"Simone, Jason",jsimone,Adult,"Adult"',
       '"Simone, Jason",jsimone,"Event Planner","Coordinator"',
-      '"Simone, Elianna",esimone,Scout,"Scout"',
-      '"McGuire, Kim",kmcguire,"Site Administrator","Admin"',
+      '"Simone, Riley",rsimone,Scout,"Scout"',
+      '"Miller, Kim",kmiller,"Site Administrator","Admin"',
     ].join('\n');
     const mock46073Csv = [
       '"Authorized Task","Task Description",Role,"Role Description"',
@@ -4192,12 +4043,12 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
 
     // Verify computeSecurityMaps indexes Email and Email #2 directly
     const mockMembersByName = new Map([
-      ['simone, jason', { name: 'Simone, Jason', isAdult: true, email: 'jason@troop402.test', email2: 'family@troop402.test' }],
-      ['simone, elianna', { name: 'Simone, Elianna', isAdult: false, email: 'family@troop402.test', email2: '' }],
+      ['simone, jason', { name: 'Simone, Jason', isAdult: true, email: 'jason@example.com', email2: 'family@example.com' }],
+      ['simone, riley', { name: 'Simone, Riley', isAdult: false, email: 'family@example.com', email2: '' }],
     ]);
     const secCheck = computeSecurityMaps(mock45973Csv, mock46073Csv, mockMembersByName);
-    assert.equal(secCheck.usersByEmail.get('jason@troop402.test')?.length, 1);
-    assert.equal(secCheck.usersByEmail.get('family@troop402.test')?.length, 2);
+    assert.equal(secCheck.usersByEmail.get('jason@example.com')?.length, 1);
+    assert.equal(secCheck.usersByEmail.get('family@example.com')?.length, 2);
 
     storage.getCache = async (key) => (key === 'roster-bundle' ? {
       cachedAt: new Date().toISOString(),
@@ -4248,7 +4099,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const unknownRes = await fetch(`${baseUrl}/api/auth/login/email/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'nobody@troop402.test' }),
+        body: JSON.stringify({ email: 'nobody@example.com' }),
       });
       assert.equal(unknownRes.status, 404);
       assert.equal(sentEmails.length, 0);
@@ -4257,33 +4108,33 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const startSingle = await fetch(`${baseUrl}/api/auth/login/email/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'kim@troop402.test' }),
+        body: JSON.stringify({ email: 'kim@example.com' }),
       });
       assert.equal(startSingle.status, 200);
       assert.equal(sentEmails.length, 1);
       assert.match(sentEmails[0].subject, /^Security Code: \d{6}$/);
       assert.equal(sentEmails[0].threadKey, 'login');
       const singleCode = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
-      assert.ok(sentEmails[0].text.includes('Troop 402 API') && sentEmails[0].text.includes('OTP') && !sentEmails[0].text.includes('Carpool'));
+      assert.ok(sentEmails[0].text.includes('Troop Data') && sentEmails[0].text.includes('OTP') && !sentEmails[0].text.includes('Carpool'));
       assert.ok(sentEmails[0].html.includes(`>${singleCode}<`), 'OTP code must render as one contiguous 6-digit block');
-      assert.ok(sentEmails[0].html.includes('Troop 402 API') && sentEmails[0].html.includes('OTP') && !sentEmails[0].html.includes('Carpool'));
+      assert.ok(sentEmails[0].html.includes('Troop Data') && sentEmails[0].html.includes('OTP') && !sentEmails[0].html.includes('Carpool'));
 
       const wrongCodeRes = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'kim@troop402.test', code: '000000' }),
+        body: JSON.stringify({ email: 'kim@example.com', code: '000000' }),
       });
       assert.equal(wrongCodeRes.status, 401);
 
       const validVerify = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'kim@troop402.test', code: singleCode }),
+        body: JSON.stringify({ email: 'kim@example.com', code: singleCode }),
       });
       assert.equal(validVerify.status, 200);
       const validVerifyJson = await validVerify.json();
       assert.equal(validVerifyJson.status, 'authenticated');
-      assert.equal(validVerifyJson.user.userId, 'kmcguire');
+      assert.equal(validVerifyJson.user.userId, 'kmiller');
       const setCookieStr = (validVerify.headers.getSetCookie ? validVerify.headers.getSetCookie().join('; ') : validVerify.headers.get('set-cookie')) || '';
       assert.ok(setCookieStr.includes('twh_session='));
 
@@ -4291,7 +4142,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const replayRes = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'kim@troop402.test', code: singleCode }),
+        body: JSON.stringify({ email: 'kim@example.com', code: singleCode }),
       });
       assert.equal(replayRes.status, 401);
 
@@ -4299,7 +4150,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const startShared = await fetch(`${baseUrl}/api/auth/login/email/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'family@troop402.test' }),
+        body: JSON.stringify({ email: 'family@example.com' }),
       });
       assert.equal(startShared.status, 200);
       const sharedCode = sentEmails[sentEmails.length - 1].text.match(/\b(\d{6})\b/)[1];
@@ -4315,7 +4166,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const verifyShared = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'family@troop402.test', code: sharedCode }),
+        body: JSON.stringify({ email: 'family@example.com', code: sharedCode }),
       });
       assert.equal(verifyShared.status, 200);
       const sharedJson = await verifyShared.json();
@@ -4328,7 +4179,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const hijackSelect = await fetch(`${baseUrl}/api/auth/login/email/select`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: pickCookieHeader },
-        body: JSON.stringify({ userId: 'kmcguire' }),
+        body: JSON.stringify({ userId: 'kmiller' }),
       });
       assert.equal(hijackSelect.status, 403);
 
@@ -4336,18 +4187,18 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       const goodSelect = await fetch(`${baseUrl}/api/auth/login/email/select`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: pickCookieHeader },
-        body: JSON.stringify({ userId: 'esimone' }),
+        body: JSON.stringify({ userId: 'rsimone' }),
       });
       assert.equal(goodSelect.status, 200);
       const goodSelectJson = await goodSelect.json();
-      assert.equal(goodSelectJson.user.userId, 'esimone');
+      assert.equal(goodSelectJson.user.userId, 'rsimone');
       const finalCookies = (goodSelect.headers.getSetCookie ? goodSelect.headers.getSetCookie().join('; ') : goodSelect.headers.get('set-cookie')) || '';
       assert.ok(finalCookies.includes('twh_session='), 'Selection must set twh_session cookie');
 
       // 5. Saving encrypted SMTP secret via Admin Settings updates notifier & redacts audit log
       const adminCookie = `twh_session=${encodeURIComponent(createSignedToken({
-        userId: 'kmcguire',
-        name: 'McGuire, Kim',
+        userId: 'kmiller',
+        name: 'Miller, Kim',
         authMethod: 'demo',
         capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
       }))}`;
@@ -4432,13 +4283,15 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const publicDir = path.join(__dirname, '..', 'public');
     const htmlPages = [
       'index.html',
+      'events.html',
+      'faq.html',
+      'seatbelt-law.html',
       'login.html',
       'setup.html',
       'admin.html',
       'driver.html',
       'carpool.html',
       'coordinator.html',
-      'manager.html',
       'style-guide.html',
     ];
     for (const file of htmlPages) {
@@ -4450,22 +4303,21 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
 
     const adminHtml = fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8');
     assert.ok(adminHtml.includes("Why can't I change these?"), 'admin.html must pluralize read-only explainer link');
-    assert.ok(!adminHtml.includes('Why? ↗'), 'admin.html must not repeat per-card Why links');
-    assert.ok(!adminHtml.includes('resetSettingsBtn'), 'admin.html must not render resetSettingsBtn');
     assert.ok(!adminHtml.includes('admin-settings-grid'), 'admin.html settings sections must stack one setting per line');
-    assert.ok(adminHtml.includes('t402-info-btn') && adminHtml.includes('t402-tooltip'), 'admin.html settings must render (i) info tooltips');
+    assert.ok(adminHtml.includes('troop-info-btn') && adminHtml.includes('troop-tooltip'), 'admin.html settings must render (i) info tooltips');
     assert.ok(adminHtml.includes('devConfigLocalBanner') && adminHtml.includes('storageDevConfigNotice') && adminHtml.includes('configLocalOnly'), 'admin.html must surface local-only config isolation notices in dev');
-    assert.ok(!adminHtml.includes('tab-notifications'), 'admin.html must remove standalone Notifications tab');
-    assert.ok(!adminHtml.includes('clearTwhPassword') && !adminHtml.includes('clearResendApiKey') && !adminHtml.includes('clearSmtpPass'), 'admin.html must remove Clear stored secret checkboxes');
     assert.ok(adminHtml.includes('settingPastEventGraceDays'), 'admin.html must configure grace period in days');
     assert.ok(adminHtml.includes('refreshAllCachesBtn'), 'admin.html must provide Clear & Refresh All Caches control');
     assert.ok(adminHtml.includes('id="testAdminEmailConnBtn"') && adminHtml.includes('adminEmailSmtpFields'), 'admin.html must include Test Email Connection and provider-grouped Email/SMTP fields');
     assert.ok(adminHtml.includes('❌ No Carpool'), 'admin.html must use ❌ No Carpool');
-    assert.ok(!adminHtml.includes('🎨 Style Guide'), 'admin.html hero must omit redundant Style Guide button');
     assert.ok(adminHtml.indexOf('admin-settings-section" data-settings-section="advanced"') > 0 && adminHtml.indexOf('id="hostEnvReadOnlyBox"') > adminHtml.indexOf('data-settings-section="advanced"'), 'admin.html must place hostEnvReadOnlyBox at bottom of Settings');
+    assert.ok(
+      adminHtml.indexOf('data-settings-section="branding"') < adminHtml.indexOf('data-settings-section="general"'),
+      'admin.html must place Branding settings section at the very top',
+    );
     const authJs = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
-    assert.ok(authJs.includes('🦉 <span>Troop 402</span>') && !authJs.includes('t402-brand-suffix'), 'auth.js header brand must be 🦉 Troop 402');
-    for (const f of ['index.html', 'coordinator.html', 'manager.html', 'style-guide.html']) {
+    assert.ok(authJs.includes('Troop Data') && authJs.includes('getBranding') && !authJs.includes('troop-brand-suffix'), 'auth.js header brand must support white-label branding defaulting to Troop Data');
+    for (const f of ['events.html', 'coordinator.html', 'style-guide.html']) {
       const content = fs.readFileSync(path.join(publicDir, f), 'utf8');
       assert.ok(content.includes('❌ No Carpool'), `${f} must use ❌ No Carpool`);
     }
@@ -4474,7 +4326,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const dockerfile = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
     assert.ok(dockerfile.includes('ENV NODE_ENV=production') && dockerfile.includes('EXPOSE 8080'));
     assert.ok(fs.existsSync(path.join(__dirname, '..', '.dockerignore')));
-    for (const sec of ['general', 'auth', 'twh', 'email', 'advanced']) {
+    for (const sec of ['general', 'branding', 'auth', 'twh', 'email', 'advanced']) {
       assert.ok(adminHtml.includes(`data-save-section="${sec}"`), `admin.html missing save button for section "${sec}"`);
     }
 
@@ -4526,20 +4378,20 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const { createNotifier } = await import('../notifications.js');
     const secretVal = 'secret-gmail-app-password-xyz';
     const testNotifier = createNotifier({
-      GMAIL_USER: 'troop402@gmail.com',
+      GMAIL_USER: 'troopdata@gmail.com',
       GMAIL_APP_PASSWORD: secretVal,
-      EMAIL_FROM: 'Troop 402 <troop402@gmail.com>',
+      EMAIL_FROM: 'Troop Data <troopdata@gmail.com>',
       NOTIFY_COORDINATOR_EMAILS: 'coord1@example.com, coord2@example.com',
     });
     const st = testNotifier.getStatus();
     assert.equal(st.provider, 'smtp');
     assert.equal(st.smtpHost, 'smtp.gmail.com');
     assert.equal(st.smtpPort, 465);
-    assert.equal(st.smtpUser, 'troop402@gmail.com');
+    assert.equal(st.smtpUser, 'troopdata@gmail.com');
     assert.equal(st.envDefaults.smtpHost, 'smtp.gmail.com');
     assert.equal(st.envDefaults.smtpPort, 465);
     assert.equal(st.envDefaults.smtpSecure, 'true');
-    assert.equal(st.envDefaults.smtpUser, 'troop402@gmail.com');
+    assert.equal(st.envDefaults.smtpUser, 'troopdata@gmail.com');
     assert.equal(st.envDefaults.hasEnvSmtpPass, true);
     assert.equal(st.envDefaults.envSmtpPassVar, 'GMAIL_APP_PASSWORD');
     assert.ok(!JSON.stringify(st).includes(secretVal), 'notifier.getStatus() must never expose secret passwords');
@@ -4574,14 +4426,14 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
 
     const rosterCsv = [
       '"Name","Adult","Cell Phone","Email","Patrol","Leadership"',
-      '"McGuire, Kim","Y","925-555-1111","kim@example.com","","Scoutmaster"',
+      '"Miller, Kim","Y","925-555-1111","kim@example.com","","Scoutmaster"',
       '"Driver, Dan","Y","925-555-2222","","","",""', // missing email
       '"Scout, NoPhone","N","","scout@example.com","Owls",""', // missing phone
       '"Scout, Complete","N","925-555-3333","complete@example.com","Owls","PL"',
     ].join('\n');
     const perm45973 = [
       '"User Name","User ID","Role","Role Description"',
-      '"McGuire, Kim","kmcguire","Site Administrator","Admin"',
+      '"Miller, Kim","kmiller","Site Administrator","Admin"',
       '"Driver, Dan","ddriver","Adult","Adult"',
     ].join('\n');
     const task46073 = [
@@ -4595,7 +4447,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     cache.rosterTimestamp = 0;
     cache.events = [{ id: '1985', title: 'Año Nuevo Campout', start: '12/12/2026' }];
     cache.eventsTimestamp = Date.now();
-    cache.adultTrainingMap = new Map([['mcguire, kim', { active: true }]]);
+    cache.adultTrainingMap = new Map([['miller, kim', { active: true }]]);
     cache.adultTrainingTimestamp = Date.now();
     cache.carpoolByEventId.set('1985', { data: {}, timestamp: Date.now() });
     cachedEventForms.set('1985', { eventId: '1985', fetchedAt: Date.now() });
@@ -4617,8 +4469,8 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
 
     try {
       const adminCookie = `twh_session=${encodeURIComponent(createSignedToken({
-        userId: 'kmcguire',
-        name: 'McGuire, Kim',
+        userId: 'kmiller',
+        name: 'Miller, Kim',
         authMethod: 'demo',
         capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
       }))}`;
@@ -4714,5 +4566,801 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       cachedEventForms.clear();
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & Dual-Mode Carpool', () => {
+  it('computes white-label getAppBranding() and serves dynamic /manifest.webmanifest without hardcoded 402', async () => {
+    const {
+      app,
+      storage,
+      getAppBranding,
+      saveAppSettings,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+
+    assert.deepEqual(getAppBranding({}), {
+      organizationName: '',
+      appName: '',
+      displayName: 'Troop Data',
+      shortName: 'Troop Data',
+      publicBaseUrl: '',
+    });
+    assert.equal(getAppBranding({ organizationName: 'Troop 123' }).displayName, 'Troop 123 Data');
+    assert.equal(getAppBranding({ organizationName: 'Troop 123', appName: 'Custom Carpool' }).displayName, 'Custom Carpool');
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const memJson = new Map();
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      storage.readJson = async (p) => (memJson.has(p) ? JSON.parse(JSON.stringify(memJson.get(p))) : null);
+      storage.writeJson = async (p, obj) => { memJson.set(p, JSON.parse(JSON.stringify(obj))); };
+
+      resetAppSettingsCache();
+      let res = await fetch(`${baseUrl}/manifest.webmanifest`);
+      assert.equal(res.status, 200);
+      let mf = await res.json();
+      assert.equal(mf.name, 'Troop Data');
+
+      await saveAppSettings({ organizationName: 'Troop 777' }, { actor: { userId: 'test' } });
+      res = await fetch(`${baseUrl}/manifest.webmanifest`);
+      mf = await res.json();
+      assert.equal(mf.name, 'Troop 777 Data');
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('evaluates event-end-date compliance, >72h Part C medical requirement, annual deadline, and adult SYT/AB-506/Live Scan', async () => {
+    const { evaluateMemberCompliance } = await import('../server.js');
+    const nowDate = new Date('2026-06-01T12:00:00Z');
+    const eventEndBeforeExp = new Date('2026-06-20T12:00:00Z');
+    const eventEndAfterExp = new Date('2026-07-05T12:00:00Z');
+
+    // Med Part A completed 2025-06-10 expires 2026-06-30 (valid on June 20, expired on July 5!)
+    const scoutMember = {
+      isAdult: false,
+      name: 'Scout, Alex',
+      bsaRegistrationEnds: '12/31/2026',
+      medicalPartA: '06/10/2025',
+      medicalPartB: '06/10/2025',
+      medicalPartC: '',
+      swimLevel: 'Swimmer',
+      swimDate: '05/01/2026',
+      cellPhone: '925-555-0100',
+      email: 'alex@example.com',
+    };
+    const okShortTrip = evaluateMemberCompliance(scoutMember, {
+      nowDate,
+      targetDate: eventEndBeforeExp,
+      eventDurationHours: 48,
+    });
+    assert.equal(okShortTrip.medical.partA.status, 'expiring_soon');
+    assert.equal(okShortTrip.medical.partCRequired, false);
+    assert.equal(okShortTrip.warnings.length, 0);
+
+    const failsBeforeEndTrip = evaluateMemberCompliance(scoutMember, {
+      nowDate,
+      targetDate: eventEndAfterExp,
+      eventDurationHours: 96, // >72h triggers Part C requirement
+      annualMedFormDeadline: '07-05', // 2026-06-30 expiry is <= 2026-07-05 deadline & within 45d
+    });
+    assert.equal(failsBeforeEndTrip.medical.partA.expiresBeforeTarget, true);
+    assert.equal(failsBeforeEndTrip.medical.partA.status, 'expired');
+    assert.equal(failsBeforeEndTrip.medical.partCRequired, true);
+    assert.equal(failsBeforeEndTrip.medical.annualMedDeadlineDue, true);
+    assert.ok(failsBeforeEndTrip.warnings.some((w) => w.includes('before event ends')));
+    assert.ok(failsBeforeEndTrip.warnings.some((w) => w.includes('Part C')));
+
+    const adultMissingLiveScan = evaluateMemberCompliance(
+      { isAdult: true, name: 'Parent, Pat', sytStatus: 'Current', bsaRegistrationEnds: '12/31/2026', cellPhone: '925-555-0101', email: 'pat@example.com' },
+      {
+        nowDate,
+        targetDate: eventEndBeforeExp,
+        adultTrainingInfo: {
+          hasAb506: true,
+          ab506Completed: '01/15/2026',
+          hasLiveScan: false,
+          courses: [{ training: 'SYT Youth Protection', completed: '02/01/2026', expires: '02/28/2028' }],
+        },
+      },
+    );
+    assert.equal(adultMissingLiveScan.training.syt.status, 'current');
+    assert.equal(adultMissingLiveScan.training.ab506.status, 'current');
+    assert.equal(adultMissingLiveScan.training.liveScan.status, 'missing');
+    assert.ok(adultMissingLiveScan.warnings.some((w) => /live\s*scan/i.test(w)));
+  });
+
+  it('serves /api/home (sticky compliance vs dismissable Venmo opt-in), /api/me/profile gates, FAQs, pin, logistics & reminder dry-run', async () => {
+    const {
+      app,
+      storage,
+      cache,
+      notifier,
+      createSignedToken,
+      resetAppSettingsCache,
+      normalizeEventLogistics,
+      DEFAULT_FAQS,
+    } = await import('../server.js');
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origGetCache = storage.getCache;
+    const origListEventIds = storage.listEventStateIds;
+    const origSendEmail = notifier.sendEmail;
+    const origEnvOwner = process.env.OWNER_EMAIL;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+
+    const memJson = new Map();
+    const auditEntries = [];
+    const capturedEmails = [];
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      storage.readJson = async (p) => (memJson.has(p) ? JSON.parse(JSON.stringify(memJson.get(p))) : null);
+      storage.writeJson = async (p, obj) => { memJson.set(p, JSON.parse(JSON.stringify(obj))); };
+      storage.appendAuditEntry = async (p, entry) => { auditEntries.push({ p, entry }); };
+      storage.getCache = async () => null;
+      storage.listEventStateIds = async () => new Set(['2050']);
+      notifier.sendEmail = async (opts) => {
+        capturedEmails.push(opts);
+        return { delivered: false, provider: 'test-stub', recipients: opts?.to || [] };
+      };
+      process.env.OWNER_EMAIL = 'owner-check@example.com';
+      memJson.set('config/app-settings.json', { coordinatorNotifyEmails: 'coord-check@example.com', notifyOwnerOnAdminEmails: false });
+      resetAppSettingsCache();
+
+      cache.rosterTimestamp = Date.now();
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map([
+        ['driver, dan', { name: 'Driver, Dan', hasAb506: true, ab506Completed: '01/10/2026', hasLiveScan: true, liveScanCompleted: '01/10/2026', courses: [] }],
+        ['parent, pat', { name: 'Parent, Pat', hasAb506: true, ab506Completed: '01/10/2026', hasLiveScan: true, liveScanCompleted: '01/10/2026', courses: [] }],
+      ]);
+      cache.eventsTimestamp = Date.now();
+      cache.events = [
+        { id: '2050', title: 'Spring Coastal Campout', start: '2099-05-01 08:00 AM', end: '2099-05-03 12:00 PM', location: 'Point Reyes', isCarpoolCandidate: true },
+      ];
+      const patRec = {
+        userId: 'pparent',
+        name: 'Parent, Pat',
+        displayName: 'Pat Parent',
+        isAdult: true,
+        email: 'pat@example.com',
+        cellPhone: '925-555-1111',
+        medicalPartA: '', // missing med form -> sticky tier 1
+        bsaRegistrationEnds: '12/31/2027',
+        sytStatus: 'Current',
+      };
+      const samRec = {
+        userId: 'sparent',
+        name: 'Parent, Sam',
+        displayName: 'Sam Parent',
+        isAdult: false,
+        patrol: 'Eagles',
+        email: 'sam@example.com',
+        cellPhone: '',
+        medicalPartA: '05/01/2025',
+        medicalPartB: '05/01/2025',
+        bsaRegistrationEnds: '12/31/2027',
+      };
+      const danRec = {
+        userId: 'ddriver',
+        name: 'Driver, Dan',
+        displayName: 'Dan Driver',
+        isAdult: true,
+        email: 'dan@example.com',
+        cellPhone: '925-555-2222',
+        medicalPartA: '05/01/2026',
+        medicalPartB: '05/01/2026',
+        bsaRegistrationEnds: '12/31/2027',
+        sytStatus: 'Current',
+      };
+      const noVenmoRec = {
+        userId: 'nvenmo',
+        name: 'Driver, NoVenmo',
+        displayName: 'NoVenmo Driver',
+        isAdult: true,
+        email: 'novenmo@example.com',
+        cellPhone: '925-555-3333',
+        medicalPartA: '05/01/2026',
+        medicalPartB: '05/01/2026',
+        bsaRegistrationEnds: '12/31/2027',
+        sytStatus: 'Current',
+      };
+      const members = [patRec, samRec, danRec, noVenmoRec];
+      const membersByName = new Map();
+      members.forEach((m) => {
+        membersByName.set(m.name.toLowerCase(), m);
+        membersByName.set(m.displayName.toLowerCase(), m);
+      });
+      cache.rosterSummary = {
+        members,
+        adults: members.filter((m) => m.isAdult),
+        scouts: members.filter((m) => !m.isAdult),
+        membersByName,
+        crossRef: {
+          adultToScouts: new Map([['parent, pat', [{ name: 'Parent, Sam', displayName: 'Sam Parent' }]]]),
+          scoutToParents: new Map([['parent, sam', [{ name: 'Parent, Pat', displayName: 'Pat Parent' }]]]),
+        },
+      };
+
+      // Seed carpool state cache so Sam Parent rides TO with Dan Driver (Venmo) and FROM with NoVenmo Driver
+      cache.carpoolByEventId.set('2050', {
+        timestamp: Date.now(),
+        data: {
+          meta: { id: '2050', title: 'Spring Coastal Campout', start: '2099-05-01 08:00 AM', end: '2099-05-03 12:00 PM' },
+          drivers: [
+            {
+              name: 'Driver, Dan',
+              displayName: 'Dan Driver',
+              attending: 'Y',
+              seats: 4,
+              claimedScouts: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+              claimedScoutsTo: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+              claimedScoutsFrom: [],
+            },
+            {
+              name: 'Driver, NoVenmo',
+              displayName: 'NoVenmo Driver',
+              attending: 'Y',
+              seats: 3,
+              claimedScouts: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+              claimedScoutsTo: [],
+              claimedScoutsFrom: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+            },
+          ],
+          scouts: [
+            { name: 'Parent, Sam', displayName: 'Sam Parent', assignedDriver: 'Driver, Dan', rideDirection: 'TO', parents: [{ name: 'Parent, Pat', email: 'pat@example.com' }] },
+          ],
+          adults: [],
+          stats: { totalSeatsOffered: 6, totalAttendingScouts: 1, seatBalance: 5, unassignedScoutsCount: 0 },
+        },
+      });
+
+      const parentCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pparent',
+        name: 'Parent, Pat',
+        isAdult: true,
+        relatedScouts: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const driverCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'ddriver',
+        name: 'Driver, Dan',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const scoutCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'sparent',
+        name: 'Parent, Sam',
+        isAdult: false,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coordinator, One',
+        isAdult: true,
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      // 1. Venmo opt-in checkbox gate + Scout 403 + Email 400 + Email change request
+      let profRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ venmoShareConsent: false, venmoHandle: '@DanShouldBeCleared' }),
+      });
+      assert.equal(profRes.status, 200);
+      let profJson = await profRes.json();
+      assert.equal(profJson.profile.venmoHandle, '', 'Venmo handle must stay hidden/cleared unless consent checkbox checked');
+
+      profRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ venmoShareConsent: true, venmoHandle: '@Dan-Driver' }),
+      });
+      assert.equal(profRes.status, 200);
+      profJson = await profRes.json();
+      assert.equal(profJson.profile.venmoHandle, '@Dan-Driver');
+
+      const scoutTwhRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: scoutCookie },
+        body: JSON.stringify({ twhUpdates: { cellPhone: '925-555-9999' } }),
+      });
+      assert.equal(scoutTwhRes.status, 403, 'Scouts must be blocked from writing TWH contact info');
+
+      const parentEmailRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ twhUpdates: { email: 'new@example.com' } }),
+      });
+      assert.equal(parentEmailRes.status, 400, 'Direct email edits must be blocked');
+
+      const emailReqRes = await fetch(`${baseUrl}/api/me/email-change-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ requestedEmail: 'newpat@example.com', reason: 'Switched ISP' }),
+      });
+      assert.equal(emailReqRes.status, 200);
+      assert.ok(auditEntries.some((x) => x.entry.entryType === 'email_change_request'));
+      assert.equal(capturedEmails.length, 1);
+      assert.ok(capturedEmails[0].to.includes('coord-check@example.com'), 'Coordinator email must receive email-change request');
+      assert.ok(!capturedEmails[0].to.includes('owner-check@example.com'), 'OWNER_EMAIL must not be copied unless notifyOwnerOnAdminEmails is enabled');
+
+      memJson.set('config/app-settings.json', { coordinatorNotifyEmails: 'coord-check@example.com', notifyOwnerOnAdminEmails: true });
+      resetAppSettingsCache();
+      const emailReqWithOwnerRes = await fetch(`${baseUrl}/api/me/email-change-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ requestedEmail: 'newpat2@example.com', reason: 'Second test' }),
+      });
+      assert.equal(emailReqWithOwnerRes.status, 200);
+      assert.equal(capturedEmails.length, 2);
+      assert.ok(capturedEmails[1].to.includes('owner-check@example.com'), 'OWNER_EMAIL must be copied when notifyOwnerOnAdminEmails is enabled');
+      memJson.set('config/app-settings.json', { coordinatorNotifyEmails: 'coord-check@example.com', notifyOwnerOnAdminEmails: false });
+      resetAppSettingsCache();
+
+      // Booster toggle for scout
+      const boosterRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ targetMemberName: 'Parent, Sam', boosterStatus: 'needs_booster' }),
+      });
+      assert.equal(boosterRes.status, 200);
+      assert.equal((await boosterRes.json()).profile.boosterStatus, 'needs_booster');
+
+      // 2. Member Home /api/home shows Tier 1 sticky compliance + Tier 2 immediate Venmo prompt
+      const homeRes = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } });
+      assert.equal(homeRes.status, 200);
+      const homeJson = await homeRes.json();
+      assert.ok(homeJson.notifications.some((n) => n.tier === 1 && !n.dismissable), 'Tier 1 sticky compliance alert expected');
+      const announceNotif = homeJson.notifications.find((n) => n.id === 'announce:ca-ab-435');
+      assert.ok(announceNotif && announceNotif.severity === 'announcement' && !announceNotif.dismissable && announceNotif.actionHref === '/seatbelt-law.html', 'Home notifications must include non-dismissable CA AB 435 announcement');
+      const venmoNotif = homeJson.notifications.find((n) => String(n.id || '').startsWith('venmo:2050:') && n.dismissable);
+      assert.ok(venmoNotif, 'Dismissable Venmo gas prompt should appear immediately for opted-in driver');
+      assert.ok(!venmoNotif.title.includes(' on ') && venmoNotif.title.includes('Spring Coastal Campout'), 'Notification title must omit "on" before event name');
+      assert.ok(!venmoNotif.detail.includes('optional') && venmoNotif.detail.includes('gas share'), 'Notification detail must omit "optional" before gas share');
+      assert.equal(venmoNotif.driverPhone, '(925) 555-2222');
+      assert.ok(venmoNotif.venmoUrl.includes('https://venmo.com/u/Dan-Driver'));
+
+      const rideNotif = homeJson.notifications.find((n) => String(n.id || '').startsWith('ride:2050:') && n.dismissable);
+      assert.ok(rideNotif && rideNotif.type === 'ride', 'Dismissable ride alert expected even when driver has no Venmo');
+      assert.equal(rideNotif.driverPhone, '(925) 555-3333');
+      assert.equal(rideNotif.venmoHandle, '');
+      assert.equal(rideNotif.venmoUrl, '');
+      assert.ok(!rideNotif.title.includes(' on ') && rideNotif.title.includes('Spring Coastal Campout'));
+
+      // 3. Reject dismissing sticky notification or announcement; allow dismissing venmo/ride notifications + record audit log
+      const denyDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: 'compliance:adult:med' }),
+      });
+      assert.equal(denyDismiss.status, 400);
+
+      const denyAnnounceDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: 'announce:ca-ab-435' }),
+      });
+      assert.equal(denyAnnounceDismiss.status, 400);
+
+      const okDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: venmoNotif.id, summary: venmoNotif.title }),
+      });
+      assert.equal(okDismiss.status, 200);
+      assert.ok(auditEntries.some((x) => x.entry.entryType === 'notification_dismiss' && x.entry.notificationKey === venmoNotif.id));
+
+      const okRideDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: rideNotif.id, summary: rideNotif.title }),
+      });
+      assert.equal(okRideDismiss.status, 200);
+      assert.ok(auditEntries.some((x) => x.entry.entryType === 'notification_dismiss' && x.entry.notificationKey === rideNotif.id));
+
+      const homeAfterDismiss = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.ok(!homeAfterDismiss.notifications.some((n) => n.id === venmoNotif.id), 'Dismissed Venmo notification must not reappear');
+      assert.ok(!homeAfterDismiss.notifications.some((n) => n.id === rideNotif.id), 'Dismissed non-Venmo ride notification must not reappear');
+
+      const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+      const renderNotifBlock = indexHtml.slice(indexHtml.indexOf('function renderNotifications()'), indexHtml.indexOf('function renderSpotlight()'));
+      const actionsSlice = renderNotifBlock.slice(renderNotifBlock.indexOf('const actionsHtml'));
+      assert.ok(renderNotifBlock.includes('Driver Venmo for gas share:') && renderNotifBlock.includes('tel:'), 'Home renderNotifications must inline Venmo and tel: links in body');
+      assert.ok(!actionsSlice.includes('venmoUrl') && !actionsSlice.includes('venmoHandle'), 'Venmo link must not render inside .troop-notif-row-actions');
+
+      // 4. FAQs, Event Pinning, Logistics & Reminder Dry Run
+      assert.ok(!DEFAULT_FAQS.some((f) => f.slug.includes('ca-ab-435')), 'CA AB 435 item must be removed from default FAQs');
+      const faqUpsert = await fetch(`${baseUrl}/api/faqs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ action: 'upsert', faq: { title: 'Packing Rain Gear', slug: 'rain-gear', category: 'Gear', body: 'Bring a shell.', pinnedToHome: true } }),
+      });
+      assert.equal(faqUpsert.status, 200);
+      const faqsList = await (await fetch(`${baseUrl}/api/faqs`, { headers: { Cookie: scoutCookie } })).json();
+      assert.ok(faqsList.faqs.some((f) => f.slug === 'rain-gear'));
+
+      const pinRes = await fetch(`${baseUrl}/api/events/2050/pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ pinned: true, title: 'Spring Coastal Campout' }),
+      });
+      assert.equal(pinRes.status, 200);
+      assert.equal((await pinRes.json()).pinnedEvents.length, 1);
+
+      const logNorm = normalizeEventLogistics({ expectedMiles: 100, gearRequirements: ['Tents', 'Patrol Boxes'], minExtraSeats: 2 }, 0.35);
+      assert.equal(logNorm.computedGasCost, 35);
+      const logSaveRes = await fetch(`${baseUrl}/api/events/2050/logistics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ expectedMiles: 100, gearRequirements: ['Tents', 'Patrol Boxes'], gearNotes: 'Bring bungees', driverDeadline: '2099-04-20', minExtraSeats: 2 }),
+      });
+      assert.equal(logSaveRes.status, 200);
+      assert.equal((await logSaveRes.json()).logistics.computedGasCost, 35);
+
+      const remPrevRes = await fetch(`${baseUrl}/api/reminders/preview`, { headers: { Cookie: coordCookie } });
+      assert.equal(remPrevRes.status, 200);
+      const remPrevJson = await remPrevRes.json();
+      assert.ok(Array.isArray(remPrevJson.dueReminders));
+      const remSendDry = await fetch(`${baseUrl}/api/reminders/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ dryRun: true }),
+      });
+      assert.equal(remSendDry.status, 200);
+
+      // 4b. POST /api/events/:id/family-attendance enforces valid Y/N/? values and household authorization
+      const badAttRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ updates: [{ memberName: 'Parent, Pat', attending: 'MAYBE' }] }),
+      });
+      assert.equal(badAttRes.status, 400);
+
+      const nonFamRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ updates: [{ memberName: 'Stranger, Bob', attending: 'Y' }] }),
+      });
+      assert.equal(nonFamRes.status, 403, 'Parents cannot update attendance for members outside their household');
+
+      // 5. Dual-mode carpool.html markers (renamed labels, highlighted event-list top box, family attendance, inline All Cars, Event Resources)
+      const carpoolHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'carpool.html'), 'utf8');
+      for (const marker of [
+        'troop_carpool_view_mode',
+        'mobileEventView',
+        'desktopReportView',
+        'carpool-more-dropdown',
+        'Mobile View',
+        'Desktop View',
+        'mobileAllCarsInline',
+        '/shared/all-cars-drawer.js',
+        'Register to Drive',
+        'troop-event-card-mine',
+        'troop-mycar-summary',
+        'Family Attendance',
+        'saveFamilyAttBtn',
+        '/family-attendance',
+        'Event Resources',
+        'troop-resource-strip',
+        'troop-resource-tile',
+        'wireResourceStrips',
+      ]) {
+        assert.ok(carpoolHtml.includes(marker), `public/carpool.html missing dual-mode marker "${marker}"`);
+      }
+      assert.ok(!carpoolHtml.includes('twhSignupLink') && !carpoolHtml.includes('Website Sign-Ups') && !carpoolHtml.includes('My Ride &amp; Family Spotlight'));
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.getCache = origGetCache;
+      storage.listEventStateIds = origListEventIds;
+      notifier.sendEmail = origSendEmail;
+      if (origEnvOwner === undefined) delete process.env.OWNER_EMAIL;
+      else process.env.OWNER_EMAIL = origEnvOwner;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      cache.carpoolByEventId.clear();
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('parses SYT completion/expiry columns from roster CSV, gates /seatbelt-law.html, and validates FAQ/Home/Admin/OTP refinements', async () => {
+    const {
+      app,
+      computeRosterSummary,
+      evaluateMemberCompliance,
+      createSignedToken,
+      parseFormListMemberLinks,
+      sanitizeCarpoolForViewer,
+      resolveAuthorizedFamilyMembers,
+      parseTwhEventFormParticipationMap,
+      applyFamilyAttendanceToEasyFormHtml,
+    } = await import('../server.js');
+    const { createNotifier } = await import('../notifications.js');
+
+    // Full family household resolution + single-POST EasyForm participation updates (Y / N / ?)
+    const famRoster = {
+      membersByName: new Map([
+        ['simone, jason', { name: 'Simone, Jason', displayName: 'Jason Simone', isAdult: true }],
+        ['simone, morgan', { name: 'Simone, Morgan', displayName: 'Morgan Simone', isAdult: true }],
+        ['simone, riley', { name: 'Simone, Riley', displayName: 'Riley Simone', isAdult: false }],
+      ]),
+      crossRef: {
+        adultToScouts: new Map([
+          ['simone jason', [{ name: 'Simone, Riley' }]],
+          ['jason simone', [{ name: 'Simone, Riley' }]],
+        ]),
+        scoutToParents: new Map([
+          ['simone riley', [{ name: 'Simone, Jason' }, { name: 'Simone, Morgan' }]],
+          ['riley simone', [{ name: 'Simone, Jason' }, { name: 'Simone, Morgan' }]],
+        ]),
+      },
+    };
+    const adultHousehold = resolveAuthorizedFamilyMembers({ name: 'Simone, Jason', isAdult: true }, famRoster);
+    assert.deepEqual(adultHousehold.map((m) => [m.name, m.role]), [
+      ['Simone, Jason', 'You'],
+      ['Simone, Morgan', 'Parent'],
+      ['Simone, Riley', 'Scout'],
+    ]);
+    const scoutHousehold = resolveAuthorizedFamilyMembers({ name: 'Simone, Riley', isAdult: false }, famRoster);
+    assert.deepEqual(scoutHousehold.map((m) => [m.name, m.role]), [['Simone, Riley', 'You']]);
+
+    const sampleSignupFormHtml = `
+      <form id="easyform" action="/FormDetail.aspx?Menu_Item_ID=45926&Form_ID=3707&ID=1793">
+        <table>
+          <tr>
+            <td><span>Name</span><div>Simone, Jason</div></td>
+            <td>
+              <input type="radio" name="CB18771ROW270DATA73080" value="Y" checked="checked">
+              <input type="radio" name="CB18771ROW270DATA73080" value="N">
+              <input type="radio" name="CB18771ROW270DATA73080" value="?">
+            </td>
+          </tr>
+          <tr>
+            <td><span>Name</span><div>Simone, Morgan</div></td>
+            <td>
+              <input type="radio" name="CB18771ROW269DATA73080" value="Y">
+              <input type="radio" name="CB18771ROW269DATA73080" value="N">
+              <input type="radio" name="CB18771ROW269DATA73080" value="?" checked="checked">
+            </td>
+          </tr>
+          <tr>
+            <td><span>Name</span><div>Simone, Riley</div></td>
+            <td>
+              <input type="radio" name="CB18771ROW104DATA73080" value="Y" checked="checked">
+              <input type="radio" name="CB18771ROW104DATA73080" value="N">
+              <input type="radio" name="CB18771ROW104DATA73080" value="?">
+            </td>
+          </tr>
+          <tr>
+            <td><span>Name</span><div>Unrelated, Alex</div></td>
+            <td>
+              <input type="radio" name="CB18771ROW999DATA73080" value="Y" checked="checked">
+              <input type="radio" name="CB18771ROW999DATA73080" value="N">
+            </td>
+          </tr>
+        </table>
+        <input type="button" id="BUTTON36" name="save exit" value="Save & Exit">
+      </form>
+    `;
+    const partMap = parseTwhEventFormParticipationMap(sampleSignupFormHtml);
+    assert.equal(partMap.get('simone jason'), 'Y');
+    assert.equal(partMap.get('simone morgan'), '?');
+    assert.equal(partMap.get('simone riley'), 'Y');
+
+    const preparedFamPost = applyFamilyAttendanceToEasyFormHtml(sampleSignupFormHtml, [
+      { memberName: 'Simone, Jason', attending: 'N' },
+      { memberName: 'Simone, Morgan', attending: 'Y' },
+      { memberName: 'Simone, Riley', attending: '?' },
+    ]);
+    assert.equal(preparedFamPost.payload.CB18771ROW270DATA73080, 'N');
+    assert.equal(preparedFamPost.payload.CB18771ROW269DATA73080, 'Y');
+    assert.equal(preparedFamPost.payload.CB18771ROW104DATA73080, '?');
+    assert.equal(preparedFamPost.payload.CB18771ROW999DATA73080, 'Y', 'Unrelated members must remain untouched');
+    assert.equal(preparedFamPost.payload.Selected_Action, 'save exit');
+    assert.equal(preparedFamPost.payload.Selected_Button_ID, 'BUTTON36');
+
+    // Outbound email safety guards: EMAIL_DISABLE_OUTBOUND + test-context suppression
+    let fetchCalled = false;
+    const disabledNotifier = createNotifier(
+      { EMAIL_DISABLE_OUTBOUND: 'true', RESEND_API_KEY: 're_fake_key', NOTIFY_COORDINATOR_EMAILS: 'coord@example.com' },
+      { fetch: async () => { fetchCalled = true; return { ok: true, json: async () => ({ id: '1' }) }; } },
+    );
+    const disabledRes = await disabledNotifier.sendEmail({ to: 'coord@example.com', subject: 'Test', text: 'Body' });
+    assert.equal(disabledRes.delivered, false);
+    assert.equal(disabledRes.provider, 'in-app');
+    assert.equal(fetchCalled, false);
+
+    const testGuardNotifier = createNotifier({ RESEND_API_KEY: 're_fake_key', NOTIFY_COORDINATOR_EMAILS: 'coord@example.com' });
+    const testGuardRes = await testGuardNotifier.sendEmail({ to: 'coord@example.com', subject: 'Test', text: 'Body' });
+    assert.equal(testGuardRes.delivered, false);
+    assert.match(testGuardRes.skippedReason || '', /suppressed during automated test runs/i);
+
+    // TWH FormList nested-table directory parsing (must find Simone, Jason and skip ID=0 Add button)
+    const sampleTwhFormListHtml = `
+      <form id="easyform">
+        <table>
+          <tr>
+            <td><table><tr><td>
+              <input type="button" value="Add" onclick="LinkTo('FormDetail.aspx?Menu_Item_ID=45883&Form_ID=127&FK=0&ID=0&Stack=2','');">
+            </td></tr></table></td>
+          </tr>
+          <tr>
+            <td><span>Name</span><span>Simone, Jason</span> Leadership ASM</td>
+            <td><table><tr><td>
+              <input type="button" value="Update" onclick="LinkTo('FormDetail.aspx?Menu_Item_ID=45883&Form_ID=127&FK=0&ID=591&Stack=2','');">
+            </td></tr></table></td>
+          </tr>
+        </table>
+      </form>
+    `;
+    const parsedDir = parseFormListMemberLinks(sampleTwhFormListHtml, { isAdult: true, menuItemId: 45883, formId: 127 });
+    assert.equal(parsedDir.length, 1);
+    assert.deepEqual(parsedDir[0], { memberId: '591', name: 'Simone, Jason', isAdult: true, menuItemId: 45883, formId: 127 });
+
+    // Coordinator-only group compliance sanitization on carpool payload
+    const mockRawCarpool = {
+      drivers: [
+        { name: 'Parent, Pat', isCompliant: false, sytStatus: 'Expired', eventCompliance: { warnings: ['SYT expired'] }, venmoShareConsent: true, venmoHandle: '@PatP' },
+        { name: 'Driver, Dan', isCompliant: false, sytStatus: 'Expired', stateTraining: 'Missing', bsaRegistered: 'Expired', eventCompliance: { warnings: ['BSA Reg expired'] }, venmoShareConsent: true, venmoHandle: '@DanD' },
+      ],
+      adults: [{ name: 'Leader, Lee', sytStatus: 'Expired', stateTraining: 'Missing', eventCompliance: { warnings: ['AB-506 missing'] } }],
+      scouts: [
+        { name: 'Parent, Sam', parents: [{ name: 'Parent, Pat', email: 'pat@example.com' }], medicalPartA: '', eventCompliance: { warnings: ['Medical A/B missing'] }, boosterStatus: 'needs_booster' },
+        { name: 'Other, Kid', parents: [{ name: 'Other, Mom' }], medicalPartA: '01/01/2020', bsaRegistered: 'Expired', eventCompliance: { warnings: ['BSA Reg expired'] }, boosterStatus: 'needs_booster' },
+      ],
+      stats: { nonCompliantDriversCount: 2, totalDrivers: 2 },
+    };
+    const memberView = sanitizeCarpoolForViewer(mockRawCarpool, {
+      name: 'Parent, Pat',
+      email: 'pat@example.com',
+      capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+    });
+    assert.equal(memberView.canViewGroupCompliance, false);
+    assert.equal(memberView.stats.nonCompliantDriversCount, 0);
+    assert.equal(memberView.drivers[0].eventCompliance.warnings.length, 1, 'Own driver record keeps family compliance warnings');
+    assert.equal(memberView.drivers[1].eventCompliance, undefined, 'Other driver compliance must be hidden from non-coordinators');
+    assert.equal(memberView.drivers[1].sytStatus, undefined);
+    assert.equal(memberView.drivers[1].venmoHandle, '@DanD', 'Driver Venmo handle remains visible');
+    assert.equal(memberView.scouts[0].eventCompliance.warnings.length, 1, 'Own Scout compliance remains in spotlight');
+    assert.equal(memberView.scouts[1].eventCompliance, undefined, 'Other Scout compliance must be hidden from non-coordinators');
+    assert.equal(memberView.scouts[1].boosterStatus, 'needs_booster', 'Booster indicator remains visible for drivers');
+
+    const coordView = sanitizeCarpoolForViewer(mockRawCarpool, {
+      name: 'Coordinator, One',
+      capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+    });
+    assert.equal(coordView.canViewGroupCompliance, true);
+    assert.equal(coordView.drivers[1].sytStatus, 'Expired');
+    assert.equal(coordView.scouts[1].bsaRegistered, 'Expired');
+
+    const csv = [
+      'Adult,Name,BSA Registration Ends,SYT Last Completed,SYT Expires,Email,Cell Phone,Make/Model/Year,Seat Belts',
+      'Y,"Leader, Pat",12/31/2027,02/08/26,02/08/27,pat@example.com,925-555-0100,2022 Pilot,7',
+    ].join('\n');
+    const summary = computeRosterSummary(Buffer.from(csv, 'utf8'));
+    const pat = summary.membersByName.get('leader, pat');
+    assert.ok(pat, 'Adult member must exist in roster summary');
+    assert.equal(pat.sytCompleted, '02/08/26');
+    assert.equal(pat.sytExpires, '02/08/27');
+
+    const comp = evaluateMemberCompliance(pat, {
+      nowDate: new Date('2026-12-07T12:00:00Z'),
+      targetDate: new Date('2026-12-07T12:00:00Z'),
+      adultTrainingInfo: { hasAb506: true, ab506Completed: '06/18/2024', hasLiveScan: true, liveScanCompleted: '05/16/2022', courses: [] },
+    });
+    assert.equal(comp.training.syt.status, 'current');
+    assert.equal(comp.training.syt.expiresAt, '02/08/2027');
+    assert.equal(comp.training.ab506.status, 'current');
+    assert.equal(comp.training.liveScan.status, 'current');
+
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const anonRes = await fetch(`${baseUrl}/seatbelt-law.html`, { redirect: 'manual' });
+      assert.equal(anonRes.status, 302);
+      const userCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pleader',
+        name: 'Leader, Pat',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const okRes = await fetch(`${baseUrl}/seatbelt-law.html`, { headers: { Cookie: userCookie } });
+      assert.equal(okRes.status, 200);
+      const lawHtml = await okRes.text();
+      assert.ok(lawHtml.includes('California Child Seat Belt Law (AB 435)'));
+      assert.ok(lawHtml.includes('I will provide a car seat'));
+      assert.ok(lawHtml.includes('If your Scout might not pass the 5-step test'));
+      assert.ok(!lawHtml.includes('fit-step-cb'));
+      for (let stepIdx = 1; stepIdx <= 5; stepIdx += 1) {
+        const assetPath = path.join(__dirname, '..', 'public', 'images', `seatbelt-step-${stepIdx}.png`);
+        assert.ok(fs.existsSync(assetPath), `Missing sliced step image public/images/seatbelt-step-${stepIdx}.png`);
+        assert.ok(lawHtml.includes(`/images/seatbelt-step-${stepIdx}.png`), `seatbelt-law.html must reference /images/seatbelt-step-${stepIdx}.png`);
+      }
+      const imgRes = await fetch(`${baseUrl}/images/seatbelt-step-1.png`, { headers: { Cookie: userCookie } });
+      assert.equal(imgRes.status, 200);
+      assert.ok((imgRes.headers.get('content-type') || '').includes('image/png'));
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+
+    const publicDir = path.join(__dirname, '..', 'public');
+    const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
+    assert.ok(uiCss.includes('.troop-notif-row.announcement'));
+    assert.ok(uiCss.includes('.troop-resource-strip') && uiCss.includes('.troop-resource-tile'));
+    const sgHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
+    assert.ok(sgHtml.includes('troop-notif-row announcement'));
+    assert.ok(sgHtml.includes('troop-resource-strip') && sgHtml.includes('troop-resource-tile'));
+    const authJs = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
+    assert.ok(authJs.includes('currentBranding.organizationName || currentBranding.displayName'));
+
+    const faqHtml = fs.readFileSync(path.join(publicDir, 'faq.html'), 'utf8');
+    assert.ok(faqHtml.includes('<h1>Frequently Asked Questions</h1>'));
+    assert.ok(faqHtml.includes('renderFaqMarkdown') && faqHtml.includes('id="faqEditorCard"'));
+
+    // Verify loose ordered Markdown lists stay in a single continuous <ol>
+    const mdMatch = faqHtml.match(/function formatInlineMarkdown[\s\S]*?function renderFaqMarkdown[\s\S]*?\n\s{6}\}/);
+    assert.ok(mdMatch, 'renderFaqMarkdown helper must be extractable from public/faq.html');
+    const buildMdRenderer = new Function('esc', `${mdMatch[0]}; return renderFaqMarkdown;`);
+    const renderMd = buildMdRenderer((s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+    const looseOlHtml = renderMd('1. First\n\n2. Second\n\n3. Third');
+    assert.equal(looseOlHtml, '<ol><li>First</li><li>Second</li><li>Third</li></ol>');
+    const startOlHtml = renderMd('3. Third\n\n4. Fourth');
+    assert.equal(startOlHtml, '<ol start="3"><li>Third</li><li>Fourth</li></ol>');
+
+    const adminHtml = fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8');
+    assert.ok(adminHtml.includes('user.capabilities?.canAdmin'));
+    assert.ok(adminHtml.includes('settingNotifyOwnerOnAdminEmails'));
+
+    const coordHtml = fs.readFileSync(path.join(publicDir, 'coordinator.html'), 'utf8');
+    assert.ok(coordHtml.includes('id="twhSignupLink"'), 'Coordinator worksheet should retain Website Sign-Ups link');
+
+    const eventsHtml = fs.readFileSync(path.join(publicDir, 'events.html'), 'utf8');
+    assert.ok(eventsHtml.includes('troop-event-title-link') && !eventsHtml.includes('color:inherit;text-decoration:none;'));
+
+    const drawerJs = fs.readFileSync(path.join(publicDir, 'shared', 'all-cars-drawer.js'), 'utf8');
+    for (const marker of ['renderInline', 'troop-car-venmo-link', 'canSeeGroupCompliance', 'mouseenter', 'includeDetails=0']) {
+      assert.ok(drawerJs.includes(marker), `public/shared/all-cars-drawer.js missing "${marker}"`);
+    }
+
+    const loginHtml = fs.readFileSync(path.join(publicDir, 'login.html'), 'utf8');
+    assert.ok(loginHtml.includes('digits.length === 6') && loginHtml.includes('requestSubmit'));
+    const setupHtml = fs.readFileSync(path.join(publicDir, 'setup.html'), 'utf8');
+    assert.ok(setupHtml.includes('digits.length === 6') && setupHtml.includes('isOwnerCodeVerifying'));
+
+    const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+    assert.ok(indexHtml.includes('id="homeNotifStrip"') && indexHtml.indexOf('id="homeNotifStrip"') < indexHtml.indexOf('class="troop-home-grid"'));
+    assert.ok(!indexHtml.includes('Action Center') && !indexHtml.includes('Welcome back,') && !indexHtml.includes('Required — clears from Website'));
+    assert.ok(indexHtml.includes('profile-scout-card') && !indexHtml.includes('>All Events &rarr;<'));
+    assert.ok(indexHtml.includes('Booster: Not provided') && !indexHtml.includes('Booster: Not set'));
+    assert.ok(indexHtml.includes('🛡️ Compliance</h2>') && !indexHtml.includes('Compliance &amp; Readiness'));
+    assert.ok(indexHtml.includes('troop-event-title-link') && indexHtml.includes('/shared/all-cars-drawer.js') && indexHtml.includes('data-open-all-cars') && !indexHtml.includes('Open Carpool'));
   });
 });

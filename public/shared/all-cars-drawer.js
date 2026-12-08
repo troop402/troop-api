@@ -1,6 +1,6 @@
 /**
- * Shared "All Cars" slide-over / bottom-sheet drawer + clickable Person Contact Popover.
- * Used on both the Events Home page (async fetch) and the My Car wizard (instant preloaded data).
+ * Shared "All Cars" slide-over / bottom-sheet drawer + inline mobile renderer + hover/tap Person Contact Popover.
+ * Used across Events Home, My Car wizard (drawer), and Event Carpool Mobile View (inline parity).
  */
 (function () {
   if (window.TroopAllCarsDrawer) return;
@@ -16,7 +16,8 @@
       .replace(/"/g, '&quot;');
   };
 
-  let mounted = false;
+  let drawerMounted = false;
+  let popoverMounted = false;
   let backdropEl = null;
   let titleEl = null;
   let bodyEl = null;
@@ -25,6 +26,7 @@
   let popNameEl = null;
   let popRoleEl = null;
   let popBodyEl = null;
+  let popHoverTimer = null;
 
   let activeData = null;
   let activeUser = null;
@@ -56,22 +58,24 @@
     );
   }
 
-  function canonicalizeRider(nm) {
+  function canonicalizeRider(nm, data) {
     const clean = String(nm || '').trim();
     if (!clean) return '';
-    const sc = (activeData?.scouts || []).find((s) => samePerson(s.name, clean));
+    const d = data || activeData;
+    const sc = (d?.scouts || []).find((s) => samePerson(s.name, clean));
     if (sc) return sc.name;
-    const ad = (activeData?.adults || []).find((a) => samePerson(a.name, clean));
+    const ad = (d?.adults || []).find((a) => samePerson(a.name, clean));
     if (ad) return ad.name;
-    const rm = (activeData?.roster || []).find((r) => samePerson(r.name, clean));
+    const rm = (d?.roster || []).find((r) => samePerson(r.name, clean));
     if (rm) return rm.name;
     return clean;
   }
 
-  function compactName(fullName) {
+  function compactName(fullName, data) {
     if (!fullName) return '';
-    const canon = canonicalizeRider(fullName);
-    const nm = activeData?.nameMap?.[canon] || activeData?.nameMap?.[fullName];
+    const d = data || activeData;
+    const canon = canonicalizeRider(fullName, d);
+    const nm = d?.nameMap?.[canon] || d?.nameMap?.[fullName];
     if (typeof nm === 'string' && nm.trim()) return nm.trim();
     if (nm && typeof nm === 'object') {
       const s = nm.compact || nm.short || nm.shortName || nm.display || nm.displayName || '';
@@ -82,12 +86,12 @@
     return p.last ? `${p.first} ${p.last[0]}.` : p.first;
   }
 
-  function getDriverLegRiders(drv, leg) {
+  function getDriverLegRiders(drv, leg, data) {
     if (!drv) return [];
     const raw = leg === 'FROM'
       ? (drv.claimedRidersFrom || drv.claimedScoutsFrom || drv.assignedScoutsFrom || [])
       : (drv.claimedRidersTo || drv.claimedScoutsTo || drv.assignedScoutsTo || []);
-    return raw.map((s) => canonicalizeRider(typeof s === 'string' ? s : (s?.name || s?.originalName || s?.matchedName || ''))).filter(Boolean);
+    return raw.map((s) => canonicalizeRider(typeof s === 'string' ? s : (s?.name || s?.originalName || s?.matchedName || ''), data)).filter(Boolean);
   }
 
   function getDriverPassengerSeats(drv) {
@@ -99,10 +103,46 @@
     return 0;
   }
 
+  function canSeeGroupCompliance(data, user) {
+    return Boolean(user?.capabilities?.canCoordinate || user?.capabilities?.canAdmin || user?.canCoordinate || user?.isSiteAdmin || data?.canViewGroupCompliance);
+  }
+
+  function buildComplianceWarningHtml(drv, showCompliance) {
+    if (!showCompliance) return '';
+    const warnings = Array.isArray(drv?.eventCompliance?.warnings) ? drv.eventCompliance.warnings : [];
+    const pills = warnings.map((w) => {
+      const isDanger = /expired|missing/i.test(w) && !/before event ends/i.test(w);
+      const cls = isDanger ? 'troop-pill troop-pill-danger' : 'troop-pill troop-pill-warn';
+      return `<span class="${cls}" style="font-size:0.71rem;" title="${esc(w)}">⚠ ${esc(w)}</span>`;
+    });
+    if (drv?.isCompliant === false && pills.length === 0) {
+      pills.push('<span class="troop-pill troop-pill-danger" style="font-size:0.71rem;">⚠ Safety Non-Compliant</span>');
+    }
+    return pills.length ? `<div class="troop-car-compliance">${pills.join('')}</div>` : '';
+  }
+
+  function buildVenmoBadgeHtml(drv) {
+    if (!drv?.venmoShareConsent || !drv?.venmoHandle) return '';
+    const h = String(drv.venmoHandle).replace(/^@+/, '').trim();
+    if (!h) return '';
+    return `<a href="https://venmo.com/u/${encodeURIComponent(h)}" target="_blank" rel="noopener" class="troop-car-venmo-link" title="Driver opted in to share Venmo for gas reimbursement">💳 @${esc(h)}</a>`;
+  }
+
   function closePersonPop() {
+    if (popHoverTimer) {
+      clearTimeout(popHoverTimer);
+      popHoverTimer = null;
+    }
     if (!personPopEl) return;
     personPopEl.classList.remove('open');
     personPopEl.setAttribute('aria-hidden', 'true');
+  }
+
+  function scheduleClosePersonPop() {
+    if (popHoverTimer) clearTimeout(popHoverTimer);
+    popHoverTimer = setTimeout(() => {
+      closePersonPop();
+    }, 180);
   }
 
   function closeDrawer() {
@@ -110,19 +150,22 @@
     if (backdropEl) backdropEl.classList.remove('open');
   }
 
-  function findPersonDetails(name, kindHint) {
-    const drv = (activeData?.drivers || []).find((d) => samePerson(d.name, name));
-    const sc = (activeData?.scouts || []).find((s) => samePerson(s.name, name));
-    const ad = (activeData?.adults || []).find((a) => samePerson(a.name, name));
+  function findPersonDetails(name, kindHint, data) {
+    const d = data || activeData;
+    const drv = (d?.drivers || []).find((x) => samePerson(x.name, name));
+    const sc = (d?.scouts || []).find((s) => samePerson(s.name, name));
+    const ad = (d?.adults || []).find((a) => samePerson(a.name, name));
 
     if (kindHint === 'driver' && drv) {
       const phones = [drv.cellPhone, drv.homePhone, drv.phone].filter(Boolean);
+      const veh = drv.registeredVehicle || drv.vehicle || '';
       return {
         name: drv.name,
         role: `Driver${drv.attending === 'N' ? ' • Not Attending' : ' • Adult'}`,
         phones: Array.from(new Set(phones)),
         email: drv.email || '',
-        extra: [drv.vehicle ? `🚗 ${drv.vehicle}` : '', drv.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
+        venmoHandle: (drv.venmoShareConsent && drv.venmoHandle) ? drv.venmoHandle : '',
+        extra: [veh ? `🚗 ${veh}` : '', drv.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
       };
     }
     if (sc) {
@@ -132,7 +175,9 @@
         role: `Scout${sc.patrol ? ` • ${sc.patrol}` : ''}`,
         phones: Array.from(new Set(phones)),
         email: sc.parentEmail || sc.email || '',
+        venmoHandle: '',
         extra: [
+          sc.boosterStatus === 'needs_booster' ? '🪑 Booster / car seat noted (CA AB 435)' : '',
           sc.parentNames ? `👨‍👩‍👧 Parent: ${sc.parentNames}` : '',
           sc.rideStatus === 'unassigned' ? '⚠️ Needs a ride' : (sc.assignedDriver ? `🚗 With ${sc.assignedDriver}` : ''),
         ].filter(Boolean),
@@ -141,88 +186,155 @@
     if (drv || ad) {
       const p = drv || ad;
       const phones = [p.cellPhone, p.homePhone, p.phone].filter(Boolean);
+      const veh = p.registeredVehicle || p.vehicle || '';
       return {
         name: p.name,
         role: drv ? 'Driver • Adult' : 'Adult',
         phones: Array.from(new Set(phones)),
         email: p.email || '',
-        extra: p.vehicle ? [`🚗 ${p.vehicle}`] : [],
+        venmoHandle: (p.venmoShareConsent && p.venmoHandle) ? p.venmoHandle : '',
+        extra: veh ? [`🚗 ${veh}`] : [],
       };
     }
-    return { name, role: 'Member', phones: [], email: '', extra: [] };
+    return { name, role: 'Member', phones: [], email: '', venmoHandle: '', extra: [] };
   }
 
-  function openPersonPop(targetEl, name, kindHint) {
-    const info = findPersonDetails(name, kindHint);
+  function ensurePopoverMounted() {
+    if (popoverMounted) return;
+    popoverMounted = true;
+    const popWrap = document.createElement('div');
+    popWrap.innerHTML = `
+      <div class="troop-person-pop" id="troopSharedPersonPop" role="dialog" aria-hidden="true">
+        <div class="troop-person-pop-head">
+          <div>
+            <div class="troop-person-pop-name" id="troopSharedPopName"></div>
+            <div class="troop-person-pop-role" id="troopSharedPopRole"></div>
+          </div>
+          <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="troopSharedPopClose" aria-label="Close">✕</button>
+        </div>
+        <div class="troop-person-pop-body" id="troopSharedPopBody"></div>
+      </div>
+    `;
+    document.body.appendChild(popWrap.firstElementChild);
+
+    personPopEl = document.getElementById('troopSharedPersonPop');
+    popNameEl = document.getElementById('troopSharedPopName');
+    popRoleEl = document.getElementById('troopSharedPopRole');
+    popBodyEl = document.getElementById('troopSharedPopBody');
+
+    document.getElementById('troopSharedPopClose')?.addEventListener('click', closePersonPop);
+    personPopEl?.addEventListener('mouseenter', () => {
+      if (popHoverTimer) {
+        clearTimeout(popHoverTimer);
+        popHoverTimer = null;
+      }
+    });
+    personPopEl?.addEventListener('mouseleave', scheduleClosePersonPop);
+    document.addEventListener('click', (e) => {
+      if (personPopEl && personPopEl.classList.contains('open') && !personPopEl.contains(e.target) && !e.target.closest('[data-pop-person]')) {
+        closePersonPop();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && personPopEl && personPopEl.classList.contains('open')) {
+        closePersonPop();
+      }
+    });
+  }
+
+  function openPersonPop(targetEl, name, kindHint, data) {
+    ensurePopoverMounted();
+    if (popHoverTimer) {
+      clearTimeout(popHoverTimer);
+      popHoverTimer = null;
+    }
+    const info = findPersonDetails(name, kindHint, data);
     popNameEl.textContent = info.name;
     popRoleEl.textContent = info.role;
     const lines = [];
     if (info.phones.length) {
-      lines.push(info.phones.map((ph) => `<div>📞 <a href="tel:${esc(ph.replace(/[^0-9+]/g, ''))}" style="color:var(--t402-primary);text-decoration:none;font-weight:600;">${esc(ph)}</a></div>`).join(''));
+      lines.push(info.phones.map((ph) => `<div>📞 <a href="tel:${esc(ph.replace(/[^0-9+]/g, ''))}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;">${esc(ph)}</a></div>`).join(''));
     }
     if (info.email) {
-      lines.push(`<div>✉️ <a href="mailto:${esc(info.email)}" style="color:var(--t402-primary);text-decoration:none;font-weight:600;word-break:break-all;">${esc(info.email)}</a></div>`);
+      lines.push(`<div>✉️ <a href="mailto:${esc(info.email)}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;word-break:break-all;">${esc(info.email)}</a></div>`);
     }
-    if (!info.phones.length && !info.email) {
-      lines.push('<div style="color:var(--t402-muted);font-style:italic;">No phone or email on file.</div>');
+    if (info.venmoHandle) {
+      const h = String(info.venmoHandle).replace(/^@+/, '').trim();
+      if (h) {
+        lines.push(`<div>💳 <a href="https://venmo.com/u/${encodeURIComponent(h)}" target="_blank" rel="noopener" style="color:var(--troop-primary);text-decoration:none;font-weight:700;">Venmo (@${esc(h)}) ↗</a></div>`);
+      }
+    }
+    if (!info.phones.length && !info.email && !info.venmoHandle) {
+      lines.push('<div style="color:var(--troop-muted);font-style:italic;">No phone or email on file.</div>');
     }
     if (info.extra.length) {
-      lines.push(`<div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--t402-border);font-size:0.78rem;color:#334155;">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
+      lines.push(`<div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--troop-border);font-size:0.78rem;color:#334155;">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
     }
     popBodyEl.innerHTML = lines.join('');
 
     const rect = targetEl.getBoundingClientRect();
     personPopEl.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 292))}px`;
-    personPopEl.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 190))}px`;
+    personPopEl.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 210))}px`;
     personPopEl.classList.add('open');
     personPopEl.setAttribute('aria-hidden', 'false');
   }
 
-  function renderRiderPillsHtml(names, openCount) {
-    const pills = names.map((nm) => `<button type="button" class="t402-rider-pill" data-pop-person="${esc(nm)}" data-pop-kind="rider">${esc(compactName(nm))}</button>`);
-    if (openCount > 0) pills.push(`<span class="t402-rider-pill-open">+${openCount} open</span>`);
-    if (!pills.length) return '<span style="font-size:0.78rem;color:var(--t402-muted);font-style:italic;">No riders assigned</span>';
+  function renderRiderPillsHtml(names, openCount, data) {
+    const scouts = data?.scouts || [];
+    const pills = names.map((nm) => {
+      const sc = scouts.find((s) => samePerson(s.name, nm));
+      const bIcon = sc?.boosterStatus === 'needs_booster' ? ' 🪑' : '';
+      return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(nm)}" data-pop-kind="rider">${esc(compactName(nm, data))}${bIcon}</button>`;
+    });
+    if (openCount > 0) pills.push(`<span class="troop-rider-pill-open">+${openCount} open</span>`);
+    if (!pills.length) return '<span style="font-size:0.78rem;color:var(--troop-muted);font-style:italic;">No riders assigned</span>';
     return pills.join('');
   }
 
-  function renderBody() {
-    if (!bodyEl || !activeData) return;
-    const drivers = activeData.drivers || [];
-    const scouts = activeData.scouts || [];
-    const me = activeUser?.name || '';
+  function mountAndRenderAllCars(containerEl, state) {
+    if (!containerEl || !state?.data) return;
+    ensurePopoverMounted();
+    const { data, user } = state;
+    const filterVal = state.filter || 'all';
+    const drivers = data.drivers || [];
+    const scouts = data.scouts || [];
+    const me = user?.name || '';
+    const showCompliance = canSeeGroupCompliance(data, user);
+
     const needsRide = scouts.filter((s) => s.attending !== 'N' && (s.rideStatus === 'unassigned' || !s.assignedDriverTo || !s.assignedDriverFrom));
     const openDrivers = drivers.filter((d) => {
       const seats = getDriverPassengerSeats(d);
-      const oTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - getDriverLegRiders(d, 'TO').length);
-      const oFrom = d.openSeatsFrom !== undefined ? d.openSeatsFrom : Math.max(0, seats - getDriverLegRiders(d, 'FROM').length);
+      const oTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - getDriverLegRiders(d, 'TO', data).length);
+      const oFrom = d.openSeatsFrom !== undefined ? d.openSeatsFrom : Math.max(0, seats - getDriverLegRiders(d, 'FROM', data).length);
       return oTo > 0 || oFrom > 0;
     });
 
     const filterBar = `
-      <div class="t402-seg-group t402-seg-group-full" id="t402AllCarsFilterSeg" style="margin-bottom:0.85rem;">
-        <button type="button" class="t402-seg-btn ${activeFilter === 'all' ? 'active' : ''}" data-pfilter="all">🚘 All (${drivers.length})</button>
-        <button type="button" class="t402-seg-btn ${activeFilter === 'open' ? 'active' : ''}" data-pfilter="open">🟢 Open (${openDrivers.length})</button>
-        <button type="button" class="t402-seg-btn ${activeFilter === 'needs' ? 'active' : ''}" data-pfilter="needs">⚠️ Needs Ride (${needsRide.length})</button>
+      <div class="troop-seg-group troop-seg-group-full" data-all-cars-filter style="margin-bottom:0.85rem;">
+        <button type="button" class="troop-seg-btn ${filterVal === 'all' ? 'active' : ''}" data-pfilter="all">🚘 All (${drivers.length})</button>
+        <button type="button" class="troop-seg-btn ${filterVal === 'open' ? 'active' : ''}" data-pfilter="open">🟢 Open (${openDrivers.length})</button>
+        <button type="button" class="troop-seg-btn ${filterVal === 'needs' ? 'active' : ''}" data-pfilter="needs">⚠️ Needs Ride (${needsRide.length})</button>
       </div>
     `;
 
     let bodyHtml = '';
-    if (activeFilter === 'needs') {
+    if (filterVal === 'needs') {
       bodyHtml = !needsRide.length
-        ? '<div class="t402-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
-        : `<div style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.6rem;">Tap any scout for parent contact info:</div>
-           <div class="t402-rider-pills">${needsRide.map((s) => {
+        ? '<div class="troop-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
+        : `<div style="font-size:0.8rem;color:var(--troop-muted);margin-bottom:0.6rem;">Hover or tap any scout for parent contact info:</div>
+           <div class="troop-rider-pills">${needsRide.map((s) => {
              const tag = (!s.assignedDriverTo && !s.assignedDriverFrom) ? '' : (!s.assignedDriverTo ? ' (TO)' : ' (FROM)');
-             return `<button type="button" class="t402-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name))}${esc(tag)}</button>`;
+             const bIcon = s.boosterStatus === 'needs_booster' ? ' 🪑' : '';
+             return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name, data))}${esc(tag)}${bIcon}</button>`;
            }).join('')}</div>`;
     } else {
-      const visible = activeFilter === 'open' ? openDrivers : drivers;
+      const visible = filterVal === 'open' ? openDrivers : drivers;
       bodyHtml = !visible.length
-        ? '<div style="color:var(--t402-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
+        ? '<div style="color:var(--troop-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
         : visible.map((d) => {
           const isMe = samePerson(d.name, me);
-          const toN = getDriverLegRiders(d, 'TO');
-          const fromN = getDriverLegRiders(d, 'FROM');
+          const toN = getDriverLegRiders(d, 'TO', data);
+          const fromN = getDriverLegRiders(d, 'FROM', data);
           const seats = getDriverPassengerSeats(d);
           const openTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - toN.length);
           const openFrom = d.openSeatsFrom !== undefined ? d.openSeatsFrom : Math.max(0, seats - fromN.length);
@@ -231,30 +343,40 @@
           const isFromOnly = /^from(\s*only)?$/i.test(dir);
           const same = !isToOnly && !isFromOnly && toN.length === fromN.length && toN.every((n, i) => samePerson(n, fromN[i])) && openTo === openFrom;
           const icon = isToOnly ? '➡️' : (isFromOnly ? '⬅️' : '🚗');
-          const cardCls = ['t402-car-card', isMe ? 'is-me' : '', !same ? 't402-car-card-split' : ''].filter(Boolean).join(' ');
+          const cardCls = ['troop-car-card', isMe ? 'is-me' : '', !same ? 'troop-car-card-split' : ''].filter(Boolean).join(' ');
           const pill = isToOnly
-            ? '<span class="t402-car-seat-pill is-split">➡️ To Only</span>'
+            ? '<span class="troop-car-seat-pill is-split">➡️ To Only</span>'
             : (isFromOnly
-              ? '<span class="t402-car-seat-pill is-split">⬅️ From Only</span>'
+              ? '<span class="troop-car-seat-pill is-split">⬅️ From Only</span>'
               : (!same
-                ? '<span class="t402-car-seat-pill is-split">⇄ Split</span>'
-                : (openTo > 0 ? `<span class="t402-car-seat-pill has-open">${openTo} open</span>` : '<span class="t402-car-seat-pill">Full</span>')));
+                ? '<span class="troop-car-seat-pill is-split">⇄ Split</span>'
+                : (openTo > 0 ? `<span class="troop-car-seat-pill has-open">${openTo} open</span>` : '<span class="troop-car-seat-pill">Full</span>')));
+
+          const venmoHtml = buildVenmoBadgeHtml(d);
+          const veh = d.registeredVehicle || d.vehicle || '';
+          const subParts = [];
+          if (veh) subParts.push(`<span>🚗 ${esc(veh)}</span>`);
+          const sublineHtml = subParts.length ? `<div class="troop-car-subline">${subParts.join('')}</div>` : '';
+          const compHtml = buildComplianceWarningHtml(d, showCompliance);
 
           return `
             <div class="${cardCls}">
-              <div class="t402-car-cap" aria-hidden="true">${icon}</div>
-              <div class="t402-car-main">
-                <div class="t402-car-head">
-                  <div class="t402-car-driver">
-                    <button type="button" class="t402-person-btn" data-pop-person="${esc(d.name)}" data-pop-kind="driver">${esc(compactName(d.name))}${isMe ? ' (You)' : ''}</button>
+              <div class="troop-car-cap" aria-hidden="true">${icon}</div>
+              <div class="troop-car-main">
+                <div class="troop-car-head">
+                  <div class="troop-car-driver">
+                    <button type="button" class="troop-person-btn" data-pop-person="${esc(d.name)}" data-pop-kind="driver">${esc(compactName(d.name, data))}${isMe ? ' (You)' : ''}</button>
+                    ${venmoHtml}
                   </div>
                   ${pill}
                 </div>
+                ${sublineHtml}
+                ${compHtml}
                 ${same
-                  ? `<div class="t402-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div>`
-                  : `<div class="t402-leg-rows">
-                       ${!isFromOnly ? `<div class="t402-leg-row"><span class="t402-leg-tag to">TO</span><div class="t402-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div></div>` : ''}
-                       ${!isToOnly ? `<div class="t402-leg-row"><span class="t402-leg-tag from">FROM</span><div class="t402-rider-pills">${renderRiderPillsHtml(fromN, openFrom)}</div></div>` : ''}
+                  ? `<div class="troop-rider-pills">${renderRiderPillsHtml(toN, openTo, data)}</div>`
+                  : `<div class="troop-leg-rows">
+                       ${!isFromOnly ? `<div class="troop-leg-row"><span class="troop-leg-tag to">TO</span><div class="troop-rider-pills">${renderRiderPillsHtml(toN, openTo, data)}</div></div>` : ''}
+                       ${!isToOnly ? `<div class="troop-leg-row"><span class="troop-leg-tag from">FROM</span><div class="troop-rider-pills">${renderRiderPillsHtml(fromN, openFrom, data)}</div></div>` : ''}
                      </div>`
                 }
               </div>
@@ -263,84 +385,95 @@
         }).join('');
     }
 
-    bodyEl.innerHTML = filterBar + bodyHtml;
-    bodyEl.querySelectorAll('#t402AllCarsFilterSeg .t402-seg-btn').forEach((btn) => {
+    containerEl.innerHTML = filterBar + bodyHtml;
+    containerEl.querySelectorAll('[data-all-cars-filter] .troop-seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        activeFilter = btn.getAttribute('data-pfilter') || 'all';
+        state.filter = btn.getAttribute('data-pfilter') || 'all';
         closePersonPop();
-        renderBody();
+        mountAndRenderAllCars(containerEl, state);
       });
     });
-    bodyEl.querySelectorAll('[data-pop-person]').forEach((btn) => {
+    containerEl.querySelectorAll('[data-pop-person]').forEach((btn) => {
+      const pName = btn.getAttribute('data-pop-person');
+      const pKind = btn.getAttribute('data-pop-kind');
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        openPersonPop(btn, btn.getAttribute('data-pop-person'), btn.getAttribute('data-pop-kind'));
+        openPersonPop(btn, pName, pKind, data);
+      });
+      btn.addEventListener('mouseenter', () => {
+        if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
+          openPersonPop(btn, pName, pKind, data);
+        }
+      });
+      btn.addEventListener('mouseleave', () => {
+        if (window.matchMedia && window.matchMedia('(hover: hover)').matches) {
+          scheduleClosePersonPop();
+        }
       });
     });
   }
 
-  function ensureMounted() {
-    if (mounted) return;
-    mounted = true;
+  function renderBody() {
+    if (!bodyEl || !activeData) return;
+    mountAndRenderAllCars(bodyEl, {
+      data: activeData,
+      user: activeUser,
+      get filter() { return activeFilter; },
+      set filter(v) { activeFilter = v; },
+    });
+  }
+
+  function ensureDrawerMounted() {
+    ensurePopoverMounted();
+    if (drawerMounted) return;
+    drawerMounted = true;
 
     const wrap = document.createElement('div');
     wrap.innerHTML = `
-      <div class="t402-drawer-backdrop" id="t402SharedAllCarsBackdrop" role="dialog" aria-modal="true" aria-labelledby="t402SharedAllCarsTitle">
-        <div class="t402-drawer">
-          <div class="t402-drawer-handle"></div>
-          <div class="t402-drawer-header">
-            <h3 class="t402-drawer-title" id="t402SharedAllCarsTitle">🚗🚗 All Cars</h3>
-            <button type="button" class="t402-btn t402-btn-ghost" id="t402SharedAllCarsClose" aria-label="Close">✕</button>
+      <div class="troop-drawer-backdrop" id="troopSharedAllCarsBackdrop" role="dialog" aria-modal="true" aria-labelledby="troopSharedAllCarsTitle">
+        <div class="troop-drawer">
+          <div class="troop-drawer-handle"></div>
+          <div class="troop-drawer-header">
+            <h3 class="troop-drawer-title" id="troopSharedAllCarsTitle">🚗🚗 All Cars</h3>
+            <button type="button" class="troop-btn troop-btn-ghost" id="troopSharedAllCarsClose" aria-label="Close">✕</button>
           </div>
-          <div class="t402-drawer-body" id="t402SharedAllCarsBody"></div>
-          <div class="t402-drawer-footer">
-            <a id="t402SharedAllCarsReportLink" href="/carpool.html" class="t402-btn t402-btn-secondary">Event Carpool Report ↗</a>
-            <button type="button" class="t402-btn t402-btn-primary" id="t402SharedAllCarsDone">Done</button>
+          <div class="troop-drawer-body" id="troopSharedAllCarsBody"></div>
+          <div class="troop-drawer-footer">
+            <a id="troopSharedAllCarsReportLink" href="/carpool.html" class="troop-btn troop-btn-secondary">Event Carpool ↗</a>
+            <button type="button" class="troop-btn troop-btn-primary" id="troopSharedAllCarsDone">Done</button>
           </div>
         </div>
-      </div>
-
-      <div class="t402-person-pop" id="t402SharedPersonPop" role="dialog" aria-hidden="true">
-        <div class="t402-person-pop-head">
-          <div>
-            <div class="t402-person-pop-name" id="t402SharedPopName"></div>
-            <div class="t402-person-pop-role" id="t402SharedPopRole"></div>
-          </div>
-          <button type="button" class="t402-btn t402-btn-ghost" id="t402SharedPopClose" style="padding:0.15rem 0.45rem;" aria-label="Close">✕</button>
-        </div>
-        <div class="t402-person-pop-body" id="t402SharedPopBody"></div>
       </div>
     `;
-    document.body.appendChild(wrap);
+    document.body.appendChild(wrap.firstElementChild);
 
-    backdropEl = document.getElementById('t402SharedAllCarsBackdrop');
-    titleEl = document.getElementById('t402SharedAllCarsTitle');
-    bodyEl = document.getElementById('t402SharedAllCarsBody');
-    fullLinkEl = document.getElementById('t402SharedAllCarsReportLink');
-    personPopEl = document.getElementById('t402SharedPersonPop');
-    popNameEl = document.getElementById('t402SharedPopName');
-    popRoleEl = document.getElementById('t402SharedPopRole');
-    popBodyEl = document.getElementById('t402SharedPopBody');
+    backdropEl = document.getElementById('troopSharedAllCarsBackdrop');
+    titleEl = document.getElementById('troopSharedAllCarsTitle');
+    bodyEl = document.getElementById('troopSharedAllCarsBody');
+    fullLinkEl = document.getElementById('troopSharedAllCarsReportLink');
 
-    document.getElementById('t402SharedAllCarsClose')?.addEventListener('click', closeDrawer);
-    document.getElementById('t402SharedAllCarsDone')?.addEventListener('click', closeDrawer);
+    document.getElementById('troopSharedAllCarsClose')?.addEventListener('click', closeDrawer);
+    document.getElementById('troopSharedAllCarsDone')?.addEventListener('click', closeDrawer);
     backdropEl.addEventListener('click', (e) => { if (e.target === backdropEl) closeDrawer(); });
-    document.getElementById('t402SharedPopClose')?.addEventListener('click', closePersonPop);
-    document.addEventListener('click', (e) => {
-      if (personPopEl && personPopEl.classList.contains('open') && !personPopEl.contains(e.target) && !e.target.closest('[data-pop-person]')) {
-        closePersonPop();
-      }
-    });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        if (personPopEl && personPopEl.classList.contains('open')) closePersonPop();
-        else if (backdropEl && backdropEl.classList.contains('open')) closeDrawer();
+      if (e.key === 'Escape' && (!personPopEl || !personPopEl.classList.contains('open')) && backdropEl && backdropEl.classList.contains('open')) {
+        closeDrawer();
       }
     });
   }
 
+  function renderInline(containerEl, { carpoolData, currentUser } = {}) {
+    if (!containerEl || !carpoolData) return;
+    const state = {
+      data: carpoolData,
+      user: currentUser || null,
+      filter: 'all',
+    };
+    mountAndRenderAllCars(containerEl, state);
+  }
+
   async function open({ eventId, eventTitle, carpoolData, currentUser } = {}) {
-    ensureMounted();
+    ensureDrawerMounted();
     closePersonPop();
     activeFilter = 'all';
     activeUser = currentUser || null;
@@ -355,21 +488,21 @@
     }
 
     if (!eventId) {
-      bodyEl.innerHTML = '<div class="t402-banner danger"><div>Missing event ID.</div></div>';
+      bodyEl.innerHTML = '<div class="troop-banner danger"><div>Missing event ID.</div></div>';
       return;
     }
 
     const reqId = ++activeRequestId;
     bodyEl.innerHTML = `
-      <div class="t402-loading-card" style="box-shadow:none;border:none;padding:1.75rem 0.5rem;">
-        <div class="t402-spinner" aria-hidden="true"></div>
-        <div class="t402-loading-title">Loading All Cars…</div>
-        <div class="t402-loading-sub">Fetching drivers, open seats, and scout riders from TroopWebHost.</div>
+      <div class="troop-loading-card" style="box-shadow:none;border:none;padding:1.75rem 0.5rem;">
+        <div class="troop-spinner" aria-hidden="true"></div>
+        <div class="troop-loading-title">Loading All Cars…</div>
+        <div class="troop-loading-sub">Fetching drivers, open seats, and scout riders from TroopWebHost.</div>
       </div>
     `;
     try {
       const fetchFn = window.TroopAuth?.apiFetch || fetch;
-      const res = await fetchFn(`/api/events/${encodeURIComponent(eventId)}/carpool`);
+      const res = await fetchFn(`/api/events/${encodeURIComponent(eventId)}/carpool?includeDetails=0`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (reqId !== activeRequestId) return;
@@ -377,9 +510,9 @@
       renderBody();
     } catch (err) {
       if (reqId !== activeRequestId) return;
-      bodyEl.innerHTML = `<div class="t402-banner danger"><div><strong>Could not load carpool data:</strong> ${esc(err.message || err)}</div></div>`;
+      bodyEl.innerHTML = `<div class="troop-banner danger"><div><strong>Could not load carpool data:</strong> ${esc(err.message || err)}</div></div>`;
     }
   }
 
-  window.TroopAllCarsDrawer = { open, close: closeDrawer };
+  window.TroopAllCarsDrawer = { open, close: closeDrawer, renderInline };
 })();

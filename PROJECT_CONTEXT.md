@@ -102,7 +102,7 @@ To prevent architectural drift and regressions across sessions, the repository m
 ### Current Status: `0.2.0-alpha` (`main` through PR #34 / `ee92c51`)
 * **4-Capability Global Auth & Persistent Cookie Sessions**:
   - Users log in at `/login` using **TroopWebHost credentials** (`POST /api/auth/login/twh`), **Phone + Family Selector** (`POST /api/auth/login/phone/start` + `/select`), or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`).
-  - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are resolved dynamically from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster). Programmatic `x-troop-key` headers and coordinator Bearer tokens (`COORDINATOR_PASSWORD`) remain supported for backwards compatibility.
+  - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are resolved dynamically from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster). Programmatic `x-troop-key` headers remain supported for read-only viewer endpoints (`COORDINATOR_PASSWORD` has been retired).
   - Shared top bar (`public/shared/auth.js`, `public/shared/ui.css`, `public/shared/person-utils.js`) provides unified navigation, mobile drawer, top-bar sync status pill (`↻` / `✓` / `✨` / `⚠`), and Site Admin **View As Role** preview switching (`POST /api/auth/preview-role`).
 * **Pluggable Persistent Storage (`storage.js`)**:
   - Supports `fs`, `github` (via private `troop-api-data` repo), `hybrid` (local disk + GitHub Pull/Push sync), and `memory` fallback across canonical paths: `config/app-settings.json`, `cache/roster-bundle.json`, `events/event-settings.json`, `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl`, and `audit/audit-event-<id>.jsonl`.
@@ -148,7 +148,7 @@ To enable the application to behave like a fast, responsive website without user
 ## 7. Driver Communication & Automated Messaging Strategy (Exploratory)
 
 Because carpool drivers manage their own vehicle notes on TroopWebHost, situations frequently arise where leadership needs to contact them:
-1. **Clarification on Ambiguous Notes**: A driver lists a first name shared by multiple attending scouts (e.g. "Anya" or "Mila") and needs to be prompted for the scout's surname.
+1. **Clarification on Ambiguous Notes**: A driver lists a first name shared by multiple attending scouts (e.g. "Pat" or "Sam") and needs to be prompted for the scout's surname.
 2. **Driver Safety & Youth Protection Gaps**: A registered driver has missing or incomplete CA State AB 506 training or expired Youth Protection (SYT) records.
 3. **Trip Departure & Logistics Updates**: Broadcast departure times, parking instructions, or open seat changes to all drivers as the trip approaches.
 
@@ -248,7 +248,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
 ### 9.5 Ambiguity Deduplication & Streamlined Button Format Across Trip Legs
 * When an ambiguous note (e.g. "Taking Anya") applies to a driver driving both legs, `coordinator.html` previously displayed duplicate amber alert buttons.
 * Deduplicated into a single unified action button and resolution modal that resolves both legs simultaneously.
-* **Streamlined Alert Button Format**: The top-of-page alert banner button text is kept clean and concise (`⚠️ Driver Name: "token" →`, e.g. `⚠️ Alison Clayshulte: "anya" →`), omitting cluttered candidate lists and trip leg tags from the button label while preserving full candidate names and leg context within the resolution modal dialog.
+* **Streamlined Alert Button Format**: The top-of-page alert banner button text is kept clean and concise (`⚠️ Driver Name: "token" →`, e.g. `⚠️ Pat Parent: "sam" →`), omitting cluttered candidate lists and trip leg tags from the button label while preserving full candidate names and leg context within the resolution modal dialog.
 
 ### 9.6 One-Way Driver Differentiation
 * Visual differentiation for drivers driving only outbound or return:
@@ -312,7 +312,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
 * **Bug Squashed**:
   - In initial testing of the tabular export, scouts assigned to drivers had blank values for all scout-related columns (`rider_patrol`, `rider_parent_names`, `rider_parent_phone`, `rider_age`, `rider_grade`, `rider_rank`), and were simultaneously duplicated as unassigned rows (`(Unassigned)`) at the bottom of the spreadsheet.
 * **Root Cause**:
-  - In `carpoolData.scouts`, attendee names are stored as `"Last, First"` (e.g. `"Annis, Allison"`), whereas in driver comments parsed by `parseDriverComments`, riders are represented as `"First Last"` (e.g. `"Allison Annis"`).
+  - In `carpoolData.scouts`, attendee names are stored as `"Last, First"` (e.g. `"Parker, Riley"`), whereas in driver comments parsed by `parseDriverComments`, riders are represented as `"First Last"` (e.g. `"Riley Parker"`).
   - The previous `normalizeNameKey(name)` merely stripped commas without transposing word order, producing `"annis allison"` vs. `"allison annis"`.
   - Consequently, `resolveScout()` failed to locate the scout in `scoutsByName` and returned a bare `{ name }` stub without attributes.
   - In parallel, `assignedToKeys.has("annis allison")` evaluated to `false`, wrongly classifying the assigned scout as unassigned and re-emitting them at the bottom.
@@ -334,8 +334,8 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - Overlap factoring: Shared riders appear under `BOTH (seats):`, while direction-specific additions appear under `TO: ...` or `FROM: ...`.
   - Asymmetric legs format discretely: `TO (seats): ... FROM (seats): ...`
 * **Single-Letter Surnames Without Periods**:
-  - To conserve character budget while eliminating ambiguity, scouts are rendered by default with their first name and single-letter surname initial (`First L`, e.g. `Elianna S, Julia P`).
-  - Periods after initials are omitted (`Elianna S` instead of `Elianna S.`) because comma separation in lists provides sufficient clarity without consuming an extra character per rider.
+  - To conserve character budget while eliminating ambiguity, scouts are rendered by default with their first name and single-letter surname initial (`First L`, e.g. `Sam P, Julia B`).
+  - Periods after initials are omitted (`Sam P` instead of `Sam P.`) because comma separation in lists provides sufficient clarity without consuming an extra character per rider.
   - Sentence trailing periods are normalized (`withDot`) to prevent doubled punctuation (`..`).
 
 ### 9.13 Primary TWH Naming Convention Prioritization & Migration to Official Website Representation
@@ -353,7 +353,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - **Pass 4**: Attending adults (primary names or nicknames).
 * **Token Occurrence Enforcement**:
   - Word tokens in the comment are tracked by occurrence index (`countTokenOccurrences`).
-  - A word appearance can only be consumed once, preventing multiple scouts (e.g. Maddie Curran and Madison Wong) from claiming the same word occurrence.
+  - A word appearance can only be consumed once, preventing multiple scouts (e.g. Maddie Carter and Madison Brooks) from claiming the same word occurrence.
 * **Migration to Official Website Representation**:
   - Any user action—whether assigning a seat via button, resolving ambiguity via modal, or compacting comments—migrates the scout's representation in the generated TWH comment to the official website standard (`First L` or `First Last` if initials collide), based on their primary TWH roster name.
 
@@ -433,7 +433,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
 * **The Problem (Alphabetical Reordering Side-Effects)**:
   - Previously, matching passes in `server.js` iterated over `scoutEntries` and `adultEntries` in alphabetical order by last name, and appended matched attendees in that loop order.
   - Additionally, `buildBaselineDraft()` in `coordinator.html` grouped all scouts first, then all adults, then all ambiguous notes.
-  - As a result, if a driver wrote `Driving Keira, Maddie Curran, and Katie Kidd`, the system displayed them as `Maddie Curran, Katie Kidd, Keira Polcari` (Curran &rarr; Kidd &rarr; Polcari).
+  - As a result, if a driver wrote `Driving Riley, Maddie Carter, and Casey Reed`, the system displayed them as `Maddie Carter, Casey Reed, Riley Parker` (Carter &rarr; Reed &rarr; Parker).
   - This destroyed semantic context: drivers often list their own child or a co-parent adult first, and the last person added last. When seat adjustments occur (`seats - 1`), the system pops from the end of the array, which was previously dropping the wrong person rather than the most recently added rider.
 * **Position-Aware Parser & Rendering**:
   - `matchAttendeesInText` records the `textIndex` (character position in comment text) of every matched attendee (scouts, adults, ambiguous notes).
@@ -463,36 +463,10 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - **Extra Seats (`#kpiExtraCard`, Blue)**: Displays when surplus capacity exists on any leg (or exact 0/0 capacity). Styled with `.kpi-surplus` (soft blue `#eff6ff`, blue border `#bfdbfe`, blue numbers `#1d4ed8`), titled **`Extra Seats`**, with subtext identifying extra capacity (e.g. *"2 extra on FROM leg"* or *"Seats to spare"*).
   - **Dual Card Display on Mixed Legs**: When one leg has a shortage and the other has a surplus (e.g. TO: -1, FROM: +2), both cards are visible side-by-side: "Extra Seats Needed" shows `TO: 1, FROM: 0`, and "Extra Seats" shows `TO: 0, FROM: 2`.
 
-### 9.23 Configurable Coordinator Timeouts & Proactive Authentication Prompting
-* **Realistic & Configurable Idle Timeouts (`.env`)**:
-  - Following the transition from short demo intervals to production carpool coordination, coordinator password sessions default to a realistic **25 minutes** of inactivity (1,500,000 ms).
-  - Timeouts are fully configurable in `.env` and documented in `.env.example`:
-    - `COORDINATOR_IDLE_TIMEOUT_MINUTES=25` (or `COORDINATOR_IDLE_TIMEOUT_MS=1500000`).
-    - `COORDINATOR_MAX_SESSION_HOURS=24` (or `COORDINATOR_MAX_SESSION_MS=86400000`) enforcing an absolute 24-hour upper ceiling regardless of refresh activity.
-  - Endpoints (`/api/auth/token`, `/api/auth/coordinator-login`, `/api/auth/refresh`) return explicit metadata (`idleTimeoutMs`, `maxSessionMs`, `expiresAt`, `authAt`, `expiresIn`).
-* **Proactive Password Prompting & Action Continuation**:
-  - When a coordinator clicks **Save** (`submitSaveDriverToTWH`), **Save All**, or **Download Spreadsheet** (`downloadCoordinatorExcel`, `downloadTabularExcel`):
-    - `coordinatorFetch()` performs a pre-flight freshness check. If unauthenticated or if the session has expired (`now >= expiresAt`), it immediately floats up `#coordinatorLockOverlay` with a context-specific message (e.g. *"Coordinator password required to save changes to Website"* or *"Coordinator password required to download spreadsheet"*).
-    - If a backend service call fails with HTTP 401 or 403, `coordinatorFetch()` immediately intercepts the challenge, prompts for the password, and **automatically retries the pending request once authenticated** without dropping the user's action.
-  - On spreadsheet downloads, successful completion surfaces a floating toast notification (`📥 Carpool spreadsheet (.xlsx) downloaded` or `📥 Custom report (.xlsx) downloaded`).
-* **Preserving Dirty Edits Across Auth Failures**:
-  - `persistDriverChange()` throws on error rather than silently swallowing failed updates.
-  - If a save fails or user is unauthenticated, dirty drivers are strictly retained in `pendingDriversToSync` and `localDraft`. The system never prematurely disables the save button or purges drafts when writeback does not succeed.
-* **Proactive Tab Visibility & Focus Detection**:
-  - Window `focus` and `visibilitychange` event listeners proactively verify session freshness the instant a coordinator switches back to the browser tab, floating up the password prompt if the timeout elapsed in the background.
-
-### 9.24 Non-Attending Nickname Resolution, Surname Extraction Safeguards, and Direct Save Actions
-* **Non-Attending Roster Matching via Nicknames (Steve Spiker & Maddy Spiker)**:
-  - When drivers claim troop members who are not registered on the campout, backend Pass 6 now checks `NICKNAMES[first]` alongside exact first names. When driver Steve Spiker comments *"taking both his kids, Lucy and Madeline"*, the system recognizes `Madeline` as a nickname for `Maddy Spiker` in the troop roster, matching her as a confirmed non-attending scout rider (`notAttending: true`).
-  - `/api/events/:id/carpool` delivers the troop `roster` to the frontend, enabling `buildAmbiguityCandidateList()` in the Ambiguity Resolution Modal to search both registered scouts and roster members for nickname and family surname matches, surfacing suggestions like `Spiker, Maddy [Family Match] [Troop Roster (Not Registered)]`.
-* **Strict Surname & Self-Reference Removal in Note Extraction**:
-  - `extractDriverNote()` (`coordinator.html`) and `cleanNote` extraction (`server.js`) strictly strip driver surnames, driver full names, rider surnames, driver first names, common nicknames, and typo variations (Levenshtein distance <= 1, such as "Christana" for Christina Polk).
-  - Stopwords and relationship terms (`kids`, `son`, `daughter`, `family`, `chaperone`, `mom`, `dad`) are excluded so surnames like `Polk` or `Simone` are never mistakenly isolated as custom notes / special instructions.
-* **Direct Table-Row Save Action & Transparent Feedback**:
-  - Clicking the dirty `💾` icon in a driver table row directly invokes `saveDriverDirectly()`, displaying `#savingOverlay` with progress, persisting changes to TroopWebHost, prompting for password if unauthenticated, and confirming success with a toast (`✅ [Driver] saved to Website!`).
-  - The modal "Save to Website" button (`#noteSaveBtn`) immediately initiates HTTP persistence and displays saving state, eliminating user confusion between local drafts and live updates.
-* **Render Cold-Start & Spin-Down Status Indicator**:
-  - When submitting the coordinator password, if Render is waking from sleep, an animated spinner and status notice (`#coordSpinNotice`) display after 2.5 seconds informing the coordinator that the server is waking up, preventing confusion during Render cold starts.
+* **Historical Auth & Non-Attending Nickname Notes:** (Legacy coordinator password modal and `/api/auth/coordinator-login` have been retired in favor of cookie sessions.)
+  - When drivers claim troop members who are not registered on the campout, backend Pass 6 now checks `NICKNAMES[first]` alongside exact first names. When driver Dan Miller comments *"taking both his kids, Lucy and Madeline"*, the system recognizes `Madeline` as a nickname for `Maddy Miller` in the troop roster, matching her as a confirmed non-attending scout rider (`notAttending: true`).
+  - `/api/events/:id/carpool` delivers the troop `roster` to the frontend, enabling `buildAmbiguityCandidateList()` in the Ambiguity Resolution Modal to search both registered scouts and roster members for nickname and family surname matches, surfacing suggestions like `Miller, Maddy [Family Match] [Troop Roster (Not Registered)]`.
+  - Stopwords and relationship terms (`kids`, `son`, `daughter`, `family`, `chaperone`, `mom`, `dad`) are stripped so surnames like `Parker` or `Brooks` are never mistakenly isolated as custom notes / special instructions.
 
 ### 9.25 Manager Console Authentication, Opportunistic Loading & Cold-Start Resilience
 * **Coordinator Authentication Modal on Manager Console (`manager.html`)**:
@@ -549,24 +523,24 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - Added tab focus & visibility revalidation so switching back to the manager tab automatically heals failed sync states.
 ### 9.29 Authoritative Family Relationships, Nickname Resolution & Safe Contact Deduplication
 * **Elimination of Heuristic Linking in Favor of Official TWH Relational Reports**:
-  - Previously, family linking attempted heuristic matches (shared address stems, phone area code guessing, surname matching), which was prone to omissions when data entry was incomplete or when maiden names were used (e.g. Eunice Chan & Calista Ruan).
+  - Previously, family linking attempted heuristic matches (shared address stems, phone area code guessing, surname matching), which was prone to omissions when data entry was incomplete or when maiden names were used (e.g. Eunice Lin & Calista Patel).
   - The architecture was overhauled to ingest official TroopWebHost relational tables:
     - `Menu_Item_ID=52053`: **Scout Parent Cross Reference With Contact Info** (authoritative scout-to-parent mapping, with phone and email).
     - `Menu_Item_ID=52055`: **Parent Scout Cross Reference** (authoritative parent-to-scout mapping).
     - `Menu_Item_ID=45897`: **Troop Roster Export** (authoritative member details and emergency contacts).
   - Fetched in parallel via `fetchRosterFromTroopWebHost()` and compiled into bidirectional Maps (`scoutToParents`, `adultToScouts`).
 * **Quoted Nicknames & Dual-Name Ingestion**:
-  - In TroopWebHost, cross-reference reports format names with quoted nicknames (e.g. `Shafer, Cynthia "Cindy"` or `Anderson, Charles "Chuck "Smokey""`), while roster records and event driver signups use informal names (e.g. `Shafer, Cindy`).
-  - `getNameVariations()` was enhanced to parse quoted nicknames into discrete tokens, generating variations for both the formal name (`Cynthia Shafer`), the nickname (`Cindy Shafer`), and the raw normalized string (`shafer cynthia cindy`).
-  - `membersByName` indexes members across both their primary display name, formal first/last name, and known nickname mappings (`NICKNAMES`), enabling deterministic resolution for adults signed up under any name variant (e.g. Cindy Shafer resolving her daughter Rachael Schonfeld).
+  - In TroopWebHost, cross-reference reports format names with quoted nicknames (e.g. `Rivera, Cynthia "Cindy"` or `Miller, Charles "Chuck "Sunny""`), while roster records and event driver signups use informal names (e.g. `Rivera, Cindy`).
+  - `getNameVariations()` was enhanced to parse quoted nicknames into discrete tokens, generating variations for both the formal name (`Cynthia Rivera`), the nickname (`Cindy Rivera`), and the raw normalized string (`rivera cynthia cindy`).
+  - `membersByName` indexes members across both their primary display name, formal first/last name, and known nickname mappings (`NICKNAMES`), enabling deterministic resolution for adults signed up under any name variant (e.g. Cindy Rivera resolving her daughter Rachel Ellis).
 * **Discrete Object Structures**:
   - Scouts carry a structured `parents` array (`{ name, displayName, relationship, phone, email, isEmergencyContact }`).
   - Adults/drivers carry a structured `relatedScouts` array (`{ name, displayName, relationship, patrol, rank, age, grade, phone, email }`).
   - UI components format names using `displayName` (`First Last`) rather than raw comma-separated strings.
 * **Safe Merging & Erroneous Duplication Elimination**:
-  - **Exact Token Matching (`areExactSamePersonName`)**: When a scout's emergency contact name contains the exact same word tokens as an official parent (e.g. `Adams, Melanie` $\leftrightarrow$ `Melanie Adams`), the system merges them into a single parent entry rather than duplicating.
-  - **Conservative Nickname Preservation**: When an emergency contact name differs from a parent name by nickname (e.g. `Kim Anderson` vs `Anderson, Kimberly`, or `Jackie Bronson` vs `Bronson, Jacqueline`), the system intentionally avoids combining them to preserve distinctions and prevent incorrect assumptions.
-  - **Phone Deduplication (`cleanAndDedupePhones`)**: Strips redundant phone listings within an individual's records (e.g. identical numbers entered for Home and Cell), formats them uniformly as `(XXX) XXX-XXXX`, and preserves genuinely distinct numbers (`(415) 722-4453 / (415) 722-5925`).
+  - **Exact Token Matching (`areExactSamePersonName`)**: When a scout's emergency contact name contains the exact same word tokens as an official parent (e.g. `Taylor, Melanie` $\leftrightarrow$ `Melanie Taylor`), the system merges them into a single parent entry rather than duplicating.
+  - **Conservative Nickname Preservation**: When an emergency contact name differs from a parent name by nickname (e.g. `Kim Allen` vs `Allen, Kimberly`, or `Jackie Brooks` vs `Brooks, Jacqueline`), the system intentionally avoids combining them to preserve distinctions and prevent incorrect assumptions.
+  - **Phone Deduplication (`cleanAndDedupePhones`)**: Strips redundant phone listings within an individual's records (e.g. identical numbers entered for Home and Cell), formats them uniformly as `(XXX) XXX-XXXX`, and preserves genuinely distinct numbers (`(925) 555-0150 / (925) 555-0151`).
 ### 9.30 Authoritative Relationship Prioritization in Driver Comment Disambiguation
 * **Cross-Reference Over Shared Surnames**:
   - Previously, when multiple attendees shared a first name (e.g. "Calista"), the comment parser looked only at `c.last === driverLast` to auto-resolve a "family match". If a driver and scout had different surnames (blended families, different last names), the system failed to match the child and flagged an ambiguous collision.
@@ -644,4 +618,28 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - Verification subjects use `Security Code: ######` (omitting site names so the code stays visible on mobile lock screens/notifications), and email bodies use `Troop 402 API` branding with `"security code"`, `OTP` in the footer, and one **contiguous** 6-digit block (`123456`, never space-split `123 456`) placed on its own line/block in both `text/plain` and `text/html` so Gmail/iOS/Android copy-code heuristics detect it reliably.
 * **Future Vision — Centralized User Notification Center**:
   - Longer term, expand `notifications.js` + storage into a centralized multi-channel user notification system covering both **threaded outbound email** (`login`, `event-<id>`, `compliance`/`general`) and **displayable/dismissible in-app notifications** — for example: adult Youth Protection / CA AB 506 training renewal alerts, annual Scout/Adult registration & dues renewals, event departure reminders, and carpool reassignment notices.
+
+### 9.37 Milestone 4 Vision — White-Label Naming (`Troop Data`), `.troop-*` CSS, Member Home Dashboard & Event Enrichment (`v0.4.0-alpha` Target)
+* **Naming Conventions & White-Label Configurability:**
+  - **Formal project / repository name:** `troop-api`
+  - **Generic application name (defaults & docs):** `Troop Data` (decoupled from carpool-only framing so the platform can grow into broader troop operations)
+  - **Deployed instance name (this troop):** `Troop 402 Data`
+  - Add `organizationName` (e.g. `Troop 402`) and optional `appName` override in `config/app-settings.json` (editable in `/setup` Phase 2 and Admin Settings), resolving display titles/subjects/PWA manifests via `appName || (organizationName ? "${organizationName} Data" : "Troop Data")`. Decouple hardcoded `402` references across runtime code, email copy, UI, and docs.
+  - **CSS Prefix Migration:** Rename `.t402-*` classes/tokens → `.troop-*` across `public/`, `tests/smoke.test.js`, and `PROJECT_CONTRACT.md` (~1,721 mechanical occurrences across 13 files, guarded by existing Style-Guide-First CI parity checks).
+* **Mobile-First Member Home Dashboard (`/`) + Dedicated Events List:**
+  - Shift `/` from an events-only list into a mobile-first (desktop-responsive) **Member Home** hub, with a prominent link/nav tab to the full Events list:
+  - **User Notifications & Triage:** In-app notification inbox allowing users to view and dismiss/action alerts (unified longer-term with threaded email notifications).
+  - **Primary Next Event Spotlight:** Highlights the member's immediate next priority event using the current Home ordering (next event where the user is driving first, else next signed-up event), plus direct link to all upcoming events.
+  - **Family & Personal Compliance Hub:** Surfaces personal + linked-scout readiness using already-scraped TWH data (BSA registration end dates, Medical Forms Parts A/B/C, adult `SYT/YPT`, `AB-506`, and `Live Scan` training + expiry dates, swim test level/date, and contact-info completeness / potential self-service contact fixes).
+  - **Driver Venmo Handle:** Optional member/driver Venmo handle collection so parents can easily reimburse drivers for gas.
+  - **Parent & Scout FAQs + California AB 435 Guidance:** Built-in general troop FAQs plus clear guidance on California **AB 435** (effective **Jan 1, 2027** for ages **8–15**, requiring kids to pass the vehicle-specific **5-Step Seat Belt Fit Test** or use a booster seat). Because fit depends on each vehicle, prefer a practical **"needs booster / parent will supply booster"** flag + 5-Step guide rather than a blanket vehicle-independent compliance attestation.
+* **Coordinator Event Enrichment & TWH Event Details:**
+  - **Troop/Coordinator Sidecar Metadata (`events/event-<id>-state.json`):** Expected round-trip driver miles & projected gas costs/share, equipment/gear transport flags & requirements (tents, patrol boxes, backpacks, water-sport rentals, etc.), driver sign-up deadline, and minimum extra seat buffer requirements.
+  - **TWH Event Fields Inspection (and Potential Write-Back):** Scrape and surface existing TWH event detail fields not yet pulled (TWH sign-up deadline, street address, directions, and event document attachments), flag missing/empty fields for coordinators, and evaluate controlled write-back into the corresponding TWH event fields later.
+
+**Implemented in `v0.3.1-alpha` (Local `dev/v0.3.1-alpha`):**
+- Completed `.t402-*` -> `.troop-*` CSS/token migration and white-label branding (`getAppBranding()` defaulting to `Troop Data`, dynamic `organizationName`/`appName`/`publicBaseUrl` settings, dynamic `/manifest.webmanifest`, dynamic email headers/subjects).
+- Split `/` (mobile-first Member Home Hub: `GET /api/home`, Tier 1 sticky compliance alerts, Tier 2 dismissable audited `venmo:*` prompts, Primary Event spotlight, Family Compliance Hub, adult self-edit TWH write-back via Forms `127`/`110` with email changes routed to coordinator request emails, Venmo consent checkbox gate, scout CA AB 435 booster toggle) from `/events.html` (full Events list) and `/faq.html` (permalink FAQ catalog w/ CA AB 435 5-Step Seat Belt Fit Test).
+- Expanded `/admin.html` into role-scoped `⚙️ Tools & Settings`: Coordinators manage Events (`📌 Pin`, `📦 Logistics`), Roster, human-readable Audit Logs, FAQs (`GET/POST /api/faqs`), and Compliance/Deadline Reminders (`GET /api/reminders/preview`, `POST /api/reminders/send` + optional piggyback sweep defaulting OFF); Site Admins retain exclusive access to Settings and `/api/storage/*`.
+- Upgraded `public/carpool.html` (dual-mode `📱 Event View` ↔ `🖥️ Full Report View`, compact `📊 More ▾` dropdown, inline All Cars cards, My Ride Spotlight, `twhDetails` + logistics display) and `public/coordinator.html` (Logistics editor modal + TWH missing-field chips + event-end-date compliance warnings).
 

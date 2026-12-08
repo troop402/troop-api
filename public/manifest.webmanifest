@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Troop 402 Carpool",
-  "short_name": "Troop 402",
-  "description": "Troop 402 event carpool coordination, driver sign-up, and roster logistics.",
+  "name": "Troop Data",
+  "short_name": "Troop Data",
+  "description": "Troop Data — troop events, carpool coordination, compliance, and member logistics.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

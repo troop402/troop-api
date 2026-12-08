@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Style Guide — Troop 402 Carpool</title>
+  <title>Style Guide — Troop Data</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,14 +13,14 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop 402">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--t402-bg);
-      color: var(--t402-text);
+      background: var(--troop-bg);
+      color: var(--troop-text);
     }
     .sg-header {
       margin-bottom: 1.5rem;
@@ -33,7 +33,7 @@
     }
     .sg-header p {
       margin: 0.35rem 0 0;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       font-size: 0.92rem;
       line-height: 1.5;
     }
@@ -44,7 +44,7 @@
       margin: 0 0 0.35rem;
       font-size: 1.08rem;
       font-weight: 800;
-      color: var(--t402-text);
+      color: var(--troop-text);
       display: flex;
       align-items: center;
       gap: 0.45rem;
@@ -52,7 +52,7 @@
     .sg-section-note {
       margin: 0 0 0.8rem;
       font-size: 0.86rem;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       line-height: 1.45;
     }
     .sg-rules-list {
@@ -77,8 +77,8 @@
       gap: 0.75rem;
     }
     .sg-swatch {
-      background: var(--t402-surface);
-      border: 1px solid var(--t402-border);
+      background: var(--troop-surface);
+      border: 1px solid var(--troop-border);
       border-radius: 10px;
       overflow: hidden;
       font-size: 0.78rem;
@@ -91,10 +91,10 @@
     }
     .sg-swatch-name {
       font-weight: 700;
-      color: var(--t402-text);
+      color: var(--troop-text);
     }
     .sg-swatch-hex {
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 0.72rem;
     }
@@ -128,17 +128,14 @@
       gap: 0.5rem;
       margin-top: 0.9rem;
       padding-top: 0.75rem;
-      border-top: 1px solid var(--t402-surface-subtle);
+      border-top: 1px solid var(--troop-surface-subtle);
     }
-    .sg-card-actions .t402-btn {
+    .sg-card-actions .troop-btn {
       flex: 1;
-    }
-    .sg-card-actions .t402-btn-compact {
-      flex: 0 0 auto;
     }
     .sg-audit-item {
       padding: 0.75rem 0;
-      border-bottom: 1px solid var(--t402-border);
+      border-bottom: 1px solid var(--troop-border);
       font-size: 0.86rem;
     }
     .sg-audit-item:last-child {
@@ -146,11 +143,11 @@
     }
     .sg-audit-time {
       font-size: 0.75rem;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       margin-bottom: 0.2rem;
     }
     code {
-      background: var(--t402-surface-subtle);
+      background: var(--troop-surface-subtle);
       padding: 0.1rem 0.35rem;
       border-radius: 5px;
       font-size: 0.82em;
@@ -159,7 +156,7 @@
     /* Mode 2 Specimen Styles (Authentic Carpool & Coordinator Parity) */
     .sg-table-wrap {
       overflow-x: auto;
-      border: 1px solid var(--t402-border);
+      border: 1px solid var(--troop-border);
       border-radius: 10px;
       background: #ffffff;
     }
@@ -173,7 +170,7 @@
       color: #475569;
       font-weight: 700;
       padding: 0.55rem 0.7rem;
-      border-bottom: 1px solid var(--t402-border);
+      border-bottom: 1px solid var(--troop-border);
       text-align: left;
       font-size: 0.76rem;
       white-space: nowrap;
@@ -198,7 +195,7 @@
       padding: 0;
       font: inherit;
     }
-    .sg-person-link:hover { color: var(--t402-primary); text-decoration: underline; }
+    .sg-person-link:hover { color: var(--troop-primary); text-decoration: underline; }
     .sg-contact-row { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.25rem; }
     .sg-contact-pill {
       display: inline-flex;
@@ -272,15 +269,15 @@
       color: #334155;
       font-weight: 700;
       padding: 0.4rem 0.45rem;
-      border-bottom: 2px solid var(--t402-border);
-      border-right: 1px solid var(--t402-border);
+      border-bottom: 2px solid var(--troop-border);
+      border-right: 1px solid var(--troop-border);
       text-align: left;
       font-size: 0.74rem;
     }
     table.sg-coord-grid td {
       padding: 0.32rem 0.45rem;
-      border-bottom: 1px solid var(--t402-border);
-      border-right: 1px solid var(--t402-border);
+      border-bottom: 1px solid var(--troop-border);
+      border-right: 1px solid var(--troop-border);
       vertical-align: middle;
     }
     .sg-stepper {
@@ -310,23 +307,10 @@
     }
     .sg-slot.warn { background: #fffbeb; border-color: #f59e0b; color: #92400e; }
     .sg-slot.open { background: #f0fdf4; border: 1px dashed #86efac; color: #166534; }
-    .sg-popover {
-      position: fixed;
-      z-index: 1200;
-      width: 270px;
-      background: #fff;
-      border: 1px solid #cbd5e1;
-      border-radius: 12px;
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.2);
-      padding: 0.8rem;
-      display: none;
-      font-size: 0.8rem;
-    }
-    .sg-popover.open { display: block; }
   </style>
 </head>
 <body>
-  <main class="t402-container">
+  <main class="troop-container">
     <div class="sg-header">
       <h1>🎨 Living Style Guide</h1>
       <p>
@@ -341,19 +325,19 @@
       <p class="sg-section-note">
         This site intentionally supports <strong>two first-class layout modes</strong> sharing the same tokens, top shell, semantic badges, and hover cards — so mobile-first workflows feel native on phones without ever downgrading desktop spreadsheet tools.
       </p>
-      <div class="t402-card-grid">
-        <div class="t402-card">
-          <strong style="display:block;margin-bottom:0.35rem;color:var(--t402-primary);">Mode 1 — Portal &amp; Workflow Pages</strong>
+      <div class="troop-card-grid">
+        <div class="troop-card">
+          <strong style="display:block;margin-bottom:0.35rem;color:var(--troop-primary);">Mode 1 — Portal &amp; Workflow Pages</strong>
           <div style="font-size:0.84rem;color:#334155;line-height:1.5;">
-            <code>index.html</code>, <code>login.html</code>, Milestone 3 <code>driver.html</code> &amp; <code>admin.html</code>.<br>
-            Mobile-first <code>.t402-card-grid</code> (2-up desktop / 1-up mobile), <code>44px</code> touch targets, 1 solid primary CTA per card, and slide-over drawers / bottom sheets.
+            <code>index.html</code>, <code>events.html</code>, <code>driver.html</code>, <code>faq.html</code>, <code>seatbelt-law.html</code>, <code>admin.html</code> &amp; <code>login.html</code>.<br>
+            Mobile-first <code>.troop-card-grid</code> (2-up desktop / 1-up mobile), accessible touch targets, 1 solid primary CTA per card, and slide-over drawers / bottom sheets.
           </div>
         </div>
-        <div class="t402-card">
-          <strong style="display:block;margin-bottom:0.35rem;color:var(--t402-primary);">Mode 2 — Desktop-First Spreadsheet &amp; Compliance Tables</strong>
+        <div class="troop-card">
+          <strong style="display:block;margin-bottom:0.35rem;color:var(--troop-primary);">Mode 2 — Desktop-First Spreadsheet &amp; Compliance Tables</strong>
           <div style="font-size:0.84rem;color:#334155;line-height:1.5;">
             <code>carpool.html</code> &amp; <code>coordinator.html</code>.<br>
-            <strong>Desktop (&gt; 768px)</strong> preserves full dense sortable/filterable tables verbatim. <strong>Mobile (&le; 768px)</strong> uses CSS-only <code>.t402-responsive-table</code> + <code>data-label</code> to transform the exact same <code>&lt;tr&gt;</code> DOM nodes into stacked cards — zero HTML duplication, zero lost sort/filter/hover features.
+            <strong>Desktop (&gt; 768px)</strong> preserves full dense sortable/filterable tables verbatim. <strong>Mobile (&le; 768px)</strong> uses CSS-only <code>.troop-responsive-table</code> + <code>data-label</code> to transform the exact same <code>&lt;tr&gt;</code> DOM nodes into stacked cards — zero HTML duplication, zero lost sort/filter/hover features.
           </div>
         </div>
       </div>
@@ -364,30 +348,32 @@
       <h2 class="sg-section-title">1. Color Tokens</h2>
       <p class="sg-section-note">Defined in <code>:root</code> of <code>/shared/ui.css</code>. Role rank colors map 1:1 to server-provided <code>user.primaryRole</code>.</p>
       <div class="sg-swatch-grid">
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#2563eb"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Primary / Coord</div><div class="sg-swatch-hex">--t402-primary #2563eb</div></div></div>
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#0f172a"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Header / Ink</div><div class="sg-swatch-hex">--t402-text #0f172a</div></div></div>
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#f8fafc;border-bottom:1px solid #e2e8f0"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Canvas</div><div class="sg-swatch-hex">--t402-bg #f8fafc</div></div></div>
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#7c3aed"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Site Admin</div><div class="sg-swatch-hex">.t402-role-admin #7c3aed</div></div></div>
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#0d9488"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Driver</div><div class="sg-swatch-hex">.t402-role-driver #0d9488</div></div></div>
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#16a34a"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Success</div><div class="sg-swatch-hex">--t402-success #16a34a</div></div></div>
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#d97706"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Warning</div><div class="sg-swatch-hex">--t402-warning #d97706</div></div></div>
-        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#dc2626"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Danger</div><div class="sg-swatch-hex">--t402-danger #dc2626</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#2563eb"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Primary / Coord</div><div class="sg-swatch-hex">--troop-primary #2563eb</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#0f172a"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Header / Ink</div><div class="sg-swatch-hex">--troop-text #0f172a</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#f8fafc;border-bottom:1px solid #e2e8f0"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Canvas</div><div class="sg-swatch-hex">--troop-bg #f8fafc</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#7c3aed"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Site Admin</div><div class="sg-swatch-hex">.troop-role-admin #7c3aed</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#0d9488"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Driver</div><div class="sg-swatch-hex">.troop-role-driver #0d9488</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#16a34a"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Success</div><div class="sg-swatch-hex">--troop-success #16a34a</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#d97706"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Warning</div><div class="sg-swatch-hex">--troop-warning #d97706</div></div></div>
+        <div class="sg-swatch"><div class="sg-swatch-color" style="background:#dc2626"></div><div class="sg-swatch-meta"><div class="sg-swatch-name">Danger</div><div class="sg-swatch-hex">--troop-danger #dc2626</div></div></div>
       </div>
     </section>
 
     <!-- 2. Buttons & Hierarchy -->
     <section class="sg-section">
       <h2 class="sg-section-title">2. Button Hierarchy</h2>
-      <p class="sg-section-note">One solid <code>.t402-btn-primary</code> per card/section; secondary actions use <code>.t402-btn-secondary</code>; enable/add actions use <code>.t402-btn-positive</code>; destructive/disable actions use <code>.t402-btn-danger</code>. Always use these shared classes (never inline color/background styles) so hover states stay identical across every page.</p>
-      <div class="t402-card">
+      <p class="sg-section-note">One solid <code>.troop-btn-primary</code> per card/section; secondary actions use <code>.troop-btn-secondary</code>; enable/add actions use <code>.troop-btn-positive</code>; destructive/disable actions use <code>.troop-btn-danger</code>. Compact toolbar/table buttons use <code>.troop-btn-sm</code> or <code>.troop-btn-xs</code> instead of inline padding or color styles.</p>
+      <div class="troop-card">
         <div class="sg-row">
-          <button type="button" class="t402-btn t402-btn-primary">View Carpool</button>
-          <button type="button" class="t402-btn t402-btn-secondary">Coordinator</button>
-          <button type="button" class="t402-btn t402-btn-positive">+ Add Carpool</button>
-          <button type="button" class="t402-btn t402-btn-danger">❌ No Carpool</button>
-          <button type="button" class="t402-btn t402-btn-ghost">Cancel</button>
-          <button type="button" class="t402-btn t402-btn-secondary t402-btn-icon-mobile" aria-label="Change History">
-            <span>🕒</span><span class="t402-btn-label">History</span>
+          <button type="button" class="troop-btn troop-btn-primary">All Cars</button>
+          <button type="button" class="troop-btn troop-btn-secondary">Coordinator</button>
+          <button type="button" class="troop-btn troop-btn-positive">+ Add Carpool</button>
+          <button type="button" class="troop-btn troop-btn-danger">❌ No Carpool</button>
+          <button type="button" class="troop-btn troop-btn-ghost">Cancel</button>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm">Small (.troop-btn-sm)</button>
+          <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs">Tiny (.troop-btn-xs)</button>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-icon-mobile" aria-label="Change History">
+            <span>🕒</span><span class="troop-btn-label">History</span>
           </button>
         </div>
       </div>
@@ -397,17 +383,22 @@
     <section class="sg-section">
       <h2 class="sg-section-title">3. Canonical Filter Pills, Role Badges &amp; Sync Status</h2>
       <p class="sg-section-note">Event lists MUST use the two-pill toggle backed by server-computed <code>ev.isCarpoolCandidate</code>. Role badges display only the single highest server-provided <code>user.primaryRole</code>.</p>
-      <div class="t402-card" style="display:flex;flex-direction:column;gap:1rem;">
-        <div class="t402-filter-pills" id="sgFilterPills">
-          <button type="button" class="t402-filter-pill active" data-pill="carpool">🦉 Carpool Events (8)</button>
-          <button type="button" class="t402-filter-pill" data-pill="all">📋 All Events (24)</button>
+      <div class="troop-card" style="display:flex;flex-direction:column;gap:1rem;">
+        <div class="troop-filter-pills" id="sgFilterPills">
+          <button type="button" class="troop-filter-pill active" data-pill="carpool">🦉 Carpool Events (8)</button>
+          <button type="button" class="troop-filter-pill" data-pill="all">📋 All Events (24)</button>
         </div>
         <div class="sg-row">
-          <span class="t402-role-badge t402-role-admin">Site Admin</span>
-          <span class="t402-role-badge t402-role-coordinator">Coordinator</span>
-          <span class="t402-role-badge t402-role-driver">Driver</span>
-          <span class="t402-role-badge t402-role-viewer">Scout</span>
-          <button type="button" class="t402-btn t402-btn-secondary" id="sgDemoSyncBtn" style="margin-left:auto;">↻ Demo Top-Bar Sync</button>
+          <span class="troop-role-badge troop-role-admin">Site Admin</span>
+          <span class="troop-role-badge troop-role-coordinator">Coordinator</span>
+          <span class="troop-role-badge troop-role-driver">Driver</span>
+          <span class="troop-role-badge troop-role-viewer">Scout</span>
+          <span class="troop-role-badge troop-role-demo">Demo</span>
+          <div class="troop-preview-pill">
+            <span>👁️ Driver</span>
+            <button type="button" class="troop-preview-exit">Exit</button>
+          </div>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="sgDemoSyncBtn" style="margin-left:auto;">↻ Demo Top-Bar Sync</button>
         </div>
       </div>
     </section>
@@ -415,25 +406,27 @@
     <!-- 4. Roomy 2-Column Card Grid -->
     <section class="sg-section">
       <h2 class="sg-section-title">4. Layout &amp; Event Card Grid (Active vs. Disabled Non-Carpool Card)</h2>
-      <p class="sg-section-note">Standard pages use <code>.t402-container</code> (<code>max-width: 1060px</code>) and <code>.t402-card-grid</code> (<code>minmax(min(100%, 420px), 1fr)</code>). Events without troop carpool use <code>.t402-card-disabled</code> (muted body, dashed border, no Carpool/Coordinator buttons) with only the active <code>.t402-btn-positive</code> <strong>+ Add Carpool</strong> button for coordinators.</p>
-      <div class="t402-card-grid">
-        <article class="t402-card t402-card-interactive">
-          <div class="t402-card-body">
+      <p class="sg-section-note">Standard pages use <code>.troop-container</code> (<code>max-width: 1060px</code>) and <code>.troop-card-grid</code> (<code>minmax(min(100%, 420px), 1fr)</code>). Events without troop carpool use <code>.troop-card-disabled</code> (muted body, dashed border, no Carpool/My Car buttons) with only the active <code>.troop-btn-positive</code> <strong>+ Add Carpool</strong> button for coordinators.</p>
+      <div class="troop-card-grid">
+        <article class="troop-card troop-card-interactive">
+          <div class="troop-card-body">
             <span class="sg-event-type">Campout</span>
-            <h3 class="sg-event-title">Yosemite Valley Spring Campout</h3>
+            <h3 class="sg-event-title"><a href="#sg-event" class="troop-event-title-link" onclick="return false;">Yosemite Valley Spring Campout</a></h3>
             <div class="sg-event-meta">
               <span>📅 05/15/2026 – 05/17/2026</span>
               <span>📍 Upper Pines Campground</span>
             </div>
           </div>
           <div class="sg-card-actions">
-            <button type="button" class="t402-btn t402-btn-primary">View Carpool</button>
-            <button type="button" class="t402-btn t402-btn-secondary">Coordinator</button>
-            <button type="button" class="t402-btn t402-btn-danger t402-btn-compact">❌ No Carpool</button>
+            <button type="button" class="troop-btn troop-btn-primary">🚗🚗 All Cars</button>
+            <button type="button" class="troop-btn troop-btn-positive">🚘 My Car</button>
+            <div class="troop-dropdown">
+              <button type="button" class="troop-btn troop-btn-secondary">📊 Reports ▾</button>
+            </div>
           </div>
         </article>
-        <article class="t402-card t402-card-disabled">
-          <div class="t402-card-body">
+        <article class="troop-card troop-card-disabled">
+          <div class="troop-card-body">
             <div>
               <span class="sg-event-type">Troop Meeting</span>
               <span class="sg-event-type" style="background:#f1f5f9;color:#475569;margin-left:0.25rem;">No Troop Carpool</span>
@@ -441,11 +434,11 @@
             <h3 class="sg-event-title">Local Cabin Planning Night</h3>
             <div class="sg-event-meta">
               <span>📅 05/20/2026</span>
-              <span>📍 Lafayette Scout Cabin</span>
+              <span>📍 Scout Cabin</span>
             </div>
           </div>
           <div class="sg-card-actions">
-            <button type="button" class="t402-btn t402-btn-positive">+ Add Carpool</button>
+            <button type="button" class="troop-btn troop-btn-positive">+ Add Carpool</button>
           </div>
         </article>
       </div>
@@ -454,33 +447,37 @@
     <!-- 5. Banners, Touch Form Controls & Mobile Bottom-Sheet / Slide-Over Drawer -->
     <section class="sg-section">
       <h2 class="sg-section-title">5. Touch Form Controls, Banners &amp; Slide-Over Drawer / Bottom Sheet</h2>
-      <p class="sg-section-note">Used for Milestone 3's Driver Self-Service Form, Conflict Warnings, Audit History Drawer, and Carpool Report Peek. Desktop slides from the right (<code>440px</code>); mobile (&le; 640px) rises as a bottom sheet.</p>
-      <div class="t402-card" style="display:flex;flex-direction:column;gap:0.85rem;">
-        <div class="t402-banner warning">
+      <p class="sg-section-note">Used for Driver Self-Service, Conflict Warnings, Audit History Drawer, and All Cars Peek. Desktop slides from the right (<code>440px</code>); mobile (&le; 640px) rises as a bottom sheet.</p>
+      <div class="troop-card" style="display:flex;flex-direction:column;gap:0.85rem;">
+        <div class="troop-banner warning">
           <span>⚠️</span>
-          <div><strong>Seat Conflict Notice:</strong> Elena Simone is already listed in Alex Chen's car for the TO leg. You can still review the full carpool before saving.</div>
+          <div><strong>Seat Conflict Notice:</strong> Sam Parent is already listed in Alex Rivera's car for the TO leg. You can still review the full carpool before saving.</div>
         </div>
-        <div class="t402-field" style="margin-bottom:0;">
-          <div class="t402-label-row">
-            <span class="t402-info-wrap">
-              <label class="t402-label t402-info-label" for="sgHorizonSample">Event Horizon (Days)</label>
-              <button type="button" class="t402-info-btn" aria-label="More info about Event Horizon" aria-expanded="false" aria-controls="sgTipHorizon" aria-describedby="sgTipHorizon">i</button>
-              <div id="sgTipHorizon" class="t402-tooltip" role="tooltip">Hover over either the setting name or the (i) icon on desktop, or tap (i) on touch screens, to inspect field guidance without cluttering the form.</div>
+        <div class="troop-field" style="margin-bottom:0;">
+          <div class="troop-label-row">
+            <span class="troop-info-wrap">
+              <label class="troop-label troop-info-label" for="sgHorizonSample">Event Horizon (Days)</label>
+              <button type="button" class="troop-info-btn" aria-label="More info about Event Horizon" aria-expanded="false" aria-controls="sgTipHorizon" aria-describedby="sgTipHorizon">i</button>
+              <div id="sgTipHorizon" class="troop-tooltip" role="tooltip">Hover over either the setting name or the (i) icon on desktop, or tap (i) on touch screens, to inspect field guidance without cluttering the form.</div>
             </span>
-            <span class="t402-default-hint">Default: 180 days</span>
+            <span class="troop-default-hint">Default: 180 days</span>
           </div>
-          <input type="number" id="sgHorizonSample" class="t402-input" value="180" style="max-width:260px;">
+          <input type="number" id="sgHorizonSample" class="troop-input" value="180" style="max-width:260px;">
         </div>
-        <div class="t402-field" style="margin-bottom:0;">
-          <label class="t402-label" for="sgSeats">Available Passenger Seats (Excluding Driver)</label>
-          <select id="sgSeats" class="t402-select">
+        <div class="troop-field" style="margin-bottom:0;">
+          <label class="troop-label" for="sgSeats">Available Passenger Seats (Excluding Driver)</label>
+          <select id="sgSeats" class="troop-select">
             <option>3 seats</option>
             <option>4 seats</option>
             <option>5 seats</option>
           </select>
         </div>
+        <div class="troop-field" style="margin-bottom:0;">
+          <label class="troop-label" for="sgTextareaDemo">Multi-Line Notes (.troop-textarea)</label>
+          <textarea id="sgTextareaDemo" class="troop-textarea" rows="2" placeholder="Supports optional multi-line notes or FAQ Markdown…"></textarea>
+        </div>
         <div class="sg-row">
-          <button type="button" class="t402-btn t402-btn-primary" id="sgOpenDrawerBtn">Open Slide-Over Drawer / Mobile Sheet</button>
+          <button type="button" class="troop-btn troop-btn-primary" id="sgOpenDrawerBtn">Open Slide-Over Drawer / Mobile Sheet</button>
         </div>
       </div>
     </section>
@@ -489,17 +486,17 @@
     <section class="sg-section">
       <h2 class="sg-section-title">6. Mode 2 Specimens — Desktop-First Carpool &amp; Coordinator Tables</h2>
       <p class="sg-section-note">
-        Authentic parity specimens for <code>carpool.html</code> and <code>coordinator.html</code>. Resize your window below <code>768px</code> to see the <code>.t402-responsive-table</code> tables transform into stacked mobile cards while preserving every phone pill, email pill, yellow warning highlight, and clickable <code>Name ›</code> hover card.
+        Authentic parity specimens for <code>carpool.html</code> and <code>coordinator.html</code>. Resize your window below <code>768px</code> to see the <code>.troop-responsive-table</code> tables transform into stacked mobile cards while preserving every phone pill, email pill, yellow warning highlight, and clickable <code>Name ›</code> hover card.
       </p>
 
       <!-- 6a. Carpool: Registered Drivers + TO Leg -->
-      <div class="t402-card" style="margin-bottom:1rem;">
+      <div class="troop-card" style="margin-bottom:1rem;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.45rem;margin-bottom:0.7rem;">
           <strong style="font-size:0.94rem;">🚙 Carpool View — Registered Drivers &amp; Compliance</strong>
           <span class="sg-badge sg-b-red">⚠ 1 Driver Incomplete Safety Compliance</span>
         </div>
-        <div class="sg-table-wrap t402-responsive-table-wrap">
-          <table class="sg-data-table t402-responsive-table">
+        <div class="sg-table-wrap troop-responsive-table-wrap">
+          <table class="sg-data-table troop-responsive-table">
             <thead>
               <tr>
                 <th>Driver Name</th>
@@ -513,17 +510,17 @@
             <tbody>
               <tr>
                 <td>
-                  <button type="button" class="sg-person-link" data-sg-person="Ayers, Elena" data-sg-role="Driver • Adult" data-sg-phone="(510) 316-1215" data-sg-email="elenabc44@gmail.com" data-sg-family="Scout: Gwyneth Ayers">Ayers, Elena ›</button>
+                  <button type="button" class="sg-person-link" data-sg-person="Rivera, Alex" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Scout: Riley Rivera">Rivera, Alex ›</button>
                   <div class="sg-contact-row">
-                    <a class="sg-contact-pill" href="tel:5103161215">📞 (510) 316-1215</a>
-                    <a class="sg-contact-pill" href="mailto:elenabc44@gmail.com">✉️ elenabc44@gmail.com</a>
+                    <a class="sg-contact-pill" href="tel:9255550144">📞 (925) 555-0144</a>
+                    <a class="sg-contact-pill" href="mailto:alex.rivera@example.com">✉️ alex.rivera@example.com</a>
                   </div>
                 </td>
                 <td data-label="Attending" style="text-align:center;"><span class="sg-badge sg-b-green">Yes</span></td>
                 <td data-label="Trip Leg"><span class="sg-badge sg-b-slate">To and From</span></td>
                 <td data-label="Vehicle Info">Tesla Model Y 2023</td>
                 <td data-label="Seats" style="text-align:center;font-weight:800;">2 seats</td>
-                <td data-label="Safety &amp; Compliance" class="t402-cell-stack">
+                <td data-label="Safety &amp; Compliance" class="troop-cell-stack">
                   <div style="display:flex;flex-wrap:wrap;gap:0.25rem;">
                     <span class="sg-badge sg-b-green">SYT: Current</span>
                     <span class="sg-badge sg-b-green">State AB506: Current</span>
@@ -532,10 +529,10 @@
               </tr>
               <tr class="sg-row-warn">
                 <td>
-                  <button type="button" class="sg-person-link" data-sg-person="Donchak, Katrina" data-sg-role="Driver • Adult" data-sg-phone="(925) 239-6610 / (925) 330-9224" data-sg-email="edonchak@gmail.com" data-sg-family="Scout: Maria Rudyak">Donchak, Katrina ›</button>
+                  <button type="button" class="sg-person-link" data-sg-person="Morgan, Casey" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0182 / (925) 555-0199" data-sg-email="casey.morgan@example.com" data-sg-family="Scout: Jordan Morgan">Morgan, Casey ›</button>
                   <div class="sg-contact-row">
-                    <a class="sg-contact-pill" href="tel:9252396610">📞 (925) 239-6610 / (925) 330-9224</a>
-                    <a class="sg-contact-pill" href="mailto:edonchak@gmail.com">✉️ edonchak@gmail.com</a>
+                    <a class="sg-contact-pill" href="tel:9255550182">📞 (925) 555-0182 / (925) 555-0199</a>
+                    <a class="sg-contact-pill" href="mailto:casey.morgan@example.com">✉️ casey.morgan@example.com</a>
                   </div>
                   <div style="margin-top:0.25rem;"><span class="sg-badge sg-b-red">Safety Non-Compliant</span></div>
                 </td>
@@ -543,7 +540,7 @@
                 <td data-label="Trip Leg"><span class="sg-badge sg-b-slate">To and From</span></td>
                 <td data-label="Vehicle Info">-</td>
                 <td data-label="Seats" style="text-align:center;font-weight:800;">1 seat</td>
-                <td data-label="Safety &amp; Compliance" class="t402-cell-stack">
+                <td data-label="Safety &amp; Compliance" class="troop-cell-stack">
                   <div style="display:flex;flex-wrap:wrap;gap:0.25rem;">
                     <span class="sg-badge sg-b-red">⚠ SYT: None</span>
                     <span class="sg-badge sg-b-red">⚠ State AB506: None</span>
@@ -556,13 +553,13 @@
       </div>
 
       <!-- 6b. Carpool: TO/FROM Assignment Table -->
-      <div class="t402-card" style="margin-bottom:1rem;">
+      <div class="troop-card" style="margin-bottom:1rem;">
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.45rem;margin-bottom:0.7rem;">
           <strong style="font-size:0.94rem;">🚗 Carpool View — TO / FROM Carpool Assignments</strong>
           <span class="sg-badge sg-b-slate">22 Drivers · 3 One-Way</span>
         </div>
-        <div class="sg-table-wrap t402-responsive-table-wrap">
-          <table class="sg-data-table t402-responsive-table">
+        <div class="sg-table-wrap troop-responsive-table-wrap">
+          <table class="sg-data-table troop-responsive-table">
             <thead>
               <tr>
                 <th>Driver Name</th>
@@ -574,18 +571,18 @@
             <tbody>
               <tr>
                 <td>
-                  <button type="button" class="sg-person-link" data-sg-person="Fukayama, Scott" data-sg-role="Driver • Adult" data-sg-phone="(925) 452-7268" data-sg-email="scottfukayama@gmail.com" data-sg-family="Vehicle: Toyota Sienna">Fukayama, Scott ›</button>
+                  <button type="button" class="sg-person-link" data-sg-person="Driver, Dan" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0122" data-sg-email="dan.driver@example.com" data-sg-family="Vehicle: Toyota Sienna">Driver, Dan ›</button>
                   <div class="sg-contact-row">
-                    <a class="sg-contact-pill" href="tel:9254527268">📞 (925) 452-7268</a>
-                    <a class="sg-contact-pill" href="mailto:scottfukayama@gmail.com">✉️ scottfukayama@gmail.com</a>
+                    <a class="sg-contact-pill" href="tel:9255550122">📞 (925) 555-0122</a>
+                    <a class="sg-contact-pill" href="mailto:dan.driver@example.com">✉️ dan.driver@example.com</a>
                   </div>
                 </td>
                 <td data-label="Seats" style="text-align:center;font-weight:800;">3</td>
                 <td data-label="Note" style="text-align:center;"><button type="button" class="sg-note-btn">💬</button></td>
-                <td data-label="Assigned Scouts &amp; Open Seats" class="t402-cell-stack">
+                <td data-label="Assigned Scouts &amp; Open Seats" class="troop-cell-stack">
                   <div style="display:flex;flex-wrap:wrap;gap:0.3rem;">
-                    <button type="button" class="sg-badge sg-b-blue" data-sg-person="Mila Robinson" data-sg-role="Scout" data-sg-phone="Parent: (925) 555-0122" data-sg-email="robinson@example.com" data-sg-family="Parent: Stephen Robinson">Scout: Mila Robinson ›</button>
-                    <span class="sg-badge sg-b-amber">⚠ Ambiguous "charlotte"</span>
+                    <button type="button" class="sg-badge sg-b-blue" data-sg-person="Sam Parent" data-sg-role="Scout" data-sg-phone="Parent: (925) 555-0110" data-sg-email="parent@example.com" data-sg-family="Parent: Pat Parent">Scout: Sam Parent ›</button>
+                    <span class="sg-badge sg-b-amber">⚠ Ambiguous "sam"</span>
                     <span class="sg-badge sg-b-open">1 Open Seat</span>
                   </div>
                 </td>
@@ -596,7 +593,7 @@
       </div>
 
       <!-- 6c. Carpool: Attending Scouts Roster -->
-      <div class="t402-card" style="margin-bottom:1rem;">
+      <div class="troop-card" style="margin-bottom:1rem;">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.55rem;margin-bottom:0.7rem;">
           <div style="display:flex;align-items:center;gap:0.4rem;">
             <strong style="font-size:0.94rem;">⛺ Carpool View — Attending Scouts Roster</strong>
@@ -607,8 +604,8 @@
             <button type="button" class="sg-note-btn">⚡ Waitlist at Top</button>
           </div>
         </div>
-        <div class="sg-table-wrap t402-responsive-table-wrap">
-          <table class="sg-data-table t402-responsive-table">
+        <div class="sg-table-wrap troop-responsive-table-wrap">
+          <table class="sg-data-table troop-responsive-table">
             <thead>
               <tr>
                 <th>Scout Name ▲</th>
@@ -624,8 +621,8 @@
             </thead>
             <tbody>
               <tr class="sg-row-warn">
-                <td><button type="button" class="sg-person-link" data-sg-person="Ayers, Gwyneth" data-sg-role="Scout • Sun Bear" data-sg-phone="Parent: (510) 316-1215" data-sg-email="elenabc44@gmail.com" data-sg-family="Parent: Elena Ayers">Ayers, Gwyneth ›</button></td>
-                <td data-label="Patrol">Sun Bear</td>
+                <td><button type="button" class="sg-person-link" data-sg-person="Rivera, Riley" data-sg-role="Scout • Eagles" data-sg-phone="Parent: (925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Parent: Alex Rivera">Rivera, Riley ›</button></td>
+                <td data-label="Patrol">Eagles</td>
                 <td data-label="Ride TO"><span class="sg-badge sg-b-amber">⚠ Needs Ride</span></td>
                 <td data-label="Ride FROM"><span class="sg-badge sg-b-amber">⚠ Needs Ride</span></td>
                 <td data-label="Note" style="text-align:center;">-</td>
@@ -635,10 +632,10 @@
                 <td data-label="Swim Test" style="text-align:center;"><span class="sg-badge sg-b-slate">Swimmer (6/26/2026)</span></td>
               </tr>
               <tr>
-                <td><button type="button" class="sg-person-link" data-sg-person="Bronson, Kyla" data-sg-role="Scout • Mustang" data-sg-phone="Parent: (415) 722-4453" data-sg-email="darren.bronson@gmail.com" data-sg-family="Parent: Darren Bronson">Bronson, Kyla ›</button></td>
-                <td data-label="Patrol">Mustang</td>
-                <td data-label="Ride TO"><span class="sg-badge sg-b-green">🚗 With Bronson, Darren</span></td>
-                <td data-label="Ride FROM"><span class="sg-badge sg-b-green">🚙 With Bronson, Darren</span></td>
+                <td><button type="button" class="sg-person-link" data-sg-person="Brooks, Taylor" data-sg-role="Scout • Hawks" data-sg-phone="Parent: (925) 555-0166" data-sg-email="brooks@example.com" data-sg-family="Parent: Jamie Brooks">Brooks, Taylor ›</button></td>
+                <td data-label="Patrol">Hawks</td>
+                <td data-label="Ride TO"><span class="sg-badge sg-b-green">🚗 With Brooks, Jamie</span></td>
+                <td data-label="Ride FROM"><span class="sg-badge sg-b-green">🚙 With Brooks, Jamie</span></td>
                 <td data-label="Note" style="text-align:center;"><span class="sg-note-btn">💬 Leaving Saturday night</span></td>
                 <td data-label="Permission" style="text-align:center;"><span class="sg-badge sg-b-green">Yes</span></td>
                 <td data-label="Medical" style="text-align:center;"><span class="sg-badge sg-b-green">Complete</span></td>
@@ -651,12 +648,12 @@
       </div>
 
       <!-- 6d. Coordinator Worksheet Compact Grid + Waitlist -->
-      <div class="t402-card">
+      <div class="troop-card">
         <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.7rem;">
           <strong style="font-size:0.94rem;">🗂️ Coordinator Worksheet — Compact Grid &amp; Waitlist</strong>
           <div style="display:flex;gap:0.4rem;">
-            <button type="button" class="t402-btn t402-btn-secondary" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.78rem;">🕒 History</button>
-            <button type="button" class="t402-btn t402-btn-primary" style="min-height:34px;padding:0.25rem 0.7rem;font-size:0.78rem;">💾 Save All (1)</button>
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm">🕒 History</button>
+            <button type="button" class="troop-btn troop-btn-primary troop-btn-sm">💾 Save All (1)</button>
           </div>
         </div>
         <div class="sg-table-wrap" style="margin-bottom:0.85rem;">
@@ -675,151 +672,202 @@
             </thead>
             <tbody>
               <tr>
-                <td><button type="button" class="sg-person-link" data-sg-person="Fukayama, Scott" data-sg-role="Driver" data-sg-phone="(925) 452-7268" data-sg-email="scottfukayama@gmail.com" data-sg-family="Toyota Sienna">Fukayama, Scott ›</button></td>
-                <td style="text-align:center;">(925) 452-7268</td>
+                <td><button type="button" class="sg-person-link" data-sg-person="Driver, Dan" data-sg-role="Driver" data-sg-phone="(925) 555-0122" data-sg-email="dan.driver@example.com" data-sg-family="Toyota Sienna">Driver, Dan ›</button></td>
+                <td style="text-align:center;">(925) 555-0122</td>
                 <td style="text-align:center;"><div class="sg-stepper"><span class="val">4</span><span class="col"><button type="button">▲</button><button type="button">▼</button></span></div></td>
-                <td><span class="sg-slot"><span>Mila Robinson</span><span>×</span></span></td>
-                <td><span class="sg-slot warn"><span>⚠ charlotte?</span></span></td>
-                <td><span class="sg-slot"><span>Madeline S-W</span><span>×</span></span></td>
+                <td><span class="sg-slot"><span>Sam Parent</span><span>×</span></span></td>
+                <td><span class="sg-slot warn"><span>⚠ sam?</span></span></td>
+                <td><span class="sg-slot"><span>Riley Rivera</span><span>×</span></span></td>
                 <td><span class="sg-slot open">+ Open</span></td>
-                <td style="text-align:center;">📝 <button type="button" class="t402-btn t402-btn-primary" style="min-height:24px;padding:0.12rem 0.45rem;font-size:0.72rem;">💾</button></td>
+                <td style="text-align:center;">📝 <button type="button" class="troop-btn troop-btn-primary troop-btn-xs">💾</button></td>
               </tr>
             </tbody>
           </table>
         </div>
-        <div style="font-size:0.78rem;font-weight:700;color:var(--t402-muted);margin-bottom:0.45rem;">WAITLIST CARD SPECIMEN</div>
-        <div class="t402-card-grid">
-          <div style="border:1px solid var(--t402-border);border-radius:10px;padding:0.7rem 0.85rem;background:var(--t402-bg);font-size:0.82rem;">
-            <div style="display:flex;justify-content:space-between;margin-bottom:0.35rem;"><strong>Ayers, Gwyneth</strong><span style="color:var(--t402-muted);font-size:0.75rem;">Sun Bear</span></div>
+        <div style="font-size:0.78rem;font-weight:700;color:var(--troop-muted);margin-bottom:0.45rem;">WAITLIST CARD SPECIMEN</div>
+        <div class="troop-card-grid">
+          <div style="border:1px solid var(--troop-border);border-radius:10px;padding:0.7rem 0.85rem;background:var(--troop-bg);font-size:0.82rem;">
+            <div style="display:flex;justify-content:space-between;margin-bottom:0.35rem;"><strong>Rivera, Riley</strong><span style="color:var(--troop-muted);font-size:0.75rem;">Eagles</span></div>
             <div style="display:flex;gap:0.3rem;flex-wrap:wrap;"><span class="sg-badge sg-b-amber">Needs TO</span><span class="sg-badge sg-b-amber">Needs FROM</span></div>
           </div>
-          <div style="border:1px solid var(--t402-border);border-radius:10px;padding:0.7rem 0.85rem;background:var(--t402-bg);font-size:0.82rem;">
-            <div style="display:flex;justify-content:space-between;margin-bottom:0.35rem;"><strong>Park, Chloe</strong><span style="color:var(--t402-muted);font-size:0.75rem;">Phoenix</span></div>
-            <div style="display:flex;gap:0.3rem;flex-wrap:wrap;"><span class="sg-badge sg-b-amber">Needs TO</span><span class="sg-badge sg-b-green">FROM: Kim M.</span></div>
+          <div style="border:1px solid var(--troop-border);border-radius:10px;padding:0.7rem 0.85rem;background:var(--troop-bg);font-size:0.82rem;">
+            <div style="display:flex;justify-content:space-between;margin-bottom:0.35rem;"><strong>Ellis, Morgan</strong><span style="color:var(--troop-muted);font-size:0.75rem;">Phoenix</span></div>
+            <div style="display:flex;gap:0.3rem;flex-wrap:wrap;"><span class="sg-badge sg-b-amber">Needs TO</span><span class="sg-badge sg-b-green">FROM: Rivera, A.</span></div>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- Interactive Person Hover/Click Card Popover Specimen -->
-  <div id="sgPersonPopover" class="sg-popover" role="dialog">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.4rem;">
-      <strong id="sgPopName" style="font-size:0.92rem;"></strong>
-      <button type="button" id="sgPopClose" style="border:none;background:none;font-size:0.95rem;cursor:pointer;color:#64748b;">✕</button>
+  <!-- Interactive Person Contact Card Popover Specimen (shared .troop-person-pop primitive) -->
+  <div id="sgPersonPopover" class="troop-person-pop" role="dialog">
+    <div class="troop-person-pop-head">
+      <div>
+        <div class="troop-person-pop-name" id="sgPopName"></div>
+        <div class="troop-person-pop-role" id="sgPopRole"></div>
+      </div>
+      <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="sgPopClose" aria-label="Close">✕</button>
     </div>
-    <div id="sgPopRole" style="font-size:0.74rem;color:#64748b;margin-bottom:0.45rem;"></div>
-    <div id="sgPopPhone" style="margin-bottom:0.2rem;"></div>
-    <div id="sgPopEmail" style="margin-bottom:0.4rem;"></div>
-    <div id="sgPopFamily" style="padding-top:0.4rem;border-top:1px solid #e2e8f0;font-size:0.76rem;color:#334155;"></div>
+    <div class="troop-person-pop-body">
+      <div id="sgPopPhone"></div>
+      <div id="sgPopEmail"></div>
+      <div id="sgPopFamily" style="padding-top:0.3rem;border-top:1px solid var(--troop-border);"></div>
+    </div>
   </div>
 
-  <!-- Section 7: Milestone 3 Primitives (Driver Controls, Conflict Modal, Audit Feed & Admin Stats) -->
-  <div class="t402-container" style="padding-top:0;">
+  <!-- Section 7: Driver Controls, Wizard, All Cars, Personal Card & Family Attendance -->
+  <div class="troop-container" style="padding-top:0;">
     <section class="sg-section">
-      <div class="sg-section-head">
-        <h2>7. Driver Controls, Confirmation Modal, Audit Feed &amp; Admin Primitives</h2>
-        <span class="sg-section-tag">.t402-seg-group · .t402-chip · .t402-modal · .t402-audit-feed · .t402-stat-grid · .t402-tab-bar</span>
-      </div>
-      <div class="t402-card-grid">
-        <div class="t402-card">
-          <div class="t402-label" style="margin-bottom:0.45rem;">Segmented Controls &amp; Interactive Rider Chips</div>
-          <div class="t402-seg-group t402-seg-group-full" id="sgSegDemo" style="margin-bottom:0.85rem;">
-            <button type="button" class="t402-seg-btn active">Both Ways</button>
-            <button type="button" class="t402-seg-btn">To Only</button>
-            <button type="button" class="t402-seg-btn">From Only</button>
-            <button type="button" class="t402-seg-btn">Not Driving</button>
+      <h2 class="sg-section-title">7. Driver Controls, All Cars, Personal Card &amp; Family Attendance</h2>
+      <p class="sg-section-note">Shared primitives: <code>.troop-seg-group</code>, <code>.troop-chip</code>, <code>.troop-choice-card</code>, <code>.troop-route-card</code>, <code>.troop-car-card</code>, <code>.troop-event-card-mine</code>, <code>.troop-family-att-row</code>, <code>.troop-att-seg</code>, and <code>.troop-toast</code>.</p>
+      <div class="troop-card-grid">
+        <div class="troop-card">
+          <div class="troop-label" style="margin-bottom:0.45rem;">Segmented Controls &amp; Interactive Rider Chips</div>
+          <div class="troop-seg-group troop-seg-group-full" id="sgSegDemo" style="margin-bottom:0.85rem;">
+            <button type="button" class="troop-seg-btn active">Both Ways</button>
+            <button type="button" class="troop-seg-btn">To Only</button>
+            <button type="button" class="troop-seg-btn">From Only</button>
+            <button type="button" class="troop-seg-btn">Not Driving</button>
           </div>
-          <div class="t402-chip-list" id="sgChipDemo" style="margin-bottom:0.9rem;">
-            <button type="button" class="t402-chip selected">✓ Elena Simone <span class="t402-chip-badge">My Scout</span></button>
-            <button type="button" class="t402-chip">Gwyneth Ayers</button>
-            <button type="button" class="t402-chip conflict">⚠ Penny Campos <span class="t402-chip-badge">With Brandon T.</span></button>
+          <div class="troop-chip-list" id="sgChipDemo" style="margin-bottom:0.9rem;">
+            <button type="button" class="troop-chip selected">✓ Sam Parent <span class="troop-chip-badge">My Scout</span></button>
+            <button type="button" class="troop-chip">Riley Rivera</button>
+            <button type="button" class="troop-chip conflict">⚠ Jordan Lee <span class="troop-chip-badge">With Alex R.</span></button>
           </div>
-          <button type="button" class="t402-btn t402-btn-danger" id="sgOpenModalBtn">⚠️ Preview Serious Reassignment Modal</button>
+          <button type="button" class="troop-btn troop-btn-danger" id="sgOpenModalBtn">⚠️ Preview Serious Reassignment Modal</button>
         </div>
 
-        <div class="t402-card">
-          <div class="t402-label" style="margin-bottom:0.45rem;">Admin Stat Cards, Tab Bar &amp; Audit Feed</div>
-          <div class="t402-tab-bar" id="sgTabDemo">
-            <button type="button" class="t402-tab-btn active">📦 Storage</button>
-            <button type="button" class="t402-tab-btn">👥 Roster</button>
-            <button type="button" class="t402-tab-btn">📜 Audit</button>
+        <div class="troop-card">
+          <div class="troop-label" style="margin-bottom:0.45rem;">Admin Stat Cards, Tab Bar &amp; Audit Feed</div>
+          <div class="troop-tab-bar" id="sgTabDemo">
+            <button type="button" class="troop-tab-btn active">📦 Storage</button>
+            <button type="button" class="troop-tab-btn">👥 Roster</button>
+            <button type="button" class="troop-tab-btn">📜 Audit</button>
           </div>
-          <div class="t402-stat-grid" style="margin-bottom:0.85rem;">
-            <div class="t402-stat-card">
-              <div class="t402-stat-label">Storage Mode</div>
-              <div class="t402-stat-value" style="font-size:1.15rem;">hybrid</div>
-              <div class="t402-stat-sub">GitHub + Local FS</div>
+          <div class="troop-stat-grid" style="margin-bottom:0.85rem;">
+            <div class="troop-stat-card">
+              <div class="troop-stat-label">Storage Mode</div>
+              <div class="troop-stat-value" style="font-size:1.15rem;">hybrid</div>
+              <div class="troop-stat-sub">GitHub + Local FS</div>
             </div>
-            <div class="t402-stat-card">
-              <div class="t402-stat-label">Active Drivers</div>
-              <div class="t402-stat-value" style="font-size:1.15rem;">155</div>
-              <div class="t402-stat-sub">TWH 45973/46073</div>
+            <div class="troop-stat-card">
+              <div class="troop-stat-label">Active Drivers</div>
+              <div class="troop-stat-value" style="font-size:1.15rem;">155</div>
+              <div class="troop-stat-sub">TWH 45973/46073</div>
             </div>
           </div>
-          <div class="t402-audit-feed">
-            <div class="t402-audit-item">
-              <div class="t402-audit-meta">
+          <div class="troop-audit-feed">
+            <div class="troop-audit-item">
+              <div class="troop-audit-meta">
                 <strong>Driver Self-Update • Jason Simone</strong>
                 <span>Today, 2:15 PM</span>
               </div>
               <div>Updated seats (3 → 4) and TO/FROM riders.</div>
-              <div class="t402-audit-diff">comment: "Elena" → "Elena, Gwyneth"</div>
+              <div class="troop-audit-diff">comment: "Sam" → "Sam, Riley"</div>
             </div>
-            <div class="t402-audit-item conflict">
-              <div class="t402-audit-meta">
+            <div class="troop-audit-item conflict">
+              <div class="troop-audit-meta">
                 <strong>⚠️ Reassignment Conflict Flagged</strong>
                 <span>Today, 2:18 PM</span>
               </div>
-              <div>Claimed <strong>Penny Campos</strong> (previously riding TO with Brandon T.). Coordinator notified.</div>
+              <div>Claimed <strong>Jordan Lee</strong> (previously riding TO with Alex R.). Coordinator notified.</div>
             </div>
           </div>
         </div>
       </div>
 
-      <div class="t402-card" style="margin-top:1rem;">
-        <div class="t402-label" style="margin-bottom:0.5rem;">Segmented-Cap "All Cars" Cards, Seat Stepper &amp; Square Timeline Rider Tiles (.t402-car-card · .t402-car-cap · .t402-stepper-card · .t402-timeline-pill)</div>
-        <div class="t402-card-grid" style="margin-bottom:0.85rem;">
-          <div class="t402-car-card is-me" style="margin-bottom:0;">
-            <div class="t402-car-cap" aria-hidden="true">🚗</div>
-            <div class="t402-car-main">
-              <div class="t402-car-head">
-                <div class="t402-car-driver">
-                  <button type="button" class="t402-person-btn" data-sg-person="Jason Simone" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0142" data-sg-email="jason@example.com" data-sg-family="Scout: Elena Simone">Jason Simone (You)</button>
-                </div>
-                <span class="t402-car-seat-pill has-open">1 open</span>
+      <div class="troop-card" style="margin-top:1rem;">
+        <div class="troop-label" style="margin-bottom:0.5rem;">Driver Wizard Primitives (.troop-progress · .troop-choice-card · .troop-route-card · .troop-jogger-pill · .troop-loading-card)</div>
+        <div class="troop-progress">
+          <div class="troop-prog-seg done"></div>
+          <div class="troop-prog-seg active"></div>
+          <div class="troop-prog-seg"></div>
+          <div class="troop-prog-seg"></div>
+        </div>
+        <div class="troop-card-grid" style="margin-bottom:0.85rem;">
+          <div style="display:flex;flex-direction:column;gap:0.6rem;">
+            <button type="button" class="troop-choice-card selected" style="text-align:left;">
+              <div class="troop-choice-icon">🚗</div>
+              <div>
+                <div style="font-weight:800;font-size:0.92rem;">Driving Both Ways</div>
+                <div style="font-size:0.78rem;color:var(--troop-muted);">Take scouts to the event and bring scouts home</div>
               </div>
-              <div class="t402-rider-pills">
-                <button type="button" class="t402-rider-pill" data-sg-person="Elena Simone" data-sg-role="Scout" data-sg-phone="Parent: (925) 555-0142" data-sg-email="jason@example.com" data-sg-family="Parent: Jason Simone">Elena S.</button>
-                <button type="button" class="t402-rider-pill" data-sg-person="Gwyneth Ayers" data-sg-role="Scout • Sun Bear" data-sg-phone="Parent: (510) 316-1215" data-sg-email="elenabc44@gmail.com" data-sg-family="Parent: Elena Ayers">Gwyneth A.</button>
-                <span class="t402-rider-pill-open">+1 open</span>
+            </button>
+            <button type="button" class="troop-jogger-pill active" style="text-align:left;">
+              <span>🕐 Different departure time</span>
+              <span class="troop-jogger-sub">Leaving earlier or later than the troop</span>
+            </button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:0.6rem;">
+            <div class="troop-route-card" style="margin-bottom:0;">
+              <div class="troop-route-stops">
+                <div class="troop-stop">
+                  <div class="troop-stop-label">Pickup · Departure</div>
+                  <div class="troop-stop-val">Scout Cabin</div>
+                </div>
+                <div class="troop-stop dest">
+                  <div class="troop-stop-label">Destination</div>
+                  <div class="troop-stop-val">Point Reyes</div>
+                </div>
+              </div>
+            </div>
+            <div class="troop-loading-card" style="padding:1rem;">
+              <div class="troop-spinner" style="margin-bottom:0.45rem;" aria-hidden="true"></div>
+              <div class="troop-loading-title">Loading your carpool signup…</div>
+              <div class="troop-loading-sub">Checking TroopWebHost for current seats and riders.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="troop-label" style="margin-bottom:0.5rem;">Segmented-Cap "All Cars" Cards, Seat Stepper &amp; Square Timeline Rider Tiles (.troop-car-card · .troop-car-cap · .troop-stepper-card · .troop-timeline-pill)</div>
+        <div class="troop-card-grid" style="margin-bottom:0.85rem;">
+          <div class="troop-car-card is-me" style="margin-bottom:0;">
+            <div class="troop-car-cap" aria-hidden="true">🚗</div>
+            <div class="troop-car-main">
+              <div class="troop-car-head">
+                <div class="troop-car-driver">
+                  <button type="button" class="troop-person-btn" data-sg-person="Jason Simone" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0101" data-sg-email="jason@example.com" data-sg-family="Scout: Riley Rivera">Jason Simone (You)</button>
+                </div>
+                <span class="troop-car-seat-pill has-open">1 open</span>
+              </div>
+              <div class="troop-car-subline">
+                <span>2022 Honda Pilot</span>
+                <a href="#venmo-demo" class="troop-car-venmo-link" onclick="return false;">💸 @JasonS</a>
+              </div>
+              <div class="troop-car-compliance">
+                <span class="troop-pill troop-pill-ok">✓ Compliant</span>
+              </div>
+              <div class="troop-rider-pills">
+                <button type="button" class="troop-rider-pill" data-sg-person="Sam Parent" data-sg-role="Scout" data-sg-phone="Parent: (925) 555-0110" data-sg-email="parent@example.com" data-sg-family="Parent: Pat Parent">Sam P.</button>
+                <button type="button" class="troop-rider-pill" data-sg-person="Riley Rivera" data-sg-role="Scout • Eagles" data-sg-phone="Parent: (925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Parent: Alex Rivera">Riley R.</button>
+                <span class="troop-rider-pill-open">+1 open</span>
               </div>
             </div>
           </div>
 
-          <div class="t402-car-card t402-car-card-split" style="margin-bottom:0;">
-            <div class="t402-car-cap" aria-hidden="true">🚗</div>
-            <div class="t402-car-main">
-              <div class="t402-car-head">
-                <div class="t402-car-driver">
-                  <button type="button" class="t402-person-btn" data-sg-person="Brandon Tsukroff" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0188" data-sg-email="brandon@example.com" data-sg-family="Vehicle: Honda Odyssey">Brandon T.</button>
+          <div class="troop-car-card troop-car-card-split" style="margin-bottom:0;">
+            <div class="troop-car-cap" aria-hidden="true">🚗</div>
+            <div class="troop-car-main">
+              <div class="troop-car-head">
+                <div class="troop-car-driver">
+                  <button type="button" class="troop-person-btn" data-sg-person="Alex Rivera" data-sg-role="Driver • Adult" data-sg-phone="(925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Vehicle: Honda Odyssey">Alex R.</button>
                 </div>
-                <span class="t402-car-seat-pill is-split">⇄ Split</span>
+                <span class="troop-car-seat-pill is-split">⇄ Split</span>
               </div>
-              <div class="t402-leg-rows">
-                <div class="t402-leg-row">
-                  <span class="t402-leg-tag to">TO</span>
-                  <div class="t402-rider-pills">
-                    <button type="button" class="t402-rider-pill">Penny C.</button>
-                    <button type="button" class="t402-rider-pill">Mila R.</button>
-                    <span class="t402-rider-pill-open">+1 open</span>
+              <div class="troop-leg-rows">
+                <div class="troop-leg-row">
+                  <span class="troop-leg-tag to">TO</span>
+                  <div class="troop-rider-pills">
+                    <button type="button" class="troop-rider-pill">Jordan L.</button>
+                    <button type="button" class="troop-rider-pill">Taylor B.</button>
+                    <span class="troop-rider-pill-open">+1 open</span>
                   </div>
                 </div>
-                <div class="t402-leg-row">
-                  <span class="t402-leg-tag from">FROM</span>
-                  <div class="t402-rider-pills">
-                    <button type="button" class="t402-rider-pill">Penny C.</button>
-                    <span class="t402-rider-pill-open">+2 open</span>
+                <div class="troop-leg-row">
+                  <span class="troop-leg-tag from">FROM</span>
+                  <div class="troop-rider-pills">
+                    <button type="button" class="troop-rider-pill">Jordan L.</button>
+                    <span class="troop-rider-pill-open">+2 open</span>
                   </div>
                 </div>
               </div>
@@ -827,153 +875,282 @@
           </div>
         </div>
 
-        <div class="t402-card-grid">
-          <div class="t402-stepper-card" style="margin-bottom:0;">
-            <div class="t402-stepper-cap" aria-hidden="true">💺</div>
-            <div class="t402-stepper-body">
+        <div class="troop-card-grid">
+          <div class="troop-stepper-card" style="margin-bottom:0;">
+            <div class="troop-stepper-cap" aria-hidden="true">💺</div>
+            <div class="troop-stepper-body">
               <div>
                 <div style="font-size:0.92rem;font-weight:800;">Passenger Seats TO</div>
-                <div style="font-size:0.74rem;color:var(--t402-muted);">Excluding the driver seat</div>
+                <div style="font-size:0.74rem;color:var(--troop-muted);">Excluding the driver seat</div>
               </div>
-              <div class="t402-stepper-controls">
-                <button type="button" class="t402-step-circle">−</button>
-                <div class="t402-seat-num">3</div>
-                <button type="button" class="t402-step-circle">+</button>
+              <div class="troop-stepper-controls">
+                <button type="button" class="troop-step-circle">−</button>
+                <div class="troop-seat-num">3</div>
+                <button type="button" class="troop-step-circle">+</button>
               </div>
             </div>
           </div>
           <div>
-            <div class="t402-timeline-pills has-fade-right" style="align-items:center;">
-              <span class="t402-timeline-pill">Elena<span class="t402-timeline-pill-sub">S.</span></span>
-              <span class="t402-timeline-pill">Gwyneth<span class="t402-timeline-pill-sub">A.</span></span>
-              <span class="t402-timeline-pill t402-timeline-pill-warn">⚠ Penny<span class="t402-timeline-pill-sub">Not Att.</span></span>
-              <button type="button" class="t402-timeline-pill-open">+<span class="t402-timeline-pill-sub">Open</span></button>
-              <button type="button" class="t402-timeline-pill-open">+<span class="t402-timeline-pill-sub">Open</span></button>
+            <div class="troop-timeline-pills has-fade-right" style="align-items:center;">
+              <span class="troop-timeline-pill">Sam<span class="troop-timeline-pill-sub">P.</span></span>
+              <span class="troop-timeline-pill">Riley<span class="troop-timeline-pill-sub">R.</span></span>
+              <span class="troop-timeline-pill troop-timeline-pill-warn">⚠ Jordan<span class="troop-timeline-pill-sub">Not Att.</span></span>
+              <button type="button" class="troop-timeline-pill-open">+<span class="troop-timeline-pill-sub">Open</span></button>
+              <button type="button" class="troop-timeline-pill-open">+<span class="troop-timeline-pill-sub">Open</span></button>
             </div>
-            <div class="t402-timeline-scroll-track visible"><div class="t402-timeline-scroll-thumb" style="width:60%;"></div></div>
+            <div class="troop-timeline-scroll-track visible"><div class="troop-timeline-scroll-thumb" style="width:60%;"></div></div>
           </div>
         </div>
 
-        <h3 style="margin:1.25rem 0 0.65rem;font-size:0.95rem;">7.7 Saturated Highlighted Personal Event Card &amp; Floating Toast</h3>
-        <article class="t402-event-card-mine" style="margin-bottom:0.85rem;">
+        <h3 style="margin:1.25rem 0 0.65rem;font-size:0.95rem;">Highlighted Personal Event Card, Family Attendance &amp; Floating Toasts</h3>
+        <article class="troop-event-card-mine" style="margin-bottom:0.85rem;">
           <div>
-            <div class="t402-card-head-row">
-              <div class="t402-mine-badges" style="margin-bottom:0;">
-                <span class="t402-mine-badge">🚘 You're Driving</span>
-                <span class="t402-mine-type">Camping</span>
+            <div class="troop-card-head-row">
+              <div class="troop-mine-badges" style="margin-bottom:0;">
+                <span class="troop-mine-badge">🚘 You're Driving</span>
+                <span class="troop-mine-badge troop-mine-badge-muted">Not Signed Up</span>
+                <span class="troop-mine-type">Camping</span>
               </div>
-              <button type="button" class="t402-btn-card-dismiss" title="Remove troop carpool from this event">❌ No Carpool</button>
+              <button type="button" class="troop-btn-card-dismiss" title="Remove troop carpool from this event">❌ No Carpool</button>
             </div>
-            <h2 class="t402-mine-title">Lassen Volcanic National Park</h2>
-            <div class="t402-mine-meta">
+            <h2 class="troop-mine-title">Lassen Volcanic National Park</h2>
+            <div class="troop-mine-meta">
               <span>📅 Fri Oct 10 – Sun Oct 12</span>
               <span>📍 Manzanita Lake Campground</span>
             </div>
           </div>
-          <div class="t402-mycar-summary">
-            <div class="t402-mycar-leg">
-              <div class="t402-mycar-leg-head">
-                <span class="t402-mycar-leg-title">➡️ Outbound (TO)</span>
-                <span class="t402-mycar-leg-sub">Scout Cabin · Fri 5:30 PM (late)</span>
+          <div class="troop-mycar-summary">
+            <div class="troop-mycar-leg">
+              <div class="troop-mycar-leg-head">
+                <span class="troop-mycar-leg-title">➡️ Outbound (TO)</span>
+                <span class="troop-mycar-leg-sub">Scout Cabin · Fri 5:30 PM (late)</span>
               </div>
-              <div class="t402-mycar-pills">
-                <span class="t402-mycar-pill">Elena S.</span>
+              <div class="troop-mycar-pills">
+                <span class="troop-mycar-pill">Sam P.</span>
               </div>
             </div>
-            <div class="t402-mycar-leg">
-              <div class="t402-mycar-leg-head">
-                <span class="t402-mycar-leg-title">⬅️ Return (FROM)</span>
-                <span class="t402-mycar-leg-sub">Scout Cabin · Standard return</span>
+            <div class="troop-mycar-leg">
+              <div class="troop-mycar-leg-head">
+                <span class="troop-mycar-leg-title">⬅️ Return (FROM)</span>
+                <span class="troop-mycar-leg-sub">Scout Cabin · Standard return</span>
               </div>
-              <div class="t402-mycar-pills">
-                <span class="t402-mycar-pill">Elena S.</span>
-                <span class="t402-mycar-pill-open">+1 open</span>
+              <div class="troop-mycar-pills">
+                <span class="troop-mycar-pill">Sam P.</span>
+                <span class="troop-mycar-pill-open">+1 open</span>
+              </div>
+            </div>
+            <div class="troop-mycar-leg">
+              <div class="troop-family-att-head">
+                <span class="troop-mycar-leg-title">👨‍👩‍👧 Family Attendance</span>
+                <button type="button" class="troop-btn troop-btn-positive troop-btn-sm">💾 Save Attendance</button>
+              </div>
+              <div class="troop-family-att-list">
+                <div class="troop-family-att-row">
+                  <div class="troop-family-att-member">
+                    <span>Jason Simone</span>
+                    <span class="troop-family-att-role">You</span>
+                  </div>
+                  <div class="troop-att-seg" role="group" aria-label="Attendance demo">
+                    <button type="button" class="troop-att-btn active" data-att-val="Y">Yes</button>
+                    <button type="button" class="troop-att-btn" data-att-val="N">No</button>
+                    <button type="button" class="troop-att-btn" data-att-val="?">?</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-          <div class="t402-mine-actions">
-            <span class="t402-btn t402-btn-primary">🚗🚗 All Cars</span>
-            <span class="t402-btn t402-btn-positive">🚘 My Car</span>
-            <div class="t402-dropdown">
-              <button type="button" class="t402-btn t402-btn-secondary">📊 Reports ▾</button>
-              <div class="t402-dropdown-menu">
-                <span class="t402-dropdown-item">🚗 Event Carpool Report</span>
-                <span class="t402-dropdown-item">📋 Coordinator Worksheet</span>
-                <span class="t402-dropdown-item">📑 Custom Report (.xlsx)</span>
-                <span class="t402-dropdown-item">📥 Legacy Spreadsheet (.xlsx)</span>
+          <div class="troop-mine-actions">
+            <span class="troop-btn troop-btn-primary">🚗🚗 All Cars</span>
+            <span class="troop-btn troop-btn-positive">🚘 My Car</span>
+            <div class="troop-dropdown">
+              <button type="button" class="troop-btn troop-btn-secondary">📊 Reports ▾</button>
+              <div class="troop-dropdown-menu">
+                <span class="troop-dropdown-item">🚗 Event Carpool</span>
+                <span class="troop-dropdown-item">📋 Coordinator Worksheet</span>
+                <span class="troop-dropdown-item">📑 Custom Report (.xlsx)</span>
+                <span class="troop-dropdown-item">📥 Legacy Spreadsheet (.xlsx)</span>
               </div>
             </div>
           </div>
         </article>
-        <div class="t402-toast open" style="position:static;transform:none;width:100%;max-width:480px;margin-bottom:0.85rem;">
-          <div class="t402-toast-body">
-            <div class="t402-toast-title">✓ My Car Saved</div>
-            <div class="t402-toast-msg">Updated TroopWebHost for Lassen Volcanic National Park.</div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.85rem;">
+          <div class="troop-toast open" style="position:static;transform:none;flex:1 1 300px;max-width:460px;">
+            <div class="troop-toast-body">
+              <div class="troop-toast-title">✓ My Car Saved</div>
+              <div class="troop-toast-msg">Updated TroopWebHost for Lassen Volcanic National Park.</div>
+            </div>
+            <button type="button" class="troop-toast-close" aria-label="Dismiss">×</button>
           </div>
-          <button type="button" class="t402-toast-close" aria-label="Dismiss">×</button>
+          <div class="troop-toast open troop-toast-warning" style="position:static;transform:none;flex:1 1 300px;max-width:460px;">
+            <div class="troop-toast-body">
+              <div class="troop-toast-title">⚠ Notice</div>
+              <div class="troop-toast-msg">Could not sync right now — showing cached data.</div>
+            </div>
+            <button type="button" class="troop-toast-close" aria-label="Dismiss">×</button>
+          </div>
         </div>
-        <div class="t402-inline-sync" style="margin-top:0;">
-          <span class="t402-spinner-sm" aria-hidden="true"></span>
+        <div class="troop-inline-sync" style="margin-top:0;">
+          <span class="troop-spinner-sm" aria-hidden="true"></span>
           <span>Checking TroopWebHost for your rides…</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Home Notifications, Compliance, Mode Toggle & FAQs -->
+    <section class="sg-section">
+      <h2 class="sg-section-title">8. Home, Compliance Pills, View Toggle &amp; FAQs</h2>
+      <p class="sg-section-note">Showcase of shared <code>.troop-card-spotlight</code>, <code>.troop-card-compliance</code>, 2-tier notifications, status pills, event view toggle, logistics chips, and permalink FAQs.</p>
+      <div class="troop-card-grid" style="margin-bottom:0.85rem;">
+        <div class="troop-card troop-card-spotlight">
+          <div style="font-weight:800;font-size:0.98rem;margin-bottom:0.3rem;">🏕️ Next Event Spotlight Card</div>
+          <div class="troop-logistics-grid" style="margin:0.45rem 0;">
+            <span class="troop-logistics-chip">🛣️ 94 mi RT</span>
+            <span class="troop-logistics-chip">⛽ Est. $32.90 gas</span>
+            <span class="troop-logistics-chip">🎒 Tents, Patrol Boxes</span>
+          </div>
+          <div class="troop-mode-toggle" role="group" aria-label="Carpool view mode demo">
+            <button type="button" class="troop-mode-btn active">📱 Mobile View</button>
+            <button type="button" class="troop-mode-btn">🖥️ Desktop View</button>
+          </div>
+        </div>
+        <div class="troop-card troop-card-compliance">
+          <div style="font-weight:800;font-size:0.98rem;margin-bottom:0.45rem;">🛡️ Family Compliance Hub</div>
+          <div class="sg-row">
+            <span class="troop-pill troop-pill-ok">✓ Med A/B Current</span>
+            <span class="troop-pill troop-pill-warn">⚠ Expiring Soon</span>
+            <span class="troop-pill troop-pill-danger">✕ Expired</span>
+            <span class="troop-pill troop-pill-info">Swimmer</span>
+            <span class="troop-pill troop-pill-muted">Not provided</span>
+          </div>
+        </div>
+      </div>
+      <div class="troop-notif-strip" style="margin-bottom:0.85rem;">
+        <div class="troop-notif-row announcement">
+          <div class="troop-notif-row-main">
+            <span class="troop-notif-row-title">🚗 California Child Seat Belt Law (AB 435)</span>
+            <span class="troop-notif-row-desc"> — Starting Jan 1, 2027, scouts ages 8–15 must pass the 5-Step Fit Test or use a booster seat. <a href="/seatbelt-law.html" class="troop-notif-inline-link">Review 5-Step Guide &rarr;</a></span>
+          </div>
+        </div>
+        <div class="troop-notif-row danger">
+          <div class="troop-notif-row-main">
+            <span class="troop-notif-row-title">Medical Forms A &amp; B expired</span>
+            <span class="troop-notif-row-desc"> — Must be valid through the end of every attended event. <a href="/faq.html#annual-medical-forms" class="troop-notif-inline-link">Read more &rarr;</a></span>
+          </div>
+        </div>
+        <div class="troop-notif-row info">
+          <div class="troop-notif-row-main">
+            <span class="troop-notif-row-title">Sam Parent is riding with Jason Simone (TO &amp; FROM): Spring Coastal Campout</span>
+            <span class="troop-notif-row-desc"> — 📞 <a href="tel:9255550101" class="troop-notif-inline-link" style="margin-left:0;">(925) 555-0101</a> • Driver Venmo for gas share: <a href="#" class="troop-notif-inline-link" style="margin-left:0;">@JasonS ↗</a></span>
+          </div>
+          <div class="troop-notif-row-actions">
+            <button type="button" class="troop-notif-dismiss">Dismiss</button>
+          </div>
+        </div>
+      </div>
+      <div class="troop-faq-list" style="margin-bottom:0.85rem;">
+        <div class="troop-faq-item">
+          <div class="troop-faq-head">
+            <strong>Annual Health &amp; Medical Forms (Parts A, B &amp; C)</strong>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm">🔗 Copy Link</button>
+          </div>
+        </div>
+      </div>
+      <div class="troop-resource-strip-wrap">
+        <div class="troop-resource-strip">
+          <a href="#res-pdf" class="troop-resource-tile" onclick="return false;">
+            <span class="troop-resource-ext-arrow" aria-hidden="true">↗</span>
+            <span class="troop-resource-icon type-pdf" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span class="troop-resource-badge">PDF</span>
+            </span>
+            <span class="troop-resource-name">Camping Permission Form</span>
+          </a>
+          <a href="#res-img" class="troop-resource-tile" onclick="return false;">
+            <span class="troop-resource-ext-arrow" aria-hidden="true">↗</span>
+            <span class="troop-resource-icon type-img" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span class="troop-resource-badge">IMG</span>
+            </span>
+            <span class="troop-resource-name">Campsite Map Layout</span>
+          </a>
+          <a href="#res-doc" class="troop-resource-tile" onclick="return false;">
+            <span class="troop-resource-ext-arrow" aria-hidden="true">↗</span>
+            <span class="troop-resource-icon type-doc" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>
+              <span class="troop-resource-badge">DOC</span>
+            </span>
+            <span class="troop-resource-name">Winter Packing Checklist</span>
+          </a>
+          <a href="#res-map" class="troop-resource-tile" onclick="return false;">
+            <span class="troop-resource-ext-arrow" aria-hidden="true">↗</span>
+            <span class="troop-resource-icon type-map" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+              <span class="troop-resource-badge">MAP</span>
+            </span>
+            <span class="troop-resource-name">Trailhead Pin</span>
+          </a>
+        </div>
+        <div class="troop-timeline-scroll-track visible" aria-hidden="true">
+          <div class="troop-timeline-scroll-thumb" style="width:65%;"></div>
         </div>
       </div>
     </section>
   </div>
 
   <!-- Sample Serious Reassignment Confirmation Modal -->
-  <div class="t402-modal-backdrop" id="sgModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="sgModalTitle">
-    <div class="t402-modal t402-modal-danger">
-      <div class="t402-modal-header">
-        <h3 class="t402-modal-title" id="sgModalTitle">⚠️ Reassigning Scout from Another Driver</h3>
-        <button type="button" class="t402-btn t402-btn-ghost" id="sgCloseModalBtn" aria-label="Close modal">✕</button>
+  <div class="troop-modal-backdrop" id="sgModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="sgModalTitle">
+    <div class="troop-modal troop-modal-danger">
+      <div class="troop-modal-header">
+        <h3 class="troop-modal-title" id="sgModalTitle">⚠️ Reassigning Scout from Another Driver</h3>
+        <button type="button" class="troop-btn troop-btn-ghost" id="sgCloseModalBtn" aria-label="Close modal">✕</button>
       </div>
-      <div class="t402-modal-body">
-        <div class="t402-banner danger" style="margin-bottom:0.85rem;">
-          <div><strong>Penny Campos</strong> is already assigned to ride <strong>TO</strong> with <strong>Brandon T.</strong></div>
+      <div class="troop-modal-body">
+        <div class="troop-banner danger" style="margin-bottom:0.85rem;">
+          <div><strong>Jordan Lee</strong> is already assigned to ride <strong>TO</strong> with <strong>Alex R.</strong></div>
         </div>
         <p style="margin:0 0 0.65rem;">
           Adding this scout to your car will create a duplicate/reassignment conflict. <strong>You MUST notify the other driver and the scout's parent directly</strong> so nobody is left behind at departure.
         </p>
-        <p style="margin:0;color:var(--t402-muted);font-size:0.84rem;">
+        <p style="margin:0;color:var(--troop-muted);font-size:0.84rem;">
           The trip coordinator will also be automatically notified when you confirm.
         </p>
       </div>
-      <div class="t402-modal-footer">
-        <button type="button" class="t402-btn t402-btn-secondary" id="sgCancelModalBtn">Cancel</button>
-        <button type="button" class="t402-btn t402-btn-danger" id="sgConfirmModalBtn">I Understand — Save &amp; Notify Coordinator</button>
+      <div class="troop-modal-footer">
+        <button type="button" class="troop-btn troop-btn-secondary" id="sgCancelModalBtn">Cancel</button>
+        <button type="button" class="troop-btn troop-btn-danger" id="sgConfirmModalBtn">I Understand — Save &amp; Notify Coordinator</button>
       </div>
     </div>
   </div>
 
   <!-- Sample Slide-Over Drawer (Desktop) / Bottom Sheet (Mobile) -->
-  <div class="t402-drawer-backdrop" id="sgDrawerBackdrop" role="dialog" aria-modal="true" aria-labelledby="sgDrawerTitle">
-    <div class="t402-drawer">
-      <div class="t402-drawer-handle"></div>
-      <div class="t402-drawer-header">
-        <h3 class="t402-drawer-title" id="sgDrawerTitle">🕒 Sample Drawer (Audit / Carpool Peek)</h3>
-        <button type="button" class="t402-btn t402-btn-ghost" id="sgCloseDrawerBtn" aria-label="Close drawer">✕</button>
+  <div class="troop-drawer-backdrop" id="sgDrawerBackdrop" role="dialog" aria-modal="true" aria-labelledby="sgDrawerTitle">
+    <div class="troop-drawer">
+      <div class="troop-drawer-handle"></div>
+      <div class="troop-drawer-header">
+        <h3 class="troop-drawer-title" id="sgDrawerTitle">🕒 Sample Drawer (Audit / Carpool Peek)</h3>
+        <button type="button" class="troop-btn troop-btn-ghost" id="sgCloseDrawerBtn" aria-label="Close drawer">✕</button>
       </div>
-      <div class="t402-drawer-body">
-        <p style="margin-top:0;font-size:0.86rem;color:var(--t402-muted);">
+      <div class="troop-drawer-body">
+        <p style="margin-top:0;font-size:0.86rem;color:var(--troop-muted);">
           On desktop this slides in from the right; on phones (&le; 640px) it rises as a thumb-friendly bottom sheet.
         </p>
-        <div class="t402-audit-feed">
-          <div class="t402-audit-item">
-            <div class="t402-audit-meta"><strong>Jason Simone (Site Admin)</strong><span>Today, 12:14 PM</span></div>
-            <div>Added <strong>Elena Simone</strong> to TO &amp; FROM legs (4 seats).</div>
+        <div class="troop-audit-feed">
+          <div class="troop-audit-item">
+            <div class="troop-audit-meta"><strong>Jason Simone (Site Admin)</strong><span>Today, 12:14 PM</span></div>
+            <div>Added <strong>Sam Parent</strong> to TO &amp; FROM legs (4 seats).</div>
           </div>
-          <div class="t402-audit-item conflict">
-            <div class="t402-audit-meta"><strong>Kim McGuire (Coordinator)</strong><span>Today, 11:42 AM</span></div>
-            <div>Resolved duplicate rider claim for <strong>Penny Campos</strong>.</div>
+          <div class="troop-audit-item conflict">
+            <div class="troop-audit-meta"><strong>Alex Rivera (Coordinator)</strong><span>Today, 11:42 AM</span></div>
+            <div>Resolved duplicate rider claim for <strong>Jordan Lee</strong>.</div>
           </div>
-          <div class="t402-audit-item snapshot">
-            <div class="t402-audit-meta"><strong>TWH Snapshot</strong><span>Yesterday, 8:05 PM</span></div>
+          <div class="troop-audit-item snapshot">
+            <div class="troop-audit-meta"><strong>TWH Snapshot</strong><span>Yesterday, 8:05 PM</span></div>
             <div>Captured baseline carpool state (11 drivers, 34 scouts).</div>
           </div>
         </div>
       </div>
-      <div class="t402-drawer-footer">
-        <button type="button" class="t402-btn t402-btn-secondary" id="sgFooterCloseBtn">Close</button>
+      <div class="troop-drawer-footer">
+        <button type="button" class="troop-btn troop-btn-secondary" id="sgFooterCloseBtn">Close</button>
       </div>
     </div>
   </div>
@@ -982,7 +1159,7 @@
   <script src="/shared/auth.js"></script>
   <script>
     (function () {
-      const pills = document.querySelectorAll('#sgFilterPills .t402-filter-pill');
+      const pills = document.querySelectorAll('#sgFilterPills .troop-filter-pill');
       pills.forEach((p) => {
         p.addEventListener('click', () => {
           pills.forEach((other) => other.classList.remove('active'));
@@ -990,7 +1167,7 @@
         });
       });
 
-      const segBtns = document.querySelectorAll('#sgSegDemo .t402-seg-btn');
+      const segBtns = document.querySelectorAll('#sgSegDemo .troop-seg-btn');
       segBtns.forEach((b) => {
         b.addEventListener('click', () => {
           segBtns.forEach((other) => other.classList.remove('active'));
@@ -998,7 +1175,7 @@
         });
       });
 
-      const tabBtns = document.querySelectorAll('#sgTabDemo .t402-tab-btn');
+      const tabBtns = document.querySelectorAll('#sgTabDemo .troop-tab-btn');
       tabBtns.forEach((b) => {
         b.addEventListener('click', () => {
           tabBtns.forEach((other) => other.classList.remove('active'));
@@ -1006,7 +1183,7 @@
         });
       });
 
-      document.querySelectorAll('#sgChipDemo .t402-chip').forEach((c) => {
+      document.querySelectorAll('#sgChipDemo .troop-chip').forEach((c) => {
         c.addEventListener('click', () => c.classList.toggle('selected'));
       });
 

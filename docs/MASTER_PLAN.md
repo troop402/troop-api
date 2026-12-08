@@ -124,7 +124,7 @@ Putting persistence first gives us instant (<50 ms) cold-start/dev-restart cache
 ### 2.3 Login Page (`public/login.html`), Minimal Mobile-First Home (`public/index.html`) & Shared Frontend (`public/shared/`)
 - **`public/login.html`:** Clean, mobile-first tabbed login card (**TroopWebHost Login** | **Phone Number**) with clear reassurance that TWH passwords are never stored, phone-disambiguation picker when multiple accounts share a number, and optional Demo buttons when `ENABLE_DEMO_LOGIN=true`.
 - **`public/index.html`:** Clean, minimal mobile-first Upcoming Events Home Screen (default landing page after login): lists upcoming outings as responsive cards with **"View Carpool"** for everyone (`canView`), plus **"Coordinator Worksheet"** & **Manager Console** links for coordinators (`canCoordinate`). Milestone 3 will enrich this with the Driver Self-Service button & family ride status.
-- **`public/shared/auth.js`:** Included on every page; fetches `/api/auth/me`, injects a prominent global top-bar identity pill (`👤 Kim McGuire • Coordinator` + **Home** + **Log Out** button), and provides a unified `apiFetch()` helper (auto-redirects to `/login?returnTo=...` on `401`).
+- **`public/shared/auth.js`:** Included on every page; fetches `/api/auth/me`, injects a prominent global top-bar identity pill (`👤 Alex Rivera • Coordinator` + **Home** + **Log Out** button), and provides a unified `apiFetch()` helper (auto-redirects to `/login?returnTo=...` on `401`).
 - **`public/shared/person-utils.js`:** Extracts duplicated `normalizeName`, `toDisplayName`, `formatLastFirst`, and `escapeHtml` helpers into one shared module.
 - **`public/shared/ui.css`:** Shared responsive top bar, mobile-first cards, badges, and clean 403/login styles.
 
@@ -162,7 +162,7 @@ Putting persistence first gives us instant (<50 ms) cold-start/dev-restart cache
   - Saves rich per-leg metadata to `events/event-<id>-state.json` and appends a timestamped, actor-attributed `change` entry to `audit/audit-event-<id>.jsonl`.
   - Surfaces rich sidecar details in `/carpool.html` and `/coordinator.html`.
 - **Serious Reassignment Confirmation Modal & Conflict Notifications (`notifications.js`)**:
-  - Already-assigned scouts show a clear badge (`"Already riding TO with Brandon T."`).
+  - Already-assigned scouts show a clear badge (`"Already riding TO with Alex R."`).
   - Claiming an already-assigned scout triggers a **prominent, serious Confirmation Modal** warning that they are reassigning a scout from another driver's car and that **the affected driver and scout/parent MUST be notified** so no one is left behind — requiring explicit confirmation before saving (with a 1-tap button to peek the full carpool first).
   - Flags the conflict for the coordinator and dispatches through pluggable `notifications.js`:
     - Supports **both** **Resend** (free-tier HTTPS API, 3,000/mo free via zero-dep `fetch()`) **and** **Gmail / SMTP** (Troop Gmail + App Password or generic SMTP), auto-selecting the active transport based on environment variables (`RESEND_API_KEY` vs `SMTP_HOST`/`SMTP_USER`/`SMTP_PASS`), and cleanly falling back to the in-app Coordinator/Audit feed when email env vars are unset.

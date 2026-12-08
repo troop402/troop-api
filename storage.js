@@ -63,6 +63,8 @@ export function createStorage(options = {}) {
   // In-memory store (used for 'memory' mode AND as fast read-through cache for 'github' mode)
   const memFiles = new Map();
   const githubShaCache = new Map();
+  const githubMissingCache = new Map();
+  const GITHUB_MISSING_TTL_MS = 60 * 1000;
 
   function resolveLocalPath(relPath) {
     const clean = normalizeRelPath(relPath);
@@ -232,9 +234,16 @@ export function createStorage(options = {}) {
         return null;
       }
       // Automatic bootstrap from GitHub when local folder is mounted but file is absent
+      const missingAt = githubMissingCache.get(clean);
+      if (missingAt && Date.now() - missingAt < GITHUB_MISSING_TTL_MS) {
+        return null;
+      }
       try {
         const remote = await githubGetFile(clean);
-        if (remote) {
+        if (!remote) {
+          githubMissingCache.set(clean, Date.now());
+        } else {
+          githubMissingCache.delete(clean);
           if (clean === 'config/secrets.enc.json' && validateVaultContent && !validateVaultContent(remote.content)) {
             return null;
           }
@@ -255,8 +264,16 @@ export function createStorage(options = {}) {
     if (memFiles.has(clean)) {
       return memFiles.get(clean);
     }
+    const missingAt = githubMissingCache.get(clean);
+    if (missingAt && Date.now() - missingAt < GITHUB_MISSING_TTL_MS) {
+      return null;
+    }
     const remote = await githubGetFile(clean);
-    if (!remote) return null;
+    if (!remote) {
+      githubMissingCache.set(clean, Date.now());
+      return null;
+    }
+    githubMissingCache.delete(clean);
     memFiles.set(clean, remote.content);
     return remote.content;
   }
@@ -265,6 +282,7 @@ export function createStorage(options = {}) {
     const clean = normalizeRelPath(relPath);
     const text = String(contentStr ?? '');
     memFiles.set(clean, text);
+    githubMissingCache.delete(clean);
 
     if (mode === 'memory') {
       return { ok: true, mode };
@@ -350,6 +368,7 @@ export function createStorage(options = {}) {
    */
   async function appendAuditEntry(eventId, entry) {
     const relPath = getAuditPath(eventId);
+    githubMissingCache.delete(relPath);
     const enriched = {
       id: entry.id || `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       timestamp: entry.timestamp || new Date().toISOString(),
@@ -468,10 +487,12 @@ export function createStorage(options = {}) {
       }
     }
     if (!targets) {
+      githubMissingCache.clear();
       const dirCalls = [
         githubListDir('cache'),
         githubListDir('events'),
         githubListDir('audit'),
+        githubListDir('users'),
       ];
       if (!configLocalOnly) {
         dirCalls.push(githubListDir('config'));
@@ -499,6 +520,7 @@ export function createStorage(options = {}) {
       const full = resolveLocalPath(relPath);
       ensureLocalDir(full);
       fs.writeFileSync(full, remote.content, 'utf8');
+      githubMissingCache.delete(relPath);
       meta.files[relPath] = { sha: remote.sha, syncedAt: new Date().toISOString() };
       pulled.push({ path: relPath, sha: remote.sha, bytes: remote.content.length });
     }
@@ -513,6 +535,7 @@ export function createStorage(options = {}) {
       return { ok: false, error: 'Push requires both DATA_DIR and GITHUB_DATA_REPO/GITHUB_DATA_TOKEN to be configured.' };
     }
     const clean = normalizeRelPath(relPath);
+    githubMissingCache.delete(clean);
     if (configLocalOnly && isConfigPath(clean)) {
       return {
         ok: false,

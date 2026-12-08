@@ -6,8 +6,8 @@ export default defineConfig({
   base: '/troop-api',
   integrations: [
     starlight({
-      title: 'Troop 402 Carpool Docs',
-      description: 'Setup, security, outbound email, and persistent storage guides for Troop 402 Carpool.',
+      title: 'Troop Data Docs',
+      description: 'Setup, security, outbound email, and persistent storage guides for Troop Data (troop-api).',
       favicon: '/favicon.svg',
       social: [
         {

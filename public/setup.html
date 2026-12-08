@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Initial Setup — Troop 402 Carpool</title>
+  <title>Initial Setup — Troop Data</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop 402">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     * { box-sizing: border-box; }
@@ -22,7 +22,7 @@
       min-height: 100vh;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
-      color: var(--t402-text);
+      color: var(--troop-text);
       padding: 1.25rem 1rem 3rem;
     }
     .setup-wrap {
@@ -95,9 +95,9 @@
       font-weight: 700;
     }
     .setup-phase-pill.active {
-      background: #ffffff;
+      background: var(--troop-surface);
       color: #1e3a8a;
-      border-color: #ffffff;
+      border-color: var(--troop-surface);
       box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
     }
     .setup-phase-pill.done {
@@ -128,7 +128,7 @@
       display: none;
     }
     .setup-accordion-summary:hover {
-      background: #f8fafc;
+      background: var(--troop-bg);
     }
     .setup-accordion-left {
       display: flex;
@@ -144,7 +144,7 @@
       margin: 0;
       font-size: 1.03rem;
       font-weight: 800;
-      color: var(--t402-text);
+      color: var(--troop-text);
     }
     .setup-accordion-right {
       display: flex;
@@ -155,7 +155,7 @@
     .setup-chevron {
       display: inline-block;
       font-size: 0.85rem;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       transition: transform 0.15s ease;
     }
     .setup-accordion[open] .setup-chevron {
@@ -163,7 +163,7 @@
     }
     .setup-accordion-body {
       padding: 0.9rem 1.15rem 1.15rem;
-      border-top: 1px solid var(--t402-border);
+      border-top: 1px solid var(--troop-border);
     }
     .setup-step-head {
       display: flex;
@@ -174,10 +174,10 @@
       flex-wrap: wrap;
     }
     .setup-subcard {
-      border: 1px solid var(--t402-border);
+      border: 1px solid var(--troop-border);
       border-radius: 10px;
       padding: 0.9rem 1rem;
-      background: #f8fafc;
+      background: var(--troop-bg);
       margin-top: 0.85rem;
     }
     .setup-subcard-head {
@@ -192,14 +192,14 @@
       margin: 0;
       font-size: 0.96rem;
       font-weight: 800;
-      color: var(--t402-text);
+      color: var(--troop-text);
     }
     .setup-pill {
       font-size: 0.74rem;
       font-weight: 700;
       padding: 0.2rem 0.6rem;
       border-radius: 999px;
-      background: #e2e8f0;
+      background: var(--troop-border);
       color: #334155;
       white-space: nowrap;
     }
@@ -235,14 +235,14 @@
     }
     .setup-help {
       font-size: 0.79rem;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       margin-top: 0.25rem;
       line-height: 1.45;
     }
     .setup-doc-link {
       font-size: 0.8rem;
       font-weight: 700;
-      color: var(--t402-primary);
+      color: var(--troop-primary);
       text-decoration: none;
     }
     .setup-doc-link:hover {
@@ -289,7 +289,7 @@
 <body>
   <main class="setup-wrap">
     <div class="setup-topbar">
-      <div class="setup-brand">🦉 Troop 402</div>
+      <div class="setup-brand" id="setupBrand">🦉 Troop Data</div>
       <a id="topDocsLink" class="setup-docs-top" href="https://troop402.github.io/troop-api/setup/first-run/" target="_blank" rel="noopener">📚 Setup Docs ↗</a>
     </div>
 
@@ -303,14 +303,14 @@
       <div id="stepperPhase2" class="setup-phase-pill">Phase 2 · Verify Owner &amp; Configure App</div>
     </div>
 
-    <div id="setupAlert" class="t402-banner info hidden" role="status" style="margin-bottom:1rem;"></div>
+    <div id="setupAlert" class="troop-banner info hidden" role="status" style="margin-bottom:1rem;"></div>
 
     <!-- ========================================================== -->
     <!-- PHASE 1: Accordion Sections with Per-Section Env Snippets  -->
     <!-- ========================================================== -->
     <div id="phase1Container" class="hidden">
       <!-- 1. Master Key -->
-      <details id="accMasterKey" class="t402-card setup-step-card setup-accordion" open>
+      <details id="accMasterKey" class="troop-card setup-step-card setup-accordion" open>
         <summary class="setup-accordion-summary">
           <div class="setup-accordion-left">
             <span id="iconMasterKey" class="setup-status-icon">⬜</span>
@@ -322,17 +322,17 @@
           </div>
         </summary>
         <div class="setup-accordion-body">
-          <div id="masterKeyBanner" class="t402-banner info hidden" style="margin-bottom:0.75rem;"></div>
+          <div id="masterKeyBanner" class="troop-banner info hidden" style="margin-bottom:0.75rem;"></div>
 
           <div id="masterKeyDraftBox">
-            <label class="t402-label">Generated Master Key (kept in this browser only until the server detects it):</label>
+            <label class="troop-label">Generated Master Key (kept in this browser only until the server detects it):</label>
             <div id="generatedKeyDisplay" class="setup-code-box">Generating key…</div>
             <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-top:0.5rem;">
               <span class="setup-copy-inline">
-                <button type="button" class="t402-btn t402-btn-primary" id="copyMasterKeyBtn" data-copy-btn>📋 Copy Master Key Env Var</button>
+                <button type="button" class="troop-btn troop-btn-primary" id="copyMasterKeyBtn" data-copy-btn>📋 Copy Master Key Env Var</button>
                 <span class="setup-copy-status" role="status"></span>
               </span>
-              <button type="button" class="t402-btn t402-btn-secondary" id="regenMasterKeyBtn">🔄 Generate New Key</button>
+              <button type="button" class="troop-btn troop-btn-secondary" id="regenMasterKeyBtn">🔄 Generate New Key</button>
             </div>
             <div class="setup-help">
               Add this to your host environment variables (or local <code>.env</code>). Every secret credential below is encrypted into an <code>enc:v1:...</code> string using this key.
@@ -344,19 +344,19 @@
               ✓ <code>APP_SECRETS_MASTER_KEY</code> is active on the server. Any draft key in browser storage has been cleared.
             </p>
             <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-              <button type="button" class="t402-btn t402-btn-secondary" id="rotateMasterKeyBtn">🔄 Generate Replacement Key (Warn &amp; Re-encrypt)</button>
+              <button type="button" class="troop-btn troop-btn-secondary" id="rotateMasterKeyBtn">🔄 Generate Replacement Key (Warn &amp; Re-encrypt)</button>
             </div>
             <div id="replacementKeyWrap" class="hidden" style="margin-top:0.75rem;">
-              <div class="t402-banner warning" style="margin-bottom:0.5rem;">
+              <div class="troop-banner warning" style="margin-bottom:0.5rem;">
                 <div><strong>Rotating Key:</strong> Update <code>APP_SECRETS_MASTER_KEY</code> AND re-encrypt every <code>enc:v1:...</code> env var (Email &amp; GitHub token) before restarting.</div>
               </div>
               <div id="replacementKeyDisplay" class="setup-code-box"></div>
               <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-top:0.5rem;">
                 <span class="setup-copy-inline">
-                  <button type="button" class="t402-btn t402-btn-primary" id="copyReplacementKeyBtn" data-copy-btn>📋 Copy Replacement Key</button>
+                  <button type="button" class="troop-btn troop-btn-primary" id="copyReplacementKeyBtn" data-copy-btn>📋 Copy Replacement Key</button>
                   <span class="setup-copy-status" role="status"></span>
                 </span>
-                <button type="button" class="t402-btn t402-btn-ghost" id="cancelRotateKeyBtn">Keep Current Server Key</button>
+                <button type="button" class="troop-btn troop-btn-ghost" id="cancelRotateKeyBtn">Keep Current Server Key</button>
               </div>
             </div>
           </div>
@@ -364,7 +364,7 @@
       </details>
 
       <!-- 2. Owner Email -->
-      <details id="accOwnerEmail" class="t402-card setup-step-card setup-accordion" open>
+      <details id="accOwnerEmail" class="troop-card setup-step-card setup-accordion" open>
         <summary class="setup-accordion-summary">
           <div class="setup-accordion-left">
             <span id="iconOwnerEmail" class="setup-status-icon">⬜</span>
@@ -376,18 +376,18 @@
           </div>
         </summary>
         <div class="setup-accordion-body">
-          <div id="ownerEmailBanner" class="t402-banner hidden" style="margin-bottom:0.75rem;"></div>
-          <div class="t402-field" style="margin-bottom:0;">
-            <label class="t402-label" for="inputOwnerEmail">Owner / Recovery Admin Email Address</label>
-            <input type="email" id="inputOwnerEmail" class="t402-input" placeholder="carpool-admin@troop402.org" autocomplete="email">
+          <div id="ownerEmailBanner" class="troop-banner hidden" style="margin-bottom:0.75rem;"></div>
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="inputOwnerEmail">Owner / Recovery Admin Email Address</label>
+            <input type="email" id="inputOwnerEmail" class="troop-input" placeholder="admin@example.org" autocomplete="email">
             <div class="setup-help">
               Used in Phase 2 to verify ownership via a 6-digit code and acts as permanent Site Admin recovery if TroopWebHost is unreachable. Tip: a troop role email alias is easier to hand off than a personal address.
             </div>
           </div>
-          <pre id="ownerEnvBox" class="setup-code-box" style="margin-top:0.75rem;">OWNER_EMAIL=carpool-admin@troop402.org</pre>
+          <pre id="ownerEnvBox" class="setup-code-box" style="margin-top:0.75rem;">OWNER_EMAIL=admin@example.org</pre>
           <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
             <span class="setup-copy-inline">
-              <button type="button" class="t402-btn t402-btn-primary" id="copyOwnerEnvBtn" data-copy-btn>📋 Copy Owner Email Env Var</button>
+              <button type="button" class="troop-btn troop-btn-primary" id="copyOwnerEnvBtn" data-copy-btn>📋 Copy Owner Email Env Var</button>
               <span class="setup-copy-status" role="status"></span>
             </span>
           </div>
@@ -395,7 +395,7 @@
       </details>
 
       <!-- 3. Outbound Email Transport -->
-      <details id="accEmailEnv" class="t402-card setup-step-card setup-accordion" open>
+      <details id="accEmailEnv" class="troop-card setup-step-card setup-accordion" open>
         <summary class="setup-accordion-summary">
           <div class="setup-accordion-left">
             <span id="iconEmailEnv" class="setup-status-icon">⬜</span>
@@ -407,24 +407,24 @@
           </div>
         </summary>
         <div class="setup-accordion-body">
-          <div id="emailEnvBanner" class="t402-banner hidden" style="margin-bottom:0.75rem;"></div>
+          <div id="emailEnvBanner" class="troop-banner hidden" style="margin-bottom:0.75rem;"></div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.75rem;">
             <span class="setup-help" style="margin:0;">Select your outbound email provider and enter credentials below to generate encrypted environment variables.</span>
             <a id="emailDocLink" class="setup-doc-link" href="https://troop402.github.io/troop-api/setup/email/" target="_blank" rel="noopener">Full Email Setup Guide ↗</a>
           </div>
 
           <div class="setup-grid">
-            <div class="t402-field" style="margin-bottom:0;">
-              <label class="t402-label" for="p1EmailProvider">Email Provider</label>
-              <select id="p1EmailProvider" class="t402-select">
+            <div class="troop-field" style="margin-bottom:0;">
+              <label class="troop-label" for="p1EmailProvider">Email Provider</label>
+              <select id="p1EmailProvider" class="troop-select">
                 <option value="resend">Resend HTTPS API</option>
                 <option value="gmail">Gmail / Google Workspace App Password</option>
                 <option value="smtp">Custom SMTP Server</option>
               </select>
             </div>
-            <div class="t402-field" style="margin-bottom:0;">
-              <label class="t402-label" for="p1EmailFrom">From Address (Optional)</label>
-              <input type="text" id="p1EmailFrom" class="t402-input" placeholder="Troop 402 API <carpool@example.org>">
+            <div class="troop-field" style="margin-bottom:0;">
+              <label class="troop-label" for="p1EmailFrom">From Address (Optional)</label>
+              <input type="text" id="p1EmailFrom" class="troop-input" placeholder="Troop Data <carpool@example.org>">
             </div>
           </div>
 
@@ -432,9 +432,9 @@
             <div class="setup-help" style="margin-bottom:0.5rem;">
               Sign up at <strong>resend.com</strong>, create an API Key, and paste it below. Never persisted in browser storage — encrypted straight to <code>enc:v1:...</code>.
             </div>
-            <div class="t402-field" style="margin-bottom:0;">
-              <label class="t402-label" for="p1ResendKey">Resend API Key (plaintext input — encrypted below)</label>
-              <input type="password" id="p1ResendKey" class="t402-input" placeholder="re_..." autocomplete="off">
+            <div class="troop-field" style="margin-bottom:0;">
+              <label class="troop-label" for="p1ResendKey">Resend API Key (plaintext input — encrypted below)</label>
+              <input type="password" id="p1ResendKey" class="troop-input" placeholder="re_..." autocomplete="off">
             </div>
           </div>
 
@@ -443,41 +443,41 @@
               Enable 2-Step Verification on your Google account, generate a 16-char <strong>App Password</strong> under Security, and paste below.
             </div>
             <div class="setup-grid">
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1GmailUser">Gmail / Google Workspace Address (<code>GMAIL_USER</code>)</label>
-                <input type="email" id="p1GmailUser" class="t402-input" placeholder="troop402carpool@gmail.com">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1GmailUser">Gmail / Google Workspace Address (<code>GMAIL_USER</code>)</label>
+                <input type="email" id="p1GmailUser" class="troop-input" placeholder="troopdata@gmail.com">
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1GmailPass">16-Char App Password (<code>GMAIL_APP_PASSWORD</code>)</label>
-                <input type="password" id="p1GmailPass" class="t402-input" placeholder="xxxx xxxx xxxx xxxx" autocomplete="off">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1GmailPass">16-Char App Password (<code>GMAIL_APP_PASSWORD</code>)</label>
+                <input type="password" id="p1GmailPass" class="troop-input" placeholder="xxxx xxxx xxxx xxxx" autocomplete="off">
               </div>
             </div>
           </div>
 
           <div id="p1SmtpBox" class="hidden" style="margin-top:0.75rem;">
             <div class="setup-grid">
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1SmtpHost">SMTP Host (<code>SMTP_HOST</code>)</label>
-                <input type="text" id="p1SmtpHost" class="t402-input" placeholder="smtp.example.com">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1SmtpHost">SMTP Host (<code>SMTP_HOST</code>)</label>
+                <input type="text" id="p1SmtpHost" class="troop-input" placeholder="smtp.example.com">
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1SmtpPort">SMTP Port (<code>SMTP_PORT</code>)</label>
-                <input type="number" id="p1SmtpPort" class="t402-input" placeholder="587" min="1" max="65535">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1SmtpPort">SMTP Port (<code>SMTP_PORT</code>)</label>
+                <input type="number" id="p1SmtpPort" class="troop-input" placeholder="587" min="1" max="65535">
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1SmtpSecure">TLS Mode (<code>SMTP_SECURE</code>)</label>
-                <select id="p1SmtpSecure" class="t402-select">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1SmtpSecure">TLS Mode (<code>SMTP_SECURE</code>)</label>
+                <select id="p1SmtpSecure" class="troop-select">
                   <option value="false">STARTTLS / port 587 (false)</option>
                   <option value="true">Implicit TLS / port 465 (true)</option>
                 </select>
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1SmtpUser">SMTP Username (<code>SMTP_USER</code>)</label>
-                <input type="text" id="p1SmtpUser" class="t402-input" placeholder="troop@example.com">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1SmtpUser">SMTP Username (<code>SMTP_USER</code>)</label>
+                <input type="text" id="p1SmtpUser" class="troop-input" placeholder="troop@example.com">
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1SmtpPass">SMTP Password (<code>SMTP_PASS</code>)</label>
-                <input type="password" id="p1SmtpPass" class="t402-input" placeholder="Encrypted to enc:v1:..." autocomplete="off">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1SmtpPass">SMTP Password (<code>SMTP_PASS</code>)</label>
+                <input type="password" id="p1SmtpPass" class="troop-input" placeholder="Encrypted to enc:v1:..." autocomplete="off">
               </div>
             </div>
           </div>
@@ -485,7 +485,7 @@
           <pre id="emailEnvBox" class="setup-code-box" style="margin-top:0.75rem;"># Select provider and paste credential above…</pre>
           <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
             <span class="setup-copy-inline">
-              <button type="button" class="t402-btn t402-btn-primary" id="copyEmailEnvBtn" data-copy-btn>📋 Copy Email Env Vars</button>
+              <button type="button" class="troop-btn troop-btn-primary" id="copyEmailEnvBtn" data-copy-btn>📋 Copy Email Env Vars</button>
               <span class="setup-copy-status" role="status"></span>
             </span>
             <span id="p1EmailEncPreview" class="setup-help" style="margin:0;"></span>
@@ -494,7 +494,7 @@
       </details>
 
       <!-- 4. Persistent Storage (GitHub first, Local Disk second; user may enable one or both) -->
-      <details id="accStorageEnv" class="t402-card setup-step-card setup-accordion" open>
+      <details id="accStorageEnv" class="troop-card setup-step-card setup-accordion" open>
         <summary class="setup-accordion-summary">
           <div class="setup-accordion-left">
             <span id="iconStorageEnv" class="setup-status-icon">⬜</span>
@@ -506,7 +506,7 @@
           </div>
         </summary>
         <div class="setup-accordion-body">
-          <div id="storageEnvBanner" class="t402-banner hidden" style="margin-bottom:0.75rem;"></div>
+          <div id="storageEnvBanner" class="troop-banner hidden" style="margin-bottom:0.75rem;"></div>
 
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;flex-wrap:wrap;">
             <p style="margin:0;font-size:0.86rem;color:#334155;line-height:1.5;flex:1;min-width:240px;">
@@ -528,25 +528,25 @@
               Create a Fine-Grained PAT scoped strictly to that repo with <em>Contents: Read &amp; write</em>, and paste it below to encrypt as <code>enc:v1:...</code>.
             </div>
             <div class="setup-grid">
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1GithubRepo">Private Data Repo (<code>GITHUB_DATA_REPO</code>)</label>
-                <input type="text" id="p1GithubRepo" class="t402-input" placeholder="troop402/troop-api-data">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1GithubRepo">Private Data Repo (<code>GITHUB_DATA_REPO</code>)</label>
+                <input type="text" id="p1GithubRepo" class="troop-input" placeholder="troop402/troop-api-data">
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="p1GithubBranch">Branch (<code>GITHUB_DATA_BRANCH</code>)</label>
-                <input type="text" id="p1GithubBranch" class="t402-input" value="main" placeholder="main">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="p1GithubBranch">Branch (<code>GITHUB_DATA_BRANCH</code>)</label>
+                <input type="text" id="p1GithubBranch" class="troop-input" value="main" placeholder="main">
               </div>
             </div>
-            <div class="t402-field" style="margin-top:0.75rem;margin-bottom:0;">
-              <label class="t402-label" for="p1GithubToken">GitHub Fine-Grained PAT (<code>GITHUB_DATA_TOKEN</code> — kept in tab RAM only)</label>
-              <input type="password" id="p1GithubToken" class="t402-input" placeholder="github_pat_... (encrypted to enc:v1:...)" autocomplete="off">
+            <div class="troop-field" style="margin-top:0.75rem;margin-bottom:0;">
+              <label class="troop-label" for="p1GithubToken">GitHub Fine-Grained PAT (<code>GITHUB_DATA_TOKEN</code> — kept in tab RAM only)</label>
+              <input type="password" id="p1GithubToken" class="troop-input" placeholder="github_pat_... (encrypted to enc:v1:...)" autocomplete="off">
             </div>
             <pre id="githubStorageEnvBox" class="setup-code-box" style="margin-top:0.75rem;">GITHUB_DATA_REPO=troop402/troop-api-data
 GITHUB_DATA_BRANCH=main
 GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
             <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
               <span class="setup-copy-inline">
-                <button type="button" class="t402-btn t402-btn-primary" id="copyGithubEnvBtn" data-copy-btn>📋 Copy GitHub Env Vars</button>
+                <button type="button" class="troop-btn troop-btn-primary" id="copyGithubEnvBtn" data-copy-btn>📋 Copy GitHub Env Vars</button>
                 <span class="setup-copy-status" role="status"></span>
               </span>
               <span id="p1GithubEncPreview" class="setup-help" style="margin:0;"></span>
@@ -562,14 +562,14 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
             <div class="setup-help" style="margin-bottom:0.65rem;">
               Reads and writes files directly to a directory on your host filesystem or attached persistent volume. Useful on local servers, or alongside Option A for fast local access plus GitHub backup sync.
             </div>
-            <div class="t402-field" style="margin-bottom:0;">
-              <label class="t402-label" for="p1DataDir">Local Data Directory (<code>DATA_DIR</code>)</label>
-              <input type="text" id="p1DataDir" class="t402-input" value="./data" placeholder="./data">
+            <div class="troop-field" style="margin-bottom:0;">
+              <label class="troop-label" for="p1DataDir">Local Data Directory (<code>DATA_DIR</code>)</label>
+              <input type="text" id="p1DataDir" class="troop-input" value="./data" placeholder="./data">
             </div>
             <pre id="localStorageEnvBox" class="setup-code-box" style="margin-top:0.75rem;">DATA_DIR=./data</pre>
             <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
               <span class="setup-copy-inline">
-                <button type="button" class="t402-btn t402-btn-secondary" id="copyLocalEnvBtn" data-copy-btn>📋 Copy Local Disk Env Var</button>
+                <button type="button" class="troop-btn troop-btn-secondary" id="copyLocalEnvBtn" data-copy-btn>📋 Copy Local Disk Env Var</button>
                 <span class="setup-copy-status" role="status"></span>
               </span>
             </div>
@@ -578,15 +578,15 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
       </details>
 
       <!-- Bottom Guidance & Re-Check Triage Card -->
-      <section class="t402-card setup-step-card">
+      <section class="troop-card setup-step-card">
         <div class="setup-step-head">
           <h2 class="setup-step-title">Next Step · Save Env Vars &amp; Restart</h2>
-          <button type="button" class="t402-btn t402-btn-positive" id="recheckEnvBottomBtn">🔄 Re-Check Environment</button>
+          <button type="button" class="troop-btn troop-btn-positive" id="recheckEnvBottomBtn">🔄 Re-Check Environment</button>
         </div>
-        <p style="margin:0;font-size:0.86rem;color:var(--t402-muted);line-height:1.5;">
+        <p style="margin:0;font-size:0.86rem;color:var(--troop-muted);line-height:1.5;">
           Copy the environment variables from each incomplete section (<code>⬜</code> / <code>⚠️</code> / <code>❌</code>) into your host environment settings (or local <code>.env</code> file) and restart the server. This page checks for environment changes automatically in the background and reloads when updates take effect — or click <strong>Re-Check Environment</strong> if you expected Phase 2 to unlock already and want to inspect what's still missing.
         </p>
-        <div id="recheckTriageBox" class="t402-banner warning hidden" style="margin-top:0.85rem;"></div>
+        <div id="recheckTriageBox" class="troop-banner warning hidden" style="margin-top:0.85rem;"></div>
       </section>
     </div>
 
@@ -594,18 +594,18 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
     <!-- PHASE 2: Inline Owner Email Verification + TWH & Defaults  -->
     <!-- ========================================================== -->
     <div id="phase2Container" class="hidden">
-      <div class="t402-banner success" style="margin-bottom:1rem;">
+      <div class="troop-banner success" style="margin-bottom:1rem;">
         <div><strong>✓ Phase 1 Complete:</strong> Master Key, Owner Email, Encrypted Email Transport, and Persistent Storage are active on the server.</div>
       </div>
 
       <!-- Step 2.1: Inline Owner Email Verification -->
-      <section class="t402-card setup-step-card">
+      <section class="troop-card setup-step-card">
         <div class="setup-step-head">
           <h2 class="setup-step-title">Step 2.1 · Verify Bootstrap Owner Email</h2>
           <span id="badgePhase2Owner" class="setup-pill">Required</span>
         </div>
 
-        <div id="ownerVerifiedBanner" class="t402-banner success hidden" style="margin-bottom:0.5rem;"></div>
+        <div id="ownerVerifiedBanner" class="troop-banner success hidden" style="margin-bottom:0.5rem;"></div>
 
         <div id="ownerVerifyFormWrap">
           <p style="margin:0 0 0.75rem;font-size:0.88rem;color:#334155;line-height:1.5;">
@@ -613,54 +613,54 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           </p>
 
           <form id="ownerSendForm">
-            <div class="t402-field">
-              <label class="t402-label" for="ownerVerifyEmailInput">Confirm Owner Email Address</label>
-              <input type="email" id="ownerVerifyEmailInput" class="t402-input" placeholder="you@troop402.org" required autocomplete="email">
+            <div class="troop-field">
+              <label class="troop-label" for="ownerVerifyEmailInput">Confirm Owner Email Address</label>
+              <input type="email" id="ownerVerifyEmailInput" class="troop-input" placeholder="admin@example.org" required autocomplete="email">
             </div>
             <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
-              <button type="submit" class="t402-btn t402-btn-primary" id="ownerSendBtn">📨 Send 6-Digit Verification Code</button>
-              <button type="button" class="t402-btn t402-btn-secondary" id="testSetupEmailBtn">🔌 Test Email Connection</button>
+              <button type="submit" class="troop-btn troop-btn-primary" id="ownerSendBtn">📨 Send 6-Digit Verification Code</button>
+              <button type="button" class="troop-btn troop-btn-secondary" id="testSetupEmailBtn">🔌 Test Email Connection</button>
             </div>
           </form>
 
           <form id="ownerCodeForm" class="hidden" style="margin-top:0.85rem;">
             <p id="ownerCodePrompt" style="margin:0 0 0.65rem;font-size:0.86rem;color:#334155;"></p>
-            <div class="t402-field">
-              <label class="t402-label" for="ownerCodeInput">6-Digit Verification Code</label>
-              <input type="text" id="ownerCodeInput" class="t402-input code-input" inputmode="numeric" pattern="[0-9\s-]*" autocomplete="one-time-code" maxlength="7" placeholder="123456" required>
+            <div class="troop-field">
+              <label class="troop-label" for="ownerCodeInput">6-Digit Verification Code</label>
+              <input type="text" id="ownerCodeInput" class="troop-input code-input" inputmode="numeric" pattern="[0-9\s-]*" autocomplete="one-time-code" maxlength="7" placeholder="123456" required>
             </div>
             <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
-              <button type="submit" class="t402-btn t402-btn-positive" id="ownerVerifyBtn">✅ Verify &amp; Continue</button>
-              <button type="button" class="t402-btn t402-btn-secondary" id="ownerResendBtn">Resend Code</button>
-              <button type="button" class="t402-btn t402-btn-ghost" id="ownerChangeEmailBtn">Change Email</button>
+              <button type="submit" class="troop-btn troop-btn-positive" id="ownerVerifyBtn">✅ Verify &amp; Continue</button>
+              <button type="button" class="troop-btn troop-btn-secondary" id="ownerResendBtn">Resend Code</button>
+              <button type="button" class="troop-btn troop-btn-ghost" id="ownerChangeEmailBtn">Change Email</button>
             </div>
           </form>
 
           <div id="ownerVerifyResult" style="margin-top:0.75rem;"></div>
 
-          <details id="emailTroubleshootDetails" style="margin-top:0.9rem;border-top:1px solid var(--t402-border);padding-top:0.75rem;">
+          <details id="emailTroubleshootDetails" style="margin-top:0.9rem;border-top:1px solid var(--troop-border);padding-top:0.75rem;">
             <summary style="cursor:pointer;font-weight:700;font-size:0.86rem;color:#334155;">🔧 Troubleshoot / Re-encrypt Email Env Vars</summary>
             <p class="setup-help" style="margin:0.45rem 0 0.65rem;">
               If delivery fails (for example, an expired API key or wrong SMTP App Password), encrypt the corrected secret below using the server's active Master Key, update it in your host environment variables (or <code>.env</code>), and restart. <a id="troubleshootEmailDocLink" class="setup-doc-link" href="https://troop402.github.io/troop-api/setup/email/" target="_blank" rel="noopener">Email Troubleshooting Docs ↗</a>
             </p>
             <div class="setup-grid">
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="tsEmailVarName">Env Variable</label>
-                <select id="tsEmailVarName" class="t402-select">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="tsEmailVarName">Env Variable</label>
+                <select id="tsEmailVarName" class="troop-select">
                   <option value="RESEND_API_KEY">RESEND_API_KEY</option>
                   <option value="GMAIL_APP_PASSWORD">GMAIL_APP_PASSWORD</option>
                   <option value="SMTP_PASS">SMTP_PASS</option>
                 </select>
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="tsEmailPlain">New Credential</label>
-                <input type="password" id="tsEmailPlain" class="t402-input" placeholder="Paste replacement key/password" autocomplete="off">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="tsEmailPlain">New Credential</label>
+                <input type="password" id="tsEmailPlain" class="troop-input" placeholder="Paste replacement key/password" autocomplete="off">
               </div>
             </div>
             <div style="margin-top:0.55rem;display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="t402-btn t402-btn-secondary" id="tsEncryptBtn">🔐 Encrypt with Server Key</button>
+              <button type="button" class="troop-btn troop-btn-secondary" id="tsEncryptBtn">🔐 Encrypt with Server Key</button>
               <span id="tsCopyWrap" class="setup-copy-inline hidden">
-                <button type="button" class="t402-btn t402-btn-primary" id="copyTsEncryptedBtn" data-copy-btn>📋 Copy Env Line</button>
+                <button type="button" class="troop-btn troop-btn-primary" id="copyTsEncryptedBtn" data-copy-btn>📋 Copy Env Line</button>
                 <span class="setup-copy-status" role="status"></span>
               </span>
             </div>
@@ -671,41 +671,57 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
 
       <!-- Step 2.2: TroopWebHost Connection & Finish Setup (unlocked after owner email verification) -->
       <div id="phase2ConfigSection" class="hidden">
-        <section class="t402-card setup-step-card">
+        <section class="troop-card setup-step-card">
           <div class="setup-step-head">
             <h2 class="setup-step-title">Step 2.2 · Connect TroopWebHost &amp; Finish Setup</h2>
             <span id="badgePhase2Twh" class="setup-pill">Required</span>
           </div>
-          <p style="margin:0 0 0.75rem;font-size:0.86rem;color:var(--t402-muted);line-height:1.45;">
+          <p style="margin:0 0 0.75rem;font-size:0.86rem;color:var(--troop-muted);line-height:1.45;">
             TroopWebHost credentials are stored encrypted in persistent storage (<code>config/secrets.enc.json</code>), not in host environment variables.
           </p>
           <form id="setupTwhForm">
-            <div class="t402-field">
-              <label class="t402-label" for="setupTwhUrl">TroopWebHost Site URL</label>
-              <input type="url" id="setupTwhUrl" class="t402-input" placeholder="https://www.troopwebhost.org/Troop402lafayette/">
+            <div class="setup-grid" style="margin-bottom:0.75rem;">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="setupOrgName">Organization Name (Optional)</label>
+                <input type="text" id="setupOrgName" class="troop-input" placeholder="e.g. Troop 123" maxlength="80">
+                <div class="setup-help">Used to label the app and emails as "&lt;Org&gt; Data" (defaults to "Troop Data").</div>
+              </div>
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="setupAppName">App Name Override (Optional)</label>
+                <input type="text" id="setupAppName" class="troop-input" placeholder="e.g. Troop 123 Data" maxlength="80">
+              </div>
+            </div>
+            <div class="troop-field">
+              <label class="troop-label" for="setupPublicBaseUrl">Public App URL (Optional)</label>
+              <input type="url" id="setupPublicBaseUrl" class="troop-input" placeholder="https://data.yourtroop.org" maxlength="300">
+              <div class="setup-help">Optional custom domain used in outbound email links instead of the host request domain.</div>
+            </div>
+            <div class="troop-field">
+              <label class="troop-label" for="setupTwhUrl">TroopWebHost Site URL</label>
+              <input type="url" id="setupTwhUrl" class="troop-input" placeholder="https://www.troopwebhost.org/YourTroop/">
             </div>
             <div class="setup-grid">
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="setupTwhUser">Service Account User ID</label>
-                <input type="text" id="setupTwhUser" class="t402-input" placeholder="Service account username">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="setupTwhUser">Service Account User ID</label>
+                <input type="text" id="setupTwhUser" class="troop-input" placeholder="Service account username">
               </div>
-              <div class="t402-field" style="margin-bottom:0;">
-                <label class="t402-label" for="setupTwhPass">Service Account Password (saved encrypted in vault)</label>
-                <input type="password" id="setupTwhPass" class="t402-input" placeholder="Enter service account password (saved encrypted)" autocomplete="new-password">
+              <div class="troop-field" style="margin-bottom:0;">
+                <label class="troop-label" for="setupTwhPass">Service Account Password (saved encrypted in vault)</label>
+                <input type="password" id="setupTwhPass" class="troop-input" placeholder="Enter service account password (saved encrypted)" autocomplete="new-password">
               </div>
             </div>
             <div style="margin-top:0.85rem;display:flex;gap:0.5rem;flex-wrap:wrap;">
-              <button type="button" class="t402-btn t402-btn-secondary" id="testSetupTwhBtn">🔌 Test Connection</button>
-              <button type="submit" class="t402-btn t402-btn-primary" id="saveSetupTwhBtn">💾 Save Credentials</button>
+              <button type="button" class="troop-btn troop-btn-secondary" id="testSetupTwhBtn">🔌 Test Connection</button>
+              <button type="submit" class="troop-btn troop-btn-primary" id="saveSetupTwhBtn">💾 Save Credentials</button>
             </div>
           </form>
           <div id="setupTwhResult" style="margin-top:0.7rem;"></div>
 
-          <div style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;border-top:1px solid var(--t402-border);padding-top:0.9rem;">
+          <div style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;border-top:1px solid var(--troop-border);padding-top:0.9rem;">
             <div class="setup-help" style="margin:0;flex:1;min-width:220px;">
               Completing setup locks <code>/setup</code> and brings you to <strong>Admin Settings</strong>. All other troop settings already have sensible defaults and are optional to change.
             </div>
-            <button type="button" class="t402-btn t402-btn-positive" id="completeSetupBtn">🚀 Complete Setup &amp; Open Admin Settings</button>
+            <button type="button" class="troop-btn troop-btn-positive" id="completeSetupBtn">🚀 Complete Setup &amp; Open Admin Settings</button>
           </div>
           <div id="completeSetupResult" style="margin-top:0.75rem;"></div>
         </section>
@@ -716,7 +732,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
   <script src="/shared/person-utils.js"></script>
   <script>
     (function () {
-      const DRAFT_KEY_STORAGE = 't402_setup_draft_master_key';
+      const DRAFT_KEY_STORAGE = 'troop_setup_draft_master_key';
       const esc = (s) => window.TroopUtils.escapeHtml(String(s ?? ''));
 
       const alertEl = document.getElementById('setupAlert');
@@ -743,7 +759,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
       };
 
       function showTopAlert(msg, type = 'info') {
-        alertEl.className = `t402-banner ${type}`;
+        alertEl.className = `troop-banner ${type}`;
         alertEl.textContent = msg;
         alertEl.classList.remove('hidden');
       }
@@ -885,7 +901,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
 
         // Section 2: Owner Email snippet
         const ownerInput = document.getElementById('inputOwnerEmail').value.trim();
-        document.getElementById('ownerEnvBox').textContent = `OWNER_EMAIL=${ownerInput || 'carpool-admin@troop402.org'}`;
+        document.getElementById('ownerEnvBox').textContent = `OWNER_EMAIL=${ownerInput || 'admin@example.org'}`;
 
         // Section 3: Email Transport snippet (active provider only)
         const emailLines = [];
@@ -904,7 +920,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           }
         } else if (prov === 'gmail') {
           const gu = document.getElementById('p1GmailUser').value.trim();
-          emailLines.push(`GMAIL_USER=${gu || 'troop402carpool@gmail.com'}`);
+          emailLines.push(`GMAIL_USER=${gu || 'troopdata@gmail.com'}`);
           if (encryptedCache.gmailPass) {
             emailLines.push(`GMAIL_APP_PASSWORD=${encryptedCache.gmailPass}`);
             emailPreviewEl.textContent = '✓ Gmail App Password encrypted cleanly.';
@@ -1080,7 +1096,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           el.classList.add('hidden');
           return;
         }
-        el.className = `t402-banner ${type}`;
+        el.className = `troop-banner ${type}`;
         el.textContent = text;
         el.classList.remove('hidden');
       }
@@ -1131,7 +1147,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
         const itemsHtml = issues
           .map(([label, chk]) => `<li><strong>${esc(label)}:</strong> ${esc(chk?.message || 'Not configured yet.')}</li>`)
           .join('');
-        box.className = 't402-banner warning';
+        box.className = 'troop-banner warning';
         box.innerHTML = `
           <div>
             <strong>Still waiting on ${issues.length} item(s):</strong>
@@ -1173,6 +1189,12 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
         currentState = state;
         hideTopAlert();
         updateDocLinks(state.docsBaseUrl);
+        if (state.branding?.displayName) {
+          const bName = state.branding.displayName;
+          const brandEl = document.getElementById('setupBrand');
+          if (brandEl) brandEl.textContent = `🦉 ${bName}`;
+          document.title = `Initial Setup — ${bName}`;
+        }
 
         if (!state.setupRequired) {
           stopPhase1BackgroundPolling();
@@ -1311,6 +1333,9 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
         }
 
         const d = state.defaults || {};
+        if (d.organizationName && !document.getElementById('setupOrgName').value) document.getElementById('setupOrgName').value = d.organizationName;
+        if (d.appName && !document.getElementById('setupAppName').value) document.getElementById('setupAppName').value = d.appName;
+        if (d.publicBaseUrl && !document.getElementById('setupPublicBaseUrl').value) document.getElementById('setupPublicBaseUrl').value = d.publicBaseUrl;
         if (d.twhTroopUrl && !document.getElementById('setupTwhUrl').value) document.getElementById('setupTwhUrl').value = d.twhTroopUrl;
         if (d.twhUsername && !document.getElementById('setupTwhUser').value) document.getElementById('setupTwhUser').value = d.twhUsername;
 
@@ -1541,7 +1566,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           document.getElementById('ownerCodeInput').focus();
           startOwnerResendCooldown(data.resendCooldownSeconds || 30);
         } catch (err) {
-          out.innerHTML = `<div class="t402-banner danger"><div><strong>Email delivery failed:</strong> ${esc(err.message)}</div></div>`;
+          out.innerHTML = `<div class="troop-banner danger"><div><strong>Email delivery failed:</strong> ${esc(err.message)}</div></div>`;
           document.getElementById('emailTroubleshootDetails').open = true;
         } finally {
           btn.disabled = false;
@@ -1554,7 +1579,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
         const out = document.getElementById('ownerVerifyResult');
         btn.disabled = true;
         btn.textContent = 'Testing connection…';
-        out.innerHTML = '<div class="t402-banner info">Testing configured outbound email transport…</div>';
+        out.innerHTML = '<div class="troop-banner info">Testing configured outbound email transport…</div>';
         try {
           const res = await fetch('/api/setup/email/test', {
             method: 'POST',
@@ -1566,9 +1591,9 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           if (!res.ok || !data.ok) {
             throw new Error(data.error || `HTTP ${res.status}`);
           }
-          out.innerHTML = `<div class="t402-banner success"><div><strong>✓ Email transport ready:</strong> ${esc(data.message || `Connected (${data.provider})`)}</div></div>`;
+          out.innerHTML = `<div class="troop-banner success"><div><strong>✓ Email transport ready:</strong> ${esc(data.message || `Connected (${data.provider})`)}</div></div>`;
         } catch (err) {
-          out.innerHTML = `<div class="t402-banner danger"><div><strong>Email connection test failed:</strong> ${esc(err.message)}</div></div>`;
+          out.innerHTML = `<div class="troop-banner danger"><div><strong>Email connection test failed:</strong> ${esc(err.message)}</div></div>`;
           document.getElementById('emailTroubleshootDetails').open = true;
         } finally {
           btn.disabled = false;
@@ -1578,30 +1603,54 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
 
       document.getElementById('ownerResendBtn').addEventListener('click', async () => {
         if (!ownerPendingEmail) return;
+        lastAutoOwnerCode = '';
         const out = document.getElementById('ownerVerifyResult');
         out.innerHTML = '';
         try {
           await sendOwnerCode(ownerPendingEmail);
-          out.innerHTML = '<div class="t402-banner info">A new 6-digit verification code was sent.</div>';
+          out.innerHTML = '<div class="troop-banner info">A new 6-digit verification code was sent.</div>';
           startOwnerResendCooldown(30);
         } catch (err) {
-          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+          out.innerHTML = `<div class="troop-banner danger">${esc(err.message)}</div>`;
         }
       });
 
       document.getElementById('ownerChangeEmailBtn').addEventListener('click', () => {
+        lastAutoOwnerCode = '';
         document.getElementById('ownerCodeForm').classList.add('hidden');
         document.getElementById('ownerSendForm').classList.remove('hidden');
         document.getElementById('ownerVerifyResult').innerHTML = '';
       });
 
-      document.getElementById('ownerCodeForm').addEventListener('submit', async (e) => {
+      let isOwnerCodeVerifying = false;
+      let lastAutoOwnerCode = '';
+      const ownerCodeFormEl = document.getElementById('ownerCodeForm');
+      const ownerCodeInputEl = document.getElementById('ownerCodeInput');
+      ownerCodeInputEl.addEventListener('input', (e) => {
+        const digits = String(e.target.value || '').replace(/\D/g, '');
+        if (digits.length < 6) {
+          lastAutoOwnerCode = '';
+          return;
+        }
+        if (digits.length === 6 && !isOwnerCodeVerifying && digits !== lastAutoOwnerCode) {
+          lastAutoOwnerCode = digits;
+          if (typeof ownerCodeFormEl.requestSubmit === 'function') {
+            ownerCodeFormEl.requestSubmit();
+          } else {
+            ownerCodeFormEl.dispatchEvent(new Event('submit', { cancelable: true }));
+          }
+        }
+      });
+
+      ownerCodeFormEl.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isOwnerCodeVerifying) return;
         const btn = document.getElementById('ownerVerifyBtn');
         const out = document.getElementById('ownerVerifyResult');
-        const code = document.getElementById('ownerCodeInput').value.trim();
+        const code = ownerCodeInputEl.value.trim();
         if (!ownerPendingEmail || !code) return;
 
+        isOwnerCodeVerifying = true;
         btn.disabled = true;
         btn.textContent = 'Verifying…';
         out.innerHTML = '';
@@ -1616,8 +1665,9 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           await loadStatus();
         } catch (err) {
-          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+          out.innerHTML = `<div class="troop-banner danger">${esc(err.message)}</div>`;
         } finally {
+          isOwnerCodeVerifying = false;
           btn.disabled = false;
           btn.textContent = '✅ Verify & Continue';
         }
@@ -1669,6 +1719,9 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
             headers: { 'Content-Type': 'application/json' },
             credentials: 'same-origin',
             body: JSON.stringify({
+              organizationName: document.getElementById('setupOrgName').value.trim(),
+              appName: document.getElementById('setupAppName').value.trim(),
+              publicBaseUrl: document.getElementById('setupPublicBaseUrl').value.trim(),
               twhTroopUrl: document.getElementById('setupTwhUrl').value.trim(),
               twhUsername: document.getElementById('setupTwhUser').value.trim(),
               twhPassword: document.getElementById('setupTwhPass').value,
@@ -1678,9 +1731,9 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           if (!res.ok || !data.connected) {
             throw new Error(data.error || `HTTP ${res.status}`);
           }
-          out.innerHTML = `<div class="t402-banner success">✓ Connected to <code>${esc(data.troopUrl)}</code> as <strong>${esc(data.username)}</strong> (test only — click Save Credentials to persist).</div>`;
+          out.innerHTML = `<div class="troop-banner success">✓ Connected to <code>${esc(data.troopUrl)}</code> as <strong>${esc(data.username)}</strong> (test only — click Save Credentials to persist).</div>`;
         } catch (err) {
-          out.innerHTML = `<div class="t402-banner danger">Connection test failed: ${esc(err.message)}</div>`;
+          out.innerHTML = `<div class="troop-banner danger">Connection test failed: ${esc(err.message)}</div>`;
         } finally {
           setTwhButtonsBusy(false);
           testBtn.textContent = '🔌 Test Connection';
@@ -1700,6 +1753,9 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
             headers: { 'Content-Type': 'application/json' },
             credentials: 'same-origin',
             body: JSON.stringify({
+              organizationName: document.getElementById('setupOrgName').value.trim(),
+              appName: document.getElementById('setupAppName').value.trim(),
+              publicBaseUrl: document.getElementById('setupPublicBaseUrl').value.trim(),
               twhTroopUrl: document.getElementById('setupTwhUrl').value.trim(),
               twhUsername: document.getElementById('setupTwhUser').value.trim(),
               twhPassword: document.getElementById('setupTwhPass').value,
@@ -1709,13 +1765,13 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           document.getElementById('setupTwhPass').value = '';
           if (data.connected) {
-            out.innerHTML = '<div class="t402-banner success">✓ Credentials saved (encrypted) and connected to TroopWebHost.</div>';
+            out.innerHTML = '<div class="troop-banner success">✓ Credentials saved (encrypted) and connected to TroopWebHost.</div>';
           } else {
-            out.innerHTML = `<div class="t402-banner warning"><div><strong>⚠️ Credentials were saved (encrypted),</strong> but the live TroopWebHost connection test failed: ${esc(data.testError || 'Unable to verify credentials.')} You can adjust them above or continue to Admin Settings.</div></div>`;
+            out.innerHTML = `<div class="troop-banner warning"><div><strong>⚠️ Credentials were saved (encrypted),</strong> but the live TroopWebHost connection test failed: ${esc(data.testError || 'Unable to verify credentials.')} You can adjust them above or continue to Admin Settings.</div></div>`;
           }
           await loadStatus();
         } catch (err) {
-          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+          out.innerHTML = `<div class="troop-banner danger">${esc(err.message)}</div>`;
         } finally {
           setTwhButtonsBusy(false);
           saveBtn.textContent = '💾 Save Credentials';
@@ -1733,13 +1789,17 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'same-origin',
-            body: '{}',
+            body: JSON.stringify({
+              organizationName: document.getElementById('setupOrgName').value.trim(),
+              appName: document.getElementById('setupAppName').value.trim(),
+              publicBaseUrl: document.getElementById('setupPublicBaseUrl').value.trim(),
+            }),
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           window.location.href = data.redirectTo || '/admin.html?tab=settings&welcome=1';
         } catch (err) {
-          out.innerHTML = `<div class="t402-banner danger">${esc(err.message)}</div>`;
+          out.innerHTML = `<div class="troop-banner danger">${esc(err.message)}</div>`;
           btn.disabled = false;
           btn.textContent = '🚀 Complete Setup & Open Admin Settings';
         }

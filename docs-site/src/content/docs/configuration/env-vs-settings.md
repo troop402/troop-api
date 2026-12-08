@@ -3,7 +3,7 @@ title: Environment Variables vs. App Settings
 description: Why root secrets and owner identity live in host env vars, how to rotate keys, and what admins can edit live.
 ---
 
-In Troop 402 Carpool, configuration is intentionally divided between **read-only host environment variables** (managed in your host environment settings or local `.env`) and **live in-app settings** (managed inside `/admin.html`).
+In Troop Data (`troop-api`), configuration is intentionally divided between **read-only host environment variables** (managed in your host environment settings or local `.env`) and **live in-app settings** (managed inside **⚙️ Tools & Settings** at `/admin.html` by Site Admins).
 
 This separation keeps your deployment secure and recoverable even if TroopWebHost or persistent storage goes down.
 
@@ -29,7 +29,7 @@ Because it protects storage at rest, `APP_SECRETS_MASTER_KEY` must never be stor
 - **Why it is read-only in Admin Console:** If a compromised admin session could edit `OWNER_EMAIL` in-app, someone could lock out the true deployment owner. Instead, transferring ownership requires host environment access (your host control panel or server `.env`). When `OWNER_EMAIL` changes on the host and restarts, any older standalone `owner_email` sessions for the previous email are immediately stripped of admin privileges.
 
 :::tip[Recommended Best Practice]
-Point `OWNER_EMAIL` at a **troop role alias** (for example, `carpool-admin@troop402.org` or `techchair@troop402.org`) forwarded to your current administrator rather than a personal email address. When troop leadership rotates, forwarding changes cleanly in email administration without needing to redeploy—or you can update `OWNER_EMAIL` in your host environment settings and restart.
+Point `OWNER_EMAIL` at a **troop role alias** (for example, `carpool-admin@your-troop.org` or `techchair@your-troop.org`) forwarded to your current administrator rather than a personal email address. When troop leadership rotates, forwarding changes cleanly in email administration without needing to redeploy—or you can update `OWNER_EMAIL` in your host environment settings and restart.
 :::
 
 ### Storage Bootstrap Variables
@@ -49,7 +49,7 @@ If you need to rotate your master key:
 1. Generate a new 64-character hex master key (for example, `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
 2. Re-encrypt every `enc:v1:...` host env var (`RESEND_API_KEY`, `SMTP_PASS` / `GMAIL_APP_PASSWORD`, `GITHUB_DATA_TOKEN`) under the **new** master key.
 3. Update `APP_SECRETS_MASTER_KEY` and all re-encrypted env vars together in your host environment settings (or `.env`) and restart.
-4. Sign in via `OWNER_EMAIL` 6-digit code (or a TWH Site Admin account), open **⚙️ Admin Console → Settings**, and re-save `twhPassword` (plus any email overrides in `config/secrets.enc.json`) so the storage vault re-encrypts under the new key.
+4. Sign in via `OWNER_EMAIL` 6-digit code (or a TWH Site Admin account), open **⚙️ Tools & Settings → Settings**, and re-save `twhPassword` (plus any email overrides in `config/secrets.enc.json`) so the storage vault re-encrypts under the new key.
 
 ---
 
@@ -59,6 +59,7 @@ Everything outside root bootstrap config lives in persistent storage and updates
 
 | Category | Storage File | Examples |
 | :--- | :--- | :--- |
+| **White-Label Branding, Compliance &amp; Automation** | `app-settings.json` | `organizationName`, `appName`, `publicBaseUrl`, `annualMedFormDeadline`, `defaultGasCostPerMile`, `enableAutoReminderEmails` |
 | **TroopWebHost Credentials** *(storage-only, no host env fallback)* | `app-settings.json` + `secrets.enc.json` | `twhTroopUrl`, `twhUsername`, encrypted `twhPassword` |
 | **Email Provider Overrides** | `app-settings.json` + `secrets.enc.json` | `emailProvider`, `emailFrom`, SMTP settings, encrypted `resendApiKey` / `smtpPass` |
 | **Outings & Carpool Rules** | `app-settings.json` | `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, exclusion filters |

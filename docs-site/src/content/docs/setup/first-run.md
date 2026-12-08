@@ -3,7 +3,7 @@ title: First-Run Deployment Setup
 description: Walkthrough of the two-phase /setup wizard, accordion env sections, strict enc:v1:... encryption, and Owner Email verification.
 ---
 
-When you deploy **Troop 402 Carpool** for the first time (or whenever required host environment variables are missing or invalid), every page and API route directs you safely to `/setup`.
+When you deploy **Troop Data** (`troop-api`) for the first time (or whenever required host environment variables are missing or invalid), every page and API route directs you safely to `/setup`.
 
 The setup flow has **two phases** so you only need **one host restart** once your environment variables are set.
 
@@ -19,7 +19,7 @@ Before unlocking the app UI, `/setup` displays collapsible accordion sections fo
    - Use the **Copy Master Key Env Var** button inside Section 1 to copy `APP_SECRETS_MASTER_KEY=...`.
 2. **Bootstrap Owner Email (`OWNER_EMAIL`)**
    - Your permanent bootstrap and recovery Site Admin email address (verified via 6-digit code in Phase 2).
-   - Tip: a troop role email alias (such as `carpool-admin@troop402.org`) is easier to hand off than a personal inbox. Full architectural details ("Why can't I change these?") are available inside Admin Console → Settings once live and in [Env Vars vs. App Settings](/troop-api/configuration/env-vs-settings/#owner-email).
+   - Tip: a troop role email alias (such as `carpool-admin@your-troop.org`) is easier to hand off than a personal inbox. Full architectural details ("Why can't I change these?") are available inside Tools & Settings → Settings once live and in [Env Vars vs. App Settings](/troop-api/configuration/env-vs-settings/#owner-email).
 3. **Outbound Email Transport (`RESEND_API_KEY` or `SMTP_*` / `GMAIL_*`)**
    - Required in Phase 1 so Phase 2 can email your 6-digit `OWNER_EMAIL` verification code immediately after restart.
    - Secret credentials (`RESEND_API_KEY`, `SMTP_PASS`, `GMAIL_APP_PASSWORD`) **must be encrypted as `enc:v1:...`**. Each provider option builds its own section env snippet ready to copy. See [Email Setup Guide](/troop-api/setup/email/).
@@ -47,7 +47,7 @@ Before unlocking the app UI, `/setup` displays collapsible accordion sections fo
 Once all four Phase 1 sections are ✅:
 
 1. **Step 2.1 — Inline Owner Email Verification:**
-   - `/setup` displays a masked hint of your `OWNER_EMAIL` (for example, `c***n@troop402.org`).
+   - `/setup` displays a masked hint of your `OWNER_EMAIL` (for example, `c***n@your-troop.org`).
    - Confirm the email address and click **Send 6-Digit Verification Code**.
    - Enter the 6-digit code from your inbox. Verifying issues a signed `HttpOnly` **Site Admin (`owner_email`) session cookie**, keeping you signed in across refreshes while finishing setup.
    - If email delivery fails, `/setup` displays the provider error alongside an inline **Troubleshoot / Re-encrypt Email Env Vars** panel so you can encrypt an updated key or password immediately.

@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Frequently Asked Questions — Troop Data</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--troop-bg);
+      color: var(--troop-text);
+      line-height: 1.5;
+    }
+    .faq-hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      margin-bottom: 1rem;
+    }
+    .faq-hero h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .faq-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      align-items: center;
+      margin-bottom: 1.1rem;
+    }
+    .faq-search {
+      flex: 1;
+      min-width: 210px;
+      padding: 0.62rem 0.85rem;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 0.95rem;
+      background: #ffffff;
+    }
+    .faq-search:focus {
+      outline: none;
+      border-color: var(--troop-primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+    .faq-card-body {
+      margin-top: 0.65rem;
+      font-size: 0.9rem;
+      color: #334155;
+      line-height: 1.62;
+    }
+    .faq-card-body p {
+      margin: 0 0 0.55rem;
+    }
+    .faq-card-body p:last-child,
+    .faq-card-body ul:last-child,
+    .faq-card-body ol:last-child {
+      margin-bottom: 0;
+    }
+    .faq-card-body ul,
+    .faq-card-body ol {
+      margin: 0.25rem 0 0.6rem 1.25rem;
+      padding: 0;
+    }
+    .faq-card-body li + li {
+      margin-top: 0.2rem;
+    }
+    .faq-card-body h3,
+    .faq-card-body h4 {
+      margin: 0.7rem 0 0.35rem;
+      font-size: 0.96rem;
+      font-weight: 800;
+      color: var(--troop-text);
+    }
+    .faq-card-body code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.84em;
+      background: #f1f5f9;
+      padding: 0.1rem 0.32rem;
+      border-radius: 5px;
+    }
+    .faq-card-body a {
+      color: var(--troop-primary);
+      font-weight: 700;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .faq-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      align-items: center;
+      margin-bottom: 0.35rem;
+    }
+    .faq-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--troop-text);
+    }
+    .faq-copy-status {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #166534;
+      margin-left: 0.25rem;
+    }
+    .faq-editor-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 0.65rem;
+      margin-bottom: 0.65rem;
+    }
+    .faq-md-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin-bottom: 0.4rem;
+    }
+    .faq-md-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+    }
+    .faq-md-preview {
+      min-height: 110px;
+      padding: 0.7rem 0.85rem;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 10px;
+      background: #f8fafc;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="troop-container">
+    <div class="faq-hero">
+      <h1>Frequently Asked Questions</h1>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
+        <a href="/seatbelt-law.html" class="troop-btn troop-btn-secondary">🚗 CA Seat Belt Law Guide &rarr;</a>
+        <button type="button" id="openNewFaqBtn" class="troop-btn troop-btn-primary hidden">➕ Add FAQ</button>
+        <button type="button" id="resetFaqsDefaultBtn" class="troop-btn troop-btn-ghost hidden">↺ Restore Defaults</button>
+      </div>
+    </div>
+
+    <!-- Inline FAQ Editor (visible to Coordinators & Admins when opened) -->
+    <section id="faqEditorCard" class="troop-card hidden" style="margin-bottom:1.1rem;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.7rem;">
+        <h2 style="margin:0;font-size:1.04rem;font-weight:800;" id="faqFormHeading">➕ Add FAQ</h2>
+        <button type="button" id="closeFaqEditorBtn" class="troop-btn troop-btn-ghost troop-btn-sm">✕ Close</button>
+      </div>
+      <form id="faqEditForm">
+        <input type="hidden" id="faqOriginalSlug" value="">
+        <div class="faq-editor-grid">
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="faqTitleInput">Question / Title</label>
+            <input type="text" id="faqTitleInput" class="troop-input" maxlength="180" required placeholder="e.g. How do gas reimbursements work?">
+          </div>
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="faqSlugInput">URL Slug (Optional)</label>
+            <input type="text" id="faqSlugInput" class="troop-input" maxlength="80" placeholder="auto-from-title">
+          </div>
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="faqCategoryInput">Category</label>
+            <input type="text" id="faqCategoryInput" class="troop-input" maxlength="60" value="General" placeholder="Safety &amp; Carpool, Compliance, General">
+          </div>
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="faqAudienceSelect">Audience</label>
+            <select id="faqAudienceSelect" class="troop-select">
+              <option value="All">All</option>
+              <option value="Parents">Parents</option>
+              <option value="Adults">Adults</option>
+              <option value="Scouts">Scouts</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="faq-md-toolbar">
+          <div class="faq-md-btns" role="toolbar" aria-label="Markdown formatting">
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" data-md-wrap="**,**"><strong>B</strong></button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" data-md-wrap="*,*"><em>I</em></button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" data-md-wrap="[,](https://)">🔗 Link</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" data-md-line="- ">• Bullet List</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" data-md-line="1. ">1. Numbered List</button>
+          </div>
+          <div class="troop-mode-toggle" role="group" aria-label="Markdown editor mode">
+            <button type="button" class="troop-mode-btn active" id="faqWriteModeBtn">Write</button>
+            <button type="button" class="troop-mode-btn" id="faqPreviewModeBtn">Preview</button>
+          </div>
+        </div>
+
+        <div id="faqWriteWrap" style="margin-bottom:0.65rem;">
+          <textarea id="faqBodyInput" rows="6" class="troop-textarea" maxlength="4000" required placeholder="Supports Markdown: **bold**, *italic*, - bullet lists, 1. numbered lists, ## headings, `code`, and [links](/seatbelt-law.html)"></textarea>
+        </div>
+        <div id="faqPreviewWrap" class="faq-md-preview faq-card-body hidden" style="margin-bottom:0.65rem;margin-top:0;"></div>
+
+        <div id="faqEditorStatus" style="font-size:0.84rem;font-weight:600;margin-bottom:0.5rem;"></div>
+
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+          <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.86rem;font-weight:600;cursor:pointer;">
+            <input type="checkbox" id="faqPinnedInput" style="width:17px;height:17px;"> Pin preview onto Home dashboard
+          </label>
+          <div style="display:flex;gap:0.45rem;">
+            <button type="button" class="troop-btn troop-btn-secondary" id="cancelFaqEditBtn">Cancel</button>
+            <button type="submit" class="troop-btn troop-btn-positive" id="saveFaqBtn">💾 Save FAQ</button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <div class="faq-controls">
+      <div class="troop-filter-pills" id="faqCategoryPills" role="tablist" aria-label="FAQ categories">
+        <button type="button" class="troop-filter-pill active" data-cat="all">All</button>
+      </div>
+      <input type="search" id="faqSearchInput" class="faq-search" placeholder="Search FAQs (e.g. booster, AB 435, Venmo, medical)..." aria-label="Search FAQs">
+    </div>
+
+    <div id="faqList" class="troop-faq-list">
+      <div class="troop-card">Loading FAQs…</div>
+    </div>
+  </main>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script>
+    (function () {
+      const listEl = document.getElementById('faqList');
+      const pillsEl = document.getElementById('faqCategoryPills');
+      const searchEl = document.getElementById('faqSearchInput');
+      const openNewBtn = document.getElementById('openNewFaqBtn');
+      const resetDefaultsBtn = document.getElementById('resetFaqsDefaultBtn');
+      const editorCard = document.getElementById('faqEditorCard');
+      const faqBodyInput = document.getElementById('faqBodyInput');
+      const faqPreviewWrap = document.getElementById('faqPreviewWrap');
+      const faqWriteWrap = document.getElementById('faqWriteWrap');
+      const faqWriteModeBtn = document.getElementById('faqWriteModeBtn');
+      const faqPreviewModeBtn = document.getElementById('faqPreviewModeBtn');
+      const editorStatusEl = document.getElementById('faqEditorStatus');
+
+      const esc = (s) => window.TroopUtils.escapeHtml(String(s ?? ''));
+
+      let allFaqs = [];
+      let allCategories = [];
+      let selectedCategory = 'all';
+      let canManageFaqs = false;
+
+      function formatInlineMarkdown(raw) {
+        const codeTokens = [];
+        let s = esc(raw).replace(/`([^`]+)`/g, (_m, inner) => {
+          const tok = `\u0000CODE${codeTokens.length}\u0000`;
+          codeTokens.push(`<code>${inner}</code>`);
+          return tok;
+        });
+
+        s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, rawHref) => {
+          const href = rawHref.replace(/&amp;/g, '&').trim();
+          const safe = /^(https?:\/\/|\/|#)/i.test(href);
+          if (!safe) return label;
+          const external = /^https?:\/\//i.test(href);
+          const extraAttrs = external ? ' target="_blank" rel="noopener"' : '';
+          return `<a href="${esc(href)}"${extraAttrs}>${label}</a>`;
+        });
+
+        s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+        s = s.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+
+        return s.replace(/\u0000CODE(\d+)\u0000/g, (_m, idx) => codeTokens[Number(idx)] || '');
+      }
+
+      function renderFaqMarkdown(rawText) {
+        const lines = String(rawText || '').replace(/\r\n/g, '\n').split('\n');
+        const out = [];
+        let listType = null;
+        let paraLines = [];
+
+        const flushPara = () => {
+          if (!paraLines.length) return;
+          out.push(`<p>${paraLines.map((l) => formatInlineMarkdown(l)).join('<br>')}</p>`);
+          paraLines = [];
+        };
+        const closeList = () => {
+          if (!listType) return;
+          out.push(listType === 'ol' ? '</ol>' : '</ul>');
+          listType = null;
+        };
+
+        for (let i = 0; i < lines.length; i += 1) {
+          const trimmed = lines[i].trim();
+          if (!trimmed) {
+            flushPara();
+            if (listType) {
+              let j = i + 1;
+              while (j < lines.length && !lines[j].trim()) j += 1;
+              const nextLine = j < lines.length ? lines[j].trim() : '';
+              const keepsList = (listType === 'ol' && /^\d+\.\s+/.test(nextLine))
+                || (listType === 'ul' && /^[-*]\s+/.test(nextLine));
+              if (!keepsList) {
+                closeList();
+              }
+            }
+            continue;
+          }
+          const hMatch = trimmed.match(/^(#{2,3})\s+(.+)$/);
+          if (hMatch) {
+            flushPara();
+            closeList();
+            const tag = hMatch[1].length === 2 ? 'h3' : 'h4';
+            out.push(`<${tag}>${formatInlineMarkdown(hMatch[2])}</${tag}>`);
+            continue;
+          }
+          const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
+          if (ulMatch) {
+            flushPara();
+            if (listType !== 'ul') {
+              closeList();
+              listType = 'ul';
+              out.push('<ul>');
+            }
+            out.push(`<li>${formatInlineMarkdown(ulMatch[1])}</li>`);
+            continue;
+          }
+          const olMatch = trimmed.match(/^(\d+)\.\s+(.+)$/);
+          if (olMatch) {
+            flushPara();
+            if (listType !== 'ol') {
+              closeList();
+              listType = 'ol';
+              const startNum = Number(olMatch[1]);
+              out.push(startNum > 1 ? `<ol start="${startNum}">` : '<ol>');
+            }
+            out.push(`<li>${formatInlineMarkdown(olMatch[2])}</li>`);
+            continue;
+          }
+          closeList();
+          paraLines.push(trimmed);
+        }
+        flushPara();
+        closeList();
+        return out.join('');
+      }
+
+      function setEditorMode(mode) {
+        const preview = mode === 'preview';
+        faqWriteWrap.classList.toggle('hidden', preview);
+        faqPreviewWrap.classList.toggle('hidden', !preview);
+        faqWriteModeBtn.classList.toggle('active', !preview);
+        faqPreviewModeBtn.classList.toggle('active', preview);
+        if (preview) {
+          faqPreviewWrap.innerHTML = renderFaqMarkdown(faqBodyInput.value) || '<span style="color:var(--troop-muted);">Nothing to preview yet.</span>';
+        }
+      }
+
+      function openEditorForFaq(faq = null) {
+        editorStatusEl.textContent = '';
+        if (faq) {
+          document.getElementById('faqOriginalSlug').value = faq.slug || '';
+          document.getElementById('faqTitleInput').value = faq.title || '';
+          document.getElementById('faqSlugInput').value = faq.slug || '';
+          document.getElementById('faqCategoryInput').value = faq.category || 'General';
+          document.getElementById('faqAudienceSelect').value = faq.audience || 'All';
+          document.getElementById('faqBodyInput').value = faq.body || '';
+          document.getElementById('faqPinnedInput').checked = Boolean(faq.pinned);
+          document.getElementById('faqFormHeading').textContent = `✏️ Edit FAQ: ${faq.title}`;
+        } else {
+          document.getElementById('faqOriginalSlug').value = '';
+          document.getElementById('faqTitleInput').value = '';
+          document.getElementById('faqSlugInput').value = '';
+          document.getElementById('faqCategoryInput').value = 'General';
+          document.getElementById('faqAudienceSelect').value = 'All';
+          document.getElementById('faqBodyInput').value = '';
+          document.getElementById('faqPinnedInput').checked = false;
+          document.getElementById('faqFormHeading').textContent = '➕ Add FAQ';
+        }
+        setEditorMode('write');
+        editorCard.classList.remove('hidden');
+        editorCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        document.getElementById('faqTitleInput').focus();
+      }
+
+      function closeEditor() {
+        editorCard.classList.add('hidden');
+        editorStatusEl.textContent = '';
+      }
+
+      function renderCategories(categories) {
+        allCategories = categories;
+        const btns = [
+          `<button type="button" class="troop-filter-pill ${selectedCategory === 'all' ? 'active' : ''}" data-cat="all">All (${allFaqs.length})</button>`,
+          ...categories.map((c) => {
+            const count = allFaqs.filter((f) => f.category === c).length;
+            return `<button type="button" class="troop-filter-pill ${selectedCategory === c ? 'active' : ''}" data-cat="${esc(c)}">${esc(c)} (${count})</button>`;
+          }),
+        ];
+        pillsEl.innerHTML = btns.join('');
+        pillsEl.querySelectorAll('[data-cat]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            selectedCategory = btn.getAttribute('data-cat') || 'all';
+            renderCategories(categories);
+            renderList();
+          });
+        });
+      }
+
+      function renderList({ scrollHash = false } = {}) {
+        const q = (searchEl.value || '').trim().toLowerCase();
+        const filtered = allFaqs.filter((f) => {
+          if (selectedCategory !== 'all' && f.category !== selectedCategory) return false;
+          if (!q) return true;
+          return `${f.title} ${f.body} ${f.category} ${f.audience} ${f.slug}`.toLowerCase().includes(q);
+        });
+
+        if (!filtered.length) {
+          listEl.innerHTML = '<div class="troop-card" style="text-align:center;color:var(--troop-muted);">No FAQs match your filter.</div>';
+          return;
+        }
+
+        const activeHash = window.location.hash ? window.location.hash.slice(1).toLowerCase() : '';
+        listEl.innerHTML = filtered.map((f) => {
+          const isTarget = activeHash && f.slug.toLowerCase() === activeHash;
+          const pinBadge = f.pinned ? '<span class="troop-pill troop-pill-info">📌 Pinned</span>' : '';
+          const audBadge = f.audience && f.audience !== 'All'
+            ? `<span class="troop-pill troop-pill-muted">${esc(f.audience)}</span>`
+            : '';
+          const editBtns = canManageFaqs
+            ? `
+              <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" data-edit-faq="${esc(f.slug)}">✏️ Edit</button>
+              <button type="button" class="troop-btn troop-btn-danger troop-btn-sm" data-delete-faq="${esc(f.slug)}">🗑 Delete</button>
+            `
+            : '';
+          return `
+            <article id="${esc(f.slug)}" class="troop-faq-item ${isTarget ? 'highlight' : ''}">
+              <div class="troop-faq-head">
+                <div style="min-width:0;flex:1;">
+                  <div class="faq-meta-row">
+                    <span class="troop-pill troop-pill-muted">${esc(f.category || 'General')}</span>
+                    ${audBadge}
+                    ${pinBadge}
+                  </div>
+                  <h2 class="faq-title">${esc(f.title)}</h2>
+                </div>
+                <div style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0;">
+                  <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm" data-copy-faq="${esc(f.slug)}">🔗 Copy Link</button>
+                  ${editBtns}
+                  <span class="faq-copy-status" data-copy-status="${esc(f.slug)}" aria-live="polite"></span>
+                </div>
+              </div>
+              <div class="faq-card-body">${renderFaqMarkdown(f.body)}</div>
+            </article>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-copy-faq]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const slug = btn.getAttribute('data-copy-faq');
+            const url = `${window.location.origin}/faq.html#${slug}`;
+            const statusEl = listEl.querySelector(`[data-copy-status="${slug}"]`);
+            let ok = false;
+            if (window.isSecureContext && navigator.clipboard?.writeText) {
+              try {
+                await navigator.clipboard.writeText(url);
+                ok = true;
+              } catch {}
+            }
+            if (!ok) {
+              const ta = document.createElement('textarea');
+              ta.value = url;
+              ta.style.cssText = 'position:fixed;left:-9999px;opacity:0;';
+              document.body.appendChild(ta);
+              ta.select();
+              try { ok = Boolean(document.execCommand('copy')); } catch {}
+              ta.remove();
+            }
+            if (window.history?.replaceState) {
+              window.history.replaceState(null, '', `#${slug}`);
+            }
+            if (statusEl) {
+              statusEl.textContent = ok ? '✓ Copied!' : `#${slug}`;
+              setTimeout(() => { statusEl.textContent = ''; }, 2400);
+            }
+          });
+        });
+
+        listEl.querySelectorAll('[data-edit-faq]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const slug = btn.getAttribute('data-edit-faq');
+            const target = allFaqs.find((x) => x.slug === slug);
+            if (target) openEditorForFaq(target);
+          });
+        });
+
+        listEl.querySelectorAll('[data-delete-faq]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const slug = btn.getAttribute('data-delete-faq');
+            if (!confirm(`Delete FAQ "${slug}"?`)) return;
+            try {
+              const res = await window.TroopAuth.apiFetch('/api/faqs', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'delete', slug }),
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+              allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
+              renderCategories(Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General'))));
+              renderList();
+            } catch (err) {
+              alert(err.message || 'Delete failed');
+            }
+          });
+        });
+
+        if (scrollHash && activeHash) {
+          const el = document.getElementById(activeHash);
+          if (el) {
+            setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+          }
+        }
+      }
+
+      document.querySelectorAll('[data-md-wrap]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [before, after] = btn.getAttribute('data-md-wrap').split(',');
+          const start = faqBodyInput.selectionStart ?? faqBodyInput.value.length;
+          const end = faqBodyInput.selectionEnd ?? start;
+          const selected = faqBodyInput.value.slice(start, end) || 'text';
+          const inserted = `${before}${selected}${after}`;
+          faqBodyInput.setRangeText(inserted, start, end, 'select');
+          faqBodyInput.focus();
+          setEditorMode('write');
+        });
+      });
+
+      document.querySelectorAll('[data-md-line]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const prefix = btn.getAttribute('data-md-line');
+          const pos = faqBodyInput.selectionStart ?? faqBodyInput.value.length;
+          const needsNewline = pos > 0 && faqBodyInput.value[pos - 1] !== '\n';
+          faqBodyInput.setRangeText(`${needsNewline ? '\n' : ''}${prefix}`, pos, pos, 'end');
+          faqBodyInput.focus();
+          setEditorMode('write');
+        });
+      });
+
+      faqWriteModeBtn?.addEventListener('click', () => setEditorMode('write'));
+      faqPreviewModeBtn?.addEventListener('click', () => setEditorMode('preview'));
+      openNewBtn?.addEventListener('click', () => openEditorForFaq(null));
+      document.getElementById('closeFaqEditorBtn')?.addEventListener('click', closeEditor);
+      document.getElementById('cancelFaqEditBtn')?.addEventListener('click', closeEditor);
+
+      document.getElementById('faqEditForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const saveBtn = document.getElementById('saveFaqBtn');
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        editorStatusEl.textContent = '';
+        try {
+          const origSlug = document.getElementById('faqOriginalSlug').value.trim();
+          const title = document.getElementById('faqTitleInput').value.trim();
+          const slug = document.getElementById('faqSlugInput').value.trim();
+          const category = document.getElementById('faqCategoryInput').value.trim() || 'General';
+          const audience = document.getElementById('faqAudienceSelect').value || 'All';
+          const body = faqBodyInput.value.trim();
+          const pinned = Boolean(document.getElementById('faqPinnedInput').checked);
+          const res = await window.TroopAuth.apiFetch('/api/faqs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'upsert',
+              faq: { originalSlug: origSlug || undefined, slug: slug || undefined, title, category, audience, body, pinned },
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
+          renderCategories(Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General'))));
+          closeEditor();
+          renderList();
+        } catch (err) {
+          editorStatusEl.style.color = '#b91c1c';
+          editorStatusEl.textContent = err.message || 'Save failed';
+        } finally {
+          saveBtn.disabled = false;
+          saveBtn.textContent = '💾 Save FAQ';
+        }
+      });
+
+      resetDefaultsBtn?.addEventListener('click', async () => {
+        if (!confirm('Restore built-in default FAQs (replacing current custom edits)?')) return;
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/faqs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'reset' }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
+          renderCategories(Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General'))));
+          closeEditor();
+          renderList();
+        } catch (err) {
+          alert(err.message || 'Restore failed');
+        }
+      });
+
+      searchEl.addEventListener('input', () => renderList({ scrollHash: false }));
+      window.addEventListener('hashchange', () => renderList({ scrollHash: true }));
+
+      async function init() {
+        const user = await window.TroopAuth.ready();
+        if (!user) return;
+        const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
+        document.title = `Frequently Asked Questions — ${brandName}`;
+        const caps = user.capabilities || {};
+        canManageFaqs = Boolean(caps.canCoordinate || caps.canAdmin);
+        if (canManageFaqs) {
+          openNewBtn.classList.remove('hidden');
+          resetDefaultsBtn.classList.remove('hidden');
+        }
+        await window.TroopAuth.trackSync('FAQs…', async () => {
+          const res = await window.TroopAuth.apiFetch('/api/faqs');
+          if (!res.ok) throw new Error('Failed to load FAQs');
+          const data = await res.json();
+          allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
+          const cats = Array.isArray(data.categories) ? data.categories : [];
+          renderCategories(cats);
+          renderList({ scrollHash: true });
+          return { updated: false };
+        });
+      }
+
+      init().catch((err) => {
+        listEl.innerHTML = `<div class="troop-banner danger">${esc(err?.message || 'Unable to load FAQs.')}</div>`;
+      });
+    })();
+  </script>
+</body>
+</html>

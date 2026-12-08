@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>California Seat Belt Law (AB 435) — Troop Data</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--troop-bg);
+      color: var(--troop-text);
+      line-height: 1.5;
+    }
+    .law-hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 0.75rem 1rem;
+      margin-bottom: 1rem;
+    }
+    .law-hero h1 {
+      margin: 0;
+      font-size: 1.48rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .law-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin-top: 0.45rem;
+    }
+    .law-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 1.1rem;
+    }
+    .step-visual-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 0.75rem;
+      margin-top: 0.85rem;
+    }
+    @media (max-width: 900px) {
+      .step-visual-grid {
+        grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      }
+    }
+    .step-visual-card {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--troop-border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    .step-visual-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 196 / 286;
+      object-fit: contain;
+      background: #f8af0a;
+    }
+    .step-visual-card h3 {
+      margin: 0.65rem 0.75rem 0.25rem;
+      font-size: 0.9rem;
+      font-weight: 800;
+      line-height: 1.3;
+      color: var(--troop-text);
+    }
+    .step-visual-card p {
+      margin: 0 0.75rem 0.75rem;
+      font-size: 0.81rem;
+      line-height: 1.42;
+      color: #475569;
+    }
+    @media (max-width: 560px) {
+      .step-visual-grid {
+        grid-template-columns: 1fr;
+        gap: 0.6rem;
+      }
+      .step-visual-card {
+        display: grid;
+        grid-template-columns: 92px 1fr;
+        grid-template-rows: auto 1fr;
+        align-items: start;
+      }
+      .step-visual-card img {
+        grid-column: 1;
+        grid-row: 1 / 3;
+        width: 92px;
+        height: 100%;
+        min-height: 124px;
+        object-fit: cover;
+      }
+      .step-visual-card h3 {
+        grid-column: 2;
+        grid-row: 1;
+        margin: 0.6rem 0.75rem 0.2rem;
+      }
+      .step-visual-card p {
+        grid-column: 2;
+        grid-row: 2;
+        margin: 0 0.75rem 0.65rem;
+      }
+    }
+
+    .scout-booster-subheading {
+      margin: 0.25rem 0 0.85rem;
+      font-size: 0.94rem;
+      font-weight: 700;
+      color: #1e293b;
+      line-height: 1.45;
+    }
+    .scout-booster-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+    .scout-booster-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.75rem 0.9rem;
+      border: 2px solid var(--troop-border);
+      border-radius: 10px;
+      background: #ffffff;
+      cursor: pointer;
+      transition: border-color 0.15s, background-color 0.15s;
+    }
+    .scout-booster-card:hover {
+      border-color: #94a3b8;
+    }
+    .scout-booster-card:has(> input:checked) {
+      border-color: #d97706;
+      background: #fffbeb;
+    }
+    .scout-booster-card > input[type="checkbox"] {
+      width: 20px;
+      height: 20px;
+      margin: 0;
+      flex-shrink: 0;
+      accent-color: #b45309;
+      cursor: pointer;
+    }
+    .scout-booster-label {
+      flex: 1 1 220px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.12rem;
+    }
+    .scout-booster-title {
+      font-size: 0.94rem;
+      font-weight: 600;
+      color: var(--troop-text);
+    }
+    .scout-booster-meta {
+      font-size: 0.78rem;
+      color: var(--troop-muted);
+    }
+    .scout-booster-status {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--troop-muted);
+      white-space: nowrap;
+    }
+    .scout-booster-status.ok {
+      color: #15803d;
+    }
+    .scout-booster-status.err {
+      color: #b91c1c;
+    }
+    .scout-booster-readonly {
+      padding: 0.75rem 0.9rem;
+      border: 1px solid var(--troop-border);
+      border-radius: 10px;
+      background: var(--troop-bg);
+      font-size: 0.88rem;
+      color: #334155;
+    }
+  </style>
+</head>
+<body>
+  <main class="troop-container">
+    <div class="law-hero">
+      <div>
+        <h1>🚗 California Child Seat Belt Law (AB 435)</h1>
+        <div class="law-badges">
+          <span class="troop-pill troop-pill-warn">Effective January 1, 2027</span>
+          <span class="troop-pill troop-pill-info">Youth Ages 8–15</span>
+          <span class="troop-pill troop-pill-muted">Vehicle-Specific 5-Step Fit Test</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <a href="/faq.html" class="troop-btn troop-btn-secondary">&larr; FAQs</a>
+        <a href="/" class="troop-btn troop-btn-primary">🏠 Home</a>
+      </div>
+    </div>
+
+    <div class="law-stack">
+      <!-- Visual 5-Step Fit Test -->
+      <section class="troop-card">
+        <h2 style="margin:0 0 0.4rem;font-size:1.08rem;font-weight:800;">The 5-Step Seat Belt Fit Test</h2>
+        <p style="margin:0;font-size:0.89rem;color:#334155;">
+          Under <strong>California AB 435</strong> (taking effect <strong>January 1, 2027</strong>), turning age 8 or reaching 4&prime;9&Prime; is no longer enough on its own. Passengers ages 8–15 must ride in a booster seat unless they pass <strong>all five steps</strong> in the specific vehicle and seat they are riding in:
+        </p>
+
+        <div class="step-visual-grid">
+          <article class="step-visual-card">
+            <img src="/images/seatbelt-step-1.png" width="196" height="286" alt="Step 1: Sit with back flat against the vehicle seat back" loading="eager" decoding="async">
+            <h3>1. Back against seat</h3>
+            <p>Sit all the way back with hips and full back touching the seatback.</p>
+          </article>
+
+          <article class="step-visual-card">
+            <img src="/images/seatbelt-step-2.png" width="196" height="286" alt="Step 2: Knees bend comfortably over the front edge of the seat" loading="eager" decoding="async">
+            <h3>2. Knees bend at edge</h3>
+            <p>Bend knees comfortably over the front edge of the seat cushion without slouching.</p>
+          </article>
+
+          <article class="step-visual-card">
+            <img src="/images/seatbelt-step-3.png" width="196" height="286" alt="Step 3: Sash shoulder belt across mid-shoulder and chest" loading="eager" decoding="async">
+            <h3>3. Sash across mid-shoulder</h3>
+            <p>Shoulder belt lies flat across chest and mid-shoulder — never across the neck or face.</p>
+          </article>
+
+          <article class="step-visual-card">
+            <img src="/images/seatbelt-step-4.png" width="196" height="286" alt="Step 4: Lap belt rests low across the top of thighs" loading="eager" decoding="async">
+            <h3>4. Lap belt on thighs</h3>
+            <p>Lap belt sits low and snug across the upper thighs/hip bones — never over the stomach.</p>
+          </article>
+
+          <article class="step-visual-card">
+            <img src="/images/seatbelt-step-5.png" width="196" height="286" alt="Step 5: Stay seated properly for the whole trip" loading="eager" decoding="async">
+            <h3>5. Whole trip posture</h3>
+            <p>Remain upright and properly buckled like this for the entire ride without tucking the belt.</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- Per-Scout Car Seat / Booster Commitment -->
+      <section class="troop-card" id="scoutCarSeatSection">
+        <h2 style="margin:0;font-size:1.08rem;font-weight:800;">Scout Car Seat / Booster Plan</h2>
+        <p class="scout-booster-subheading">
+          If your Scout might not pass the 5-step test, please provide a car seat and confirm with your driver or plan to drive them.
+        </p>
+
+        <div id="scoutBoosterList" class="scout-booster-list">
+          <div class="scout-booster-readonly">Loading scout booster settings…</div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script>
+    (function () {
+      const esc = (s) => (window.TroopUtils?.escapeHtml ? window.TroopUtils.escapeHtml(String(s ?? '')) : String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;'));
+
+      const listEl = document.getElementById('scoutBoosterList');
+
+      function renderBoosterControls(homeData) {
+        if (!listEl) return;
+        const family = Array.isArray(homeData?.familyCompliance) ? homeData.familyCompliance : [];
+        const scouts = family.filter((m) => !m.isAdult);
+        const canEdit = Boolean(homeData?.canSelfEdit);
+
+        if (!scouts.length) {
+          listEl.innerHTML = '<div class="scout-booster-readonly">No scouts are linked to your family account. Parents and guardians with linked scouts can mark car seat plans here for carpool drivers.</div>';
+          return;
+        }
+
+        if (!canEdit) {
+          listEl.innerHTML = scouts.map((sc) => {
+            const st = sc.profile?.boosterStatus === 'needs_booster'
+              ? 'Parent/guardian noted a car seat will be provided.'
+              : sc.profile?.boosterStatus === 'passes_5step'
+                ? 'Marked as passing the 5-step seat belt fit test in most vehicles.'
+                : 'No car seat needed noted (ask a parent or guardian to update if needed).';
+            return `<div class="scout-booster-readonly"><strong>${esc(sc.displayName)}:</strong> ${esc(st)}</div>`;
+          }).join('');
+          return;
+        }
+
+        listEl.innerHTML = scouts.map((sc, idx) => {
+          const isChecked = sc.profile?.boosterStatus === 'needs_booster';
+          const metaParts = [
+            sc.patrol ? sc.patrol : '',
+            sc.age ? `Age ${sc.age}` : '',
+            sc.profile?.boosterStatus === 'passes_5step' ? 'Currently set to passes 5-step test' : '',
+          ].filter(Boolean);
+          const statusText = isChecked ? 'Car seat noted ✓' : 'Not marked';
+          return `
+            <label class="scout-booster-card" for="scoutBoosterCb_${idx}">
+              <input
+                type="checkbox"
+                id="scoutBoosterCb_${idx}"
+                class="scout-booster-cb"
+                data-member-name="${esc(sc.name)}"
+                data-display-name="${esc(sc.displayName)}"
+                ${isChecked ? 'checked' : ''}
+              >
+              <span class="scout-booster-label">
+                <span class="scout-booster-title"><strong>${esc(sc.displayName)}:</strong> I will provide a car seat</span>
+                ${metaParts.length ? `<span class="scout-booster-meta">${esc(metaParts.join(' • '))}</span>` : ''}
+              </span>
+              <span class="scout-booster-status ${isChecked ? 'ok' : ''}" id="scoutBoosterStatus_${idx}">${esc(statusText)}</span>
+            </label>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('.scout-booster-cb').forEach((cb, idx) => {
+          cb.addEventListener('change', async () => {
+            const targetName = cb.getAttribute('data-member-name') || '';
+            const statusEl = document.getElementById(`scoutBoosterStatus_${idx}`);
+            const nextChecked = Boolean(cb.checked);
+            cb.disabled = true;
+            if (statusEl) {
+              statusEl.className = 'scout-booster-status';
+              statusEl.textContent = 'Saving…';
+            }
+            try {
+              const res = await window.TroopAuth.apiFetch('/api/me/profile', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  targetMemberName: targetName,
+                  boosterStatus: nextChecked ? 'needs_booster' : '',
+                }),
+              });
+              const json = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(json.error || 'Could not save car seat setting.');
+              try { localStorage.removeItem('troop_home_cache'); } catch {}
+              if (statusEl) {
+                statusEl.className = nextChecked ? 'scout-booster-status ok' : 'scout-booster-status';
+                statusEl.textContent = nextChecked ? 'Saved ✓ Car seat noted' : 'Saved ✓ Cleared';
+              }
+            } catch (err) {
+              cb.checked = !nextChecked;
+              if (statusEl) {
+                statusEl.className = 'scout-booster-status err';
+                statusEl.textContent = err.message || 'Save failed';
+              }
+            } finally {
+              cb.disabled = false;
+            }
+          });
+        });
+      }
+
+      async function init() {
+        if (window.TroopAuth?.ready) {
+          await window.TroopAuth.ready();
+          const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
+          document.title = `California Seat Belt Law (AB 435) — ${brandName}`;
+        }
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/home');
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Unable to load family scout info.');
+          renderBoosterControls(data);
+        } catch (err) {
+          if (listEl) {
+            listEl.innerHTML = `<div class="scout-booster-readonly" style="color:#b91c1c;">${esc(err.message || 'Could not load scout booster preferences.')}</div>`;
+          }
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,803 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Upcoming Events — Troop Data</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--troop-bg);
+      color: var(--troop-text);
+    }
+    .home-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+    .home-head h1 {
+      margin: 0;
+      font-size: 1.5rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+    }
+    .home-head p {
+      margin: 0.25rem 0 0;
+      font-size: 0.9rem;
+      color: var(--troop-muted);
+    }
+    .controls {
+      display: flex;
+      gap: 0.65rem;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 1.15rem;
+    }
+    .search-input {
+      flex: 1;
+      min-width: 210px;
+      padding: 0.65rem 0.85rem;
+      border: 1.5px solid var(--troop-border-strong);
+      border-radius: 10px;
+      font-size: 0.95rem;
+      background: var(--troop-surface);
+      color: var(--troop-text);
+    }
+    .search-input:focus {
+      outline: none;
+      border-color: var(--troop-primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+    .event-card {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 0.85rem;
+    }
+    .event-type {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--troop-primary-dark);
+      background: #eff6ff;
+      padding: 0.18rem 0.5rem;
+      border-radius: 999px;
+      margin-bottom: 0.45rem;
+    }
+    .event-type-muted {
+      background: var(--troop-surface-subtle);
+      color: #475569;
+      margin-left: 0.3rem;
+    }
+    .event-title {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--troop-text);
+      line-height: 1.3;
+    }
+    .event-meta {
+      margin-top: 0.45rem;
+      font-size: 0.85rem;
+      color: #475569;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .card-actions {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: nowrap;
+    }
+    .card-actions > .troop-btn,
+    .card-actions > .troop-dropdown {
+      flex: 1 1 0;
+      min-width: 0;
+    }
+    @media (max-width: 480px) {
+      .card-actions {
+        gap: 0.38rem;
+      }
+      .card-actions .troop-btn {
+        padding: 0 0.42rem;
+        font-size: 0.78rem;
+        gap: 0.25rem;
+      }
+    }
+    .status-box {
+      text-align: center;
+      padding: 2.5rem 1rem;
+      color: var(--troop-muted);
+      background: var(--troop-surface);
+      border: 1px solid var(--troop-border);
+      border-radius: 14px;
+    }
+  </style>
+</head>
+<body>
+  <main class="troop-container">
+    <div class="home-head">
+      <div>
+        <h1>Upcoming Troop Events</h1>
+        <p id="welcomeSubtitle">Select an event to view carpool assignments.</p>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="troop-filter-pills" role="tablist" aria-label="Event filter">
+        <button type="button" id="filterCarpoolBtn" class="troop-filter-pill active" aria-selected="true">
+          🦉 Carpool Events (<span id="carpoolEventsCount">…</span>)
+        </button>
+        <button type="button" id="filterAllBtn" class="troop-filter-pill" aria-selected="false">
+          📋 All Events (<span id="allEventsCount">…</span>)
+        </button>
+      </div>
+      <input id="eventSearch" class="search-input" type="search" placeholder="Search events by title or location..." aria-label="Search events">
+    </div>
+
+    <div id="ridesSyncNote" class="troop-inline-sync" style="display:none;" role="status" aria-live="polite"></div>
+
+    <div id="eventsContainer" class="status-box">Loading upcoming events...</div>
+  </main>
+
+  <!-- Floating Bottom Toast -->
+  <div id="troopToast" class="troop-toast" role="status" aria-live="polite" aria-hidden="true">
+    <div class="troop-toast-body">
+      <div class="troop-toast-title" id="troopToastTitle"></div>
+      <div class="troop-toast-msg" id="troopToastMsg"></div>
+    </div>
+    <button type="button" class="troop-toast-close" id="troopToastClose" aria-label="Dismiss notification">×</button>
+  </div>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script src="/shared/all-cars-drawer.js"></script>
+  <script>
+    (function () {
+      const container = document.getElementById('eventsContainer');
+      const ridesSyncNoteEl = document.getElementById('ridesSyncNote');
+      const searchInput = document.getElementById('eventSearch');
+      const filterCarpoolBtn = document.getElementById('filterCarpoolBtn');
+      const filterAllBtn = document.getElementById('filterAllBtn');
+      const carpoolCountEl = document.getElementById('carpoolEventsCount');
+      const allCountEl = document.getElementById('allEventsCount');
+      const subtitleEl = document.getElementById('welcomeSubtitle');
+
+      const toastEl = document.getElementById('troopToast');
+      const toastTitleEl = document.getElementById('troopToastTitle');
+      const toastMsgEl = document.getElementById('troopToastMsg');
+      const toastCloseBtn = document.getElementById('troopToastClose');
+      let toastTimer = null;
+
+      let allEvents = [];
+      let mySummaries = {};
+      let currentFilter = 'carpool'; // 'carpool' | 'all'
+      let currentUser = null;
+
+      const esc = (s) => window.TroopUtils.escapeHtml(String(s ?? ''));
+
+      function showInlineSync(text) {
+        if (!ridesSyncNoteEl) return;
+        ridesSyncNoteEl.innerHTML = `<span class="troop-spinner-sm" aria-hidden="true"></span><span>${esc(text)}</span>`;
+        ridesSyncNoteEl.style.display = 'flex';
+      }
+
+      function hideInlineSync() {
+        if (!ridesSyncNoteEl) return;
+        ridesSyncNoteEl.style.display = 'none';
+        ridesSyncNoteEl.innerHTML = '';
+      }
+
+      function hideToast() {
+        if (!toastEl) return;
+        toastEl.classList.remove('open');
+        toastEl.setAttribute('aria-hidden', 'true');
+        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+      }
+
+      function showToast(title, message, tone) {
+        if (!toastEl) return;
+        toastEl.classList.toggle('troop-toast-warning', tone === 'warning');
+        toastTitleEl.textContent = title || 'Saved';
+        toastMsgEl.textContent = message || '';
+        toastEl.setAttribute('aria-hidden', 'false');
+        requestAnimationFrame(() => toastEl.classList.add('open'));
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(hideToast, 6500);
+      }
+
+      toastCloseBtn?.addEventListener('click', hideToast);
+
+      function consumePendingToast() {
+        try {
+          const raw = sessionStorage.getItem('troop_toast');
+          if (!raw) return;
+          sessionStorage.removeItem('troop_toast');
+          const parsed = JSON.parse(raw);
+          if (parsed && (parsed.title || parsed.message)) {
+            showToast(parsed.title || '✓ Saved', parsed.message || '', parsed.tone || 'success');
+          }
+        } catch {}
+      }
+
+      function updateCounts() {
+        const carpoolCount = allEvents.filter((ev) => Boolean(ev.isCarpoolCandidate)).length;
+        if (carpoolCountEl) carpoolCountEl.textContent = String(carpoolCount);
+        if (allCountEl) allCountEl.textContent = String(allEvents.length);
+      }
+
+      function setFilter(nextFilter) {
+        currentFilter = nextFilter;
+        filterCarpoolBtn.classList.toggle('active', nextFilter === 'carpool');
+        filterCarpoolBtn.setAttribute('aria-selected', String(nextFilter === 'carpool'));
+        filterAllBtn.classList.toggle('active', nextFilter === 'all');
+        filterAllBtn.setAttribute('aria-selected', String(nextFilter === 'all'));
+        renderEvents();
+      }
+
+      function renderCompactPills(riders, openCount) {
+        const parts = (riders || []).map((r) => `<span class="troop-mycar-pill">${esc(r.compact || r.name)}</span>`);
+        if (openCount > 0) parts.push(`<span class="troop-mycar-pill-open">+${openCount} open</span>`);
+        if (!parts.length) return '<span class="troop-mycar-leg-sub" style="font-style:italic;">No riders assigned yet</span>';
+        return parts.join('');
+      }
+
+      function renderMyCarSummaryHtml(summary) {
+        if (!summary) return '';
+        const car = summary.myCar;
+        const scouts = summary.myScouts || [];
+        const blocks = [];
+
+        if (car) {
+          const plan = car.drivingToFrom || 'To and From';
+          const isNotDriving = /^not\s*driving$/i.test(plan);
+          const isToOnly = /^to(\s*only)?$/i.test(plan);
+          const isFromOnly = /^from(\s*only)?$/i.test(plan);
+
+          if (isNotDriving) {
+            blocks.push(`
+              <div class="troop-mycar-leg">
+                <div class="troop-mycar-leg-head" style="margin-bottom:0;">
+                  <span class="troop-mycar-leg-title">🚫 Not Driving</span>
+                  <span class="troop-mycar-leg-sub">${car.attending === 'N' ? 'Not Attending' : 'Attending'}</span>
+                </div>
+              </div>
+            `);
+          } else {
+            if (!isFromOnly) {
+              const toSub = [car.departureToPlace || 'Scout Cabin', car.departureToTime || 'Standard departure'].filter(Boolean).join(' · ');
+              blocks.push(`
+                <div class="troop-mycar-leg">
+                  <div class="troop-mycar-leg-head">
+                    <span class="troop-mycar-leg-title">➡️ Outbound (TO)</span>
+                    <span class="troop-mycar-leg-sub">${esc(toSub)}</span>
+                  </div>
+                  <div class="troop-mycar-pills">${renderCompactPills(car.toRiders, car.openSeatsTo)}</div>
+                </div>
+              `);
+            }
+            if (!isToOnly) {
+              const fromSub = [car.departureFromPlace || 'Scout Cabin', car.departureFromTime || 'Standard return'].filter(Boolean).join(' · ');
+              blocks.push(`
+                <div class="troop-mycar-leg">
+                  <div class="troop-mycar-leg-head">
+                    <span class="troop-mycar-leg-title">⬅️ Return (FROM)</span>
+                    <span class="troop-mycar-leg-sub">${esc(fromSub)}</span>
+                  </div>
+                  <div class="troop-mycar-pills">${renderCompactPills(car.fromRiders, car.openSeatsFrom)}</div>
+                </div>
+              `);
+            }
+          }
+
+          const notesLine = [car.cargoNotes ? `🎒 ${car.cargoNotes}` : '', car.note ? `💬 ${car.note}` : ''].filter(Boolean).join('  ·  ');
+          if (notesLine && !isNotDriving) {
+            blocks.push(`<div class="troop-mycar-leg"><div class="troop-mycar-note" style="margin-top:0;">${esc(notesLine)}</div></div>`);
+          }
+        } else if (scouts.length > 0) {
+          const scoutPills = scouts.map((s) => {
+            let rideTxt = (summary.preliminary && !s.assignedDriverTo && !s.assignedDriverFrom) ? 'Checking ride…' : 'Needs ride';
+            if (s.assignedDriverTo && s.assignedDriverFrom) {
+              rideTxt = s.assignedDriverTo === s.assignedDriverFrom ? `w/ ${s.assignedDriverTo}` : `TO ${s.assignedDriverTo} / FROM ${s.assignedDriverFrom}`;
+            } else if (s.assignedDriverTo) {
+              rideTxt = `TO ${s.assignedDriverTo}`;
+            } else if (s.assignedDriverFrom) {
+              rideTxt = `FROM ${s.assignedDriverFrom}`;
+            }
+            return `<span class="troop-mycar-pill">${esc(s.compact)} · ${esc(rideTxt)}</span>`;
+          }).join('');
+          const spinnerHtml = summary.preliminary ? '<span class="troop-spinner-sm" aria-hidden="true"></span>' : '';
+          blocks.push(`
+            <div class="troop-mycar-leg">
+              <div class="troop-mycar-leg-head">
+                <span class="troop-mycar-leg-title" style="display:inline-flex;align-items:center;gap:0.4rem;">${spinnerHtml}🎒 Signed-Up Scout${scouts.length > 1 ? 's' : ''}</span>
+              </div>
+              <div class="troop-mycar-pills">${scoutPills}</div>
+            </div>
+          `);
+        } else if (summary.preliminary) {
+          blocks.push(`
+            <div class="troop-mycar-leg">
+              <div class="troop-mycar-leg-head" style="margin-bottom:0;">
+                <span class="troop-mycar-leg-title" style="display:inline-flex;align-items:center;gap:0.4rem;">
+                  <span class="troop-spinner-sm" aria-hidden="true"></span>
+                  Checking carpool details…
+                </span>
+              </div>
+            </div>
+          `);
+        }
+
+        if (!blocks.length) return '';
+        return `<div class="troop-mycar-summary">${blocks.join('')}</div>`;
+      }
+
+      function renderEvents() {
+        updateCounts();
+        const q = (searchInput.value || '').trim().toLowerCase();
+        const caps = currentUser?.capabilities || {};
+
+        const filtered = allEvents.filter((ev) => {
+          if (currentFilter === 'carpool' && !ev.isCarpoolCandidate) return false;
+          if (!q) return true;
+          return `${ev.title || ''} ${ev.location || ''} ${ev.eventType || ''}`.toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+          container.className = 'status-box';
+          container.textContent = allEvents.length === 0
+            ? 'No upcoming events found.'
+            : 'No events match your filter. Try switching to "All Events".';
+          return;
+        }
+
+        // Pin personally signed-up events to the top while preserving chronological order within each group
+        const sorted = [...filtered].sort((a, b) => {
+          const aMine = Boolean(mySummaries[String(a.id)]?.isSignedUp);
+          const bMine = Boolean(mySummaries[String(b.id)]?.isSignedUp);
+          if (aMine !== bMine) return aMine ? -1 : 1;
+          return 0;
+        });
+
+        container.className = 'troop-card-grid';
+        container.innerHTML = sorted.map((ev) => {
+          const id = encodeURIComponent(ev.id);
+          const hasCarpool = Boolean(ev.isCarpoolCandidate);
+          const summary = mySummaries[String(ev.id)] || null;
+          const isMine = Boolean(summary?.isSignedUp);
+
+          const disableCornerBtn = (hasCarpool && caps.canCoordinate)
+            ? `<button type="button" class="troop-btn-card-dismiss" data-carpool-toggle="${id}" data-next-enabled="false" title="Remove troop carpool from this event">❌ No Carpool</button>`
+            : '';
+
+          const log = ev.logistics || {};
+          const logChips = [];
+          if (log.expectedMiles !== null && log.expectedMiles !== undefined) {
+            logChips.push(`<span class="troop-logistics-chip">🛣️ ${esc(log.expectedMiles)} mi</span>`);
+          }
+          if (log.computedGasCost !== null && log.computedGasCost !== undefined) {
+            logChips.push(`<span class="troop-logistics-chip">⛽ ~$${Number(log.computedGasCost).toFixed(2)}</span>`);
+          }
+          if (Array.isArray(log.gearRequirements) && log.gearRequirements.length > 0) {
+            logChips.push(`<span class="troop-logistics-chip">🎒 ${esc(log.gearRequirements.slice(0, 2).join(', '))}</span>`);
+          }
+          if (log.driverDeadline) {
+            logChips.push(`<span class="troop-logistics-chip">🚗 Driver by ${esc(log.driverDeadline)}</span>`);
+          }
+          const logHtml = logChips.length > 0
+            ? `<div class="troop-logistics-grid" style="margin-top:0.45rem;">${logChips.join('')}</div>`
+            : '';
+
+          let actionsHtml = '';
+          if (hasCarpool) {
+            const safeTitleAttr = esc(ev.title || `Event #${ev.id}`);
+            const driveBtn = caps.canDrive
+              ? `<a href="/driver.html?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
+              : '';
+            const coordItem = caps.canCoordinate
+              ? `<a href="/coordinator.html?id=${id}" class="troop-dropdown-item">📋 Coordinator Worksheet</a>`
+              : '';
+            const reportsMenu = `
+              <div class="troop-dropdown">
+                <button type="button" class="troop-btn troop-btn-secondary" data-reports-toggle aria-haspopup="menu" aria-expanded="false">📊 Reports ▾</button>
+                <div class="troop-dropdown-menu" role="menu">
+                  <a href="/carpool.html?id=${id}" class="troop-dropdown-item" role="menuitem">🚗 Event Carpool</a>
+                  ${coordItem}
+                  <div class="troop-dropdown-divider"></div>
+                  <a href="/carpool.html?id=${id}&openCustomReport=1" class="troop-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
+                  <button type="button" class="troop-dropdown-item" role="menuitem" data-download-legacy="${id}" data-event-title="${safeTitleAttr}">📥 Legacy Spreadsheet (.xlsx)</button>
+                </div>
+              </div>
+            `;
+            actionsHtml = `
+              <button type="button" class="troop-btn troop-btn-primary" data-open-all-cars="${id}" data-event-title="${safeTitleAttr}">🚗🚗 All Cars</button>
+              ${driveBtn}
+              ${reportsMenu}
+            `;
+          } else if (caps.canCoordinate) {
+            const nextVal = ev.isCarpoolHeuristic ? 'auto' : 'true';
+            actionsHtml = `
+              <button type="button" class="troop-btn troop-btn-positive" data-carpool-toggle="${id}" data-next-enabled="${nextVal}" title="Enable troop carpool for this event">+ Add Carpool</button>
+            `;
+          } else {
+            actionsHtml = `<span style="font-size:0.8rem;color:var(--troop-muted);font-style:italic;">No troop carpool organized for this event</span>`;
+          }
+
+          if (isMine && hasCarpool) {
+            const badgeText = summary.isDriving ? '🚘 You\'re Driving' : '✓ Signed Up';
+            const summaryHtml = renderMyCarSummaryHtml(summary);
+            return `
+              <article class="troop-event-card-mine">
+                <div>
+                  <div class="troop-card-head-row">
+                    <div class="troop-mine-badges" style="margin-bottom:0;">
+                      <span class="troop-mine-badge">${badgeText}</span>
+                      <span class="troop-mine-type">${esc(ev.eventType || 'Troop Event')}</span>
+                    </div>
+                    ${disableCornerBtn}
+                  </div>
+                  <h2 class="troop-mine-title"><a href="/carpool.html?id=${id}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h2>
+                  <div class="troop-mine-meta">
+                    ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
+                    ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
+                  </div>
+                  ${logHtml}
+                </div>
+                ${summaryHtml}
+                <div class="troop-mine-actions">
+                  ${actionsHtml}
+                </div>
+              </article>
+            `;
+          }
+
+          const cardCls = hasCarpool ? 'troop-card troop-card-interactive event-card' : 'troop-card event-card troop-card-disabled';
+          const noCarpoolBadge = !hasCarpool
+            ? `<span class="event-type event-type-muted">No Troop Carpool</span>`
+            : '';
+
+          return `
+            <article class="${cardCls}">
+              <div class="troop-card-body">
+                <div class="troop-card-head-row">
+                  <div>
+                    <span class="event-type" style="margin-bottom:0;">${esc(ev.eventType || 'Troop Event')}</span>
+                    ${noCarpoolBadge}
+                  </div>
+                  ${disableCornerBtn}
+                </div>
+                <h2 class="event-title"><a href="/carpool.html?id=${id}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h2>
+                <div class="event-meta">
+                  ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
+                  ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
+                </div>
+                ${logHtml}
+              </div>
+              <div class="card-actions">
+                ${actionsHtml}
+              </div>
+            </article>
+          `;
+        }).join('');
+
+        // Wire All Cars Drawer trigger
+        container.querySelectorAll('[data-open-all-cars]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const evId = btn.getAttribute('data-open-all-cars');
+            const evTitle = btn.getAttribute('data-event-title') || '';
+            if (window.TroopAllCarsDrawer) {
+              window.TroopAllCarsDrawer.open({ eventId: evId, eventTitle: evTitle, currentUser });
+            } else {
+              window.location.href = `/carpool.html?id=${encodeURIComponent(evId)}`;
+            }
+          });
+        });
+
+        // Wire Reports Dropdown trigger
+        const closeAllDropdowns = () => {
+          container.querySelectorAll('.troop-dropdown.open').forEach((dd) => {
+            dd.classList.remove('open');
+            const t = dd.querySelector('[data-reports-toggle]');
+            if (t) t.setAttribute('aria-expanded', 'false');
+          });
+        };
+
+        container.querySelectorAll('[data-reports-toggle]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const dd = btn.closest('.troop-dropdown');
+            const wasOpen = dd.classList.contains('open');
+            closeAllDropdowns();
+            if (!wasOpen) {
+              const menu = dd.querySelector('.troop-dropdown-menu');
+              const rect = btn.getBoundingClientRect();
+              if (menu) {
+                if (rect.top < 220) {
+                  menu.style.top = 'calc(100% + 6px)';
+                  menu.style.bottom = 'auto';
+                } else {
+                  menu.style.bottom = 'calc(100% + 6px)';
+                  menu.style.top = 'auto';
+                }
+              }
+              dd.classList.add('open');
+              btn.setAttribute('aria-expanded', 'true');
+            }
+          });
+        });
+
+        // Wire Legacy Spreadsheet (.xlsx) direct download
+        container.querySelectorAll('[data-download-legacy]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            closeAllDropdowns();
+            const evId = btn.getAttribute('data-download-legacy');
+            const evTitle = btn.getAttribute('data-event-title') || `Event_${evId}`;
+            showToast('⏳ Preparing Spreadsheet…', `Generating Legacy Excel (.xlsx) for ${evTitle}…`, 'success');
+            try {
+              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(evId)}/carpool.xlsx`);
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const blob = await res.blob();
+              const safeTitle = evTitle.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '').slice(0, 40) || evId;
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `carpool_${evId}_${safeTitle}.xlsx`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 4000);
+              showToast('✓ Spreadsheet Downloaded', `carpool_${evId}_${safeTitle}.xlsx`, 'success');
+            } catch (err) {
+              showToast('Download Failed', err.message || 'Could not download spreadsheet.', 'warning');
+            }
+          });
+        });
+
+        container.querySelectorAll('[data-carpool-toggle]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const eventId = btn.getAttribute('data-carpool-toggle');
+            const nextRaw = btn.getAttribute('data-next-enabled');
+            const carpoolEnabled = nextRaw === 'auto' ? null : (nextRaw === 'true');
+            btn.disabled = true;
+            try {
+              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ carpoolEnabled }),
+              });
+              if (!res.ok) throw new Error('Failed to save carpool setting');
+              const target = allEvents.find((e) => String(e.id) === String(eventId));
+              if (target) {
+                target.carpoolOverride = carpoolEnabled;
+                target.isCarpoolCandidate = carpoolEnabled !== null ? carpoolEnabled : Boolean(target.isCarpoolHeuristic);
+              }
+              try { localStorage.setItem('twh_manager_events_cache', JSON.stringify(allEvents)); } catch {}
+              renderEvents();
+            } catch (err) {
+              btn.disabled = false;
+              alert('Could not update event carpool setting: ' + (err.message || err));
+            }
+          });
+        });
+      }
+
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.troop-dropdown')) {
+          container.querySelectorAll('.troop-dropdown.open').forEach((dd) => {
+            dd.classList.remove('open');
+            const t = dd.querySelector('[data-reports-toggle]');
+            if (t) t.setAttribute('aria-expanded', 'false');
+          });
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          container.querySelectorAll('.troop-dropdown.open').forEach((dd) => {
+            dd.classList.remove('open');
+            const t = dd.querySelector('[data-reports-toggle]');
+            if (t) t.setAttribute('aria-expanded', 'false');
+          });
+        }
+      });
+
+      async function syncMySummaries() {
+        const prevSummariesStr = JSON.stringify(mySummaries);
+        const carpoolEvents = allEvents.filter((ev) => Boolean(ev.isCarpoolCandidate));
+        if (!carpoolEvents.length) return false;
+
+        try {
+          window.TroopAuth?.setSyncState?.('syncing', 'Rides…');
+          showInlineSync('Checking TroopWebHost for your rides…');
+
+          let matchedIds = [];
+          let discoverySource = 'fallback';
+          try {
+            const sigRes = await window.TroopAuth.apiFetch('/api/events/my-signups');
+            if (sigRes.ok) {
+              const sigData = await sigRes.json();
+              matchedIds = Array.isArray(sigData.matchedEventIds) ? sigData.matchedEventIds.map(String) : [];
+              discoverySource = sigData.discoverySource || 'fallback';
+              if (discoverySource === 'twh_59976') {
+                const matchedSet = new Set(matchedIds);
+                for (const k of Object.keys(mySummaries)) {
+                  if (!matchedSet.has(k)) {
+                    delete mySummaries[k];
+                  }
+                }
+                const prelimMap = (sigData.preliminarySummaries && typeof sigData.preliminarySummaries === 'object')
+                  ? sigData.preliminarySummaries
+                  : {};
+                for (const [evId, prelim] of Object.entries(prelimMap)) {
+                  if (!mySummaries[evId]) {
+                    mySummaries[evId] = prelim;
+                  } else if (
+                    mySummaries[evId].fromSidecar
+                    && Array.isArray(prelim?.myScouts)
+                    && prelim.myScouts.length > 0
+                    && (!Array.isArray(mySummaries[evId].myScouts) || mySummaries[evId].myScouts.length === 0)
+                  ) {
+                    mySummaries[evId] = {
+                      ...mySummaries[evId],
+                      myScouts: prelim.myScouts,
+                    };
+                  }
+                }
+                renderEvents();
+              }
+            } else {
+              matchedIds = carpoolEvents.map((ev) => String(ev.id)).slice(0, 15);
+            }
+          } catch {
+            matchedIds = carpoolEvents.map((ev) => String(ev.id)).slice(0, 15);
+          }
+
+          if (matchedIds.length === 0) {
+            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+            renderEvents();
+          } else {
+            const BATCH_SIZE = 3;
+            const batches = [];
+            for (let i = 0; i < matchedIds.length; i += BATCH_SIZE) {
+              batches.push(matchedIds.slice(i, i + BATCH_SIZE));
+            }
+            const totalBatches = batches.length;
+            for (let b = 0; b < totalBatches; b++) {
+              const batch = batches[b];
+              const batchNum = b + 1;
+              if (totalBatches > 1) {
+                window.TroopAuth?.setSyncState?.('syncing', `Rides ${batchNum}/${totalBatches}`);
+                showInlineSync(`Loading ride details (${batchNum}/${totalBatches})…`);
+              } else {
+                showInlineSync('Loading your ride details…');
+              }
+
+              const res = await window.TroopAuth.apiFetch(`/api/events/my-summary?ids=${encodeURIComponent(batch.join(','))}`);
+              if (!res.ok) continue;
+              const batchData = await res.json();
+              const batchSummaries = (batchData && batchData.summaries && typeof batchData.summaries === 'object')
+                ? batchData.summaries
+                : {};
+              for (const id of batch) {
+                if (batchSummaries[id]) {
+                  mySummaries[id] = batchSummaries[id];
+                } else {
+                  delete mySummaries[id];
+                }
+              }
+              try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+              renderEvents();
+            }
+          }
+
+          return JSON.stringify(mySummaries) !== prevSummariesStr;
+        } catch {
+          // Non-fatal; standard cards remain visible
+          return false;
+        } finally {
+          hideInlineSync();
+        }
+      }
+
+      searchInput.addEventListener('input', renderEvents);
+      filterCarpoolBtn.addEventListener('click', () => setFilter('carpool'));
+      filterAllBtn.addEventListener('click', () => setFilter('all'));
+
+      async function init() {
+        consumePendingToast();
+        currentUser = await window.TroopAuth.ready();
+        if (!currentUser) return;
+        const caps = currentUser.capabilities || {};
+        if (caps.canCoordinate) {
+          subtitleEl.textContent = 'Select an outing to view carpools or open the Coordinator Worksheet.';
+        } else {
+          subtitleEl.textContent = 'Select an outing to view carpool assignments and driver details.';
+        }
+
+        // Load cached personal summaries immediately so returning from My Car shows fresh dark card right away
+        try {
+          const cachedSum = JSON.parse(localStorage.getItem('twh_my_event_summaries') || '{}');
+          if (cachedSum && typeof cachedSum === 'object') mySummaries = cachedSum;
+        } catch {}
+
+        const cacheKey = 'twh_manager_events_cache';
+        const prevCachedStr = localStorage.getItem(cacheKey) || '';
+        let renderedFromCache = false;
+        if (prevCachedStr) {
+          try {
+            const cached = JSON.parse(prevCachedStr);
+            if (Array.isArray(cached) && cached.length > 0) {
+              allEvents = cached;
+              renderEvents();
+              renderedFromCache = true;
+            }
+          } catch {}
+        }
+
+        const syncFn = async () => {
+          const res = await window.TroopAuth.apiFetch('/api/events');
+          if (!res.ok) throw new Error('Failed to load events');
+          const data = await res.json();
+          allEvents = Array.isArray(data.events) ? data.events : [];
+          const nextStr = JSON.stringify(allEvents);
+          try { localStorage.setItem(cacheKey, nextStr); } catch {}
+          const eventsChanged = Boolean(renderedFromCache && prevCachedStr !== nextStr);
+
+          if (data && data.sidecarSummaries && typeof data.sidecarSummaries === 'object') {
+            for (const [evId, scSummary] of Object.entries(data.sidecarSummaries)) {
+              if (!scSummary || typeof scSummary !== 'object') continue;
+              const existing = mySummaries[evId];
+              const mergedScouts = (Array.isArray(scSummary.myScouts) && scSummary.myScouts.length > 0)
+                ? scSummary.myScouts
+                : (Array.isArray(existing?.myScouts) ? existing.myScouts : []);
+              mySummaries[evId] = {
+                ...scSummary,
+                myScouts: mergedScouts,
+              };
+            }
+            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+          }
+
+          renderEvents();
+
+          // Stage 2: progressive TWH signup discovery & ride hydration inside same trackSync
+          const ridesChanged = await syncMySummaries();
+          return { updated: Boolean(eventsChanged || ridesChanged) };
+        };
+
+        try {
+          if (window.TroopAuth && window.TroopAuth.trackSync) {
+            await window.TroopAuth.trackSync('Events…', syncFn);
+          } else {
+            await syncFn();
+          }
+        } catch (err) {
+          if (!renderedFromCache) {
+            container.className = 'status-box';
+            container.textContent = 'Could not load upcoming events from TroopWebHost. Please refresh in a moment.';
+          }
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

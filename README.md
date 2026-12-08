@@ -1,6 +1,8 @@
-# Troop 402 Carpool (`troop-api`)
+# Troop Data (`troop-api`)
 
-TroopWebHost integration, carpool coordination workspace, mobile-first driver self-service portal, and Site Admin console for Troop 402.
+TroopWebHost integration, mobile-first Member Home & compliance hub, event carpool coordination workspace, driver self-service portal, permalink FAQs, and role-scoped Tools & Settings console.
+
+> White-label ready: configure `organizationName` / `appName` (e.g., `Troop 123 Data`) in **⚙️ Tools & Settings → Settings → Branding & Compliance** without code edits.
 
 ---
 
@@ -26,15 +28,14 @@ npm test         # Runs syntax check + full automated smoke & style-guide guardr
 
 ## Operational Configuration vs. Secrets
 
-- **Operational Settings (`config/app-settings.json`)**: Site Admins can tune the event horizon (default `180` days), past-event grace period (`24` hours), default departure location (`Scout Cabin`), coordinator notification email list, cache/warmup/session TTLs, and TWH `Menu_Item_ID=59976` directly from the **⚙️ Settings** tab in `/admin.html` without restarting the server.
+- **Operational Settings (`config/app-settings.json`)**: Site Admins can tune white-label branding (`organizationName`, `appName`, `publicBaseUrl`), annual Med Form collection deadline (`annualMedFormDeadline`), gas reimbursement rate (`defaultGasCostPerMile`), opportunistic reminder sweeps (`enableAutoReminderEmails`), event horizon (`180` days), past-event grace period (`3` days), default departure location (`Scout Cabin`), coordinator notification emails, cache TTLs, and TWH `Menu_Item_ID=59976` directly from **⚙️ Tools & Settings → Settings** (`/admin.html`) without restarting the server. Coordinators access **Events**, **Roster**, **Audit Logs**, **FAQs**, and **Reminders** on the same role-scoped console.
 - **Core Environment Variables**: Secrets and environment-specific deployment settings live in `.env` / Render environment variables:
 
 | Variable | Required | Purpose |
 | :--- | :---: | :--- |
-| `TWH_TROOP_URL` | Yes | TroopWebHost site URL (e.g., `https://www.troopwebhost.org/Troop402lafayette/`) |
+| `TWH_TROOP_URL` | Yes | TroopWebHost site URL (e.g., `https://www.troopwebhost.org/Troop123City/`) |
 | `TWH_USERNAME` | Yes | Service account username for TWH sync & writeback |
 | `TWH_PASSWORD` | Yes | Service account password |
-| `COORDINATOR_PASSWORD` | Yes | Coordinator login password & session secret fallback |
 | `SESSION_SECRET` | Recommended | Dedicated HMAC secret for 90-day `twh_session` cookies |
 | `DATA_DIR` / `GITHUB_DATA_REPO` / `GITHUB_DATA_TOKEN` | Optional | Persistent storage backend — see [`docs/STORAGE_SETUP.md`](docs/STORAGE_SETUP.md) |
 | `RESEND_API_KEY` or `GMAIL_USER` + `GMAIL_APP_PASSWORD` | Optional | Conflict alert emails — see [`docs/EMAIL_SETUP.md`](docs/EMAIL_SETUP.md) |
