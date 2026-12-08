@@ -1,6 +1,6 @@
 # Hosting & Outbound Email Options
 
-> 📚 **Public Docs:** Also published at [Troop 402 Carpool Docs — Hosting & Email Options](https://troop402.github.io/troop-api/setup/hosting/).
+> 📚 **Public Docs:** Also published at [Troop Data Docs — Hosting & Email Options](https://troop402.github.io/troop-api/setup/hosting/).
 >
 > *Disclaimer: Hosting free tiers, outbound SMTP port rules, and email vendor plans change over time. Details below were verified as of December 2026.*
 

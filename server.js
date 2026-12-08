@@ -42,9 +42,6 @@ function isProductionRuntime(env = process.env) {
 const TROOP_APP_KEY = process.env.TROOP_APP_KEY || 'troop402-app-access';
 const isTestEnvironment = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
 
-if (!process.env.COORDINATOR_PASSWORD && isTestEnvironment) {
-  process.env.COORDINATOR_PASSWORD = 'test-coordinator-password';
-}
 if (!process.env.APP_SECRETS_MASTER_KEY && isTestEnvironment && process.env.FORCE_SETUP_MODE !== 'true') {
   process.env.APP_SECRETS_MASTER_KEY = 'test-master-key-0123456789abcdef0123456789abcdef';
 }
@@ -113,34 +110,13 @@ function getActiveSessionSecret() {
   if (secretsVault.hasMasterKey()) {
     return deriveSessionSecret(getRawMasterKey(process.env));
   }
-  if (allowTestPlain) {
-    const envCoord = String(process.env.COORDINATOR_PASSWORD || '').trim();
-    if (envCoord) return envCoord;
-  }
   return BOOT_EPHEMERAL_SECRET;
 }
 
-function getEffectiveCoordinatorPassword() {
-  const vaultPass = String(runtimeSecrets?.coordinatorPassword || '').trim();
-  if (vaultPass) return vaultPass;
-  const rawEnv = String(process.env.COORDINATOR_PASSWORD || '').trim();
-  if (!rawEnv) return '';
-  if (isPlaintextTestEnvAllowed()) return rawEnv;
-  const chk = inspectEncryptedEnvVar(rawEnv, getRawMasterKey(process.env), { strict: true });
-  return chk.status === 'ok' ? chk.value : '';
-}
-
-const COORDINATOR_IDLE_TIMEOUT_MINUTES = process.env.COORDINATOR_IDLE_TIMEOUT_MINUTES ? parseFloat(process.env.COORDINATOR_IDLE_TIMEOUT_MINUTES) : null;
-const COORDINATOR_IDLE_TIMEOUT_MS = COORDINATOR_IDLE_TIMEOUT_MINUTES && !isNaN(COORDINATOR_IDLE_TIMEOUT_MINUTES)
-  ? Math.round(COORDINATOR_IDLE_TIMEOUT_MINUTES * 60 * 1000)
-  : parseInt(process.env.COORDINATOR_IDLE_TIMEOUT_MS || process.env.COORDINATOR_SESSION_TIMEOUT_MS || '1500000', 10); // default 25 minutes idle
-const COORDINATOR_MAX_SESSION_HOURS = process.env.COORDINATOR_MAX_SESSION_HOURS ? parseFloat(process.env.COORDINATOR_MAX_SESSION_HOURS) : null;
-const COORDINATOR_MAX_SESSION_MS = COORDINATOR_MAX_SESSION_HOURS && !isNaN(COORDINATOR_MAX_SESSION_HOURS)
-  ? Math.round(COORDINATOR_MAX_SESSION_HOURS * 3600 * 1000)
-  : parseInt(process.env.COORDINATOR_MAX_SESSION_MS || '86400000', 10); // default 24 hours absolute max
-const COORDINATOR_SESSION_TIMEOUT_MS = COORDINATOR_IDLE_TIMEOUT_MS; // Backwards-compatible alias
 const VIEWER_SESSION_TIMEOUT_MS = parseInt(process.env.VIEWER_SESSION_TIMEOUT_MS || '86400000', 10); // default 24 hours
-const CARPOOL_CACHE_TTL_MS = process.env.CARPOOL_CACHE_TTL_MS !== undefined ? parseInt(process.env.CARPOOL_CACHE_TTL_MS, 10) : 0;
+const CARPOOL_CACHE_TTL_MS = process.env.CARPOOL_CACHE_TTL_MS !== undefined
+  ? Math.max(0, parseInt(process.env.CARPOOL_CACHE_TTL_MS, 10) || 0)
+  : 60 * 1000; // default 60 seconds (reduces repeated TWH scrapes across Home/Events -> All Cars)
 
 function createSignedToken(payload) {
   const payloadStr = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -165,15 +141,6 @@ function verifySignedToken(token) {
     const payload = JSON.parse(Buffer.from(payloadStr, 'base64url').toString('utf8'));
     if (payload.exp && Date.now() > payload.exp) {
       return null; // Expired
-    }
-    // Apply legacy 24h ceiling only to legacy coordinator tokens (not 90-day user sessions)
-    if (
-      payload.sessionType !== 'user_session'
-      && payload.purpose !== 'email_pick'
-      && payload.authAt
-      && (Date.now() - payload.authAt > COORDINATOR_MAX_SESSION_MS)
-    ) {
-      return null; // Exceeded absolute max session duration (e.g. 24 hours)
     }
     return payload;
   } catch {
@@ -362,13 +329,16 @@ function checkRequirement(caps, requiredRole) {
   return Boolean(caps.canView);
 }
 
-// Role & Capability-Based Access Control Middleware (Cookie + Bearer + TROOP_APP_KEY)
-function requireRole(requiredRole = 'viewer') {
+// Role & Capability-Based Access Control Middleware (Cookie + Bearer + read-only TROOP_APP_KEY)
+function requireRole(requiredRole = 'viewer', { allowAppKey = true } = {}) {
   return (req, res, next) => {
     const token = extractSessionToken(req);
     if (token) {
       const payload = verifySignedToken(token);
       if (payload) {
+        if (!allowAppKey && payload.authMethod === 'app_key') {
+          return res.status(401).json({ error: 'Authenticated user session required.' });
+        }
         const caps = getEffectiveCapabilities(payload);
         if (!checkRequirement(caps, requiredRole)) {
           const roleLabelMap = {
@@ -395,8 +365,8 @@ function requireRole(requiredRole = 'viewer') {
       }
     }
 
-    // Retain TROOP_APP_KEY for machine/website-to-API endpoints without user auth
-    if (requiredRole === 'viewer' || requiredRole === 'canView') {
+    // Retain TROOP_APP_KEY only for designated read-only viewer endpoints
+    if (allowAppKey && (requiredRole === 'viewer' || requiredRole === 'canView')) {
       const expectedKey = process.env.TROOP_APP_KEY || TROOP_APP_KEY;
       const providedKey = req.headers['x-troop-key'] || req.query.key;
       if (providedKey && providedKey === expectedKey) {
@@ -415,18 +385,38 @@ function requireRole(requiredRole = 'viewer') {
 }
 
 const requireViewerAuth = requireRole('viewer');
+const requireUserAuth = requireRole('viewer', { allowAppKey: false });
 const requireDriverAuth = requireRole('canDrive');
 const requireCoordinatorAuth = requireRole('coordinator');
 const requireAdminAuth = requireRole('canAdmin');
-const requireAppAuth = requireViewerAuth; // Alias for consistency
+const requireAppAuth = requireViewerAuth; // Read-only viewer endpoints (allows TROOP_APP_KEY)
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function parseEmailList(raw) {
+  return Array.from(new Set(
+    String(raw || '')
+      .split(/[,;\s]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)),
+  ));
+}
 
 function renderAccessDeniedHtml(requiredLabel = 'Coordinator') {
+  const branding = getAppBranding();
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Access Denied — Troop 402 Carpool</title>
+  <title>Access Denied — ${branding.displayName.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -436,7 +426,7 @@ function renderAccessDeniedHtml(requiredLabel = 'Coordinator') {
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop 402">
+  <meta name="apple-mobile-web-app-title" content="${branding.shortName.replace(/"/g, '&quot;')}">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f8fafc; color: #0f172a; }
@@ -518,8 +508,8 @@ async function globalPageAuthMiddleware(req, res, next) {
       return next();
     }
 
-    // Friendly redirect routes (/carpool/:id, /coordinator/:id, /manager) preserve query redirect
-    if (/^\/(carpool|coordinator)\/\d+$/.test(p) || p === '/manager') {
+    // Friendly redirect routes (/carpool/:id, /coordinator/:id) preserve query redirect
+    if (/^\/(carpool|coordinator)\/\d+$/.test(p)) {
       return next();
     }
 
@@ -539,8 +529,8 @@ async function globalPageAuthMiddleware(req, res, next) {
     if (p === '/coordinator.html' && !caps.canCoordinate) {
       return res.status(403).type('html').send(renderAccessDeniedHtml('Coordinator (Maintain Events)'));
     }
-    if ((p === '/admin.html' || p === '/admin' || p === '/manager.html' || p === '/manager') && !caps.canAdmin) {
-      return res.status(403).type('html').send(renderAccessDeniedHtml('Site Administrator'));
+    if ((p === '/admin.html' || p === '/admin') && !(caps.canCoordinate || caps.canAdmin)) {
+      return res.status(403).type('html').send(renderAccessDeniedHtml('Coordinator or Site Administrator'));
     }
     if ((p === '/driver.html' || p === '/driver') && !caps.canDrive) {
       return res.status(403).type('html').send(renderAccessDeniedHtml('Driver'));
@@ -562,10 +552,17 @@ const ROSTER_CACHE_TTL_MS = process.env.ROSTER_CACHE_TTL_MS !== undefined
 
 const APP_SETTINGS_PATH = 'config/app-settings.json';
 const DEFAULT_APP_SETTINGS = {
+  organizationName: '',
+  appName: '',
+  publicBaseUrl: '',
+  annualMedFormDeadline: '',
+  enableAutoReminderEmails: false,
+  defaultGasCostPerMile: 0.35,
   eventHorizonDays: 180,
   pastEventGraceDays: 3,
   defaultDepartureLocation: 'Scout Cabin',
   coordinatorNotifyEmails: '',
+  notifyOwnerOnAdminEmails: false,
   eventsCacheTtlMinutes: 120,
   rosterCacheTtlHours: 12,
   adultTrainingCacheTtlMinutes: 120,
@@ -609,6 +606,13 @@ const cache = {
   adultTrainingMap: null,
   adultTrainingTimestamp: 0,
   adultTrainingTtlMs: 2 * 60 * 60 * 1000, // 2 hours
+
+  eventDetailsByEventId: new Map(), // 15-min TTL
+  locationById: new Map(), // 60-min TTL
+  eventDocumentsList: null, // 30-min TTL
+  eventDocumentsTimestamp: 0,
+  twhMemberIdMap: null, // 60-min TTL
+  twhMemberIdMapTimestamp: 0,
 };
 
 let activeRosterPromise = null;
@@ -621,6 +625,65 @@ function clampIntSetting(val, fallback, min, max) {
   const num = Number(val);
   if (!Number.isFinite(num)) return fallback;
   return Math.min(max, Math.max(min, Math.round(num)));
+}
+
+function clampFloatSetting(val, fallback, min, max, decimals = 2) {
+  const num = Number(val);
+  if (!Number.isFinite(num)) return fallback;
+  const clamped = Math.min(max, Math.max(min, num));
+  const factor = Math.pow(10, decimals);
+  return Math.round(clamped * factor) / factor;
+}
+
+function normalizePublicBaseUrl(raw) {
+  const s = String(raw || '').trim().slice(0, 300).replace(/\/+$/, '');
+  if (!s) return '';
+  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(s)) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return u.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+function normalizeAnnualMedFormDeadline(raw) {
+  const s = String(raw || '').trim().slice(0, 16);
+  if (!s) return '';
+  if (/^(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])$/.test(s)) {
+    const [m, d] = s.split('-').map((n) => String(parseInt(n, 10)).padStart(2, '0'));
+    return `${m}-${d}`;
+  }
+  if (/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s)) {
+    return s;
+  }
+  return '';
+}
+
+function getAppBranding(settings = cachedAppSettings || DEFAULT_APP_SETTINGS) {
+  const s = (settings && typeof settings === 'object') ? settings : DEFAULT_APP_SETTINGS;
+  const organizationName = String(s.organizationName || '').trim().slice(0, 80);
+  const appName = String(s.appName || '').trim().slice(0, 80);
+  const displayName = appName || (organizationName ? `${organizationName} Data` : 'Troop Data');
+  const shortName = appName || organizationName || 'Troop Data';
+  const publicBaseUrl = normalizePublicBaseUrl(s.publicBaseUrl || '');
+  return {
+    organizationName,
+    appName,
+    displayName,
+    shortName,
+    publicBaseUrl,
+  };
+}
+
+function getRequestBaseUrl(req, settings = cachedAppSettings || DEFAULT_APP_SETTINGS) {
+  const configured = normalizePublicBaseUrl(settings?.publicBaseUrl || '');
+  if (configured) return configured;
+  if (!req) return '';
+  const proto = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers?.['x-forwarded-host'] || req.get?.('host') || '').split(',')[0].trim();
+  return host ? `${proto}://${host}` : '';
 }
 
 function normalizeAppSettings(raw = {}) {
@@ -644,10 +707,27 @@ function normalizeAppSettings(raw = {}) {
     : 0;
 
   return {
+    organizationName: String(src.organizationName ?? DEFAULT_APP_SETTINGS.organizationName).trim().slice(0, 80),
+    appName: String(src.appName ?? DEFAULT_APP_SETTINGS.appName).trim().slice(0, 80),
+    publicBaseUrl: normalizePublicBaseUrl(src.publicBaseUrl ?? DEFAULT_APP_SETTINGS.publicBaseUrl),
+    annualMedFormDeadline: normalizeAnnualMedFormDeadline(src.annualMedFormDeadline ?? DEFAULT_APP_SETTINGS.annualMedFormDeadline),
+    enableAutoReminderEmails: Boolean(
+      src.enableAutoReminderEmails === true || String(src.enableAutoReminderEmails).toLowerCase() === 'true',
+    ),
+    defaultGasCostPerMile: clampFloatSetting(
+      src.defaultGasCostPerMile,
+      DEFAULT_APP_SETTINGS.defaultGasCostPerMile,
+      0,
+      5,
+      2,
+    ),
     eventHorizonDays: clampIntSetting(src.eventHorizonDays, DEFAULT_APP_SETTINGS.eventHorizonDays, 14, 365),
     pastEventGraceDays: clampIntSetting(src.pastEventGraceDays, DEFAULT_APP_SETTINGS.pastEventGraceDays, 0, 30),
     defaultDepartureLocation: depLoc || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
     coordinatorNotifyEmails: String(src.coordinatorNotifyEmails ?? DEFAULT_APP_SETTINGS.coordinatorNotifyEmails).trim().slice(0, 500),
+    notifyOwnerOnAdminEmails: Boolean(
+      src.notifyOwnerOnAdminEmails === true || String(src.notifyOwnerOnAdminEmails).toLowerCase() === 'true',
+    ),
     eventsCacheTtlMinutes: clampIntSetting(src.eventsCacheTtlMinutes, DEFAULT_APP_SETTINGS.eventsCacheTtlMinutes, 5, 1440),
     rosterCacheTtlHours: clampIntSetting(src.rosterCacheTtlHours, DEFAULT_APP_SETTINGS.rosterCacheTtlHours, 1, 168),
     adultTrainingCacheTtlMinutes: clampIntSetting(src.adultTrainingCacheTtlMinutes, DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes, 5, 1440),
@@ -681,6 +761,7 @@ function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {})
   EVENT_FORM_TTL_MS = norm.eventFormWarmupTtlMinutes * 60 * 1000;
   TWH_SESSION_TTL_MS = norm.twhSessionTtlMinutes * 60 * 1000;
   notifier.setOverrides({
+    appDisplayName: getAppBranding(norm).displayName,
     emailProvider: norm.emailProvider,
     emailFrom: norm.emailFrom,
     smtpHost: norm.smtpHost,
@@ -1133,7 +1214,7 @@ app.get('/setup', (_req, res) => {
 app.get('/login', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'login.html'));
 });
-app.get(['/manager', '/manager.html', '/admin'], (_req, res) => {
+app.get('/admin', (_req, res) => {
   return res.redirect(302, '/admin.html');
 });
 app.get('/driver/:id', (req, res) => {
@@ -1142,6 +1223,34 @@ app.get('/driver/:id', (req, res) => {
     return res.status(400).send('Invalid event ID');
   }
   return res.redirect(302, `/driver.html?id=${encodeURIComponent(eventId)}`);
+});
+app.get('/manifest.webmanifest', async (_req, res) => {
+  try {
+    const settings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const branding = getAppBranding(settings);
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    return res.json({
+      id: '/',
+      name: branding.displayName,
+      short_name: branding.shortName,
+      description: `${branding.displayName} — troop events, carpool coordination, compliance, and member logistics.`,
+      start_url: '/',
+      scope: '/',
+      display: 'standalone',
+      orientation: 'portrait-primary',
+      background_color: '#f8fafc',
+      theme_color: '#0f172a',
+      icons: [
+        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/icons/icon-maskable-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+        { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+    });
+  } catch {
+    return res.sendFile(path.join(__dirname, 'public', 'manifest.webmanifest'));
+  }
 });
 app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders(res, filePath) {
@@ -1153,6 +1262,45 @@ app.use(express.static(path.join(__dirname, 'public'), {
 
 app.get(['/healthz', '/api/health'], (_req, res) => {
   res.status(200).send('OK');
+});
+
+// Host-agnostic opportunistic background reminder hook (non-blocking; default OFF)
+let lastOpportunisticCheckMs = 0;
+let activeOpportunisticSweepPromise = null;
+
+function maybeRunOpportunisticJobs(req) {
+  if (!req || req.method !== 'GET') return;
+  const p = req.path || '';
+  if (p === '/healthz' || p === '/api/health' || p === '/manifest.webmanifest' || p.startsWith('/shared/') || p.startsWith('/icons/') || p.startsWith('/setup') || p.startsWith('/login')) {
+    return;
+  }
+  if (isTestEnvironment && process.env.ALLOW_OPPORTUNISTIC_JOBS_IN_TEST !== 'true') {
+    return;
+  }
+  const now = Date.now();
+  if (activeOpportunisticSweepPromise || now - lastOpportunisticCheckMs < 15 * 60 * 1000) {
+    return;
+  }
+  lastOpportunisticCheckMs = now;
+  activeOpportunisticSweepPromise = (async () => {
+    try {
+      const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+      if (!appSettings.enableAutoReminderEmails) return;
+      const jobsState = await readJobsState();
+      const lastTs = jobsState.lastSweepAt ? Date.parse(jobsState.lastSweepAt) : 0;
+      if (lastTs && now - lastTs < 24 * 3600 * 1000) return;
+      await runReminderSweep({ source: 'opportunistic', dryRun: false, req });
+    } catch {
+      // Never impact live user requests
+    } finally {
+      activeOpportunisticSweepPromise = null;
+    }
+  })();
+}
+
+app.use((req, _res, next) => {
+  maybeRunOpportunisticJobs(req);
+  next();
 });
 
 function isRosterCacheFresh() {
@@ -1578,7 +1726,7 @@ function getNameVariations(rawName) {
   // Raw normalized representation
   set.add(normalizeFullName(trimmed));
 
-  // Extract quoted nicknames (e.g. Shafer, Cynthia "Cindy" or Anderson, Charles "Chuck "Smokey"")
+  // Extract quoted nicknames (e.g. Rivera, Cynthia "Cindy" or Miller, Charles "Chuck "Sunny"")
   const nicknames = [];
   const quoteRegex = /"([^"]+)"/g;
   let qMatch;
@@ -2116,6 +2264,8 @@ function computeRosterSummary(
         swimDate: row['Swim Date'] || '',
         bsaId: row['BSA ID'] || '',
         bsaRegistrationEnds: row['BSA Registration Ends'] || '',
+        sytCompleted: row['SYT Last Completed'] || row['YPT Last Completed'] || row['Youth Protection Completed'] || '',
+        sytExpires: row['SYT Expires'] || row['YPT Expires'] || row['Youth Protection Expires'] || '',
         medicalPartA: row['Medical Part A'] || '',
         medicalPartB: row['Medical Part B'] || '',
         medicalPartC: row['Medical Part C'] || '',
@@ -2282,6 +2432,639 @@ function evaluateStateTrainingStatus(trainingInfo) {
   return 'None';
 }
 
+// ============================================================
+// Domain Storage Models & Compliance Engine (v0.3.1-alpha)
+// ============================================================
+const FAQS_PATH = 'config/faqs.json';
+const MEMBER_PROFILES_PATH = 'users/member-profiles.json';
+const JOBS_STATE_PATH = 'config/jobs-state.json';
+
+const DEFAULT_FAQS = [
+  {
+    slug: 'carpool-gas-reimbursement',
+    category: 'Carpool',
+    audience: 'Parents',
+    pinned: true,
+    title: 'Gas Cost Sharing & Driver Venmo Opt-In',
+    body: [
+      'Adult drivers can check the optional **Venmo reimbursement consent box** inside **Member & Driver Profile** on [Home](/) to share their Venmo handle with troop families for gas sharing.',
+      '- When your Scout is placed in an opted-in driver\'s car, a dismissable **Venmo prompt** appears in your top notifications strip with a direct payment link.',
+      '- Drivers who prefer not to share a Venmo handle remain opted out — their handle is never requested or displayed.',
+    ].join('\n\n'),
+  },
+  {
+    slug: 'annual-medical-forms',
+    category: 'Compliance',
+    audience: 'All',
+    pinned: true,
+    title: 'Annual Health & Medical Forms (Parts A, B & C)',
+    body: [
+      'Scouting America **Annual Health & Medical Record Parts A and B** are required for every troop outing and expire **12 months** from the completion month (last day of that month).',
+      '- Forms must remain valid through the **end date** of every attended trip, not only departure.',
+      '- **Part C** (physician physical exam) is required for trips lasting longer than **72 hours** such as summer camp or high-adventure treks.',
+    ].join('\n\n'),
+  },
+  {
+    slug: 'adult-driver-training',
+    category: 'Compliance',
+    audience: 'Adults',
+    pinned: false,
+    title: 'Adult Driver Safety & Training Requirements (SYT, AB-506, Live Scan)',
+    body: [
+      'All adults transporting scouts or staying overnight must hold current:',
+      '- **BSA Safeguarding Youth Training (`SYT` / `YPT`)**',
+      '- **California AB-506** mandated reporter training',
+      '- **DOJ Live Scan** background fingerprinting',
+      'Adult compliance must remain current through the end of each attended outing and appears on [Home](/) as well as on event carpool rosters.',
+    ].join('\n\n'),
+  },
+  {
+    slug: 'updating-contact-info',
+    category: 'Account',
+    audience: 'All',
+    pinned: false,
+    title: 'Updating Contact, Vehicle & Email Information',
+    body: [
+      'Adults can edit phone numbers, street address, vehicle details, seat belt count, allergies, and linked scouts\' contact details directly from **Member & Driver Profile** on [Home](/) — saves write straight back to TroopWebHost.',
+      'Because primary email addresses control troop accounts and 6-digit login codes, click **Request Email Change** in your profile when an email address needs updating.',
+    ].join('\n\n'),
+  },
+];
+
+function sanitizeFaqSlug(raw, fallbackTitle = '') {
+  const base = String(raw || fallbackTitle || 'faq-item')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return base || `faq-${Date.now()}`;
+}
+
+function normalizeFaqsList(list) {
+  const arr = Array.isArray(list) ? list : [];
+  const seen = new Set();
+  const clean = [];
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue;
+    const title = String(item.title || '').trim().slice(0, 180);
+    const body = String(item.body || '').trim().slice(0, 4000);
+    if (!title || !body) continue;
+    let slug = sanitizeFaqSlug(item.slug, title);
+    while (seen.has(slug)) {
+      slug = `${slug.slice(0, 70)}-${clean.length + 1}`;
+    }
+    seen.add(slug);
+    clean.push({
+      slug,
+      title,
+      body,
+      category: String(item.category || 'General').trim().slice(0, 60) || 'General',
+      audience: ['All', 'Parents', 'Adults', 'Scouts'].includes(item.audience) ? item.audience : 'All',
+      pinned: Boolean(item.pinned),
+      updatedAt: item.updatedAt || null,
+      updatedBy: item.updatedBy || null,
+    });
+  }
+  return clean;
+}
+
+async function readFaqs() {
+  try {
+    const data = await storage.readJson(FAQS_PATH);
+    if (Array.isArray(data)) {
+      const normalized = normalizeFaqsList(data);
+      return normalized.length > 0 ? normalized : DEFAULT_FAQS.map((f) => ({ ...f }));
+    }
+    if (data && Array.isArray(data.faqs)) {
+      const normalized = normalizeFaqsList(data.faqs);
+      return normalized.length > 0 ? normalized : DEFAULT_FAQS.map((f) => ({ ...f }));
+    }
+  } catch {
+    // Fall back to pre-seeded defaults
+  }
+  return DEFAULT_FAQS.map((f) => ({ ...f }));
+}
+
+async function saveFaqs(faqs, actor = {}) {
+  const normalized = normalizeFaqsList(faqs);
+  const nowIso = new Date().toISOString();
+  const actorMeta = {
+    userId: actor?.userId || null,
+    displayName: actor?.displayName || actor?.name || 'Coordinator',
+    authMethod: actor?.authMethod || 'session',
+  };
+  await storage.writeJson(
+    FAQS_PATH,
+    {
+      faqs: normalized,
+      updatedAt: nowIso,
+      updatedBy: actorMeta,
+    },
+    `config: update FAQs by ${actorMeta.displayName}`,
+  );
+  return normalized;
+}
+
+function normalizeVenmoHandle(raw) {
+  const clean = String(raw || '').trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 39);
+  return clean ? `@${clean}` : '';
+}
+
+async function readMemberProfiles() {
+  try {
+    const data = await storage.readJson(MEMBER_PROFILES_PATH);
+    if (data && typeof data === 'object' && data.members && typeof data.members === 'object') {
+      return { members: data.members, updatedAt: data.updatedAt || null };
+    }
+  } catch {
+    // Default empty doc
+  }
+  return { members: {}, updatedAt: null };
+}
+
+function getMemberProfileKey(memberName) {
+  return normalizeFullName(memberName);
+}
+
+function getMemberProfileEntry(profilesDoc, memberName) {
+  const key = getMemberProfileKey(memberName);
+  const raw = key && profilesDoc?.members ? profilesDoc.members[key] : null;
+  if (!raw || typeof raw !== 'object') {
+    return {
+      name: String(memberName || '').trim(),
+      venmoShareConsent: false,
+      venmoHandle: '',
+      boosterStatus: '',
+      dismissedNotifications: {},
+      updatedAt: null,
+    };
+  }
+  const consent = Boolean(raw.venmoShareConsent);
+  return {
+    name: raw.name || String(memberName || '').trim(),
+    venmoShareConsent: consent,
+    venmoHandle: consent ? normalizeVenmoHandle(raw.venmoHandle || '') : '',
+    boosterStatus: ['needs_booster', 'passes_5step'].includes(raw.boosterStatus) ? raw.boosterStatus : '',
+    dismissedNotifications: (raw.dismissedNotifications && typeof raw.dismissedNotifications === 'object')
+      ? raw.dismissedNotifications
+      : {},
+    updatedAt: raw.updatedAt || null,
+  };
+}
+
+async function updateMemberProfileEntry({ memberName, patch = {}, actor = {} }) {
+  const key = getMemberProfileKey(memberName);
+  if (!key) throw new Error('Member name is required.');
+  const doc = await readMemberProfiles();
+  const prev = getMemberProfileEntry(doc, memberName);
+  const nowIso = new Date().toISOString();
+
+  const nextConsent = patch.venmoShareConsent !== undefined
+    ? Boolean(patch.venmoShareConsent)
+    : prev.venmoShareConsent;
+  const rawHandle = patch.venmoHandle !== undefined ? patch.venmoHandle : prev.venmoHandle;
+  const nextHandle = nextConsent ? normalizeVenmoHandle(rawHandle) : '';
+  const nextBooster = patch.boosterStatus !== undefined
+    ? (['needs_booster', 'passes_5step'].includes(patch.boosterStatus) ? patch.boosterStatus : '')
+    : prev.boosterStatus;
+  const nextDismissed = (patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object')
+    ? { ...prev.dismissedNotifications, ...patch.dismissedNotifications }
+    : prev.dismissedNotifications;
+
+  const entry = {
+    name: prev.name || String(memberName || '').trim(),
+    venmoShareConsent: nextConsent,
+    venmoHandle: nextHandle,
+    boosterStatus: nextBooster,
+    dismissedNotifications: nextDismissed,
+    updatedAt: nowIso,
+    updatedBy: {
+      userId: actor?.userId || null,
+      displayName: actor?.displayName || actor?.name || memberName,
+    },
+  };
+
+  doc.members[key] = entry;
+  doc.updatedAt = nowIso;
+  await storage.writeJson(
+    MEMBER_PROFILES_PATH,
+    doc,
+    `users: update profile for ${entry.name}`,
+  );
+  return entry;
+}
+
+async function readJobsState() {
+  try {
+    const data = await storage.readJson(JOBS_STATE_PATH);
+    if (data && typeof data === 'object') {
+      return {
+        lastSweepAt: data.lastSweepAt || null,
+        lastRunSource: data.lastRunSource || null,
+        sentKeys: (data.sentKeys && typeof data.sentKeys === 'object') ? data.sentKeys : {},
+        history: Array.isArray(data.history) ? data.history : [],
+      };
+    }
+  } catch {
+    // Fallback empty state
+  }
+  return { lastSweepAt: null, lastRunSource: null, sentKeys: {}, history: [] };
+}
+
+async function saveJobsState(state) {
+  const payload = {
+    lastSweepAt: state.lastSweepAt || null,
+    lastRunSource: state.lastRunSource || null,
+    sentKeys: state.sentKeys || {},
+    history: Array.isArray(state.history) ? state.history.slice(-30) : [],
+    updatedAt: new Date().toISOString(),
+  };
+  await storage.writeJson(JOBS_STATE_PATH, payload, 'config: update reminder jobs state');
+  return payload;
+}
+
+function normalizeEventLogistics(raw = {}, defaultGasCostPerMile = DEFAULT_APP_SETTINGS.defaultGasCostPerMile) {
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const rate = clampFloatSetting(defaultGasCostPerMile, DEFAULT_APP_SETTINGS.defaultGasCostPerMile, 0, 5, 2);
+
+  let expectedMiles = null;
+  if (src.expectedMiles !== undefined && src.expectedMiles !== null && String(src.expectedMiles).trim() !== '') {
+    const n = Number(src.expectedMiles);
+    if (Number.isFinite(n) && n >= 0) {
+      expectedMiles = Math.round(Math.min(5000, n) * 10) / 10;
+    }
+  }
+
+  let projectedGasCost = null;
+  if (src.projectedGasCost !== undefined && src.projectedGasCost !== null && String(src.projectedGasCost).trim() !== '') {
+    const n = Number(src.projectedGasCost);
+    if (Number.isFinite(n) && n >= 0) {
+      projectedGasCost = Math.round(Math.min(2000, n) * 100) / 100;
+    }
+  }
+
+  const computedGasCost = projectedGasCost !== null
+    ? projectedGasCost
+    : (expectedMiles !== null && expectedMiles > 0 ? Math.round(expectedMiles * rate * 100) / 100 : null);
+
+  const rawGear = Array.isArray(src.gearRequirements)
+    ? src.gearRequirements
+    : (typeof src.gearRequirements === 'string' ? src.gearRequirements.split(',') : []);
+  const gearRequirements = Array.from(new Set(
+    rawGear.map((g) => String(g || '').trim().slice(0, 60)).filter(Boolean),
+  )).slice(0, 12);
+
+  const driverDeadline = String(src.driverDeadline || '').trim().slice(0, 32);
+  let minExtraSeats = null;
+  if (src.minExtraSeats !== undefined && src.minExtraSeats !== null && String(src.minExtraSeats).trim() !== '') {
+    const m = Number(src.minExtraSeats);
+    if (Number.isFinite(m) && m >= 0) {
+      minExtraSeats = Math.min(50, Math.round(m));
+    }
+  }
+
+  return {
+    expectedMiles,
+    projectedGasCost,
+    computedGasCost,
+    gasRatePerMile: rate,
+    gearRequirements,
+    gearNotes: String(src.gearNotes || '').trim().slice(0, 500),
+    driverDeadline,
+    minExtraSeats,
+    updatedAt: src.updatedAt || null,
+    updatedBy: src.updatedBy || null,
+  };
+}
+
+function parseComplianceDate(raw) {
+  if (!raw) return null;
+  if (raw instanceof Date) {
+    return isNaN(raw.getTime()) ? null : new Date(raw.getFullYear(), raw.getMonth(), raw.getDate(), 12, 0, 0);
+  }
+  const s = String(raw).trim();
+  if (!s || /^(none|n\/a|pending|no date)$/i.test(s)) return null;
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10) - 1;
+    const d = parseInt(isoMatch[3], 10);
+    const dt = new Date(y, m, d, 12, 0, 0);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  const slashMatch = s.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/);
+  if (slashMatch) {
+    const m = parseInt(slashMatch[1], 10) - 1;
+    const d = parseInt(slashMatch[2], 10);
+    let y = parseInt(slashMatch[3], 10);
+    if (y < 100) y += y < 70 ? 2000 : 1900;
+    const dt = new Date(y, m, d, 12, 0, 0);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+  const parsed = new Date(s);
+  if (isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0);
+}
+
+function formatShortDate(dt) {
+  if (!dt || isNaN(dt.getTime())) return '';
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${m}/${d}/${dt.getFullYear()}`;
+}
+
+function computeMedFormExpiryDate(completedDate) {
+  if (!completedDate || isNaN(completedDate.getTime())) return null;
+  // BSA AHMR Parts A, B, and C expire at the end of the 12th month after completion.
+  return new Date(completedDate.getFullYear() + 1, completedDate.getMonth() + 1, 0, 23, 59, 59);
+}
+
+function evaluateExpiryStatus(expiryDate, targetDate, nowDate = new Date()) {
+  if (!expiryDate || isNaN(expiryDate.getTime())) {
+    return { status: 'missing', expiredBeforeTarget: true, alreadyExpired: false, expiresBeforeTarget: false, daysRemaining: null, expiresAt: '' };
+  }
+  const expEnd = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate(), 23, 59, 59, 999);
+  const nowStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 0, 0, 0, 0);
+  const targetStart = targetDate
+    ? new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), 0, 0, 0, 0)
+    : nowStart;
+  const soonCutoff = new Date(targetStart.getTime() + 30 * 86400000);
+  const daysRemaining = Math.ceil((expEnd.getTime() - targetStart.getTime()) / 86400000);
+
+  if (expEnd < nowStart) {
+    return {
+      status: 'expired',
+      expiredBeforeTarget: true,
+      alreadyExpired: true,
+      expiresBeforeTarget: false,
+      daysRemaining,
+      expiresAt: formatShortDate(expEnd),
+    };
+  }
+  if (expEnd < targetStart) {
+    return {
+      status: 'expired',
+      expiredBeforeTarget: true,
+      alreadyExpired: false,
+      expiresBeforeTarget: true,
+      daysRemaining,
+      expiresAt: formatShortDate(expEnd),
+    };
+  }
+  if (expEnd <= soonCutoff) {
+    return {
+      status: 'expiring_soon',
+      expiredBeforeTarget: false,
+      alreadyExpired: false,
+      expiresBeforeTarget: false,
+      daysRemaining,
+      expiresAt: formatShortDate(expEnd),
+    };
+  }
+  return {
+    status: 'current',
+    expiredBeforeTarget: false,
+    alreadyExpired: false,
+    expiresBeforeTarget: false,
+    daysRemaining,
+    expiresAt: formatShortDate(expEnd),
+  };
+}
+
+function evaluateMemberCompliance(member = {}, opts = {}) {
+  const nowDate = opts.nowDate instanceof Date ? opts.nowDate : new Date();
+  const targetDate = opts.targetDate instanceof Date ? opts.targetDate : nowDate;
+  const eventDurationHours = Number(opts.eventDurationHours) || 0;
+  const annualMedFormDeadline = String(opts.annualMedFormDeadline || '').trim();
+  const adultTrainingInfo = opts.adultTrainingInfo || null;
+  const isAdult = Boolean(member?.isAdult);
+
+  // 1. BSA Registration
+  const bsaRaw = String(member?.bsaRegistrationEnds || '').trim();
+  const bsaEndsDt = parseComplianceDate(bsaRaw);
+  const bsaEval = bsaEndsDt
+    ? evaluateExpiryStatus(bsaEndsDt, targetDate, nowDate)
+    : (String(member?.registered || '').toLowerCase() === 'yes' || member?.bsaId
+      ? { status: 'current', expiredBeforeTarget: false, alreadyExpired: false, expiresBeforeTarget: false, daysRemaining: null, expiresAt: bsaRaw }
+      : { status: 'missing', expiredBeforeTarget: true, alreadyExpired: false, expiresBeforeTarget: false, daysRemaining: null, expiresAt: '' });
+
+  // 2. Medical Forms Parts A, B, C
+  function evalMedPart(rawDateStr) {
+    const compDt = parseComplianceDate(rawDateStr);
+    if (!compDt) {
+      return {
+        raw: String(rawDateStr || '').trim(),
+        completedAt: '',
+        expiresAt: '',
+        status: 'missing',
+        expiredBeforeTarget: true,
+        alreadyExpired: false,
+        expiresBeforeTarget: false,
+      };
+    }
+    const expDt = computeMedFormExpiryDate(compDt);
+    const res = evaluateExpiryStatus(expDt, targetDate, nowDate);
+    return {
+      raw: String(rawDateStr || '').trim(),
+      completedAt: formatShortDate(compDt),
+      expiresAt: res.expiresAt,
+      status: res.status,
+      expiredBeforeTarget: res.expiredBeforeTarget,
+      alreadyExpired: res.alreadyExpired,
+      expiresBeforeTarget: res.expiresBeforeTarget,
+      daysRemaining: res.daysRemaining,
+    };
+  }
+
+  const partA = evalMedPart(member?.medicalPartA);
+  const partB = evalMedPart(member?.medicalPartB);
+  const partC = evalMedPart(member?.medicalPartC);
+  const partCRequired = eventDurationHours > 72;
+
+  let annualMedDeadlineDue = false;
+  let annualMedDeadlineLabel = '';
+  if (annualMedFormDeadline) {
+    let dlDt = null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(annualMedFormDeadline)) {
+      dlDt = parseComplianceDate(annualMedFormDeadline);
+    } else if (/^\d{2}-\d{2}$/.test(annualMedFormDeadline)) {
+      const [mm, dd] = annualMedFormDeadline.split('-').map((n) => parseInt(n, 10));
+      const thisYear = new Date(nowDate.getFullYear(), mm - 1, dd, 12, 0, 0);
+      const diffFromNow = (thisYear.getTime() - nowDate.getTime()) / 86400000;
+      dlDt = diffFromNow < -90
+        ? new Date(nowDate.getFullYear() + 1, mm - 1, dd, 12, 0, 0)
+        : thisYear;
+    }
+    if (dlDt) {
+      annualMedDeadlineLabel = formatShortDate(dlDt);
+      const daysUntil = Math.ceil((dlDt.getTime() - nowDate.getTime()) / 86400000);
+      if (daysUntil <= 45 && daysUntil >= -60) {
+        const aMissingOrExpiredBefore = partA.status === 'missing'
+          || (parseComplianceDate(partA.expiresAt) && parseComplianceDate(partA.expiresAt) <= dlDt);
+        const bMissingOrExpiredBefore = partB.status === 'missing'
+          || (parseComplianceDate(partB.expiresAt) && parseComplianceDate(partB.expiresAt) <= dlDt);
+        if (aMissingOrExpiredBefore || bMissingOrExpiredBefore) {
+          annualMedDeadlineDue = true;
+        }
+      }
+    }
+  }
+
+  const medWorst = (partA.status === 'missing' || partA.status === 'expired' || partB.status === 'missing' || partB.status === 'expired' || (partCRequired && (partC.status === 'missing' || partC.status === 'expired')))
+    ? ((partA.status === 'expired' || partB.status === 'expired' || (partCRequired && partC.status === 'expired')) ? 'expired' : 'missing')
+    : ((partA.status === 'expiring_soon' || partB.status === 'expiring_soon' || (partCRequired && partC.status === 'expiring_soon')) ? 'expiring_soon' : 'current');
+
+  // 3. Adult Training (SYT, AB-506, Live Scan)
+  let training = null;
+  if (isAdult) {
+    const courses = Array.isArray(adultTrainingInfo?.courses) ? adultTrainingInfo.courses : [];
+    const findCourse = (regex) => courses.find((c) => regex.test(String(c?.training || '')));
+    const sytCourse = findCourse(/syt|ypt|youth protection|safeguarding youth/i);
+    const ab506Course = findCourse(/ab-?506|mandated reporter/i);
+    const liveScanCourse = findCourse(/live\s*scan|finger\s*print/i);
+
+    function evalTrainingItem(courseObj, fallbackBool, fallbackCompleted, fallbackStatusStr) {
+      if (courseObj?.expires) {
+        const expDt = parseComplianceDate(courseObj.expires);
+        if (expDt) {
+          const ev = evaluateExpiryStatus(expDt, targetDate, nowDate);
+          return { ...ev, completedAt: String(courseObj.completed || fallbackCompleted || '').trim() };
+        }
+      }
+      if (courseObj?.completed || fallbackBool || String(fallbackStatusStr || '').toLowerCase() === 'current') {
+        return {
+          status: 'current',
+          expiredBeforeTarget: false,
+          alreadyExpired: false,
+          expiresBeforeTarget: false,
+          daysRemaining: null,
+          expiresAt: String(courseObj?.expires || '').trim(),
+          completedAt: String(courseObj?.completed || fallbackCompleted || '').trim(),
+        };
+      }
+      return {
+        status: 'missing',
+        expiredBeforeTarget: true,
+        alreadyExpired: false,
+        expiresBeforeTarget: false,
+        daysRemaining: null,
+        expiresAt: '',
+        completedAt: '',
+      };
+    }
+
+    const rosterSytObj = (member?.sytExpires || member?.sytCompleted)
+      ? { expires: member.sytExpires || '', completed: member.sytCompleted || '' }
+      : null;
+    const syt = evalTrainingItem(sytCourse || rosterSytObj, false, member?.sytCompleted || '', member?.sytStatus);
+    const ab506 = evalTrainingItem(ab506Course, Boolean(adultTrainingInfo?.hasAb506), adultTrainingInfo?.ab506Completed, '');
+    const liveScan = evalTrainingItem(liveScanCourse, Boolean(adultTrainingInfo?.hasLiveScan), adultTrainingInfo?.liveScanCompleted, '');
+    const allItems = [syt, ab506, liveScan];
+    const overallTraining = allItems.some((x) => x.status === 'expired')
+      ? 'expired'
+      : allItems.some((x) => x.status === 'missing')
+        ? 'missing'
+        : allItems.some((x) => x.status === 'expiring_soon')
+          ? 'expiring_soon'
+          : 'current';
+
+    training = { syt, ab506, liveScan, overall: overallTraining };
+  }
+
+  // 4. Swim Test (informational annual)
+  const swimLevel = String(member?.swimLevel || member?.swimTest || '').trim();
+  const swimDt = parseComplianceDate(member?.swimDate);
+  let swimStatus = 'none';
+  if (swimLevel) {
+    if (swimDt) {
+      const swimExp = computeMedFormExpiryDate(swimDt);
+      swimStatus = (swimExp && swimExp < nowDate) ? 'expired' : 'current';
+    } else {
+      swimStatus = 'current';
+    }
+  }
+  const swim = {
+    level: swimLevel,
+    date: String(member?.swimDate || '').trim(),
+    status: swimStatus,
+  };
+
+  // 5. Contact Completeness
+  const phones = extract10DigitPhones(member?.cellPhone, member?.homePhone, member?.workPhone, member?.phone);
+  const emails = [member?.email, member?.email2]
+    .filter(Boolean)
+    .flatMap((v) => String(v).split(/[,;\s]+/))
+    .map((e) => e.trim())
+    .filter((e) => e && e.includes('@'));
+  const missingPhone = phones.length === 0;
+  const missingEmail = emails.length === 0;
+  const contact = {
+    missingPhone,
+    missingEmail,
+    status: (missingPhone || missingEmail) ? 'warning' : 'ok',
+  };
+
+  const warnings = [];
+  if (bsaEval.status === 'expired' || bsaEval.status === 'missing') {
+    warnings.push(
+      bsaEval.expiresBeforeTarget
+        ? `BSA registration expires ${bsaEval.expiresAt} (before event ends)`
+        : (bsaEval.status === 'expired' ? `BSA registration expired ${bsaEval.expiresAt}` : 'BSA registration date missing'),
+    );
+  }
+  if (partA.status === 'expired' || partB.status === 'expired') {
+    const expStr = partA.status === 'expired' ? partA.expiresAt : partB.expiresAt;
+    const beforeEnd = (partA.expiresBeforeTarget || partB.expiresBeforeTarget);
+    warnings.push(beforeEnd ? `Med Forms A/B expire ${expStr} (before event ends)` : `Med Forms A/B expired (${expStr})`);
+  } else if (partA.status === 'missing' || partB.status === 'missing') {
+    warnings.push('Medical Forms Parts A & B missing');
+  }
+  if (partCRequired && (partC.status === 'missing' || partC.status === 'expired')) {
+    warnings.push(partC.status === 'expired'
+      ? `Medical Part C expired (${partC.expiresAt}) for >72h trip`
+      : 'Medical Part C (physician exam) required for >72h trip');
+  }
+  if (training) {
+    if (training.syt.status === 'expired' || training.syt.status === 'missing') {
+      warnings.push(training.syt.expiresBeforeTarget
+        ? `SYT expires ${training.syt.expiresAt} (before event ends)`
+        : (training.syt.status === 'expired' ? `SYT expired ${training.syt.expiresAt}` : 'SYT missing'));
+    }
+    if (training.ab506.status === 'expired' || training.ab506.status === 'missing') {
+      warnings.push(training.ab506.status === 'expired' ? `AB-506 expired ${training.ab506.expiresAt}` : 'AB-506 missing');
+    }
+    if (training.liveScan.status === 'expired' || training.liveScan.status === 'missing') {
+      warnings.push(training.liveScan.status === 'expired' ? `Live Scan expired ${training.liveScan.expiresAt}` : 'Live Scan missing');
+    }
+  }
+
+  const medicalExpiredBeforeEnd = partA.status === 'expired' || partB.status === 'expired' || partA.status === 'missing' || partB.status === 'missing' || (partCRequired && (partC.status === 'expired' || partC.status === 'missing'));
+  const trainingExpiredBeforeEnd = Boolean(training && training.overall !== 'current' && training.overall !== 'expiring_soon');
+  const bsaExpiredBeforeEnd = bsaEval.status === 'expired' || bsaEval.status === 'missing';
+
+  return {
+    bsa: { ...bsaEval, endsRaw: bsaRaw },
+    medical: {
+      partA,
+      partB,
+      partC,
+      partCRequired,
+      annualMedDeadlineDue,
+      annualMedDeadlineLabel,
+      overall: medWorst,
+    },
+    training,
+    swim,
+    contact,
+    warnings,
+    medicalExpiredBeforeEnd,
+    trainingExpiredBeforeEnd,
+    bsaExpiredBeforeEnd,
+    hasBlockingIssues: medicalExpiredBeforeEnd || trainingExpiredBeforeEnd || bsaExpiredBeforeEnd,
+  };
+}
+
 async function getAdultTrainingData(forceRefresh = false) {
   await getAppSettings().catch(() => null);
   const isTrainingFresh =
@@ -2380,6 +3163,564 @@ async function getAdultTrainingData(forceRefresh = false) {
   })();
 
   return activeAdultTrainingPromise;
+}
+
+function buildEasyFormBasePayload($, form) {
+  const payload = {};
+  form.find('input, select, textarea').each((_, el) => {
+    const $el = $(el);
+    const name = $el.attr('name');
+    if (!name || $el.is(':disabled')) return;
+    const type = ($el.attr('type') || el.tagName).toLowerCase();
+    if (type === 'radio') {
+      if ($el.attr('checked') !== undefined) {
+        payload[name] = $el.val() ?? '';
+      }
+    } else if (type === 'checkbox') {
+      if ($el.attr('checked') !== undefined) {
+        payload[name] = $el.val() || 'Y';
+      }
+    } else if (type === 'submit' || type === 'button' || type === 'reset' || type === 'image' || type === 'file') {
+      // Omit non-data action/file buttons
+    } else if (el.tagName.toLowerCase() === 'select') {
+      const selOpt = $el.find('option:selected').first();
+      payload[name] = selOpt.length ? (selOpt.attr('value') ?? selOpt.val() ?? '') : ($el.val() ?? '');
+    } else {
+      payload[name] = $el.val() ?? '';
+    }
+  });
+  return payload;
+}
+
+function extractTwhDetailPairs($, scopeEl) {
+  const fields = new Map();
+  const root = scopeEl && scopeEl.length ? scopeEl : $('form#easyform');
+  if (!root.length) return fields;
+
+  root.find('.mobile-grid-caption').each((_, cap) => {
+    const label = $(cap).text().replace(/\s+/g, ' ').trim().replace(/^\*\s*/, '').replace(/:$/, '').trim();
+    const valCell = $(cap).closest('tr').find('.mobile-grid-data').first();
+    if (label && valCell.length && !fields.has(label.toLowerCase())) {
+      fields.set(label.toLowerCase(), valCell.text().replace(/\s+/g, ' ').trim());
+    }
+  });
+
+  root.find('tr').each((_, tr) => {
+    const $tr = $(tr);
+    if ($tr.find('table').length > 0) return;
+    const tds = $tr.children('td,th');
+    if (tds.length === 2) {
+      const leftText = $(tds[0]).text().replace(/\s+/g, ' ').trim();
+      const rightText = $(tds[1]).text().replace(/\s+/g, ' ').trim();
+      if (leftText.startsWith('*') && leftText.length < 70 && !rightText.startsWith('*')) {
+        const cleanLbl = leftText.replace(/^\*\s*/, '').replace(/:$/, '').trim().toLowerCase();
+        if (cleanLbl && !fields.has(cleanLbl)) {
+          fields.set(cleanLbl, rightText);
+        }
+      }
+    }
+  });
+
+  const labelSpans = root.find('span, label, td, div').filter((_, el) => {
+    if ($(el).children().length > 0) return false;
+    const t = $(el).text().replace(/\s+/g, ' ').trim();
+    return t.startsWith('*') && t.length > 2 && t.length < 65;
+  });
+  labelSpans.each((_, el) => {
+    const rawLbl = $(el).text().replace(/\s+/g, ' ').trim();
+    const cleanLbl = rawLbl.replace(/^\*\s*/, '').replace(/:$/, '').trim().toLowerCase();
+    if (!cleanLbl || fields.has(cleanLbl)) return;
+    const $tr = $(el).closest('tr');
+    const nextRow = $tr.next('tr');
+    if (nextRow.length && nextRow.find('table').length === 0) {
+      const nextText = nextRow.text().replace(/\s+/g, ' ').trim();
+      if (!nextText.startsWith('*') && !/Format this site|Open reports|Rows Per Page/i.test(nextText)) {
+        fields.set(cleanLbl, nextText.slice(0, 600));
+      }
+    }
+  });
+
+  return fields;
+}
+
+async function fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh = false) {
+  const TTL_MS = 30 * 60 * 1000;
+  if (!forceRefresh && Array.isArray(cache.eventDocumentsList) && Date.now() - cache.eventDocumentsTimestamp < TTL_MS) {
+    return cache.eventDocumentsList;
+  }
+  const url = new URL('/FormList.aspx?Menu_Item_ID=45925&Stack=1', loginUrl).toString();
+  const res = await client.get(url, {
+    headers: { Referer: `${rootUrl}/Index.htm` },
+    timeout: { request: 15000 },
+  });
+  const $ = cheerio.load(res.body);
+  const docs = [];
+  const seen = new Set();
+
+  $('table tr').each((_, tr) => {
+    const $tr = $(tr);
+    if ($tr.find('table').length > 0) return;
+    const link = $tr.find('a[href]').filter((__, a) => {
+      const h = $(a).attr('href') || '';
+      return /^https?:\/\//i.test(h) && !/troopwebhost\.com|youtube\.com/i.test(h);
+    }).first();
+    if (!link.length) return;
+    const docUrl = link.attr('href') || '';
+    const docTitle = link.text().replace(/\s+/g, ' ').trim() || 'Event Document';
+    const cells = $tr.children('td,th').map((__, c) => $(c).text().replace(/\s+/g, ' ').trim()).get();
+    let eventCell = '';
+    if ($tr.find('.mobile-grid-caption').length) {
+      eventCell = $tr.closest('table').find('tr').filter((__, r) => /event/i.test($(r).find('.mobile-grid-caption').text())).find('.mobile-grid-data').text().replace(/\s+/g, ' ').trim();
+    } else if (cells.length >= 2) {
+      eventCell = cells[0].replace(/^Event\s+/i, '').trim();
+    }
+    const dedupeKey = `${eventCell.toLowerCase()}|${docUrl}`;
+    if (seen.has(dedupeKey)) return;
+    seen.add(dedupeKey);
+    docs.push({
+      eventLabel: eventCell,
+      title: docTitle.replace(/^Document\s+/i, '').trim(),
+      url: docUrl,
+    });
+  });
+
+  cache.eventDocumentsList = docs;
+  cache.eventDocumentsTimestamp = Date.now();
+  return docs;
+}
+
+async function fetchTwhLocationDetail(client, loginUrl, rootUrl, locId, forceRefresh = false) {
+  const TTL_MS = 60 * 60 * 1000;
+  const cached = cache.locationById.get(String(locId));
+  if (!forceRefresh && cached && Date.now() - cached.ts < TTL_MS) {
+    return cached.data;
+  }
+  const url = new URL(`/FormDetail.aspx?Menu_Item_ID=45922&Form_ID=180&ID=${locId}&Stack=2`, loginUrl).toString();
+  const res = await client.get(url, {
+    headers: { Referer: `${rootUrl}/Index.htm` },
+    timeout: { request: 15000 },
+  });
+  const $ = cheerio.load(res.body);
+  const fields = extractTwhDetailPairs($, $('form#easyform'));
+  const cleanField = (val) => {
+    const s = String(val || '').replace(/\s+/g, ' ').trim();
+    return /^tbd$/i.test(s) ? '' : s;
+  };
+  const locationName = cleanField(fields.get('location name'));
+  const address = cleanField(fields.get('address'));
+  const cityStateZip = cleanField(fields.get('city, state - zip'));
+  const distance = cleanField(fields.get('distance'));
+  const directions = cleanField(fields.get('directions'));
+  const webSite = cleanField(fields.get('web site') || fields.get('website'));
+  const phone = cleanField(fields.get('telephone number'));
+  const fullAddress = [address, cityStateZip].filter(Boolean).join(', ');
+  const mapUrl = $('form#easyform a[href*="google.com/maps"], form#easyform a[href*="maps."]').first().attr('href')
+    || (fullAddress ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fullAddress)}` : '');
+
+  const data = {
+    locationId: String(locId),
+    locationName,
+    address,
+    cityStateZip,
+    fullAddress,
+    distance,
+    directions,
+    webSite,
+    phone,
+    mapUrl,
+  };
+  cache.locationById.set(String(locId), { data, ts: Date.now() });
+  return data;
+}
+
+async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle = '' } = {}) {
+  const evId = String(eventId || '').trim();
+  if (!evId) return null;
+
+  const TTL_MS = 15 * 60 * 1000;
+  const cached = cache.eventDetailsByEventId.get(evId);
+  if (!forceRefresh && cached && Date.now() - cached.ts < TTL_MS) {
+    return cached.data;
+  }
+
+  const config = getTroopWebHostConfig();
+  const session = await authenticateTroopWebHost(config);
+  const { client, loginUrl, rootUrl } = session;
+
+  const evUrl = new URL(`/FormDetail.aspx?Menu_Item_ID=45922&Form_ID=5429&Stack=0&Application_ID=2858&ID=${evId}`, loginUrl).toString();
+  const evRes = await client.get(evUrl, {
+    headers: { Referer: `${rootUrl}/Index.htm` },
+    timeout: { request: 15000 },
+  });
+  const $ = cheerio.load(evRes.body);
+  const form = $('form#easyform');
+  const fields = extractTwhDetailPairs($, form);
+
+  const parsedTitle = fields.get('event name') || eventTitle || '';
+  const signupStartDate = fields.get('sign-up start date') || '';
+  const signupDeadline = fields.get('sign-up deadline') || '';
+  const estimatedCost = fields.get('estimated cost per person') || '';
+  const departingFrom = fields.get('departing from / returning to') || '';
+  const leaders = fields.get('leaders') || '';
+  const locationLabel = fields.get('location') || '';
+
+  let locationId = '';
+  const locLink = form.find('a[onclick*="Form_ID=180"], a[href*="Form_ID=180"]').first();
+  const locRaw = locLink.attr('onclick') || locLink.attr('href') || '';
+  const locMatch = locRaw.match(/Form_ID=180&(?:amp;)?ID=(\d+)/i);
+  if (locMatch) locationId = locMatch[1];
+
+  const externalLinks = [];
+  const seenExt = new Set();
+  form.find('a[href]').each((_, a) => {
+    const href = String($(a).attr('href') || '').trim();
+    const txt = $(a).text().replace(/\s+/g, ' ').trim();
+    if (!href || !/^https?:\/\//i.test(href)) return;
+    if (/troopwebhost\.com|youtube\.com\/playlist|javascript:/i.test(href)) return;
+    if (/^(Upload |Mobile App Tutorials|TroopWebHost)/i.test(txt)) return;
+    if (seenExt.has(href)) return;
+    seenExt.add(href);
+    externalLinks.push({ title: txt || href, url: href });
+  });
+
+  const [locationDetails, allDocs] = await Promise.all([
+    locationId ? fetchTwhLocationDetail(client, loginUrl, rootUrl, locationId, forceRefresh).catch(() => null) : Promise.resolve(null),
+    fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh).catch(() => []),
+  ]);
+
+  const normEvTitle = String(parsedTitle || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const matchedDocuments = (allDocs || []).filter((doc) => {
+    const lbl = String(doc.eventLabel || '').replace(/\s*\(\d{2}\/\d{2}\/\d{2,4}\)\s*$/, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!lbl || !normEvTitle) return false;
+    return lbl === normEvTitle || normEvTitle.includes(lbl) || lbl.includes(normEvTitle);
+  });
+
+  const descMapLink = externalLinks.find((l) => /google\.com\/maps/i.test(l.url)) || null;
+  const fullAddress = locationDetails?.fullAddress
+    || (descMapLink && descMapLink.title && descMapLink.title !== descMapLink.url ? descMapLink.title : '')
+    || (/^\d+/.test(locationLabel) ? locationLabel : '');
+  const directions = locationDetails?.directions || '';
+
+  const missingFields = {
+    missingDeadline: !signupDeadline,
+    missingAddress: !fullAddress,
+    missingDirections: !directions,
+    missingDocuments: matchedDocuments.length === 0 && externalLinks.length === 0,
+  };
+  const missingCoordinatorWarnings = [];
+  if (missingFields.missingDeadline) missingCoordinatorWarnings.push('No TWH Sign-Up Deadline');
+  if (missingFields.missingAddress) missingCoordinatorWarnings.push('Missing Location Street Address');
+  if (missingFields.missingDirections) missingCoordinatorWarnings.push('Missing Driving Directions');
+
+  const details = {
+    eventId: evId,
+    signupStartDate,
+    signupDeadline,
+    estimatedCost,
+    departingFrom,
+    leaders,
+    locationLabel,
+    locationDetails: locationDetails || (fullAddress ? { fullAddress, directions: '', mapUrl: descMapLink?.url || '' } : null),
+    documents: matchedDocuments,
+    externalLinks,
+    missingFields,
+    missingCoordinatorWarnings,
+  };
+
+  cache.eventDetailsByEventId.set(evId, { data: details, ts: Date.now() });
+  return details;
+}
+
+const TWH_MEMBER_EDIT_ALLOWLIST = {
+  adult: {
+    cellPhone: { defaultEntry: 'ENTRY194952', labelRegex: /\*?\s*Cell Phone$/i, rosterKey: 'cellPhone', maxLen: 40 },
+    homePhone: { defaultEntry: 'ENTRY194152', labelRegex: /\*?\s*Home Phone$/i, rosterKey: 'homePhone', maxLen: 40 },
+    workPhone: { defaultEntry: 'ENTRY194852', labelRegex: /\*?\s*Business Phone$/i, rosterKey: 'workPhone', maxLen: 40 },
+    address: { defaultEntry: 'ENTRY193929', labelRegex: /\*?\s*Address$/i, rosterKey: 'address', maxLen: 120 },
+    address2: { defaultEntry: 'ENTRY193930', labelRegex: null, rosterKey: 'mailingAddress', maxLen: 120 },
+    city: { defaultEntry: 'ENTRY193931', labelRegex: /\*?\s*City,\s*State/i, rosterKey: 'city', maxLen: 60 },
+    state: { defaultEntry: 'ENTRY193932', labelRegex: null, rosterKey: 'state', maxLen: 10 },
+    zip: { defaultEntry: 'ENTRY193933', labelRegex: null, rosterKey: 'zip', maxLen: 20 },
+    vehicle: { defaultEntry: 'ENTRY53051', labelRegex: /Vehicle Make/i, rosterKey: 'vehicle', maxLen: 120 },
+    seatBelts: { defaultEntry: 'ENTRY121435', labelRegex: /\*?\s*Seat Belts$/i, rosterKey: 'seatBelts', maxLen: 4, isInt: true },
+    licensePlate: { defaultEntry: 'ENTRY121441', labelRegex: /\*?\s*License Plate$/i, rosterKey: 'licensePlate', maxLen: 30 },
+    allergies: { defaultEntry: 'ENTRY121401', labelRegex: /\*?\s*Allergies$/i, rosterKey: 'allergies', maxLen: 200 },
+    dietary: { defaultEntry: 'ENTRY538351', labelRegex: /\*?\s*Dietary Restrictions$/i, rosterKey: 'dietary', maxLen: 200 },
+    emergencyContact1: { defaultEntry: 'ENTRY121471', labelRegex: /\*?\s*Emergency Contact 1 Name$/i, rosterKey: 'emergencyContact1', maxLen: 80 },
+    emergencyContact1Phone: { defaultEntry: 'ENTRY1214892', labelRegex: /\*?\s*Emergency Contact 1 Phone$/i, rosterKey: 'emergencyContact1Phone', maxLen: 40 },
+    emergencyContact2: { defaultEntry: 'ENTRY121491', labelRegex: /\*?\s*Emergency Contact 2 Name$/i, rosterKey: 'emergencyContact2', maxLen: 80 },
+    emergencyContact2Phone: { defaultEntry: 'ENTRY1215092', labelRegex: /\*?\s*Emergency Contact 2 Phone$/i, rosterKey: 'emergencyContact2Phone', maxLen: 40 },
+  },
+  scout: {
+    cellPhone: { defaultEntry: 'ENTRY176352', labelRegex: /\*?\s*Cell Phone$/i, rosterKey: 'cellPhone', maxLen: 40 },
+    homePhone: { defaultEntry: 'ENTRY175552', labelRegex: /\*?\s*Home Phone$/i, rosterKey: 'homePhone', maxLen: 40 },
+    address: { defaultEntry: 'ENTRY175329', labelRegex: /\*?\s*Address$/i, rosterKey: 'address', maxLen: 120 },
+    address2: { defaultEntry: 'ENTRY175330', labelRegex: null, rosterKey: 'mailingAddress', maxLen: 120 },
+    city: { defaultEntry: 'ENTRY175331', labelRegex: /\*?\s*City,\s*State/i, rosterKey: 'city', maxLen: 60 },
+    state: { defaultEntry: 'ENTRY175332', labelRegex: null, rosterKey: 'state', maxLen: 10 },
+    zip: { defaultEntry: 'ENTRY175333', labelRegex: null, rosterKey: 'zip', maxLen: 20 },
+    allergies: { defaultEntry: 'ENTRY121211', labelRegex: /\*?\s*Allergies$/i, rosterKey: 'allergies', maxLen: 200 },
+    dietary: { defaultEntry: 'ENTRY538371', labelRegex: /\*?\s*Dietary Restrictions$/i, rosterKey: 'dietary', maxLen: 200 },
+    emergencyContact1: { defaultEntry: 'ENTRY121161', labelRegex: /\*?\s*Emergency Contact 1 Name$/i, rosterKey: 'emergencyContact1', maxLen: 80 },
+    emergencyContact1Phone: { defaultEntry: 'ENTRY1211792', labelRegex: /\*?\s*Emergency Contact 1 Phone$/i, rosterKey: 'emergencyContact1Phone', maxLen: 40 },
+    emergencyContact2: { defaultEntry: 'ENTRY121181', labelRegex: /\*?\s*Emergency Contact 2 Name$/i, rosterKey: 'emergencyContact2', maxLen: 80 },
+    emergencyContact2Phone: { defaultEntry: 'ENTRY1211992', labelRegex: /\*?\s*Emergency Contact 2 Phone$/i, rosterKey: 'emergencyContact2Phone', maxLen: 40 },
+  },
+};
+
+function parseFormListMemberLinks(html, { isAdult, menuItemId, formId }) {
+  const $ = cheerio.load(html);
+  const found = [];
+  const rowRegex = new RegExp(`Form_ID=${formId}&(?:amp;)?FK=0&(?:amp;)?ID=(\\d+)`, 'i');
+  $('a[onclick*="FormDetail"], button[onclick*="FormDetail"], input[onclick*="FormDetail"]').each((_, el) => {
+    const onclick = $(el).attr('onclick') || '';
+    const m = onclick.match(rowRegex);
+    if (!m || m[1] === '0') return;
+    const memberId = m[1];
+
+    // TroopWebHost places Update buttons inside a nested <table>; walk ancestor rows to find the member row
+    let rawName = '';
+    $(el).parents('tr').each((__, tr) => {
+      if (rawName) return;
+      const $tr = $(tr);
+      const t = $tr.text().replace(/\s+/g, ' ').trim();
+      if (t.length > 2000) return;
+
+      const nameLabel = $tr.find('*').filter((___, node) => /^Name$/i.test($(node).text().trim())).first();
+      if (nameLabel.length) {
+        rawName = nameLabel.next().text().replace(/\s+/g, ' ').trim()
+          || nameLabel.parent().text().replace(/\s+/g, ' ').replace(/^Name\s*/i, '').trim();
+      }
+      if (!rawName && /Name\s+/i.test(t)) {
+        const nameMatch = t.match(/Name\s+(.+?)(?:\s+(?:Leadership|Patrol|Rank|Address|Phone|Email|Update|Delete)\b|$)/i);
+        if (nameMatch) rawName = nameMatch[1].trim();
+      }
+    });
+
+    if (rawName) {
+      found.push({ memberId, name: rawName, isAdult, menuItemId, formId });
+    }
+  });
+  return found;
+}
+
+async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
+  const listPath = `/FormList.aspx?Menu_Item_ID=${opts.menuItemId}&Stack=0`;
+  const listUrl = new URL(listPath, loginUrl).toString();
+  const res = await client.get(listUrl, {
+    headers: { Referer: `${rootUrl}/Index.htm` },
+    timeout: { request: 20000 },
+  });
+  let list = parseFormListMemberLinks(res.body, opts);
+
+  const $ = cheerio.load(res.body);
+  const hasPagination = $('select[name="SelectRowsPerPage"], a[href*="GoToSectionPageNumber"]').length > 0;
+  if (hasPagination) {
+    const form = $('form#easyform');
+    if (form.length) {
+      const action = form.attr('action') ? new URL(form.attr('action'), listUrl).toString() : listUrl;
+      const payload = buildEasyFormBasePayload($, form);
+      payload.SelectRowsPerPage = 'ALL';
+      payload.NewRowsPerPage = 'ALL';
+      payload.Selected_Action = 'save';
+      try {
+        const allRes = await client.post(action, {
+          form: payload,
+          headers: { Referer: listUrl },
+          timeout: { request: 25000 },
+        });
+        const expanded = parseFormListMemberLinks(allRes.body, opts);
+        if (expanded.length >= list.length) {
+          list = expanded;
+        }
+      } catch {
+        // Keep initial page rows if ALL post fails
+      }
+    }
+  }
+  return list;
+}
+
+async function getTwhMemberIdMap(forceRefresh = false) {
+  const TTL_MS = 60 * 60 * 1000;
+  if (!forceRefresh && cache.twhMemberIdMap instanceof Map && Date.now() - cache.twhMemberIdMapTimestamp < TTL_MS) {
+    return cache.twhMemberIdMap;
+  }
+
+  const config = getTroopWebHostConfig();
+  const session = await authenticateTroopWebHost(config);
+  const { client, loginUrl, rootUrl } = session;
+
+  const [adultsList, scoutsList] = await Promise.all([
+    fetchAllFormListMembers(client, loginUrl, rootUrl, { isAdult: true, menuItemId: 45883, formId: 127 }),
+    fetchAllFormListMembers(client, loginUrl, rootUrl, { isAdult: false, menuItemId: 45882, formId: 110 }),
+  ]);
+
+  const map = new Map();
+  for (const item of [...adultsList, ...scoutsList]) {
+    const rolePrefix = item.isAdult ? 'adult:' : 'scout:';
+    for (const v of getNameVariations(item.name)) {
+      if (!map.has(`${rolePrefix}${v}`)) {
+        map.set(`${rolePrefix}${v}`, item);
+      }
+      if (!map.has(v)) {
+        map.set(v, item);
+      }
+    }
+  }
+  cache.twhMemberIdMap = map;
+  cache.twhMemberIdMapTimestamp = Date.now();
+  return map;
+}
+
+async function updateMemberProfileInTWH({ memberName, isAdult, updates = {} }) {
+  if (!memberName) throw new Error('Member name is required.');
+  if (updates.email !== undefined || updates.email2 !== undefined) {
+    throw new Error('Email addresses cannot be edited directly. Use Request Email Change to notify a coordinator.');
+  }
+
+  const roleKey = isAdult ? 'adult' : 'scout';
+  const allowMap = TWH_MEMBER_EDIT_ALLOWLIST[roleKey];
+  const filteredUpdates = {};
+  for (const [k, v] of Object.entries(updates || {})) {
+    if (allowMap[k] && v !== undefined) {
+      filteredUpdates[k] = v;
+    }
+  }
+  if (Object.keys(filteredUpdates).length === 0) {
+    return { updated: false, changedFields: [] };
+  }
+
+  const config = getTroopWebHostConfig();
+  const session = await authenticateTroopWebHost(config);
+  const { client, loginUrl, rootUrl } = session;
+
+  const rolePrefix = isAdult ? 'adult:' : 'scout:';
+  const lookupEntry = (m) => {
+    for (const v of getNameVariations(memberName)) {
+      if (m.has(`${rolePrefix}${v}`)) return m.get(`${rolePrefix}${v}`);
+    }
+    for (const v of getNameVariations(memberName)) {
+      if (m.has(v)) return m.get(v);
+    }
+    return null;
+  };
+  let idMap = await getTwhMemberIdMap(false);
+  let targetEntry = lookupEntry(idMap);
+  if (!targetEntry) {
+    idMap = await getTwhMemberIdMap(true);
+    targetEntry = lookupEntry(idMap);
+  }
+  if (!targetEntry) {
+    throw new Error(`Member "${memberName}" could not be located in TroopWebHost member directory.`);
+  }
+
+  const detailUrl = new URL(
+    `/FormDetail.aspx?Menu_Item_ID=${targetEntry.menuItemId}&Form_ID=${targetEntry.formId}&FK=0&ID=${targetEntry.memberId}&Stack=2`,
+    loginUrl,
+  ).toString();
+
+  const res = await client.get(detailUrl, {
+    headers: { Referer: `${rootUrl}/Index.htm` },
+    timeout: { request: 20000 },
+  });
+  const $ = cheerio.load(res.body);
+  const form = $('form#easyform');
+  if (!form.length) {
+    throw new Error('TroopWebHost member edit form could not be loaded.');
+  }
+
+  const actionUrl = form.attr('action')
+    ? new URL(form.attr('action'), detailUrl).toString()
+    : detailUrl;
+  const payload = buildEasyFormBasePayload($, form);
+  const changedFields = [];
+
+  for (const [fieldKey, rawVal] of Object.entries(filteredUpdates)) {
+    const spec = allowMap[fieldKey];
+    let cleanVal = spec.isInt
+      ? String(Math.max(0, Math.min(20, parseInt(rawVal, 10) || 0)))
+      : String(rawVal ?? '').trim().slice(0, spec.maxLen);
+
+    if (/Phone$/i.test(fieldKey) && cleanVal) {
+      cleanVal = cleanAndDedupePhones(cleanVal);
+    }
+
+    let inputName = form.find(`[name="${spec.defaultEntry}"]`).length ? spec.defaultEntry : '';
+    if (!inputName && spec.labelRegex) {
+      form.find('input[name^="ENTRY"], select[name^="ENTRY"], textarea[name^="ENTRY"]').each((_, el) => {
+        if (inputName) return;
+        const type = ($(el).attr('type') || '').toLowerCase();
+        if (type === 'hidden') return;
+        const rowLbl = $(el).closest('tr').find('td, th, label, span').first().text().replace(/\s+/g, ' ').trim();
+        if (spec.labelRegex.test(rowLbl)) {
+          inputName = $(el).attr('name') || '';
+        }
+      });
+    }
+    if (!inputName || payload[inputName] === undefined) {
+      continue;
+    }
+    if (String(payload[inputName]) !== String(cleanVal)) {
+      payload[inputName] = cleanVal;
+      changedFields.push(fieldKey);
+    }
+  }
+
+  if (changedFields.length === 0) {
+    return { updated: false, changedFields: [], memberId: targetEntry.memberId };
+  }
+
+  const saveExitBtn = form.find('input[name="save exit"], button[name="save exit"]').first();
+  payload.Selected_Action = saveExitBtn.length ? 'save exit' : 'save';
+  payload.Selected_Button_ID = saveExitBtn.attr('id') || 'BUTTON1';
+
+  const postRes = await client.post(actionUrl, {
+    form: payload,
+    followRedirect: false,
+    headers: { Referer: detailUrl },
+    timeout: { request: 25000 },
+  });
+
+  const isInitError = typeof postRes.body === 'string' && postRes.body.includes('Initialization Error');
+  const okStatus = postRes.statusCode === 302 || (postRes.statusCode >= 200 && postRes.statusCode < 300 && !String(postRes.body || '').includes('FormLogin'));
+  if (!okStatus || isInitError) {
+    throw new Error(`TroopWebHost rejected profile update (HTTP ${postRes.statusCode}).`);
+  }
+
+  if (cache.rosterSummary?.membersByName instanceof Map) {
+    const memberRec = cache.rosterSummary.membersByName.get(String(memberName).toLowerCase())
+      || (() => {
+        for (const v of getNameVariations(memberName)) {
+          if (cache.rosterSummary.membersByName.has(v)) return cache.rosterSummary.membersByName.get(v);
+        }
+        return null;
+      })();
+    if (memberRec) {
+      for (const k of changedFields) {
+        const val = filteredUpdates[k];
+        if (k === 'seatBelts') {
+          memberRec.seatBelts = Math.max(0, Math.min(20, parseInt(val, 10) || 0));
+        } else if (k === 'cellPhone' || k === 'homePhone' || k === 'workPhone') {
+          memberRec[k] = cleanAndDedupePhones(val);
+          memberRec.phone = cleanAndDedupePhones(memberRec.cellPhone, memberRec.homePhone);
+        } else if (k === 'emergencyContact1Phone' || k === 'emergencyContact2Phone') {
+          memberRec[k] = cleanAndDedupePhones(val);
+          memberRec.parentPhone = cleanAndDedupePhones(memberRec.emergencyContact1Phone, memberRec.emergencyContact2Phone);
+        } else {
+          const rKey = allowMap[k].rosterKey;
+          memberRec[rKey] = String(val ?? '').trim();
+        }
+      }
+      cache.rosterTimestamp = 0;
+    }
+  }
+
+  return {
+    updated: true,
+    changedFields,
+    memberId: targetEntry.memberId,
+  };
 }
 
 function parseEventDate(dateStr) {
@@ -2727,7 +4068,7 @@ function isLastNameMatch(candidateStr, actualLast) {
 /**
  * Normalizes and splits a member name into clean first name, clean surname,
  * single-character initial, and display name.
- * Handles "Last, First [Middle]" and "First [Middle] Last" (including compound surnames like Di Pasqualucci).
+ * Handles "Last, First [Middle]" and "First [Middle] Last" (including compound surnames like De La Cruz).
  */
 function parseNameComponents(nameStr) {
   if (!nameStr || typeof nameStr !== 'string') return null;
@@ -2772,7 +4113,7 @@ function parseNameComponents(nameStr) {
   const cleanFirst = first ? (first[0].toUpperCase() + first.slice(1).toLowerCase()) : '';
 
   // Clean surname and compute single-letter surname initial (without period)
-  // Compound surnames like "Di Pasqualucci" take the first letter "D"
+  // Compound surnames like "De La Cruz" take the first letter "D"
   let cleanLast = last.trim();
   let surnameInitial = '';
   if (cleanLast) {
@@ -2883,12 +4224,6 @@ function buildNameDictionary(persons = []) {
     }
     if (cleanFirst.toLowerCase() === 'james') {
       tokens.push('Jim', 'Jim ' + cleanLast);
-    }
-
-    // Handle compound surname variations (e.g. Di Pasqualucci vs Di Pasqulucci)
-    if (/^di\s+pasqu/i.test(cleanLast)) {
-      tokens.push(`${cleanFirst} Di Pasqulucci`);
-      tokens.push(`Di Pasqulucci, ${cleanFirst}`);
     }
 
     const uniqueTokens = Array.from(new Set(tokens.filter(Boolean))).sort((a, b) => b.length - a.length);
@@ -3014,7 +4349,7 @@ function matchAttendeesInText(text, driverFirst, driverLast, scoutEntries, adult
     const r = new RegExp(`\\b${escapeRegExp(firstTok)}\\b`, 'gi');
     let m;
     while ((m = r.exec(text)) !== null) {
-      // 1. Check after firstTok: e.g. "Morgan Di Pasqulucci"
+      // 1. Check after firstTok: e.g. "Jordan De La Vega"
       const afterSlice = text.slice(m.index + m[0].length);
       const afterWordsMatch = afterSlice.match(/^\s+([a-zA-Z'-]+(?:\s+[a-zA-Z'-]+){0,2})/);
       if (afterWordsMatch) {
@@ -3032,7 +4367,7 @@ function matchAttendeesInText(text, driverFirst, driverLast, scoutEntries, adult
         }
       }
 
-      // 2. Check before firstTok: e.g. "Di Pasqulucci, Morgan" or "Di Pasqulucci Morgan"
+      // 2. Check before firstTok: e.g. "De La Vega, Jordan" or "De La Vega Jordan"
       const beforeSlice = text.slice(0, m.index);
       const beforeWordsMatch = beforeSlice.match(/([a-zA-Z'-]+(?:\s+[a-zA-Z'-]+){0,2})[,\s]*$/);
       if (beforeWordsMatch) {
@@ -3061,7 +4396,7 @@ function matchAttendeesInText(text, driverFirst, driverLast, scoutEntries, adult
     }
   });
 
-  // If driver wrote their own full name (e.g. "Olivia Nelson"), consume those tokens
+  // If driver wrote their own full name (e.g. "Jordan Parker"), consume those tokens
   if (driverLast && isTokenAvailable(driverLast) && isTokenAvailable(driverFirst)) {
     const adj = findAdjacentFullName(driverFirst, driverLast);
     if (adj) {
@@ -3522,7 +4857,7 @@ function matchAttendeesInText(text, driverFirst, driverLast, scoutEntries, adult
   }
 
   // -------------------------------------------------------------
-  // PASS 5B: Unknown First Name + Attending Scout Surname (e.g. "Ren Routt")
+  // PASS 5B: Unknown First Name + Attending Scout Surname (e.g. "Ren Carter")
   // -------------------------------------------------------------
   for (const sc of scoutEntries) {
     if (sc.first === driverFirst && sc.last === driverLast) continue;
@@ -3564,7 +4899,7 @@ function matchAttendeesInText(text, driverFirst, driverLast, scoutEntries, adult
 
   // -------------------------------------------------------------
   // PASS 6: Non-Attending Troop Roster Members (Fallback for drivers claiming roster members not registered on event)
-  // E.g. Heather Tzortzis claiming "Chris & Alina" or Steve Spiker claiming "Lucy and Madeline" (Maddy Spiker)
+  // E.g. Jordan Baker claiming "Chris & Alina" or Dan Miller claiming "Lucy and Madeline" (Maddy Miller)
   // -------------------------------------------------------------
   for (const sc of rosterScoutEntries) {
     if (sc.first === driverFirst && sc.last === driverLast) continue;
@@ -4326,19 +5661,65 @@ async function fetchEventSectionCsv(opts) {
   return res.text;
 }
 
-async function fetchEventCarpoolDetails({ eventId, forceRefresh = false, skipTraining = false }) {
+async function fetchEventCarpoolDetails({
+  eventId,
+  forceRefresh = false,
+  skipTraining = false,
+  includeDetails = !skipTraining,
+  prefetchedEventState = undefined,
+  prefetchedAppSettings = undefined,
+}) {
   if (!eventId) {
     throw new Error('Event ID is required.');
   }
 
-  // Note: Server-side carpool memory caching is shelved due to container lifecycle / spin-up characteristics on Render.
-  // Every request fetches live from TroopWebHost, retaining activeCarpoolPromises to deduplicate concurrent in-flight requests.
-  const inFlightKey = skipTraining ? `${eventId}:summary` : String(eventId);
+  const evKey = String(eventId);
+  const cachedEv = (Array.isArray(cache.events) ? cache.events : []).find((e) => String(e.id) === evKey);
+  const knownTitle = cachedEv?.title || '';
+  const trainingAlreadyFresh = Boolean(
+    cache.adultTrainingMap && Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs,
+  );
+
+  // Short-lived in-memory cache so opening All Cars after Home/Events load or Coordinator edits avoids re-scraping TWH
+  const cachedEntry = !forceRefresh ? cache.carpoolByEventId.get(evKey) : null;
+  const cacheValid = Boolean(
+    cachedEntry?.data
+    && Array.isArray(cachedEntry.data.drivers)
+    && cachedEntry.timestamp
+    && cache.carpoolTtlMs > 0
+    && (Date.now() - cachedEntry.timestamp < cache.carpoolTtlMs),
+  );
+  if (cacheValid && (skipTraining || cachedEntry.hasTraining)) {
+    if (!includeDetails || cachedEntry.hasDetails) {
+      return cachedEntry.data;
+    }
+    const twhDetails = await fetchEventTwhDetails({
+      eventId: evKey,
+      forceRefresh: false,
+      eventTitle: cachedEntry.data.meta?.title || knownTitle,
+    }).catch(() => null);
+    const upgraded = { ...cachedEntry.data, twhDetails };
+    cache.carpoolByEventId.set(evKey, {
+      data: upgraded,
+      timestamp: cachedEntry.timestamp,
+      hasTraining: cachedEntry.hasTraining,
+      hasDetails: true,
+    });
+    return upgraded;
+  }
+
+  const inFlightKey = `${evKey}:${skipTraining ? 'notrain' : 'train'}:${includeDetails ? 'full' : 'lite'}`;
   if (activeCarpoolPromises.has(inFlightKey)) {
     return activeCarpoolPromises.get(inFlightKey);
   }
-  if (skipTraining && activeCarpoolPromises.has(String(eventId))) {
-    return activeCarpoolPromises.get(String(eventId));
+  if (!includeDetails && activeCarpoolPromises.has(`${evKey}:train:full`)) {
+    return activeCarpoolPromises.get(`${evKey}:train:full`);
+  }
+  if (skipTraining && activeCarpoolPromises.has(`${evKey}:train:${includeDetails ? 'full' : 'lite'}`)) {
+    return activeCarpoolPromises.get(`${evKey}:train:${includeDetails ? 'full' : 'lite'}`);
+  }
+  if (skipTraining && !includeDetails && activeCarpoolPromises.has(`${evKey}:notrain:full`)) {
+    return activeCarpoolPromises.get(`${evKey}:notrain:full`);
   }
 
   const fetchPromise = (async () => {
@@ -4346,12 +5727,22 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false, skipTra
     const session = await authenticateTroopWebHost(config);
     const { client, loginUrl, rootUrl } = session;
 
-    // Fetch drivers (38199), adults (730), scouts (967), and optionally adult training in parallel
-    let [driversRes, adultsRes, scoutsRes, adultTrainingMap] = await Promise.all([
-      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId: 38199 }),
-      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId: 730 }),
-      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId: 967 }),
+    // Fetch drivers (38199), adults (730), scouts (967), member profiles, event state, training, and optionally event HTML details in parallel
+    let [driversRes, adultsRes, scoutsRes, adultTrainingMap, profilesDoc, eventState, appSettings, twhDetails] = await Promise.all([
+      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 38199 }),
+      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 730 }),
+      fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 967 }),
       skipTraining ? Promise.resolve(cache.adultTrainingMap || new Map()) : getAdultTrainingData(forceRefresh),
+      readMemberProfiles().catch(() => ({ members: {} })),
+      prefetchedEventState !== undefined
+        ? Promise.resolve(prefetchedEventState)
+        : storage.getEventState(evKey).catch(() => null),
+      prefetchedAppSettings !== undefined
+        ? Promise.resolve(prefetchedAppSettings)
+        : getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+      includeDetails
+        ? fetchEventTwhDetails({ eventId: evKey, forceRefresh, eventTitle: knownTitle }).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     // Only re-authenticate if TWH actually indicated expired session (HTML login page / HTTP auth error),
@@ -4360,11 +5751,14 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false, skipTra
     if (authExpired) {
       invalidateTwhSession();
       const freshSession = await authenticateTroopWebHost(config, true);
-      [driversRes, adultsRes, scoutsRes, adultTrainingMap] = await Promise.all([
-        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 38199 }),
-        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 730 }),
-        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId, sectionId: 967 }),
+      [driversRes, adultsRes, scoutsRes, adultTrainingMap, twhDetails] = await Promise.all([
+        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId: evKey, sectionId: 38199 }),
+        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId: evKey, sectionId: 730 }),
+        fetchEventSectionCsvWithStatus({ client: freshSession.client, loginUrl: freshSession.loginUrl, rootUrl: freshSession.rootUrl, eventId: evKey, sectionId: 967 }),
         skipTraining ? Promise.resolve(cache.adultTrainingMap || new Map()) : getAdultTrainingData(true),
+        includeDetails
+          ? (twhDetails ? Promise.resolve(twhDetails) : fetchEventTwhDetails({ eventId: evKey, forceRefresh: true, eventTitle: knownTitle }).catch(() => null))
+          : Promise.resolve(null),
       ]);
     }
 
@@ -4697,9 +6091,84 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false, skipTra
       // Best-effort TWH URL generation
     }
 
+    // Evaluate event-end-date compliance + enrich Venmo/booster profiles across drivers, adults, and scouts
+    const eventStartDate = parseEventDate(meta.start);
+    const eventEndDate = parseEventDate(meta.end || meta.start) || eventStartDate || new Date();
+    const eventDurationHours = (eventStartDate && eventEndDate && eventEndDate >= eventStartDate)
+      ? Math.round((eventEndDate.getTime() - eventStartDate.getTime()) / 3600000)
+      : 0;
+
+    for (const d of drivers) {
+      const rosterInfo = membersMap.get(String(d.name || '').toLowerCase()) || {};
+      const trainingInfo = resolveAdultTrainingInfo(adultTrainingMap, d.name);
+      const prof = getMemberProfileEntry(profilesDoc, d.name);
+      d.venmoShareConsent = prof.venmoShareConsent;
+      d.venmoHandle = prof.venmoShareConsent ? prof.venmoHandle : '';
+      d.eventCompliance = evaluateMemberCompliance(
+        {
+          ...rosterInfo,
+          isAdult: true,
+          sytStatus: d.sytStatus,
+          registered: d.bsaRegistered,
+        },
+        {
+          adultTrainingInfo: trainingInfo,
+          targetDate: eventEndDate,
+          eventDurationHours,
+          annualMedFormDeadline: appSettings.annualMedFormDeadline,
+        },
+      );
+      d.isCompliantForEvent = d.isCompliant && !d.eventCompliance.trainingExpiredBeforeEnd && !d.eventCompliance.bsaExpiredBeforeEnd;
+    }
+
+    for (const a of adults) {
+      const rosterInfo = membersMap.get(String(a.name || '').toLowerCase()) || {};
+      const trainingInfo = resolveAdultTrainingInfo(adultTrainingMap, a.name);
+      a.eventCompliance = evaluateMemberCompliance(
+        {
+          ...rosterInfo,
+          isAdult: true,
+          sytStatus: a.sytStatus,
+          registered: a.registered,
+        },
+        {
+          adultTrainingInfo: trainingInfo,
+          targetDate: eventEndDate,
+          eventDurationHours,
+          annualMedFormDeadline: appSettings.annualMedFormDeadline,
+        },
+      );
+    }
+
+    for (const s of scouts) {
+      const rosterInfo = membersMap.get(String(s.name || '').toLowerCase()) || {};
+      const prof = getMemberProfileEntry(profilesDoc, s.name);
+      s.boosterStatus = prof.boosterStatus || '';
+      s.eventCompliance = evaluateMemberCompliance(
+        {
+          ...rosterInfo,
+          isAdult: false,
+          medicalPartA: s.medicalPartA || rosterInfo.medicalPartA,
+          medicalPartB: s.medicalPartB || rosterInfo.medicalPartB,
+          medicalPartC: s.medicalPartC || rosterInfo.medicalPartC,
+          bsaRegistrationEnds: s.bsaRegistrationEnds || rosterInfo.bsaRegistrationEnds,
+          bsaId: s.bsaId || rosterInfo.bsaId,
+        },
+        {
+          targetDate: eventEndDate,
+          eventDurationHours,
+          annualMedFormDeadline: appSettings.annualMedFormDeadline,
+        },
+      );
+    }
+
+    const logistics = normalizeEventLogistics(eventState?.logistics || {}, appSettings.defaultGasCostPerMile);
+
     const result = {
-      eventId,
+      eventId: evKey,
       meta,
+      logistics,
+      twhDetails,
       stats: {
         totalDrivers: drivers.filter((d) => d.seats > 0 && d.attending === 'Y').length,
         totalSeatsOffered,
@@ -4728,9 +6197,14 @@ async function fetchEventCarpoolDetails({ eventId, forceRefresh = false, skipTra
       cachedAt: new Date().toISOString(),
     };
 
-    cache.carpoolByEventId.set(eventId, { data: result, timestamp: Date.now() });
+    cache.carpoolByEventId.set(evKey, {
+      data: result,
+      timestamp: Date.now(),
+      hasTraining: Boolean(!skipTraining || trainingAlreadyFresh),
+      hasDetails: Boolean(includeDetails),
+    });
     // Non-blocking audit state snapshot (records initial baseline or external TWH changes)
-    maybeRecordEventStateSnapshot(eventId, drivers).catch(() => {});
+    maybeRecordEventStateSnapshot(evKey, drivers).catch(() => {});
     return result;
   })();
 
@@ -4792,15 +6266,15 @@ function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMet
 function getPrimaryRoleInfo(capabilities) {
   const caps = capabilities || {};
   if (caps.canAdmin) {
-    return { key: 'admin', label: 'Site Admin', badgeClass: 't402-role-admin' };
+    return { key: 'admin', label: 'Site Admin', badgeClass: 'troop-role-admin' };
   }
   if (caps.canCoordinate) {
-    return { key: 'coordinator', label: 'Coordinator', badgeClass: 't402-role-coordinator' };
+    return { key: 'coordinator', label: 'Coordinator', badgeClass: 'troop-role-coordinator' };
   }
   if (caps.canDrive) {
-    return { key: 'driver', label: 'Driver', badgeClass: 't402-role-driver' };
+    return { key: 'driver', label: 'Driver', badgeClass: 'troop-role-driver' };
   }
-  return { key: 'viewer', label: 'Scout', badgeClass: 't402-role-viewer' };
+  return { key: 'viewer', label: 'Scout', badgeClass: 'troop-role-viewer' };
 }
 
 function issueUserSession(res, userRecord, securityMaps, crossRefMaps, authMethod, opts = {}) {
@@ -4885,8 +6359,12 @@ app.get('/api/setup/status', async (req, res) => {
       ...state,
       ownerVerified: state.phase1Ready ? isAuthenticatedRealAdmin(req) : false,
       docsBaseUrl: getDocsBaseUrl(),
+      branding: getAppBranding(settings),
       hostEnvSummary: buildHostEnvSummary(),
       defaults: {
+        organizationName: settings.organizationName || '',
+        appName: settings.appName || '',
+        publicBaseUrl: settings.publicBaseUrl || '',
         twhTroopUrl: settings.twhTroopUrl || '',
         twhUsername: settings.twhUsername || '',
         eventHorizonDays: settings.eventHorizonDays || DEFAULT_APP_SETTINGS.eventHorizonDays,
@@ -5026,11 +6504,13 @@ app.post('/api/setup/owner-email/start', async (req, res) => {
       createdAt: now,
     });
 
+    const brandName = getAppBranding(await getAppSettings().catch(() => DEFAULT_APP_SETTINGS)).displayName;
+    const brandEsc = brandName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const sendRes = await notifier.sendEmail({
       to: email,
       subject: `Security Code: ${code}`,
       text: [
-        'Your Troop 402 API initial setup security code is:',
+        `Your ${brandName} initial setup security code is:`,
         '',
         code,
         '',
@@ -5038,14 +6518,14 @@ app.post('/api/setup/owner-email/start', async (req, res) => {
       ].join('\n'),
       html: `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:460px;">
-          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 API Setup Security Code</h2>
-          <p style="margin:0 0 14px;">Your Troop 402 API initial setup security code is:</p>
+          <h2 style="margin:0 0 12px;color:#1e3a8a;">${brandEsc} Setup Security Code</h2>
+          <p style="margin:0 0 14px;">Your ${brandEsc} initial setup security code is:</p>
           <div style="font-size:28px;font-weight:800;letter-spacing:4px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${code}</div>
           <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This 6-digit one-time passcode (OTP) expires in 15 minutes and can only be used once.</p>
         </div>
       `.trim(),
       threadKey: 'login',
-      threadTopic: 'Troop 402 API Sign-In',
+      threadTopic: `${brandName} Sign-In`,
     });
 
     if (!sendRes || !sendRes.delivered) {
@@ -5199,10 +6679,20 @@ app.post('/api/setup/twh', async (req, res) => {
     }
 
     const actor = { userId: 'owner', displayName: 'Site Owner', authMethod: 'owner_email' };
-    await saveAppSettings({
+    const twhPatch = {
       twhTroopUrl: effUrl,
       twhUsername: effUser,
-    }, actor);
+    };
+    if (typeof body.organizationName === 'string') {
+      twhPatch.organizationName = body.organizationName.trim();
+    }
+    if (typeof body.appName === 'string') {
+      twhPatch.appName = body.appName.trim();
+    }
+    if (typeof body.publicBaseUrl === 'string') {
+      twhPatch.publicBaseUrl = body.publicBaseUrl.trim();
+    }
+    await saveAppSettings(twhPatch, actor);
 
     if (passwordInput.trim()) {
       await secretsVault.saveSecrets({ twhPassword: passwordInput }, { actor });
@@ -5269,6 +6759,15 @@ app.post('/api/setup/complete', async (req, res) => {
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = { setupCompletedAt: new Date().toISOString() };
+    if (typeof body.organizationName === 'string') {
+      patch.organizationName = body.organizationName.trim();
+    }
+    if (typeof body.appName === 'string') {
+      patch.appName = body.appName.trim();
+    }
+    if (typeof body.publicBaseUrl === 'string') {
+      patch.publicBaseUrl = body.publicBaseUrl.trim();
+    }
     if (body.eventHorizonDays !== undefined && body.eventHorizonDays !== '') {
       patch.eventHorizonDays = body.eventHorizonDays;
     }
@@ -5301,6 +6800,7 @@ app.get('/api/auth/config', async (_req, res) => {
       enableEmailLogin,
       enablePhoneLogin,
       sessionMaxAgeDays: getEffectiveSessionMaxAgeDays(),
+      branding: getAppBranding(appSettings),
       methods,
     });
   } catch {
@@ -5309,12 +6809,13 @@ app.get('/api/auth/config', async (_req, res) => {
       enableEmailLogin: false,
       enablePhoneLogin: false,
       sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
+      branding: getAppBranding(DEFAULT_APP_SETTINGS),
       methods: ['twh'],
     });
   }
 });
 
-app.get('/api/auth/me', (req, res) => {
+app.get('/api/auth/me', async (req, res) => {
   const token = extractSessionToken(req);
   if (!token) {
     return res.status(401).json({ authenticated: false, error: 'Not signed in.' });
@@ -5324,11 +6825,13 @@ app.get('/api/auth/me', (req, res) => {
     clearSessionCookie(res);
     return res.status(401).json({ authenticated: false, error: 'Session expired.' });
   }
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
   const realCaps = getRealCapabilities(payload);
   const capabilities = getEffectiveCapabilities(payload);
   const primaryRole = getPrimaryRoleInfo(capabilities);
   return res.json({
     authenticated: true,
+    branding: getAppBranding(appSettings),
     user: {
       userId: payload.userId || null,
       name: payload.name || (capabilities.canCoordinate ? 'Coordinator' : 'Member'),
@@ -5443,7 +6946,7 @@ app.post('/api/auth/login/email/start', async (req, res) => {
     }
     if (matches.length === 0 && !isOwner) {
       return res.status(404).json({
-        error: 'We could not find that email address on the Troop 402 roster. Check for typos or sign in with TroopWebHost Login.',
+        error: 'We could not find that email address on the troop roster. Check for typos or sign in with TroopWebHost Login.',
       });
     }
 
@@ -5456,11 +6959,13 @@ app.post('/api/auth/login/email/start', async (req, res) => {
       createdAt: now,
     });
 
+    const brandName = getAppBranding(await getAppSettings().catch(() => DEFAULT_APP_SETTINGS)).displayName;
+    const brandEsc = brandName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const sendRes = await notifier.sendEmail({
       to: email,
       subject: `Security Code: ${code}`,
       text: [
-        'Your Troop 402 API security code is:',
+        `Your ${brandName} security code is:`,
         '',
         code,
         '',
@@ -5470,14 +6975,14 @@ app.post('/api/auth/login/email/start', async (req, res) => {
       ].join('\n'),
       html: `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:460px;">
-          <h2 style="margin:0 0 12px;color:#1e3a8a;">Troop 402 API Security Code</h2>
-          <p style="margin:0 0 14px;">Your Troop 402 API security code is:</p>
+          <h2 style="margin:0 0 12px;color:#1e3a8a;">${brandEsc} Security Code</h2>
+          <p style="margin:0 0 14px;">Your ${brandEsc} security code is:</p>
           <div style="font-size:28px;font-weight:800;letter-spacing:4px;padding:14px 18px;background:#f1f5f9;border-radius:10px;text-align:center;color:#0f172a;font-family:ui-monospace,monospace;">${code}</div>
           <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This 6-digit one-time passcode (OTP) expires in 15 minutes and can only be used once. If you did not request it, you can ignore this email.</p>
         </div>
       `.trim(),
       threadKey: 'login',
-      threadTopic: 'Troop 402 API Sign-In',
+      threadTopic: `${brandName} Sign-In`,
     });
 
     if (!sendRes || !sendRes.delivered) {
@@ -5555,7 +7060,7 @@ app.post('/api/auth/login/email/verify', async (req, res) => {
         const { user } = issueOwnerEmailSession(res, email);
         return res.json({ ok: true, status: 'authenticated', user });
       }
-      return res.status(404).json({ error: 'No Troop 402 account is associated with this email address.' });
+      return res.status(404).json({ error: 'No troop account is associated with this email address.' });
     }
 
     if (matches.length === 1) {
@@ -5707,7 +7212,7 @@ app.post('/api/auth/login/phone/start', async (req, res) => {
 
     if (matches.length === 0) {
       return res.status(404).json({
-        error: 'No Troop 402 account found for that phone number. Try signing in with your TroopWebHost User ID & password instead.',
+        error: 'No troop account found for that phone number. Try signing in with your TroopWebHost User ID & password instead.',
       });
     }
 
@@ -5833,106 +7338,29 @@ app.post('/api/auth/login/demo', (req, res) => {
   return res.json({ ok: true, status: 'authenticated', user: payload });
 });
 
-// Legacy Token Exchange Routes (kept for backwards-compatible API callers & tests)
+// Programmatic Read-Only Viewer Token Exchange (appKey only)
 app.post('/api/auth/token', (req, res) => {
-  const { appKey, password } = req.body || {};
+  const { appKey } = req.body || {};
   const expectedKey = process.env.TROOP_APP_KEY || TROOP_APP_KEY;
-  const expectedPassword = getEffectiveCoordinatorPassword();
 
-  if (password && typeof password === 'string') {
-    if (!expectedPassword) {
-      return res.status(503).json({ error: 'Coordinator password is not configured.' });
-    }
-    const passBuf = Buffer.from(password);
-    const expBuf = Buffer.from(expectedPassword);
-    const isValid = passBuf.length === expBuf.length && crypto.timingSafeEqual(passBuf, expBuf);
-
-    if (!isValid) {
-      return res.status(401).json({ error: 'Incorrect coordinator password.' });
-    }
-
-    const now = Date.now();
-    const expiresInMs = COORDINATOR_IDLE_TIMEOUT_MS;
-    const payload = {
-      role: 'coordinator',
-      roles: ['Adult', 'Event Planner'],
-      authAt: now,
-      exp: now + expiresInMs,
-    };
-    const token = createSignedToken(payload);
-
-    return res.status(200).json({
-      ok: true,
-      token,
-      role: 'coordinator',
-      roles: payload.roles,
-      expiresIn: Math.floor(expiresInMs / 1000),
-      expiresInMs,
-      expiresAt: payload.exp,
-      authAt: payload.authAt,
-      maxSessionMs: COORDINATOR_MAX_SESSION_MS,
-      idleTimeoutMs: COORDINATOR_IDLE_TIMEOUT_MS,
-    });
+  if (!appKey || typeof appKey !== 'string') {
+    return res.status(400).json({ error: 'appKey is required.' });
   }
 
-  if (appKey && typeof appKey === 'string') {
-    const keyBuf = Buffer.from(appKey);
-    const expKeyBuf = Buffer.from(expectedKey);
-    const isValid = keyBuf.length === expKeyBuf.length && crypto.timingSafeEqual(keyBuf, expKeyBuf);
-
-    if (!isValid) {
-      return res.status(401).json({ error: 'Incorrect troop application key.' });
-    }
-
-    const now = Date.now();
-    const expiresInMs = VIEWER_SESSION_TIMEOUT_MS;
-    const payload = {
-      role: 'viewer',
-      roles: ['Adult'],
-      authAt: now,
-      exp: now + expiresInMs,
-    };
-    const token = createSignedToken(payload);
-
-    return res.status(200).json({
-      ok: true,
-      token,
-      role: 'viewer',
-      roles: payload.roles,
-      expiresIn: Math.floor(expiresInMs / 1000),
-      expiresInMs,
-      expiresAt: payload.exp,
-      authAt: payload.authAt,
-    });
-  }
-
-  return res.status(400).json({ error: 'Either appKey or password is required.' });
-});
-
-app.post('/api/auth/coordinator-login', (req, res) => {
-  const { password } = req.body || {};
-  const expectedPassword = getEffectiveCoordinatorPassword();
-
-  if (!password || typeof password !== 'string') {
-    return res.status(400).json({ error: 'Password is required.' });
-  }
-  if (!expectedPassword) {
-    return res.status(503).json({ error: 'Coordinator password is not configured.' });
-  }
-
-  const passBuf = Buffer.from(password);
-  const expBuf = Buffer.from(expectedPassword);
-  const isValid = passBuf.length === expBuf.length && crypto.timingSafeEqual(passBuf, expBuf);
+  const keyBuf = Buffer.from(appKey);
+  const expKeyBuf = Buffer.from(expectedKey);
+  const isValid = keyBuf.length === expKeyBuf.length && crypto.timingSafeEqual(keyBuf, expKeyBuf);
 
   if (!isValid) {
-    return res.status(401).json({ error: 'Incorrect coordinator password.' });
+    return res.status(401).json({ error: 'Incorrect troop application key.' });
   }
 
   const now = Date.now();
-  const expiresInMs = COORDINATOR_IDLE_TIMEOUT_MS;
+  const expiresInMs = VIEWER_SESSION_TIMEOUT_MS;
   const payload = {
-    role: 'coordinator',
-    roles: ['Adult', 'Event Planner'],
+    role: 'viewer',
+    authMethod: 'app_key',
+    roles: ['Adult'],
     authAt: now,
     exp: now + expiresInMs,
   };
@@ -5941,57 +7369,12 @@ app.post('/api/auth/coordinator-login', (req, res) => {
   return res.status(200).json({
     ok: true,
     token,
-    role: 'coordinator',
+    role: 'viewer',
     roles: payload.roles,
     expiresIn: Math.floor(expiresInMs / 1000),
     expiresInMs,
     expiresAt: payload.exp,
     authAt: payload.authAt,
-    maxSessionMs: COORDINATOR_MAX_SESSION_MS,
-    idleTimeoutMs: COORDINATOR_IDLE_TIMEOUT_MS,
-  });
-});
-
-app.post('/api/auth/refresh', (req, res) => {
-  const token = extractBearerToken(req);
-  if (!token) {
-    return res.status(401).json({ error: 'Session token required for refresh.' });
-  }
-
-  const payload = verifySignedToken(token);
-  if (!payload) {
-    return res.status(401).json({ error: 'Invalid or expired session token. Please re-enter the coordinator password.' });
-  }
-
-  const now = Date.now();
-  const authAt = payload.authAt || (payload.exp ? payload.exp - COORDINATOR_IDLE_TIMEOUT_MS : now);
-  if (now - authAt > COORDINATOR_MAX_SESSION_MS) {
-    return res.status(401).json({ error: 'Session exceeded maximum allowed duration (24-hour cap). Please re-enter the coordinator password.' });
-  }
-
-  const isCoord = payload.role === 'coordinator' ||
-    (Array.isArray(payload.roles) && (payload.roles.includes('coordinator') || payload.roles.includes('Event Planner')));
-  const expiresInMs = isCoord ? COORDINATOR_IDLE_TIMEOUT_MS : VIEWER_SESSION_TIMEOUT_MS;
-  const newPayload = {
-    ...payload,
-    role: payload.role || (isCoord ? 'coordinator' : 'viewer'),
-    roles: payload.roles || (isCoord ? ['Adult', 'Event Planner'] : ['Adult']),
-    authAt,
-    exp: now + expiresInMs,
-  };
-  const newToken = createSignedToken(newPayload);
-
-  return res.status(200).json({
-    ok: true,
-    token: newToken,
-    role: newPayload.role,
-    roles: newPayload.roles,
-    expiresIn: Math.floor(expiresInMs / 1000),
-    expiresInMs,
-    expiresAt: newPayload.exp,
-    authAt,
-    maxSessionMs: COORDINATOR_MAX_SESSION_MS,
-    idleTimeoutMs: COORDINATOR_IDLE_TIMEOUT_MS,
   });
 });
 
@@ -6083,6 +7466,8 @@ function enrichEventsWithCarpoolSettings(rawEvents, settings = {}) {
       isCarpoolHeuristic,
       carpoolOverride,
       isCarpoolCandidate: carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic,
+      pinned: Boolean(setting?.pinned),
+      pinnedTitle: setting?.pinnedTitle || '',
       carpoolUpdatedAt: setting?.updatedAt || null,
       carpoolUpdatedBy: setting?.updatedBy || null,
     };
@@ -6114,14 +7499,18 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
     ]);
     const events = enrichEventsWithCarpoolSettings(rawEvents, settings);
 
-    // Stage 1 Instant Sidecar Pass: immediately hydrate saved My Car cards for events that have sidecars on disk
+    // Stage 1 Instant Sidecar Pass: immediately hydrate saved My Car cards & event logistics from disk sidecars
     const { myName } = getUserMatchIdentity(req.user);
     const sidecarSummaries = {};
-    if (myName && existingSidecarIds.size > 0) {
-      const candidateSidecars = events.filter((ev) => ev.isCarpoolCandidate && existingSidecarIds.has(String(ev.id)));
+    if (existingSidecarIds.size > 0) {
+      const candidateSidecars = events.filter((ev) => existingSidecarIds.has(String(ev.id)));
       await Promise.all(candidateSidecars.map(async (ev) => {
         try {
           const eventState = await storage.getEventState(ev.id);
+          if (eventState?.logistics) {
+            ev.logistics = normalizeEventLogistics(eventState.logistics, appSettings.defaultGasCostPerMile);
+          }
+          if (!myName || !ev.isCarpoolCandidate) return;
           const mySidecar = findMatchingDriverSidecar(eventState, myName);
           if (!mySidecar) return;
           const { myCar, isDriving } = buildCanonicalMyCarSummary({
@@ -6145,6 +7534,11 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
           // Non-fatal
         }
       }));
+    }
+
+    // Non-blocking background training warmup so All Cars compliance checks are warm before user interaction
+    if (!isTestEnvironment && (!cache.adultTrainingMap || Date.now() - cache.adultTrainingTimestamp >= cache.adultTrainingTtlMs)) {
+      getAdultTrainingData(false).catch(() => {});
     }
 
     return res.status(200).json({
@@ -6231,7 +7625,7 @@ function buildCanonicalMyCarSummary({
   };
 }
 
-app.get('/api/events/my-signups', requireAppAuth, async (req, res) => {
+app.get('/api/events/my-signups', requireUserAuth, async (req, res) => {
   const appSettings = await getAppSettings();
   const days = req.query.days ? parseInt(req.query.days, 10) : appSettings.eventHorizonDays;
 
@@ -6351,7 +7745,7 @@ app.get('/api/events/my-signups', requireAppAuth, async (req, res) => {
   }
 });
 
-app.get('/api/events/my-summary', requireAppAuth, async (req, res) => {
+app.get('/api/events/my-summary', requireUserAuth, async (req, res) => {
   const rawIds = String(req.query.ids || '').split(',').map((s) => s.trim()).filter((s) => /^\d+$/.test(s));
   const ids = Array.from(new Set(rawIds)).slice(0, 30);
   if (!ids.length) {
@@ -6458,9 +7852,21 @@ app.post('/api/events/:id/carpool-setting', requireCoordinatorAuth, async (req, 
     };
 
     if (rawEnabled === null) {
-      delete settings[eventId];
+      if (prevSetting?.pinned) {
+        settings[eventId] = {
+          pinned: true,
+          pinnedTitle: prevSetting.pinnedTitle || '',
+          pinnedAt: prevSetting.pinnedAt || null,
+          pinnedBy: prevSetting.pinnedBy || null,
+          updatedAt: nowIso,
+          updatedBy: actor,
+        };
+      } else {
+        delete settings[eventId];
+      }
     } else {
       settings[eventId] = {
+        ...prevSetting,
         carpoolEnabled: rawEnabled,
         updatedAt: nowIso,
         updatedBy: actor,
@@ -6508,6 +7914,364 @@ app.post('/api/events/:id/carpool-setting', requireCoordinatorAuth, async (req, 
   }
 });
 
+/**
+ * Strip group-wide compliance fields from an event carpool payload unless the viewer is a Coordinator or Site Admin.
+ * Own-family records remain intact so Parents/Drivers see their own warnings in Family Spotlight.
+ */
+function sanitizeCarpoolForViewer(carpool, user) {
+  const canViewGroupCompliance = Boolean(user?.capabilities?.canCoordinate || user?.capabilities?.canAdmin);
+  if (canViewGroupCompliance || !carpool || typeof carpool !== 'object') {
+    return { ...carpool, canViewGroupCompliance };
+  }
+
+  const myName = String(user?.name || user?.displayName || '').trim();
+  const myEmail = String(user?.verifiedEmail || user?.email || '').trim().toLowerCase();
+  const linked = Array.isArray(user?.relatedScouts) ? user.relatedScouts : [];
+  const isFamilyPerson = (name, parents) => {
+    if (myName && areExactSamePersonName(name, myName)) return true;
+    if (linked.some((sc) => areExactSamePersonName(typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || ''), name))) {
+      return true;
+    }
+    if (Array.isArray(parents)) {
+      return parents.some((p) => (
+        (myName && areExactSamePersonName(p.name, myName))
+        || (myEmail && String(p.email || '').trim().toLowerCase() === myEmail)
+      ));
+    }
+    return false;
+  };
+
+  const sanitizeDriver = (d) => {
+    if (isFamilyPerson(d.name)) return d;
+    const {
+      eventCompliance: _ec,
+      sytStatus: _syt,
+      stateTraining: _st,
+      bsaRegistered: _bsa,
+      bsaRegistrationEnds: _bsaEnd,
+      ...rest
+    } = d;
+    return { ...rest, isCompliant: true, isCompliantForEvent: true };
+  };
+  const sanitizeAdult = (a) => {
+    if (isFamilyPerson(a.name)) return a;
+    const {
+      eventCompliance: _ec,
+      sytStatus: _syt,
+      stateTraining: _st,
+      registered: _reg,
+      ...rest
+    } = a;
+    return rest;
+  };
+  const sanitizeScout = (s) => {
+    if (isFamilyPerson(s.name, s.parents)) return s;
+    const {
+      eventCompliance: _ec,
+      permissionGiven: _perm,
+      medicalNeeded: _medNeed,
+      medicalPartA: _medA,
+      medicalPartB: _medB,
+      medicalPartC: _medC,
+      bsaRegistered: _bsa,
+      bsaRegistrationEnds: _bsaEnd,
+      ...rest
+    } = s;
+    return rest;
+  };
+
+  return {
+    ...carpool,
+    canViewGroupCompliance: false,
+    drivers: Array.isArray(carpool.drivers) ? carpool.drivers.map(sanitizeDriver) : [],
+    adults: Array.isArray(carpool.adults) ? carpool.adults.map(sanitizeAdult) : [],
+    scouts: Array.isArray(carpool.scouts) ? carpool.scouts.map(sanitizeScout) : [],
+    stats: carpool.stats ? { ...carpool.stats, nonCompliantDriversCount: 0 } : carpool.stats,
+  };
+}
+
+function indexTwhEventParticipationRows($, form) {
+  const byFieldName = new Map();
+  const scope = (form && form.length) ? form : $.root();
+  scope.find('input[name$="DATA73080"]').each((_, el) => {
+    const $el = $(el);
+    const fieldName = $el.attr('name');
+    if (!fieldName) return;
+    if (!byFieldName.has(fieldName)) {
+      let rowName = '';
+      $el.parents('tr').each((__, tr) => {
+        if (rowName) return;
+        const $tr = $(tr);
+        const t = $tr.text().replace(/\s+/g, ' ').trim();
+        if (t.length > 2000) return;
+        const nameLabel = $tr.find('span').filter((___, sp) => /^name$/i.test($(sp).text().trim())).first();
+        if (nameLabel.length) {
+          const nextEl = nameLabel.nextAll('div, span').first();
+          rowName = (nextEl.length ? nextEl.text() : '')
+            || nameLabel.parent().text().replace(/^Name\s*/i, '');
+          rowName = rowName.replace(/\s+/g, ' ').trim();
+        }
+      });
+      byFieldName.set(fieldName, { fieldName, name: rowName, attending: '' });
+    }
+    const entry = byFieldName.get(fieldName);
+    if ($el.is(':checked') || $el.attr('checked') !== undefined) {
+      const val = String($el.val() || '').trim().toUpperCase();
+      if (val === 'Y' || val === 'N' || val === '?') {
+        entry.attending = val;
+      }
+    }
+  });
+  return Array.from(byFieldName.values()).filter((r) => r.name);
+}
+
+function parseTwhEventFormParticipationMap(html) {
+  const map = new Map();
+  if (!html) return map;
+  const $ = cheerio.load(html);
+  const rows = indexTwhEventParticipationRows($, $('form#easyform'));
+  for (const row of rows) {
+    if (!row.attending) continue;
+    for (const v of getNameVariations(row.name)) {
+      if (!map.has(v)) map.set(v, row.attending);
+    }
+  }
+  return map;
+}
+
+function resolveAuthorizedFamilyMembers(user = {}, rosterSummary = null) {
+  const myName = String(user?.name || user?.displayName || '').trim();
+  const isAdult = Boolean(user?.isAdult);
+  const membersByName = rosterSummary?.membersByName instanceof Map ? rosterSummary.membersByName : new Map();
+  const crossRef = rosterSummary?.crossRef || { adultToScouts: new Map(), scoutToParents: new Map() };
+
+  const selfRoster = resolveRosterMember(membersByName, myName);
+  const selfCanon = selfRoster?.name || myName;
+  const family = [];
+  const seenKeys = new Set();
+
+  const addMember = (candidateName, role, memberIsAdult, isSelf) => {
+    const raw = String(candidateName || '').trim();
+    if (!raw) return;
+    const rosterRec = resolveRosterMember(membersByName, raw);
+    const canonName = rosterRec?.name || raw;
+    const vars = getNameVariations(canonName);
+    if (vars.some((v) => seenKeys.has(v))) return;
+    vars.forEach((v) => seenKeys.add(v));
+    family.push({
+      name: canonName,
+      displayName: rosterRec?.displayName || toDisplayName(canonName),
+      compact: formatCompactDisplayName(canonName),
+      role,
+      isAdult: Boolean(memberIsAdult),
+      isSelf: Boolean(isSelf),
+    });
+  };
+
+  if (selfCanon) {
+    addMember(selfCanon, 'You', isAdult, true);
+  }
+
+  if (isAdult && selfCanon) {
+    const scouts = [];
+    const linked = Array.isArray(user?.relatedScouts) ? user.relatedScouts : [];
+    linked.forEach((sc) => {
+      const nm = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
+      if (nm) scouts.push(nm);
+    });
+    for (const v of getNameVariations(selfCanon)) {
+      const list = crossRef.adultToScouts?.get(v);
+      if (Array.isArray(list)) {
+        list.forEach((sc) => {
+          const nm = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
+          if (nm) scouts.push(nm);
+        });
+      }
+    }
+
+    // Collect household co-parents linked to the same scouts before listing scouts
+    for (const scoutNm of scouts) {
+      const sRoster = resolveRosterMember(membersByName, scoutNm);
+      const sKey = sRoster?.name || scoutNm;
+      for (const sv of getNameVariations(sKey)) {
+        const parents = crossRef.scoutToParents?.get(sv);
+        if (Array.isArray(parents)) {
+          parents.forEach((p) => {
+            const pName = typeof p === 'string' ? p : (p?.name || p?.displayName || '');
+            if (pName && !areExactSamePersonName(pName, selfCanon)) {
+              addMember(pName, 'Parent', true, false);
+            }
+          });
+        }
+      }
+    }
+
+    for (const scoutNm of scouts) {
+      addMember(scoutNm, 'Scout', false, false);
+    }
+  }
+
+  return family;
+}
+
+function applyFamilyAttendanceToEasyFormHtml(html, updates = []) {
+  const $ = cheerio.load(html);
+  const form = $('form#easyform');
+  if (!form.length) {
+    throw new Error('TroopWebHost event sign-up form was not found.');
+  }
+
+  const rows = indexTwhEventParticipationRows($, form);
+  const overrideByField = new Map();
+  const updatedMembers = [];
+
+  for (const upd of updates) {
+    const reqName = String(upd?.memberName || '').trim();
+    const att = String(upd?.attending || '').trim().toUpperCase();
+    if (!reqName || !['Y', 'N', '?'].includes(att)) {
+      throw new Error(`Invalid attendance update for "${reqName || 'member'}".`);
+    }
+    const matched = rows.find((r) => areExactSamePersonName(r.name, reqName));
+    if (!matched) {
+      throw new Error(`Member "${reqName}" was not found in the TroopWebHost event sign-up table.`);
+    }
+    overrideByField.set(matched.fieldName, att);
+    updatedMembers.push({
+      memberName: matched.name,
+      attending: att,
+      fieldName: matched.fieldName,
+    });
+  }
+
+  const payload = {};
+  form.find('input, select, textarea').each((_, el) => {
+    const $el = $(el);
+    const name = $el.attr('name');
+    if (!name || $el.is(':disabled')) return;
+    const type = ($el.attr('type') || el.tagName).toLowerCase();
+
+    if (overrideByField.has(name)) {
+      payload[name] = overrideByField.get(name);
+      return;
+    }
+
+    if (type === 'radio') {
+      if ($el.attr('checked') !== undefined) {
+        payload[name] = $el.val() || '';
+      }
+    } else if (type === 'checkbox') {
+      if ($el.attr('checked') !== undefined) {
+        payload[name] = $el.val() || 'Y';
+      }
+    } else if (type === 'submit' || type === 'button') {
+      // omit
+    } else {
+      payload[name] = $el.val() || '';
+    }
+  });
+
+  const saveExitBtn = form.find('input[name="save exit"], button[name="save exit"]').first();
+  payload.Selected_Action = saveExitBtn.length ? 'save exit' : 'save';
+  payload.Selected_Button_ID = saveExitBtn.attr('id') || 'BUTTON36';
+
+  return {
+    actionPath: form.attr('action') || '/FormDetail.aspx',
+    payload,
+    updatedMembers,
+  };
+}
+
+function buildEventMySummary({
+  carpool = {},
+  eventState = null,
+  warmedHtml = null,
+  user = {},
+  rosterSummary = null,
+  appSettings = DEFAULT_APP_SETTINGS,
+} = {}) {
+  const family = resolveAuthorizedFamilyMembers(user, rosterSummary);
+  const participationMap = warmedHtml ? parseTwhEventFormParticipationMap(warmedHtml) : null;
+  const drivers = Array.isArray(carpool?.drivers) ? carpool.drivers : [];
+  const adults = Array.isArray(carpool?.adults) ? carpool.adults : [];
+  const scouts = Array.isArray(carpool?.scouts) ? carpool.scouts : [];
+  const nameMap = carpool?.nameMap || {};
+
+  const myName = String(user?.name || user?.displayName || '').trim();
+  const myEmail = String(user?.verifiedEmail || user?.email || '').trim().toLowerCase();
+  const findMemberRow = (list, targetName, fallbackEmail = '') => list.find((r) => (
+    areExactSamePersonName(r.name, targetName)
+    || (fallbackEmail && String(r.email || '').trim().toLowerCase() === fallbackEmail)
+  )) || null;
+
+  const myDriver = myName ? findMemberRow(drivers, myName, myEmail) : null;
+  const myAdult = myName ? findMemberRow(adults, myName, myEmail) : null;
+  const mySidecar = myName ? findMatchingDriverSidecar(eventState, myName) : null;
+
+  const { myCar, isDriving } = buildCanonicalMyCarSummary({
+    myDriver,
+    myAdult,
+    mySidecar,
+    eventMeta: carpool?.meta,
+    nameMap,
+    defaultDepartureLocation: appSettings?.defaultDepartureLocation || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
+  });
+
+  const savedFamAtt = (eventState?.familyAttendance && typeof eventState.familyAttendance === 'object')
+    ? eventState.familyAttendance
+    : {};
+
+  const myFamily = family.map((m) => {
+    let attending = '';
+    if (participationMap) {
+      for (const v of getNameVariations(m.name)) {
+        if (participationMap.has(v)) {
+          attending = participationMap.get(v);
+          break;
+        }
+      }
+    }
+    const scoutRow = !m.isAdult ? findMemberRow(scouts, m.name) : null;
+    const drvRow = m.isAdult ? findMemberRow(drivers, m.name) : null;
+    const adultRow = m.isAdult ? findMemberRow(adults, m.name) : null;
+
+    if (!attending) {
+      if (drvRow?.attending === 'N' || adultRow?.attending === 'N' || scoutRow?.attending === 'N') {
+        attending = 'N';
+      } else if (drvRow || adultRow || scoutRow) {
+        attending = 'Y';
+      } else {
+        const stored = savedFamAtt[getMemberProfileKey(m.name)]?.attending;
+        attending = ['Y', 'N', '?'].includes(stored) ? stored : '?';
+      }
+    }
+
+    let assignedDriverTo = '';
+    let assignedDriverFrom = '';
+    if (scoutRow) {
+      const rawTo = scoutRow.assignedDriverTo
+        || ((!scoutRow.rideDirection || scoutRow.rideDirection === 'Both' || scoutRow.rideDirection === 'To') ? scoutRow.assignedDriver : '');
+      const rawFrom = scoutRow.assignedDriverFrom
+        || ((!scoutRow.rideDirection || scoutRow.rideDirection === 'Both' || scoutRow.rideDirection === 'From') ? scoutRow.assignedDriver : '');
+      assignedDriverTo = rawTo ? formatCompactDisplayName(rawTo, nameMap) : '';
+      assignedDriverFrom = rawFrom ? formatCompactDisplayName(rawFrom, nameMap) : '';
+    }
+
+    return {
+      ...m,
+      attending,
+      assignedDriverTo,
+      assignedDriverFrom,
+    };
+  });
+
+  return {
+    isSignedUp: Boolean(isDriving || myFamily.some((m) => m.attending === 'Y')),
+    isDriving,
+    myCar,
+    myFamily,
+  };
+}
+
 app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
   const eventId = req.params.id;
   const forceRefresh = req.query.forceRefresh === 'true';
@@ -6523,12 +8287,25 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
   }
 
   try {
-    const [carpool, settings, eventState, appSettings] = await Promise.all([
-      fetchEventCarpoolDetails({ eventId, forceRefresh }),
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const includeDetails = req.query.includeDetails !== '0' && req.query.includeDetails !== 'false';
+    const canSeeGroupComp = Boolean(req.user?.capabilities?.canCoordinate || req.user?.capabilities?.canAdmin);
+    const skipTraining = !includeDetails && !canSeeGroupComp;
+    const [settings, eventState, appSettings] = await Promise.all([
       readEventSettings(),
       storage.getEventState(eventId).catch(() => null),
       getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
     ]);
+    const carpool = await fetchEventCarpoolDetails({
+      eventId,
+      forceRefresh,
+      skipTraining,
+      includeDetails,
+      prefetchedEventState: eventState,
+      prefetchedAppSettings: appSettings,
+    });
     const setting = settings[String(eventId)] || null;
     const cachedEv = (Array.isArray(cache.events) ? cache.events : []).find((e) => String(e.id) === String(eventId));
     const isCarpoolHeuristic = cachedEv
@@ -6536,8 +8313,20 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
       : (carpool.meta && typeof carpool.meta.isCarpoolCandidate === 'boolean' ? carpool.meta.isCarpoolCandidate : true);
     const carpoolOverride = typeof setting?.carpoolEnabled === 'boolean' ? setting.carpoolEnabled : null;
     const isCarpoolCandidate = carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic;
+    const warmedEntry = cachedEventForms.get(String(eventId));
+    const mySummary = buildEventMySummary({
+      carpool,
+      eventState,
+      warmedHtml: warmedEntry?.html || null,
+      user: req.user,
+      rosterSummary: cache.rosterSummary,
+      appSettings,
+    });
+    const responseCarpool = sanitizeCarpoolForViewer(carpool, req.user);
+
     return res.status(200).json({
-      ...carpool,
+      ...responseCarpool,
+      mySummary,
       defaultDepartureLocation: appSettings.defaultDepartureLocation || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
       sidecar: eventState || { eventId: String(eventId), drivers: {} },
       carpoolStatus: {
@@ -6876,17 +8665,21 @@ async function updateEventDriverInTWH({
           targetPrefix = match[1];
         }
       });
-      // Detect Attending / Signed Up input dynamically if present on the row
-      $tr.find('span').each((_, span) => {
-        const lbl = $(span).text().trim().toLowerCase();
-        if (lbl === 'attending' || lbl === 'signed up' || lbl === 'sign up' || lbl === 'going') {
-          const inp = $(span).closest('td').find('input, select').first();
-          const n = inp.attr('name');
-          if (n && n.startsWith(targetPrefix || 'CB')) {
-            targetAttendingInputName = n;
+      // Detect Participation / Attending input dynamically if present on the row
+      if (targetPrefix && $tr.find(`input[name="${targetPrefix}DATA73080"]`).length > 0) {
+        targetAttendingInputName = `${targetPrefix}DATA73080`;
+      } else {
+        $tr.find('span').each((_, span) => {
+          const lbl = $(span).text().trim().toLowerCase();
+          if (lbl === 'participation' || lbl === 'attending' || lbl === 'signed up' || lbl === 'sign up' || lbl === 'going') {
+            const inp = $(span).closest('td').find('input, select').first();
+            const n = inp.attr('name');
+            if (n && n.startsWith(targetPrefix || 'CB')) {
+              targetAttendingInputName = n;
+            }
           }
-        }
-      });
+        });
+      }
       if (targetPrefix) {
         currentLiveComment = $tr.find(`input[name="${targetPrefix}DATA73079"]`).val() || '';
       }
@@ -6931,11 +8724,14 @@ async function updateEventDriverInTWH({
 
     // Overrides for target driver
     if (targetAttendingInputName && name === targetAttendingInputName && attending !== undefined) {
-      const wantAttending = attending === true || String(attending).toUpperCase() === 'Y' || String(attending).toLowerCase() === 'yes';
+      const rawAtt = String(attending).trim().toUpperCase();
+      const normAtt = (attending === true || rawAtt === 'Y' || rawAtt === 'YES')
+        ? 'Y'
+        : (rawAtt === '?' || rawAtt === 'UNKNOWN' ? '?' : 'N');
       if (type === 'checkbox') {
-        payload[name] = wantAttending ? ($el.val() || 'Y') : '';
+        payload[name] = normAtt === 'Y' ? ($el.val() || 'Y') : '';
       } else {
-        payload[name] = wantAttending ? 'Y' : 'N';
+        payload[name] = normAtt;
       }
       return;
     }
@@ -7013,6 +8809,7 @@ async function updateEventDriverInTWH({
         passengerSeats,
         drivingToFrom,
         isDriver,
+        attending,
         baselineComment,
         force: true,
       });
@@ -7039,6 +8836,48 @@ async function updateEventDriverInTWH({
     passengerSeats,
     drivingToFrom,
     statusCode: postRes.statusCode,
+  };
+}
+
+async function updateFamilyAttendanceInTWH({ eventId, updates = [], force = false }) {
+  const config = getTroopWebHostConfig();
+  const session = await authenticateTroopWebHost(config);
+  const { client } = session;
+
+  const { form: warmedForm, fromCache } = await getWarmedEventForm(
+    eventId,
+    Boolean(force || !cachedEventForms.has(String(eventId))),
+  );
+  const prepared = applyFamilyAttendanceToEasyFormHtml(warmedForm.html, updates);
+  const actionUrl = new URL(prepared.actionPath || '/FormDetail.aspx', warmedForm.signupDetailUrl).toString();
+
+  const postRes = await client.post(actionUrl, {
+    form: prepared.payload,
+    followRedirect: false,
+    headers: { Referer: warmedForm.signupDetailUrl },
+    timeout: { request: 25000 },
+  });
+
+  const isRedirect = postRes.statusCode === 302 || Boolean(postRes.headers?.location);
+  const isInitError = (postRes.body && typeof postRes.body === 'string' && postRes.body.includes('Initialization Error'));
+
+  if (!isRedirect || isInitError) {
+    cachedEventForms.delete(String(eventId));
+    invalidateTwhSession();
+    if (fromCache && !force) {
+      return updateFamilyAttendanceInTWH({ eventId, updates, force: true });
+    }
+    const detail = isInitError
+      ? 'TroopWebHost rejected the attendance update with an "Initialization Error".'
+      : `TroopWebHost did not save the attendance changes (HTTP ${postRes.statusCode}).`;
+    throw new Error(detail);
+  }
+
+  cache.carpoolByEventId.delete(String(eventId));
+  cachedEventForms.delete(String(eventId));
+  getWarmedEventForm(eventId, true).catch(() => {});
+  return {
+    updated: prepared.updatedMembers,
   };
 }
 
@@ -7557,14 +9396,13 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
       drivers: driversSidecar,
     };
     await storage.saveEventState(eventId, nextState);
+    cache.carpoolByEventId.delete(String(eventId));
 
     // Dispatch conflict notification (non-blocking if email fails; receipt recorded in audit)
     let notification = null;
     if (conflicts.length > 0) {
-      const protocol = req.headers['x-forwarded-proto'] || req.protocol || 'http';
-      const host = req.headers['x-forwarded-host'] || req.get('host') || '';
-      const appBaseUrl = host ? `${protocol}://${host}` : '';
       const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+      const appBaseUrl = getRequestBaseUrl(req, appSettings);
       notification = await notifier.notifyConflict({
         eventId,
         eventTitle: carpool?.meta?.title || '',
@@ -7617,22 +9455,119 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
   }
 });
 
+app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) => {
+  const eventId = req.params.id;
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+
+  const rawUpdates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+  if (rawUpdates.length === 0) {
+    return res.status(400).json({ error: 'At least one attendance update is required.' });
+  }
+
+  try {
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const family = resolveAuthorizedFamilyMembers(req.user || {}, cache.rosterSummary);
+    const canonicalUpdates = [];
+    for (const item of rawUpdates) {
+      const reqName = String(item?.memberName || '').trim();
+      const att = String(item?.attending || '').trim().toUpperCase();
+      if (!reqName || !['Y', 'N', '?'].includes(att)) {
+        return res.status(400).json({ error: 'Each update requires memberName and attending ("Y", "N", or "?").' });
+      }
+      const authorizedMember = family.find((m) => areExactSamePersonName(m.name, reqName));
+      if (!authorizedMember) {
+        return res.status(403).json({
+          error: `Forbidden: "${reqName}" is not part of your authorized household.`,
+        });
+      }
+      canonicalUpdates.push({ memberName: authorizedMember.name, attending: att });
+    }
+
+    getTroopWebHostConfig();
+    const twhRes = await updateFamilyAttendanceInTWH({ eventId, updates: canonicalUpdates });
+
+    const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
+    const nextFamilyAtt = { ...(prevState.familyAttendance || {}) };
+    const nowIso = new Date().toISOString();
+    for (const u of canonicalUpdates) {
+      nextFamilyAtt[getMemberProfileKey(u.memberName)] = {
+        name: u.memberName,
+        attending: u.attending,
+        updatedAt: nowIso,
+      };
+    }
+    await storage.saveEventState(eventId, {
+      ...prevState,
+      eventId: String(eventId),
+      updatedAt: nowIso,
+      familyAttendance: nextFamilyAtt,
+    });
+    cache.carpoolByEventId.delete(String(eventId));
+
+    const user = req.user || {};
+    const actorDisplay = user.displayName || user.name || 'Member';
+    const attText = canonicalUpdates.map((u) => `${toDisplayName(u.memberName)}: ${u.attending}`).join(', ');
+    await storage.appendAuditEntry(eventId, {
+      eventId: String(eventId),
+      entryType: 'attendance',
+      action: 'family_attendance_update',
+      timestamp: nowIso,
+      actor: {
+        userId: user.userId || null,
+        displayName: actorDisplay,
+        authMethod: user.authMethod || 'session',
+      },
+      updates: canonicalUpdates,
+      summary: `${actorDisplay} updated family attendance (${attText})`,
+    }).catch(() => {});
+
+    return res.status(200).json({
+      ok: true,
+      eventId: String(eventId),
+      updated: canonicalUpdates,
+      twh: twhRes,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to update family attendance.' });
+  }
+});
+
 // ============================================================
-// Milestone 3: Site Admin Console Endpoints (canAdmin only)
+// Tools & Settings Console (Role-Scoped Coordinator & Admin)
 // ============================================================
 
-app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
+app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
   try {
-    const [cacheFiles, eventFiles, auditFiles, configFiles, eventSettings, runtimeCfg, secretsStatus] = await Promise.all([
-      storage.listFiles('cache'),
+    const isSiteAdmin = Boolean(req.user?.capabilities?.canAdmin);
+    const [
+      cacheFiles,
+      eventFiles,
+      auditFiles,
+      configFiles,
+      usersFiles,
+      eventSettings,
+      runtimeCfg,
+      secretsStatus,
+      faqsList,
+      jobsState,
+    ] = await Promise.all([
+      isSiteAdmin ? storage.listFiles('cache') : Promise.resolve([]),
       storage.listFiles('events'),
       storage.listFiles('audit'),
-      storage.listFiles('config'),
+      isSiteAdmin ? storage.listFiles('config') : Promise.resolve([]),
+      isSiteAdmin ? storage.listFiles('users') : Promise.resolve([]),
       readEventSettings(),
-      refreshRuntimeConfig(),
-      secretsVault.getPublicStatus(),
+      isSiteAdmin ? refreshRuntimeConfig() : Promise.resolve({ settings: await getAppSettings() }),
+      isSiteAdmin ? secretsVault.getPublicStatus() : Promise.resolve(null),
+      readFaqs().catch(() => DEFAULT_FAQS),
+      readJobsState().catch(() => ({ lastSweepAt: null, sentKeys: {}, history: [] })),
     ]);
-    const appSettings = runtimeCfg.settings;
+    const appSettings = runtimeCfg.settings || DEFAULT_APP_SETTINGS;
+    const branding = getAppBranding(appSettings);
 
     if (!cache.rosterSummary) {
       await hydrateRosterFromStorage().catch(() => null);
@@ -7691,26 +9626,71 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
 
     const upcomingEvents = Array.isArray(cache.events) ? cache.events : [];
     const upcomingIds = new Set(upcomingEvents.map((e) => String(e.id)));
+    const upcomingById = new Map(upcomingEvents.map((e) => [String(e.id), e]));
     const settingsEntries = Object.entries(eventSettings || {}).map(([id, cfg]) => ({
       eventId: id,
       carpoolEnabled: cfg?.carpoolEnabled,
+      pinned: Boolean(cfg?.pinned),
+      pinnedTitle: cfg?.pinnedTitle || '',
       updatedAt: cfg?.updatedAt || null,
       updatedBy: cfg?.updatedBy || null,
       isPastOrMissing: upcomingIds.size > 0 && !upcomingIds.has(String(id)),
     }));
+    const pinnedEvents = settingsEntries
+      .filter((e) => e.pinned)
+      .map((e) => ({
+        eventId: e.eventId,
+        title: e.pinnedTitle || upcomingById.get(e.eventId)?.title || `Event #${e.eventId}`,
+        start: upcomingById.get(e.eventId)?.start || '',
+        pinnedAt: eventSettings[e.eventId]?.pinnedAt || e.updatedAt || null,
+      }));
 
-    return res.json({
-      storage: storage.getStatus(),
+    // Load brief logistics summary for events with saved state files
+    const eventLogisticsById = {};
+    await Promise.all(
+      (eventFiles || [])
+        .map((f) => String(f.path || '').match(/^events\/event-(\d+)-state\.json$/)?.[1])
+        .filter(Boolean)
+        .slice(0, 40)
+        .map(async (evId) => {
+          try {
+            const st = await storage.getEventState(evId);
+            if (st?.logistics) {
+              eventLogisticsById[evId] = normalizeEventLogistics(st.logistics, appSettings.defaultGasCostPerMile);
+            }
+          } catch {
+            // Skip unreadable sidecar
+          }
+        }),
+    );
+
+    const payload = {
+      isSiteAdmin,
+      branding,
       docsBaseUrl: getDocsBaseUrl(),
-      hostEnvSummary: buildHostEnvSummary(),
-      files: {
-        cache: cacheFiles,
-        events: eventFiles,
-        audit: auditFiles,
-        config: configFiles,
+      files: isSiteAdmin
+        ? { cache: cacheFiles, events: eventFiles, audit: auditFiles, config: configFiles, users: usersFiles }
+        : { audit: auditFiles },
+      auditFilesCount: auditFiles.length,
+      pinnedEvents,
+      eventLogisticsById,
+      faqsCount: Array.isArray(faqsList) ? faqsList.length : 0,
+      remindersSummary: {
+        autoEnabled: Boolean(appSettings.enableAutoReminderEmails),
+        lastSweepAt: jobsState.lastSweepAt || null,
+        sentKeysCount: Object.keys(jobsState.sentKeys || {}).length,
       },
-      appSettings,
-      secretsStatus,
+      appSettings: isSiteAdmin
+        ? appSettings
+        : {
+          organizationName: appSettings.organizationName,
+          appName: appSettings.appName,
+          annualMedFormDeadline: appSettings.annualMedFormDeadline,
+          defaultGasCostPerMile: appSettings.defaultGasCostPerMile,
+          defaultDepartureLocation: appSettings.defaultDepartureLocation,
+          eventHorizonDays: appSettings.eventHorizonDays,
+          pastEventGraceDays: appSettings.pastEventGraceDays,
+        },
       rosterCache: {
         hasInMemorySummary: Boolean(summary),
         cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
@@ -7734,18 +9714,26 @@ app.get('/api/admin/overview', requireAdminAuth, async (req, res) => {
         warmedFormsCount: cachedEventForms.size,
       },
       eventSettings: {
-        totalOverrides: settingsEntries.length,
-        prunableCount: settingsEntries.filter((e) => e.isPastOrMissing).length,
+        totalOverrides: settingsEntries.filter((e) => typeof e.carpoolEnabled === 'boolean').length,
+        prunableCount: settingsEntries.filter((e) => e.isPastOrMissing && !e.pinned).length,
         entries: settingsEntries,
       },
-      notifications: notifier.getStatus(appSettings.coordinatorNotifyEmails),
-    });
+    };
+
+    if (isSiteAdmin) {
+      payload.storage = storage.getStatus();
+      payload.hostEnvSummary = buildHostEnvSummary();
+      payload.secretsStatus = secretsStatus;
+      payload.notifications = notifier.getStatus(appSettings.coordinatorNotifyEmails);
+    }
+
+    return res.json(payload);
   } catch (error) {
-    return res.status(500).json({ error: error.message || 'Failed to load admin overview.' });
+    return res.status(500).json({ error: error.message || 'Failed to load console overview.' });
   }
 });
 
-app.get('/api/admin/audit', requireAdminAuth, async (req, res) => {
+app.get('/api/admin/audit', requireCoordinatorAuth, async (req, res) => {
   try {
     const auditFiles = await storage.listFiles('audit');
     const requestedFile = req.query.file ? String(req.query.file).trim() : '';
@@ -7804,7 +9792,7 @@ app.get('/api/admin/audit', requireAdminAuth, async (req, res) => {
   }
 });
 
-app.post('/api/admin/event-settings/prune', requireAdminAuth, async (req, res) => {
+app.post('/api/admin/event-settings/prune', requireCoordinatorAuth, async (req, res) => {
   try {
     let upcomingEvents = Array.isArray(cache.events) ? cache.events : [];
     if (upcomingEvents.length === 0) {
@@ -7828,7 +9816,7 @@ app.post('/api/admin/event-settings/prune', requireAdminAuth, async (req, res) =
     const prunedIds = [];
 
     for (const [id, cfg] of Object.entries(current || {})) {
-      if (upcomingIds.has(String(id))) {
+      if (upcomingIds.has(String(id)) || cfg?.pinned) {
         kept[id] = cfg;
       } else {
         prunedIds.push(id);
@@ -7964,15 +9952,17 @@ app.post('/api/admin/notifications/test', requireAdminAuth, async (req, res) => 
   try {
     const to = req.body?.to || undefined;
     const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const brandName = getAppBranding(appSettings).displayName;
+    const brandEsc = brandName.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const status = notifier.getStatus(appSettings.coordinatorNotifyEmails);
     const recipients = to || (status.coordinatorRecipients?.length ? status.coordinatorRecipients : undefined);
     const result = await notifier.sendEmail({
       to: recipients || process.env.NOTIFY_COORDINATOR_EMAILS || '',
-      subject: '[Troop 402 API] Test Email Notification',
-      text: `This is a test notification from Troop 402 API Admin Console (provider: ${status.provider}).`,
-      html: `<p>This is a <strong>test notification</strong> from Troop 402 API Admin Console (provider: <code>${status.provider}</code>).</p>`,
+      subject: `[${brandName}] Test Email Notification`,
+      text: `This is a test notification from ${brandName} Admin Console (provider: ${status.provider}).`,
+      html: `<p>This is a <strong>test notification</strong> from ${brandEsc} Admin Console (provider: <code>${status.provider}</code>).</p>`,
       threadKey: 'general',
-      threadTopic: 'Troop 402 API Notifications',
+      threadTopic: `${brandName} Notifications`,
     });
     return res.json({ ok: result.delivered, status: notifier.getStatus(appSettings.coordinatorNotifyEmails), result });
   } catch (error) {
@@ -7987,10 +9977,16 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
     cache.adultTrainingMap = null;
     cache.adultTrainingTimestamp = 0;
     cache.carpoolByEventId.clear();
+    cache.eventDetailsByEventId.clear();
+    cache.locationById.clear();
+    cache.eventDocumentsList = null;
+    cache.eventDocumentsTimestamp = 0;
+    cache.twhMemberIdMap = null;
+    cache.twhMemberIdMapTimestamp = 0;
     cachedEventForms.clear();
     invalidateTwhSession();
 
-    const cleared = ['events', 'adultTraining', 'carpool', 'eventFormWarmup', 'twhSession'];
+    const cleared = ['events', 'adultTraining', 'carpool', 'eventDetails', 'eventFormWarmup', 'memberIds', 'twhSession'];
     const refreshed = { roster: null, events: null, adultTraining: null };
 
     if (req.body?.reload !== false) {
@@ -8035,8 +10031,8 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
   }
 });
 
-// Storage & Audit Endpoints (Coordinator-protected)
-app.get('/api/storage/status', requireCoordinatorAuth, (req, res) => {
+// Storage & Backup Sync Endpoints (Site Admin ONLY)
+app.get('/api/storage/status', requireAdminAuth, (req, res) => {
   return res.json({
     storage: storage.getStatus(),
     rosterCache: {
@@ -8049,7 +10045,7 @@ app.get('/api/storage/status', requireCoordinatorAuth, (req, res) => {
   });
 });
 
-app.post('/api/storage/pull', requireCoordinatorAuth, async (req, res) => {
+app.post('/api/storage/pull', requireAdminAuth, async (req, res) => {
   try {
     const paths = Array.isArray(req.body?.paths) ? req.body.paths : null;
     const result = await storage.pullFromGithub(paths);
@@ -8065,7 +10061,7 @@ app.post('/api/storage/pull', requireCoordinatorAuth, async (req, res) => {
   }
 });
 
-app.post('/api/storage/push', requireCoordinatorAuth, async (req, res) => {
+app.post('/api/storage/push', requireAdminAuth, async (req, res) => {
   const { path: relPath, force, message } = req.body || {};
   if (!relPath) {
     return res.status(400).json({ error: 'path is required.' });
@@ -8084,6 +10080,1226 @@ app.post('/api/storage/push', requireCoordinatorAuth, async (req, res) => {
     return res.json(result);
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to push file to GitHub.' });
+  }
+});
+
+// ============================================================
+// Member Home, Notifications, Self-Service Profile, FAQs, Pinning, Logistics & Reminders (v0.3.1-alpha)
+// ============================================================
+
+function resolveRosterMember(membersByName, candidateName) {
+  if (!membersByName || !candidateName) return null;
+  const direct = membersByName.get(String(candidateName).toLowerCase());
+  if (direct) return direct;
+  for (const v of getNameVariations(candidateName)) {
+    if (membersByName.has(v)) return membersByName.get(v);
+  }
+  return null;
+}
+
+function resolveAdultTrainingInfo(trainingMap, memberName) {
+  if (!(trainingMap instanceof Map) || !memberName) return null;
+  const direct = trainingMap.get(String(memberName).trim().toLowerCase());
+  if (direct) return direct;
+  for (const v of getNameVariations(memberName)) {
+    const hit = trainingMap.get(String(v).toLowerCase());
+    if (hit) return hit;
+  }
+  for (const val of trainingMap.values()) {
+    if (val?.name && areExactSamePersonName(val.name, memberName)) {
+      return val;
+    }
+  }
+  return null;
+}
+
+function buildDueReminders({
+  rosterSummary = null,
+  adultTrainingMap = null,
+  appSettings = DEFAULT_APP_SETTINGS,
+  jobsState = { sentKeys: {} },
+  nowDate = new Date(),
+} = {}) {
+  const uniqueMembers = rosterSummary?.membersByName instanceof Map
+    ? Array.from(new Set(rosterSummary.membersByName.values()))
+    : [];
+  const crossRef = rosterSummary?.crossRef || { scoutToParents: new Map() };
+  const trainingMap = adultTrainingMap instanceof Map ? adultTrainingMap : new Map();
+  const sentKeys = (jobsState && jobsState.sentKeys && typeof jobsState.sentKeys === 'object') ? jobsState.sentKeys : {};
+  const dedupeMs = 14 * 86400000;
+  const nowMs = nowDate.getTime();
+  const dueReminders = [];
+  let skippedRecentlySentCount = 0;
+
+  for (const m of uniqueMembers) {
+    if (!m || !m.name) continue;
+    const tInfo = m.isAdult ? resolveAdultTrainingInfo(trainingMap, m.name) : null;
+    const comp = evaluateMemberCompliance(m, {
+      adultTrainingInfo: tInfo,
+      targetDate: nowDate,
+      annualMedFormDeadline: appSettings.annualMedFormDeadline,
+    });
+
+    // Resolve recipient emails: member's own emails, or for Scouts also parent emails via crossRef
+    const recipEmails = new Set();
+    for (const rawE of [m.email, m.email2]) {
+      for (const e of String(rawE || '').split(/[,;\s]+/)) {
+        const clean = e.trim().toLowerCase();
+        if (clean && clean.includes('@')) recipEmails.add(clean);
+      }
+    }
+    if (!m.isAdult && crossRef?.scoutToParents instanceof Map) {
+      for (const sv of getNameVariations(m.name)) {
+        const parents = crossRef.scoutToParents.get(sv);
+        if (Array.isArray(parents)) {
+          for (const p of parents) {
+            for (const e of String(p.email || '').split(/[,;\s]+/)) {
+              const clean = e.trim().toLowerCase();
+              if (clean && clean.includes('@')) recipEmails.add(clean);
+            }
+          }
+          break;
+        }
+      }
+    }
+    if (recipEmails.size === 0) continue;
+
+    const reasons = [];
+    if (comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' || comp.medical.partA.status === 'missing' || comp.medical.partB.status === 'missing') {
+      reasons.push({ category: 'med_forms', label: comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' ? 'Medical Forms Parts A & B expired' : 'Medical Forms Parts A & B missing' });
+    } else if (comp.medical.annualMedDeadlineDue) {
+      reasons.push({ category: 'med_forms', label: `Annual Medical Form renewal due (${comp.medical.annualMedDeadlineLabel})` });
+    }
+    if (comp.bsa.status === 'expired' || comp.bsa.status === 'expiring_soon') {
+      reasons.push({ category: 'bsa_reg', label: comp.bsa.status === 'expired' ? `BSA registration expired (${comp.bsa.expiresAt})` : `BSA registration expiring soon (${comp.bsa.expiresAt})` });
+    }
+    if (m.isAdult && comp.training && comp.training.overall !== 'current') {
+      const gaps = ['syt', 'ab506', 'liveScan']
+        .filter((k) => comp.training[k].status === 'expired' || comp.training[k].status === 'missing')
+        .map((k) => (k === 'syt' ? 'SYT' : k === 'ab506' ? 'AB-506' : 'Live Scan'));
+      if (gaps.length > 0) {
+        reasons.push({ category: 'adult_training', label: `Adult training needed: ${gaps.join(', ')}` });
+      }
+    }
+    if (reasons.length === 0) continue;
+
+    const cats = reasons.map((r) => r.category).sort().join('+');
+    const key = `rem:${cats}:${getMemberProfileKey(m.name)}`;
+    const prevSent = sentKeys[key];
+    const prevTs = prevSent?.sentAt ? Date.parse(prevSent.sentAt) : (typeof prevSent === 'string' ? Date.parse(prevSent) : 0);
+    if (prevTs && nowMs - prevTs < dedupeMs) {
+      skippedRecentlySentCount += 1;
+      continue;
+    }
+
+    dueReminders.push({
+      key,
+      memberName: m.name,
+      displayName: m.displayName || toDisplayName(m.name),
+      isAdult: Boolean(m.isAdult),
+      recipients: Array.from(recipEmails),
+      reasons,
+      summary: reasons.map((r) => r.label).join('; '),
+    });
+  }
+
+  return { dueReminders, skippedRecentlySentCount };
+}
+
+async function runReminderSweep({ source = 'manual', keys = null, dryRun = false, actor = null, req = null } = {}) {
+  const [appSettings, jobsState] = await Promise.all([
+    getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+    readJobsState(),
+  ]);
+  const branding = getAppBranding(appSettings);
+
+  if (!cache.rosterSummary) {
+    await hydrateRosterFromStorage().catch(() => null);
+  }
+  const hasTrainingInCache = cache.adultTrainingMap instanceof Map && cache.adultTrainingMap.size > 0;
+  const isTrainingFresh = hasTrainingInCache && (Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs);
+  if (!isTrainingFresh) {
+    try {
+      getTroopWebHostConfig();
+      await getAdultTrainingData(false);
+    } catch {
+      // Best-effort offline/test safety
+    }
+  }
+  const summary = cache.rosterSummary;
+  const trainingMap = cache.adultTrainingMap || new Map();
+
+  const { dueReminders, skippedRecentlySentCount } = buildDueReminders({
+    rosterSummary: summary,
+    adultTrainingMap: trainingMap,
+    appSettings,
+    jobsState,
+  });
+
+  const targetList = Array.isArray(keys) && keys.length > 0
+    ? dueReminders.filter((r) => keys.includes(r.key))
+    : dueReminders;
+
+  const emailStatus = notifier.getStatus(appSettings.coordinatorNotifyEmails);
+  if (dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      autoEnabled: Boolean(appSettings.enableAutoReminderEmails),
+      emailEnabled: Boolean(emailStatus.emailEnabled),
+      provider: emailStatus.provider,
+      lastSweepAt: jobsState.lastSweepAt || null,
+      dueCount: targetList.length,
+      skippedRecentlySentCount,
+      dueReminders: targetList,
+      history: jobsState.history || [],
+    };
+  }
+
+  const baseUrl = getRequestBaseUrl(req, appSettings);
+  const homeLink = baseUrl ? `${baseUrl}/` : '/';
+  const nowIso = new Date().toISOString();
+  let sentCount = 0;
+  let failedCount = 0;
+  const errors = [];
+
+  for (const rem of targetList) {
+    const bulletLines = rem.reasons.map((r) => `  - ${r.label}`).join('\n');
+    const htmlBullets = rem.reasons.map((r) => `<li>${escapeHtml(r.label)}</li>`).join('');
+    const sendRes = await notifier.sendEmail({
+      to: rem.recipients,
+      subject: `[${branding.displayName}] Compliance Update Needed for ${rem.displayName}`,
+      text: [
+        `Hello,`,
+        '',
+        `The following troop compliance items for ${rem.displayName} need attention:`,
+        bulletLines,
+        '',
+        `View your Compliance Hub and update details on ${branding.displayName}: ${homeLink}`,
+      ].join('\n'),
+      html: `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:520px;">
+          <h2 style="margin:0 0 10px;color:#1e3a8a;">${escapeHtml(branding.displayName)} — Compliance Reminder</h2>
+          <p style="margin:0 0 10px;">The following compliance items for <strong>${escapeHtml(rem.displayName)}</strong> need attention:</p>
+          <ul>${htmlBullets}</ul>
+          ${baseUrl ? `<p style="margin-top:14px;"><a href="${escapeHtml(homeLink)}">Open Compliance Hub &rarr;</a></p>` : ''}
+        </div>
+      `.trim(),
+      threadKey: 'general',
+      threadTopic: `${branding.displayName} Compliance Reminders`,
+    });
+    if (sendRes?.delivered) {
+      sentCount += 1;
+      jobsState.sentKeys[rem.key] = {
+        sentAt: nowIso,
+        memberName: rem.memberName,
+        recipients: rem.recipients,
+        summary: rem.summary,
+      };
+    } else {
+      failedCount += 1;
+      if (sendRes?.error || sendRes?.skippedReason) {
+        errors.push(`${rem.displayName}: ${sendRes.error || sendRes.skippedReason}`);
+      }
+    }
+  }
+
+  jobsState.lastSweepAt = nowIso;
+  jobsState.lastRunSource = source;
+  jobsState.history = [
+    ...(Array.isArray(jobsState.history) ? jobsState.history : []),
+    {
+      at: nowIso,
+      source,
+      actor: actor?.displayName || actor?.name || (source === 'opportunistic' ? 'Auto-Sweeper' : 'Coordinator'),
+      attempted: targetList.length,
+      sent: sentCount,
+      failed: failedCount,
+    },
+  ].slice(-30);
+  await saveJobsState(jobsState);
+
+  if (sentCount > 0 || source === 'manual') {
+    const actorName = actor?.displayName || actor?.name || (source === 'opportunistic' ? 'Auto-Sweeper' : 'Coordinator');
+    storage.appendAuditEntry('event-settings', {
+      eventId: 'reminders',
+      entryType: 'reminder',
+      action: 'compliance_reminder_sweep',
+      timestamp: nowIso,
+      actor: {
+        userId: actor?.userId || null,
+        displayName: actorName,
+        authMethod: actor?.authMethod || source,
+      },
+      sentCount,
+      failedCount,
+      attemptedCount: targetList.length,
+      summary: `${actorName} ran ${source} reminder sweep: sent ${sentCount} of ${targetList.length} due reminder(s)`,
+    }).catch(() => {});
+  }
+
+  return {
+    ok: true,
+    dryRun: false,
+    sentCount,
+    failedCount,
+    attemptedCount: targetList.length,
+    errors,
+    lastSweepAt: jobsState.lastSweepAt,
+  };
+}
+
+app.get('/api/home', requireUserAuth, async (req, res) => {
+  try {
+    const [appSettings, profilesDoc, faqs, eventSettings, sidecarIds] = await Promise.all([
+      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+      readMemberProfiles().catch(() => ({ members: {} })),
+      readFaqs().catch(() => DEFAULT_FAQS),
+      readEventSettings().catch(() => ({})),
+      storage.listEventStateIds().catch(() => new Set()),
+    ]);
+    const branding = getAppBranding(appSettings);
+
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+      if (!cache.rosterSummary) {
+        try {
+          getTroopWebHostConfig();
+          await getRosterData(false);
+        } catch {
+          // Best-effort offline/test safety
+        }
+      }
+    }
+    const hasTrainingInCache = cache.adultTrainingMap instanceof Map && cache.adultTrainingMap.size > 0;
+    const isTrainingFresh = hasTrainingInCache && (Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs);
+    if (!isTrainingFresh) {
+      try {
+        getTroopWebHostConfig();
+        await getAdultTrainingData(false);
+      } catch {
+        // Best-effort offline/test safety
+      }
+    }
+    const rosterSummary = cache.rosterSummary;
+    const membersByName = rosterSummary?.membersByName || new Map();
+    const trainingMap = cache.adultTrainingMap || new Map();
+    const crossRef = rosterSummary?.crossRef || { adultToScouts: new Map(), scoutToParents: new Map() };
+
+    const user = req.user || {};
+    const myName = String(user.name || user.displayName || '').trim();
+    const isAdult = Boolean(user.isAdult);
+    const selfRoster = resolveRosterMember(membersByName, myName) || {
+      name: myName,
+      displayName: user.displayName || myName,
+      isAdult,
+      email: user.verifiedEmail || '',
+    };
+    const selfProfile = getMemberProfileEntry(profilesDoc, selfRoster.name || myName);
+
+    const familyRecords = [];
+    const buildMemberView = (mInfo, isSelf) => {
+      const mProf = isSelf ? selfProfile : getMemberProfileEntry(profilesDoc, mInfo.name);
+      const tInfo = mInfo.isAdult ? resolveAdultTrainingInfo(trainingMap, mInfo.name) : null;
+      const compliance = evaluateMemberCompliance(mInfo, {
+        adultTrainingInfo: tInfo,
+        targetDate: new Date(),
+        annualMedFormDeadline: appSettings.annualMedFormDeadline,
+      });
+      return {
+        name: mInfo.name,
+        displayName: mInfo.displayName || toDisplayName(mInfo.name),
+        isAdult: Boolean(mInfo.isAdult),
+        isSelf,
+        patrol: mInfo.patrol || '',
+        rank: mInfo.rank || '',
+        age: mInfo.age || '',
+        leadership: mInfo.leadership || '',
+        contact: {
+          cellPhone: mInfo.cellPhone || '',
+          homePhone: mInfo.homePhone || '',
+          workPhone: mInfo.workPhone || '',
+          phone: mInfo.phone || '',
+          email: mInfo.email || '',
+          email2: mInfo.email2 || '',
+          address: mInfo.address || '',
+          mailingAddress: mInfo.mailingAddress || '',
+          city: mInfo.city || '',
+          vehicle: mInfo.vehicle || '',
+          seatBelts: mInfo.seatBelts || 0,
+          licensePlate: mInfo.licensePlate || '',
+          allergies: mInfo.allergies || '',
+          dietary: mInfo.dietary || '',
+          emergencyContact1: mInfo.emergencyContact1 || '',
+          emergencyContact1Phone: mInfo.emergencyContact1Phone || '',
+          emergencyContact2: mInfo.emergencyContact2 || '',
+          emergencyContact2Phone: mInfo.emergencyContact2Phone || '',
+        },
+        profile: {
+          venmoShareConsent: Boolean(mProf.venmoShareConsent),
+          venmoHandle: mProf.venmoShareConsent ? mProf.venmoHandle : '',
+          boosterStatus: mProf.boosterStatus || '',
+        },
+        compliance,
+      };
+    };
+
+    familyRecords.push(buildMemberView({ ...selfRoster, isAdult }, true));
+
+    const scoutNamesSet = new Set();
+    if (!isAdult && myName) {
+      scoutNamesSet.add(getMemberProfileKey(myName));
+    }
+    if (isAdult) {
+      const linked = Array.isArray(user.relatedScouts) ? user.relatedScouts : [];
+      const fromCrossRef = [];
+      for (const v of getNameVariations(myName)) {
+        const list = crossRef.adultToScouts?.get(v);
+        if (Array.isArray(list) && list.length > 0) {
+          fromCrossRef.push(...list);
+          break;
+        }
+      }
+      const combinedScouts = [...linked, ...fromCrossRef];
+      const seenScoutKeys = new Set();
+      for (const sc of combinedScouts) {
+        const sName = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
+        const key = getMemberProfileKey(sName);
+        if (!key || seenScoutKeys.has(key)) continue;
+        seenScoutKeys.add(key);
+        scoutNamesSet.add(key);
+        const sRoster = resolveRosterMember(membersByName, sName) || {
+          name: sName,
+          displayName: sc?.displayName || toDisplayName(sName),
+          isAdult: false,
+          patrol: sc?.patrol || '',
+          rank: sc?.rank || '',
+          age: sc?.age || '',
+          phone: sc?.phone || '',
+          email: sc?.email || '',
+        };
+        familyRecords.push(buildMemberView({ ...sRoster, isAdult: false }, false));
+      }
+    }
+
+    // Build events + primary event spotlight + Tier 1/2 notifications
+    let upcomingEvents = Array.isArray(cache.events) ? cache.events : [];
+    if (upcomingEvents.length === 0) {
+      try {
+        getTroopWebHostConfig();
+        upcomingEvents = await fetchUpcomingEvents({ days: appSettings.eventHorizonDays, pastEventGraceDays: appSettings.pastEventGraceDays });
+      } catch {
+        upcomingEvents = [];
+      }
+    }
+    const enrichedEvents = enrichEventsWithCarpoolSettings(upcomingEvents, eventSettings);
+    const carpoolEvents = enrichedEvents.filter((ev) => Boolean(ev.isCarpoolCandidate));
+
+    // Read any existing sidecars/cached carpool for upcoming carpool events (non-blocking)
+    const stateByEventId = new Map();
+    await Promise.all(
+      carpoolEvents
+        .filter((ev) => sidecarIds.has(String(ev.id)))
+        .slice(0, 20)
+        .map(async (ev) => {
+          const st = await storage.getEventState(ev.id).catch(() => null);
+          if (st) stateByEventId.set(String(ev.id), st);
+        }),
+    );
+
+    const notifications = [];
+    // Tier 1 (Sticky / Non-dismissable compliance & missing contact notifications)
+    for (const member of familyRecords) {
+      const comp = member.compliance;
+      const who = member.isSelf ? 'Your' : `${member.displayName}'s`;
+      if (comp.bsa.status === 'expired' || comp.bsa.status === 'missing') {
+        notifications.push({
+          id: `comp:bsa:${getMemberProfileKey(member.name)}`,
+          tier: 1,
+          dismissable: false,
+          severity: 'danger',
+          category: 'BSA Registration',
+          memberName: member.displayName,
+          title: comp.bsa.status === 'expired'
+            ? `${who} BSA registration expired${comp.bsa.expiresAt ? ` (${comp.bsa.expiresAt})` : ''}`
+            : `${who} BSA registration date is missing`,
+          detail: 'Required for all outings and carpools.',
+          actionLabel: 'Read more',
+          actionHref: '#complianceSection',
+        });
+      }
+      if (comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' || comp.medical.partA.status === 'missing' || comp.medical.partB.status === 'missing') {
+        const expDate = comp.medical.partA.expiresAt || comp.medical.partB.expiresAt;
+        notifications.push({
+          id: `comp:med:${getMemberProfileKey(member.name)}`,
+          tier: 1,
+          dismissable: false,
+          severity: 'danger',
+          category: 'Medical Forms',
+          memberName: member.displayName,
+          title: (comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired')
+            ? `${who} Medical Forms A & B expired${expDate ? ` (${expDate})` : ''}`
+            : `${who} Medical Forms A & B are missing`,
+          detail: 'Must be valid through the end of every attended event.',
+          actionLabel: 'Read more',
+          actionHref: '/faq.html#annual-medical-forms',
+        });
+      } else if (comp.medical.annualMedDeadlineDue) {
+        notifications.push({
+          id: `comp:med-deadline:${getMemberProfileKey(member.name)}`,
+          tier: 1,
+          dismissable: false,
+          severity: 'warning',
+          category: 'Medical Deadline',
+          memberName: member.displayName,
+          title: `${who} annual Medical Forms renewal is due by ${comp.medical.annualMedDeadlineLabel}`,
+          detail: 'Submit updated Parts A & B before the deadline.',
+          actionLabel: 'Read more',
+          actionHref: '/faq.html#annual-medical-forms',
+        });
+      }
+      if (member.isAdult && comp.training) {
+        for (const [tk, label] of [['syt', 'SYT (Safeguarding Youth)'], ['ab506', 'CA AB-506 Training'], ['liveScan', 'DOJ Live Scan']]) {
+          const item = comp.training[tk];
+          if (item && (item.status === 'expired' || item.status === 'missing')) {
+            notifications.push({
+              id: `comp:${tk}:${getMemberProfileKey(member.name)}`,
+              tier: 1,
+              dismissable: false,
+              severity: 'danger',
+              category: 'Adult Safety',
+              memberName: member.displayName,
+              title: `${who} ${label} is ${item.status}${item.expiresAt ? ` (${item.expiresAt})` : ''}`,
+              detail: 'Required for all adult leaders and carpool drivers.',
+              actionLabel: 'Read more',
+              actionHref: '/faq.html#adult-driver-training',
+            });
+          }
+        }
+      }
+      if (comp.contact.missingPhone || comp.contact.missingEmail) {
+        const missingList = [comp.contact.missingPhone ? 'phone number' : '', comp.contact.missingEmail ? 'email' : ''].filter(Boolean);
+        const missingParts = missingList.join(' & ');
+        const missingVerb = missingList.length > 1 ? 'are' : 'is';
+        notifications.push({
+          id: `comp:contact:${getMemberProfileKey(member.name)}`,
+          tier: 1,
+          dismissable: false,
+          severity: 'warning',
+          category: 'Contact Info',
+          memberName: member.displayName,
+          title: `${who} ${missingParts} ${missingVerb} missing on troop roster`,
+          detail: 'Add emergency contact details in your profile.',
+          actionLabel: isAdult ? 'Update profile' : 'View profile',
+          actionHref: '#profileSection',
+        });
+      }
+    }
+
+    // Non-dismissable troop announcement for California Child Seat Belt Law (AB 435)
+    notifications.push({
+      id: 'announce:ca-ab-435',
+      tier: 1,
+      type: 'announcement',
+      dismissable: false,
+      severity: 'announcement',
+      category: 'Announcement',
+      title: '🚗 California Child Seat Belt Law (AB 435)',
+      detail: 'Starting Jan 1, 2027, scouts ages 8–15 must pass the 5-Step Fit Test or use a booster seat.',
+      actionLabel: 'Review 5-Step Guide',
+      actionHref: '/seatbelt-law.html',
+    });
+
+    // Tier 2 (Dismissable, Audited): Immediate Venmo prompt when Scout rides in an opted-in driver's car
+    const dismissedMap = selfProfile.dismissedNotifications || {};
+    let drivingFirstEvent = null;
+    let signedUpFirstEvent = null;
+
+    for (const ev of carpoolEvents) {
+      const evId = String(ev.id);
+      const cachedCarpool = cache.carpoolByEventId.get(evId)?.data || null;
+      const sidecarState = stateByEventId.get(evId) || null;
+      const evLogistics = normalizeEventLogistics(
+        sidecarState?.logistics || cachedCarpool?.logistics || {},
+        appSettings.defaultGasCostPerMile,
+      );
+
+      // Check driver/signed-up priority for primaryEvent spotlight
+      const mySidecar = findMatchingDriverSidecar(sidecarState, myName);
+      const myCachedDriver = cachedCarpool?.drivers?.find((d) => areExactSamePersonName(d.name, myName)) || null;
+      const isDrivingEv = Boolean(
+        (mySidecar && !/^not\s*driving$/i.test(mySidecar.drivingToFrom || '') && Number(mySidecar.passengerSeats) > 0)
+        || (myCachedDriver && Number(myCachedDriver.seats) > 0 && myCachedDriver.attending === 'Y'),
+      );
+      if (isDrivingEv && !drivingFirstEvent) {
+        drivingFirstEvent = { ...ev, isDriving: true, isSignedUp: true, logistics: evLogistics };
+      }
+
+      // Check scout assignments across cached carpool drivers + sidecar drivers
+      const candidateDrivers = [];
+      if (Array.isArray(cachedCarpool?.drivers)) {
+        for (const d of cachedCarpool.drivers) {
+          candidateDrivers.push({
+            name: d.name,
+            phone: cleanAndDedupePhones(d.cellPhone || d.phone || ''),
+            toRiders: (d.claimedScoutsTo || []).map((r) => (typeof r === 'string' ? r : r?.name)),
+            fromRiders: (d.claimedScoutsFrom || []).map((r) => (typeof r === 'string' ? r : r?.name)),
+          });
+        }
+      }
+      if (sidecarState?.drivers && typeof sidecarState.drivers === 'object') {
+        for (const [dName, dSide] of Object.entries(sidecarState.drivers)) {
+          if (candidateDrivers.some((x) => areExactSamePersonName(x.name, dName))) continue;
+          candidateDrivers.push({
+            name: dName,
+            phone: '',
+            toRiders: Array.isArray(dSide.toRiders) ? dSide.toRiders : [],
+            fromRiders: Array.isArray(dSide.fromRiders) ? dSide.fromRiders : [],
+          });
+        }
+      }
+
+      for (const drv of candidateDrivers) {
+        const drvProf = getMemberProfileEntry(profilesDoc, drv.name);
+        const rosterDrv = resolveRosterMember(membersByName, drv.name);
+        const driverPhone = cleanAndDedupePhones(
+          drv.phone || rosterDrv?.cellPhone || rosterDrv?.phone || rosterDrv?.homePhone || '',
+        ).split(' / ')[0].trim();
+        const drvKey = getMemberProfileKey(drv.name);
+        const isSelfDriver = Boolean(myName && areExactSamePersonName(drv.name, myName));
+        const allRiders = [...(drv.toRiders || []), ...(drv.fromRiders || [])].filter(Boolean);
+        for (const rName of allRiders) {
+          const rKey = getMemberProfileKey(rName);
+          if (!scoutNamesSet.has(rKey)) continue;
+          if (!signedUpFirstEvent) {
+            signedUpFirstEvent = { ...ev, isDriving: false, isSignedUp: true, logistics: evLogistics };
+          }
+          if (isSelfDriver) continue;
+          const hasVenmo = Boolean(drvProf.venmoShareConsent && drvProf.venmoHandle);
+          const notifKey = hasVenmo ? `venmo:${evId}:${drvKey}:${rKey}` : `ride:${evId}:${drvKey}:${rKey}`;
+          if (dismissedMap[notifKey]) continue;
+          if (notifications.some((n) => n.id === notifKey)) continue;
+          const drvDisplay = toDisplayName(drv.name);
+          const scoutRec = familyRecords.find((f) => getMemberProfileKey(f.name) === rKey);
+          const scoutDisplay = scoutRec ? scoutRec.displayName : toDisplayName(rName);
+          const cleanHandle = hasVenmo ? drvProf.venmoHandle.replace(/^@/, '') : '';
+          const legs = [];
+          if ((drv.toRiders || []).some((x) => getMemberProfileKey(x) === rKey)) legs.push('TO');
+          if ((drv.fromRiders || []).some((x) => getMemberProfileKey(x) === rKey)) legs.push('FROM');
+          const detailParts = [];
+          if (driverPhone) detailParts.push(`Phone: ${driverPhone}`);
+          if (hasVenmo) {
+            detailParts.push(`Driver Venmo for gas share: ${drvProf.venmoHandle}`);
+            if (evLogistics.computedGasCost) {
+              detailParts.push(`Est. round-trip vehicle gas ~$${evLogistics.computedGasCost.toFixed(2)}`);
+            }
+          }
+          notifications.push({
+            id: notifKey,
+            tier: 2,
+            dismissable: true,
+            type: hasVenmo ? 'venmo' : 'ride',
+            severity: 'info',
+            category: hasVenmo ? 'Gas Share' : 'Carpool Ride',
+            eventId: evId,
+            eventTitle: ev.title,
+            driverName: drvDisplay,
+            driverPhone,
+            scoutName: scoutDisplay,
+            venmoHandle: hasVenmo ? drvProf.venmoHandle : '',
+            venmoUrl: hasVenmo ? `https://venmo.com/u/${encodeURIComponent(cleanHandle)}` : '',
+            estimatedGasCost: evLogistics.computedGasCost,
+            title: `${scoutDisplay} is riding with ${drvDisplay} (${legs.join(' & ')}): ${ev.title}`,
+            detail: detailParts.length ? `${detailParts.join(' • ')}.` : '',
+          });
+        }
+      }
+    }
+
+    let primaryEvent = drivingFirstEvent || signedUpFirstEvent || (carpoolEvents[0]
+      ? {
+        ...carpoolEvents[0],
+        isDriving: false,
+        isSignedUp: false,
+        logistics: normalizeEventLogistics(stateByEventId.get(String(carpoolEvents[0].id))?.logistics || {}, appSettings.defaultGasCostPerMile),
+      }
+      : null);
+
+    if (primaryEvent && stateByEventId.has(String(primaryEvent.id)) && myName) {
+      const sc = findMatchingDriverSidecar(stateByEventId.get(String(primaryEvent.id)), myName);
+      if (sc) {
+        const { myCar } = buildCanonicalMyCarSummary({
+          myDriver: null,
+          myAdult: null,
+          mySidecar: sc,
+          eventMeta: primaryEvent,
+          nameMap: {},
+          defaultDepartureLocation: appSettings.defaultDepartureLocation,
+        });
+        primaryEvent = { ...primaryEvent, myCar };
+      }
+    }
+
+    if (!isTestEnvironment && primaryEvent?.id) {
+      try {
+        getTroopWebHostConfig();
+        const evKey = String(primaryEvent.id);
+        const existing = cache.carpoolByEventId.get(evKey);
+        const isFresh = Boolean(existing?.timestamp && cache.carpoolTtlMs > 0 && Date.now() - existing.timestamp < cache.carpoolTtlMs);
+        if (!isFresh) {
+          const canSeeComp = Boolean(req.user?.capabilities?.canCoordinate || req.user?.capabilities?.canAdmin);
+          fetchEventCarpoolDetails({
+            eventId: evKey,
+            forceRefresh: false,
+            skipTraining: !canSeeComp,
+            includeDetails: false,
+          }).catch(() => {});
+        }
+      } catch {
+        // Ignore when TWH credentials are unconfigured
+      }
+    }
+
+    const pinnedFaqs = (faqs || []).filter((f) => f.pinned).slice(0, 4);
+
+    return res.json({
+      branding,
+      member: familyRecords[0],
+      canSelfEdit: isAdult,
+      familyCompliance: familyRecords,
+      notifications,
+      primaryEvent,
+      pinnedFaqs,
+      eventsCount: carpoolEvents.length,
+      allEventsCount: enrichedEvents.length,
+      annualMedFormDeadline: appSettings.annualMedFormDeadline || '',
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to load member home overview.' });
+  }
+});
+
+app.post('/api/notifications/dismiss', requireUserAuth, async (req, res) => {
+  try {
+    const key = String(req.body?.key || '').trim();
+    const summary = String(req.body?.summary || '').trim().slice(0, 240);
+    if (!key) {
+      return res.status(400).json({ error: 'Notification key is required.' });
+    }
+    if (!key.startsWith('venmo:') && !key.startsWith('ride:')) {
+      return res.status(400).json({
+        error: 'Sticky compliance alerts and announcements cannot be dismissed — compliance clears automatically once resolved in TroopWebHost.',
+      });
+    }
+
+    const actorName = String(req.user?.name || req.user?.displayName || '').trim();
+    const nowIso = new Date().toISOString();
+    const updated = await updateMemberProfileEntry({
+      memberName: actorName,
+      patch: {
+        dismissedNotifications: {
+          [key]: {
+            dismissedAt: nowIso,
+            actorName: req.user?.displayName || actorName,
+            actorUserId: req.user?.userId || null,
+            summary,
+          },
+        },
+      },
+      actor: req.user,
+    });
+
+    storage.appendAuditEntry('member-profiles', {
+      eventId: 'member-profiles',
+      entryType: 'notification_dismiss',
+      action: 'dismiss_notification',
+      timestamp: nowIso,
+      actor: {
+        userId: req.user?.userId || null,
+        displayName: req.user?.displayName || actorName,
+        authMethod: req.user?.authMethod || 'session',
+      },
+      notificationKey: key,
+      summary: `${req.user?.displayName || actorName} marked / dismissed Venmo prompt (${key})${summary ? `: ${summary}` : ''}`,
+    }).catch(() => {});
+
+    return res.json({
+      ok: true,
+      key,
+      dismissedAt: nowIso,
+      dismissedCount: Object.keys(updated.dismissedNotifications || {}).length,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to dismiss notification.' });
+  }
+});
+
+app.post('/api/me/profile', requireUserAuth, async (req, res) => {
+  try {
+    const user = req.user || {};
+    const myName = String(user.name || user.displayName || '').trim();
+    const isAdult = Boolean(user.isAdult);
+    const body = (req.body && typeof req.body === 'object') ? req.body : {};
+    const requestedTarget = String(body.targetMemberName || myName).trim();
+
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const membersByName = cache.rosterSummary?.membersByName || new Map();
+    const crossRef = cache.rosterSummary?.crossRef || { adultToScouts: new Map() };
+
+    let isTargetSelf = areExactSamePersonName(requestedTarget, myName);
+    let targetIsAdult = isAdult;
+    let resolvedTargetName = myName;
+
+    if (!isTargetSelf) {
+      if (!isAdult) {
+        return res.status(403).json({ error: 'Forbidden: You may only edit your own profile.' });
+      }
+      const linked = Array.isArray(user.relatedScouts) ? [...user.relatedScouts] : [];
+      for (const v of getNameVariations(myName)) {
+        const list = crossRef.adultToScouts?.get(v);
+        if (Array.isArray(list)) linked.push(...list);
+      }
+      const matchedScout = linked.find((sc) => {
+        const nm = typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || '');
+        return areExactSamePersonName(nm, requestedTarget);
+      });
+      if (!matchedScout) {
+        return res.status(403).json({ error: 'Forbidden: Target member is not your linked scout.' });
+      }
+      resolvedTargetName = typeof matchedScout === 'string' ? matchedScout : (matchedScout.name || requestedTarget);
+      targetIsAdult = false;
+    } else {
+      const rosterSelf = resolveRosterMember(membersByName, myName);
+      if (rosterSelf?.name) resolvedTargetName = rosterSelf.name;
+    }
+
+    const profilePatch = {};
+    if (body.venmoShareConsent !== undefined) {
+      if (!isTargetSelf || !isAdult) {
+        return res.status(403).json({ error: 'Venmo reimbursement sharing applies only to adult driver profiles.' });
+      }
+      profilePatch.venmoShareConsent = Boolean(body.venmoShareConsent);
+      profilePatch.venmoHandle = profilePatch.venmoShareConsent ? String(body.venmoHandle || '').trim() : '';
+    } else if (body.venmoHandle !== undefined && isTargetSelf && isAdult) {
+      profilePatch.venmoHandle = String(body.venmoHandle || '').trim();
+    }
+    if (body.boosterStatus !== undefined) {
+      if (targetIsAdult) {
+        return res.status(400).json({ error: 'CA AB 435 booster status applies to scout profiles.' });
+      }
+      profilePatch.boosterStatus = String(body.boosterStatus || '').trim();
+    }
+
+    let savedProfile = null;
+    if (Object.keys(profilePatch).length > 0) {
+      savedProfile = await updateMemberProfileEntry({
+        memberName: resolvedTargetName,
+        patch: profilePatch,
+        actor: user,
+      });
+    }
+
+    const twhUpdates = (body.twhUpdates && typeof body.twhUpdates === 'object' && !Array.isArray(body.twhUpdates))
+      ? body.twhUpdates
+      : null;
+    let twhResult = null;
+    if (twhUpdates && Object.keys(twhUpdates).length > 0) {
+      if (!isAdult) {
+        return res.status(403).json({ error: 'Scouts cannot edit TroopWebHost records directly. Ask a parent/guardian.' });
+      }
+      if (twhUpdates.email !== undefined || twhUpdates.email2 !== undefined) {
+        return res.status(400).json({
+          error: 'Email addresses cannot be edited directly. Use "Request Email Change" to notify a coordinator.',
+        });
+      }
+      twhResult = await updateMemberProfileInTWH({
+        memberName: resolvedTargetName,
+        isAdult: targetIsAdult,
+        updates: twhUpdates,
+      });
+    }
+
+    if ((twhResult && twhResult.changedFields?.length > 0) || Object.keys(profilePatch).length > 0) {
+      if (twhResult && twhResult.changedFields?.length > 0) {
+        cache.carpoolByEventId.clear();
+      } else if (savedProfile) {
+        for (const entry of cache.carpoolByEventId.values()) {
+          const data = entry?.data;
+          if (!data) continue;
+          if (Array.isArray(data.drivers)) {
+            for (const d of data.drivers) {
+              if (areExactSamePersonName(d.name, resolvedTargetName)) {
+                d.venmoShareConsent = savedProfile.venmoShareConsent;
+                d.venmoHandle = savedProfile.venmoShareConsent ? savedProfile.venmoHandle : '';
+              }
+            }
+          }
+          if (Array.isArray(data.scouts)) {
+            for (const s of data.scouts) {
+              if (areExactSamePersonName(s.name, resolvedTargetName)) {
+                s.boosterStatus = savedProfile.boosterStatus || '';
+              }
+            }
+          }
+        }
+      }
+      const actorDisplay = user.displayName || myName;
+      const details = [];
+      if (twhResult?.changedFields?.length) details.push(`TWH fields: ${twhResult.changedFields.join(', ')}`);
+      if (profilePatch.venmoShareConsent !== undefined) details.push(`Venmo consent: ${profilePatch.venmoShareConsent ? 'opted in' : 'opted out'}`);
+      if (profilePatch.boosterStatus !== undefined) details.push(`Booster: ${profilePatch.boosterStatus || 'unset'}`);
+      storage.appendAuditEntry('member-profiles', {
+        eventId: 'member-profiles',
+        entryType: 'profile',
+        action: 'member_profile_update',
+        timestamp: new Date().toISOString(),
+        actor: {
+          userId: user.userId || null,
+          displayName: actorDisplay,
+          authMethod: user.authMethod || 'session',
+        },
+        targetMember: resolvedTargetName,
+        changedFields: twhResult?.changedFields || [],
+        summary: `${actorDisplay} updated profile for ${toDisplayName(resolvedTargetName)} (${details.join('; ')})`,
+      }).catch(() => {});
+    }
+
+    return res.json({
+      ok: true,
+      targetMember: resolvedTargetName,
+      profile: savedProfile,
+      twh: twhResult,
+    });
+  } catch (error) {
+    const status = /Email addresses cannot/i.test(error.message || '') ? 400 : 500;
+    return res.status(status).json({ error: error.message || 'Failed to update profile.' });
+  }
+});
+
+app.post('/api/me/email-change-request', requireUserAuth, async (req, res) => {
+  try {
+    const user = req.user || {};
+    const myName = String(user.name || user.displayName || '').trim();
+    const targetMemberName = String(req.body?.targetMemberName || myName).trim();
+    const requestedEmail = String(req.body?.requestedEmail || '').trim().toLowerCase();
+    const reason = String(req.body?.reason || '').trim().slice(0, 400);
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail)) {
+      return res.status(400).json({ error: 'A valid new email address is required.' });
+    }
+
+    const isSelf = areExactSamePersonName(targetMemberName, myName);
+    if (!isSelf) {
+      const linked = Array.isArray(user.relatedScouts) ? user.relatedScouts : [];
+      const matched = user.isAdult && linked.some((sc) => areExactSamePersonName(typeof sc === 'string' ? sc : (sc?.name || ''), targetMemberName));
+      if (!matched) {
+        return res.status(403).json({ error: 'Forbidden: Target member must be yourself or your linked scout.' });
+      }
+    }
+
+    const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const branding = getAppBranding(appSettings);
+    const status = notifier.getStatus(appSettings.coordinatorNotifyEmails);
+    const recipients = status.coordinatorRecipients?.length ? status.coordinatorRecipients : parseEmailList(process.env.NOTIFY_COORDINATOR_EMAILS || '');
+    const ownerEmail = appSettings.notifyOwnerOnAdminEmails ? getOwnerEmail() : '';
+    const allRecips = Array.from(new Set([...recipients, ...(ownerEmail ? [ownerEmail] : [])]));
+
+    const actorDisplay = user.displayName || myName;
+    const targetDisplay = toDisplayName(targetMemberName);
+    const nowIso = new Date().toISOString();
+
+    let sendRes = { delivered: false, provider: 'in-app' };
+    if (allRecips.length > 0) {
+      sendRes = await notifier.sendEmail({
+        to: allRecips,
+        subject: `[${branding.displayName}] Email Change Request: ${targetDisplay}`,
+        text: [
+          `${actorDisplay} requested an email address update in TroopWebHost for ${targetDisplay}.`,
+          '',
+          `Requested New Email: ${requestedEmail}`,
+          reason ? `Notes: ${reason}` : '',
+          '',
+          `Submitted at ${nowIso}`,
+        ].filter(Boolean).join('\n'),
+        html: `
+          <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
+            <h2 style="margin:0 0 10px;color:#1e3a8a;">✉️ Email Change Request</h2>
+            <p><strong>${escapeHtml(actorDisplay)}</strong> requested a TroopWebHost email update for <strong>${escapeHtml(targetDisplay)}</strong>.</p>
+            <p><strong>Requested Email:</strong> <code>${escapeHtml(requestedEmail)}</code></p>
+            ${reason ? `<p><strong>Notes:</strong> ${escapeHtml(reason)}</p>` : ''}
+          </div>
+        `.trim(),
+        threadKey: 'general',
+        threadTopic: `${branding.displayName} Admin Requests`,
+      });
+    }
+
+    await storage.appendAuditEntry('member-profiles', {
+      eventId: 'member-profiles',
+      entryType: 'email_change_request',
+      action: 'email_change_request',
+      timestamp: nowIso,
+      actor: {
+        userId: user.userId || null,
+        displayName: actorDisplay,
+        authMethod: user.authMethod || 'session',
+      },
+      targetMember: targetMemberName,
+      requestedEmail,
+      reason,
+      emailDelivered: Boolean(sendRes?.delivered),
+      summary: `${actorDisplay} requested email change for ${targetDisplay} -> ${requestedEmail}`,
+    });
+
+    return res.json({
+      ok: true,
+      emailDelivered: Boolean(sendRes?.delivered),
+      targetMember: targetDisplay,
+      requestedEmail,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to submit email change request.' });
+  }
+});
+
+app.get('/api/faqs', requireAppAuth, async (_req, res) => {
+  try {
+    const faqs = await readFaqs();
+    const categories = Array.from(new Set(faqs.map((f) => f.category || 'General')));
+    return res.json({ faqs, categories });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to load FAQs.' });
+  }
+});
+
+app.post('/api/faqs', requireCoordinatorAuth, async (req, res) => {
+  try {
+    const action = String(req.body?.action || 'upsert').toLowerCase();
+    const current = await readFaqs();
+    const nowIso = new Date().toISOString();
+    const actor = req.user || {};
+    const actorMeta = {
+      userId: actor.userId || null,
+      displayName: actor.displayName || actor.name || 'Coordinator',
+    };
+    let nextList = [...current];
+    let summaryMsg = '';
+
+    if (action === 'reset') {
+      nextList = DEFAULT_FAQS.map((f) => ({ ...f }));
+      summaryMsg = `${actorMeta.displayName} reset FAQs to defaults`;
+    } else if (action === 'delete') {
+      const slug = sanitizeFaqSlug(req.body?.slug || '');
+      nextList = current.filter((f) => f.slug !== slug);
+      summaryMsg = `${actorMeta.displayName} deleted FAQ "${slug}"`;
+    } else if (action === 'reorder') {
+      const order = Array.isArray(req.body?.order) ? req.body.order.map(String) : [];
+      const bySlug = new Map(current.map((f) => [f.slug, f]));
+      const reordered = [];
+      for (const s of order) {
+        if (bySlug.has(s)) {
+          reordered.push(bySlug.get(s));
+          bySlug.delete(s);
+        }
+      }
+      for (const rest of bySlug.values()) reordered.push(rest);
+      nextList = reordered;
+      summaryMsg = `${actorMeta.displayName} reordered FAQs`;
+    } else {
+      const incoming = req.body?.faq || req.body || {};
+      const title = String(incoming.title || '').trim();
+      const bodyText = String(incoming.body || '').trim();
+      if (!title || !bodyText) {
+        return res.status(400).json({ error: 'FAQ title and body are required.' });
+      }
+      const slug = sanitizeFaqSlug(incoming.slug || '', title);
+      const originalSlug = incoming.originalSlug ? sanitizeFaqSlug(incoming.originalSlug) : slug;
+      const item = {
+        slug,
+        title: title.slice(0, 180),
+        body: bodyText.slice(0, 4000),
+        category: String(incoming.category || 'General').trim().slice(0, 60) || 'General',
+        audience: ['All', 'Parents', 'Adults', 'Scouts'].includes(incoming.audience) ? incoming.audience : 'All',
+        pinned: Boolean(incoming.pinned),
+        updatedAt: nowIso,
+        updatedBy: actorMeta,
+      };
+      const idx = nextList.findIndex((f) => f.slug === originalSlug || f.slug === slug);
+      if (idx >= 0) {
+        nextList[idx] = item;
+        summaryMsg = `${actorMeta.displayName} updated FAQ "${item.title}" (#${item.slug})`;
+      } else {
+        nextList.push(item);
+        summaryMsg = `${actorMeta.displayName} added FAQ "${item.title}" (#${item.slug})`;
+      }
+    }
+
+    const saved = await saveFaqs(nextList, actor);
+    storage.appendAuditEntry('event-settings', {
+      eventId: 'faqs',
+      entryType: 'setting',
+      action: `faq_${action}`,
+      timestamp: nowIso,
+      actor: actorMeta,
+      summary: summaryMsg,
+    }).catch(() => {});
+
+    return res.json({ ok: true, faqs: saved });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to update FAQs.' });
+  }
+});
+
+app.post('/api/events/:id/pin', requireCoordinatorAuth, async (req, res) => {
+  const eventId = String(req.params.id || '').trim();
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+  const pinned = Boolean(req.body?.pinned);
+  const customTitle = String(req.body?.title || '').trim().slice(0, 140);
+
+  try {
+    const settings = await readEventSettings();
+    const prev = settings[eventId] || {};
+    const nowIso = new Date().toISOString();
+    const actor = {
+      userId: req.user?.userId || null,
+      displayName: req.user?.displayName || req.user?.name || 'Coordinator',
+      authMethod: req.user?.authMethod || 'session',
+    };
+
+    const cachedEv = (Array.isArray(cache.events) ? cache.events : []).find((e) => String(e.id) === eventId);
+    const nextTitle = customTitle || prev.pinnedTitle || cachedEv?.title || '';
+
+    if (!pinned && typeof prev.carpoolEnabled !== 'boolean') {
+      delete settings[eventId];
+    } else {
+      settings[eventId] = {
+        ...prev,
+        pinned,
+        pinnedTitle: pinned ? nextTitle : '',
+        pinnedAt: pinned ? nowIso : null,
+        pinnedBy: pinned ? actor : null,
+        updatedAt: nowIso,
+        updatedBy: actor,
+      };
+    }
+
+    await storage.writeJson(
+      EVENT_SETTINGS_PATH,
+      settings,
+      `events: ${pinned ? 'pin' : 'unpin'} event ${eventId} by ${actor.displayName}`,
+    );
+
+    storage.appendAuditEntry('event-settings', {
+      eventId,
+      entryType: 'setting',
+      action: 'event_pin_toggle',
+      timestamp: nowIso,
+      actor,
+      pinned,
+      summary: `${actor.displayName} ${pinned ? 'pinned' : 'unpinned'} event #${eventId}${nextTitle ? ` (${nextTitle})` : ''}`,
+    }).catch(() => {});
+
+    const upcomingById = new Map((Array.isArray(cache.events) ? cache.events : []).map((ev) => [String(ev.id), ev]));
+    const pinnedEvents = Object.entries(settings)
+      .filter(([, val]) => Boolean(val?.pinned))
+      .map(([id, val]) => ({
+        eventId: id,
+        title: val.pinnedTitle || upcomingById.get(id)?.title || `Event #${id}`,
+        start: upcomingById.get(id)?.start || '',
+        pinnedAt: val.pinnedAt || val.updatedAt || null,
+      }));
+
+    return res.json({ ok: true, eventId, pinned, pinnedTitle: pinned ? nextTitle : '', pinnedEvents });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to update pinned event status.' });
+  }
+});
+
+app.post('/api/events/:id/logistics', requireCoordinatorAuth, async (req, res) => {
+  const eventId = String(req.params.id || '').trim();
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+  try {
+    const [appSettings, prevState] = await Promise.all([
+      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+      storage.getEventState(eventId).catch(() => ({ eventId, drivers: {} })),
+    ]);
+    const nowIso = new Date().toISOString();
+    const actor = {
+      userId: req.user?.userId || null,
+      displayName: req.user?.displayName || req.user?.name || 'Coordinator',
+      authMethod: req.user?.authMethod || 'session',
+    };
+
+    const nextLogistics = normalizeEventLogistics(
+      {
+        ...(req.body || {}),
+        updatedAt: nowIso,
+        updatedBy: actor,
+      },
+      appSettings.defaultGasCostPerMile,
+    );
+
+    const nextState = {
+      ...(prevState || { eventId, drivers: {} }),
+      eventId,
+      logistics: nextLogistics,
+      updatedAt: nowIso,
+    };
+    await storage.saveEventState(eventId, nextState);
+    cache.carpoolByEventId.delete(String(eventId));
+
+    const parts = [];
+    if (nextLogistics.expectedMiles !== null) parts.push(`${nextLogistics.expectedMiles} mi`);
+    if (nextLogistics.computedGasCost !== null) parts.push(`~$${nextLogistics.computedGasCost.toFixed(2)} gas`);
+    if (nextLogistics.gearRequirements.length) parts.push(`Gear: ${nextLogistics.gearRequirements.join(', ')}`);
+    if (nextLogistics.driverDeadline) parts.push(`Driver deadline: ${nextLogistics.driverDeadline}`);
+    if (nextLogistics.minExtraSeats !== null) parts.push(`Min extra seats: ${nextLogistics.minExtraSeats}`);
+
+    storage.appendAuditEntry(eventId, {
+      eventId,
+      entryType: 'logistics',
+      action: 'event_logistics_update',
+      timestamp: nowIso,
+      actor,
+      logistics: nextLogistics,
+      summary: `${actor.displayName} updated event #${eventId} logistics (${parts.join(' • ') || 'cleared'})`,
+    }).catch(() => {});
+
+    return res.json({ ok: true, eventId, logistics: nextLogistics });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to save event logistics.' });
+  }
+});
+
+app.get('/api/reminders/preview', requireCoordinatorAuth, async (req, res) => {
+  try {
+    const preview = await runReminderSweep({ source: 'preview', dryRun: true, req });
+    return res.json(preview);
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to preview compliance reminders.' });
+  }
+});
+
+app.post('/api/reminders/send', requireCoordinatorAuth, async (req, res) => {
+  try {
+    const dryRun = req.body?.dryRun === true;
+    const keys = Array.isArray(req.body?.keys) ? req.body.keys : null;
+    const result = await runReminderSweep({
+      source: 'manual',
+      keys,
+      dryRun,
+      actor: req.user,
+      req,
+    });
+    return res.json(result);
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to send compliance reminders.' });
   }
 });
 
@@ -8220,10 +11436,6 @@ export {
   normalizeCommentForComparison,
   areCommentsFunctionallyEquivalent,
   buildNameDictionary,
-  COORDINATOR_IDLE_TIMEOUT_MS,
-  COORDINATOR_MAX_SESSION_MS,
-  COORDINATOR_IDLE_TIMEOUT_MINUTES,
-  COORDINATOR_MAX_SESSION_HOURS,
   getWarmedEventForm,
   cachedEventForms,
   EVENT_FORM_TTL_MS,
@@ -8235,6 +11447,20 @@ export {
   getAppSettings,
   saveAppSettings,
   resetAppSettingsCache,
+  getAppBranding,
+  evaluateMemberCompliance,
+  DEFAULT_FAQS,
+  normalizeEventLogistics,
+  normalizeVenmoHandle,
+  buildDueReminders,
+  readFaqs,
+  readMemberProfiles,
+  parseFormListMemberLinks,
+  sanitizeCarpoolForViewer,
+  resolveAuthorizedFamilyMembers,
+  parseTwhEventFormParticipationMap,
+  applyFamilyAttendanceToEasyFormHtml,
+  buildEventMySummary,
   DEFAULT_APP_SETTINGS,
   cache,
 };

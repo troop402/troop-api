@@ -1,5 +1,5 @@
 /**
- * Shared person/name formatting and HTML escaping utilities for Troop 402 frontend pages.
+ * Shared person/name formatting and HTML escaping utilities for Troop Data frontend pages.
  */
 (function (global) {
   function escapeHtml(str) {

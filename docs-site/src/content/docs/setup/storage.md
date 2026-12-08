@@ -3,7 +3,7 @@ title: Persistent Data Storage
 description: Set up a private GitHub repository (recommended for backups), a local disk directory, or both together.
 ---
 
-Troop 402 Carpool persists operational config (`config/app-settings.json`), AES-256-GCM vault secrets (`config/secrets.enc.json`), roster cache, event carpool metadata, and audit logs (`storage.js`).
+Troop Data (`troop-api`) persists operational config (`config/app-settings.json`), AES-256-GCM vault secrets (`config/secrets.enc.json`), member profiles & Venmo/booster preferences (`users/member-profiles.json`), custom FAQs (`config/faqs.json`), scheduled job sweep state (`config/jobs-state.json`), roster cache, event carpool & logistics metadata, and audit logs (`storage.js`).
 
 You can configure **either or both** persistent storage options below:
 
@@ -32,19 +32,19 @@ The data repository stores troop member contact details, encrypted app vault sec
 GitHub storage is recommended even if you also use a local disk directory, because every config change, carpool snapshot, and audit entry is backed up off-site with commit history.
 
 ### 1. Create the Private Repository
-1. In your GitHub Organization (e.g., `troop402`), click **New repository**.
+1. In your GitHub Organization or personal account (e.g., `<your-org>`), click **New repository**.
 2. Name it `troop-api-data` and choose **Private**.
 3. Initialize with a `README` so the `main` branch exists.
 
 ### 2. Generate a Least-Privilege Fine-Grained PAT
 1. Open **GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-2. Name it `troop-api-data-storage` and select Resource Owner (`troop402`).
-3. Under **Repository access**, select **Only select repositories** → **`troop402/troop-api-data`** (never grant access to application source repositories).
+2. Name it `troop-api-data-storage` and select Resource Owner (`<your-org>`).
+3. Under **Repository access**, select **Only select repositories** → **`<your-org>/troop-api-data`** (never grant access to application source repositories).
 4. Under **Repository permissions**, set **Contents** to **Read and write** and leave all others **No access**.
 5. Generate the token and paste it into `/setup` Section 4 (Option A) to copy the encrypted variables:
 
 ```dotenv
-GITHUB_DATA_REPO=troop402/troop-api-data
+GITHUB_DATA_REPO=<your-org>/troop-api-data
 GITHUB_DATA_BRANCH=main
 GITHUB_DATA_TOKEN=enc:v1:...
 ```
@@ -60,5 +60,5 @@ DATA_DIR=./data
 ```
 
 - **Used alone:** Ideal for self-hosted or offline instances with reliable filesystem snapshots, though without off-site GitHub backups.
-- **Used together with Option A (GitHub):** Fast local disk reads/writes paired with automatic GitHub bootstrapping and manual Pull/Push backup sync inside **⚙️ Admin Console → Storage & Sync**.
+- **Used together with Option A (GitHub):** Fast local disk reads/writes paired with automatic GitHub bootstrapping and manual Pull/Push backup sync inside **⚙️ Tools & Settings → Storage & Sync** (Site Admin only).
 - **Dev Config Isolation (`NODE_ENV !== 'production'`):** When running in local development alongside GitHub storage, `config/` (`app-settings.json` and `secrets.enc.json`) stays strictly local to `DATA_DIR` and is excluded from GitHub Pull/Push sync and automatic bootstrap so development settings or keys never overwrite production.

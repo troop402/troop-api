@@ -18,7 +18,7 @@ function formatEmailError(err, cfg) {
 }
 
 /**
- * Pluggable Notification Dispatcher for Troop 402 Carpool
+ * Pluggable Notification Dispatcher for Troop Data
  *
  * Transport selection (automatic via environment variables, or forced via EMAIL_PROVIDER):
  *  1. Resend HTTPS API (free tier: 3,000/mo, zero extra deps):
@@ -60,7 +60,7 @@ export function buildThreadHeaders({ threadKey, threadTopic, from } = {}) {
   if (!slug) return null;
 
   const domainMatch = String(from || '').match(/@([a-z0-9.-]+\.[a-z]{2,})/i);
-  const domain = domainMatch ? domainMatch[1].toLowerCase() : 'troop402.org';
+  const domain = domainMatch ? domainMatch[1].toLowerCase() : 'troop-data.local';
   const anchorId = `<thread-${slug}@${domain}>`;
   const headers = {
     'In-Reply-To': anchorId,
@@ -75,6 +75,10 @@ export function buildThreadHeaders({ threadKey, threadTopic, from } = {}) {
 export function createNotifier(env = process.env, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
   const createTransportImpl = deps.createTransport || nodemailer.createTransport.bind(nodemailer);
+  const suppressLiveInTest = Boolean(process.env.NODE_TEST_CONTEXT)
+    && !deps.fetch
+    && !deps.createTransport
+    && !deps.allowLiveEmailInTests;
   const resolveEnvSecret = typeof deps.resolveEnvSecret === 'function'
     ? deps.resolveEnvSecret
     : (_varName, rawVal) => {
@@ -96,10 +100,13 @@ export function createNotifier(env = process.env, deps = {}) {
       ...(typeof deps.getOverrides === 'function' ? (deps.getOverrides() || {}) : {}),
       ...runtimeOverrides,
     };
+    const outboundDisabled = String(env.EMAIL_DISABLE_OUTBOUND || '').trim().toLowerCase() === 'true';
     const ovProvider = String(ov.emailProvider || '').trim().toLowerCase();
-    const forced = (ovProvider && ovProvider !== 'auto')
-      ? ovProvider
-      : String(env.EMAIL_PROVIDER || '').trim().toLowerCase();
+    const forced = outboundDisabled
+      ? 'in-app'
+      : ((ovProvider && ovProvider !== 'auto')
+        ? ovProvider
+        : String(env.EMAIL_PROVIDER || '').trim().toLowerCase());
 
     const resendCheck = resolveEnvSecret('RESEND_API_KEY', env.RESEND_API_KEY);
     const gmailPassCheck = resolveEnvSecret('GMAIL_APP_PASSWORD', env.GMAIL_APP_PASSWORD);
@@ -153,9 +160,11 @@ export function createNotifier(env = process.env, deps = {}) {
     const envEmailFrom = String(env.EMAIL_FROM || envSmtpUser || '').trim();
     const envCoordinatorEmails = parseEmailList(env.NOTIFY_COORDINATOR_EMAILS || '').join(', ');
     const envForcedProvider = String(env.EMAIL_PROVIDER || '').trim().toLowerCase();
-    const envProvider = envForcedProvider
-      ? (envForcedProvider === 'none' ? 'in-app' : (envForcedProvider === 'gmail' ? 'smtp' : envForcedProvider))
-      : (envResendKey ? 'resend' : (envSmtpHost && envSmtpUser && envSmtpPass ? 'smtp' : 'auto'));
+    const envProvider = outboundDisabled
+      ? 'in-app'
+      : (envForcedProvider
+        ? (envForcedProvider === 'none' ? 'in-app' : (envForcedProvider === 'gmail' ? 'smtp' : envForcedProvider))
+        : (envResendKey ? 'resend' : (envSmtpHost && envSmtpUser && envSmtpPass ? 'smtp' : 'auto')));
     const envSmtpPassVar = (smtpPassCheck.status === 'ok' && smtpPassCheck.value)
       ? 'SMTP_PASS'
       : (gmailAppPass ? 'GMAIL_APP_PASSWORD' : null);
@@ -175,16 +184,18 @@ export function createNotifier(env = process.env, deps = {}) {
       else if (hasSmtp) provider = 'smtp';
     }
 
+    const appDisplayName = String(ov.appDisplayName || 'Troop Data').trim() || 'Troop Data';
     const from = String(
       ov.emailFrom
       || env.EMAIL_FROM
       || (provider === 'smtp' ? smtpUser : '')
-      || 'Troop 402 API <onboarding@resend.dev>',
+      || `${appDisplayName} <onboarding@resend.dev>`,
     ).trim();
 
     const coordinatorEmails = parseEmailList(env.NOTIFY_COORDINATOR_EMAILS || '');
 
     return {
+      appDisplayName,
       provider,
       hasResend,
       hasSmtp,
@@ -268,6 +279,17 @@ export function createNotifier(env = process.env, deps = {}) {
     const cfg = resolveConfig();
     const recipients = Array.isArray(to) ? to.filter((e) => e && e.includes('@')) : parseEmailList(to);
     const thread = buildThreadHeaders({ threadKey, threadTopic, from: cfg.from });
+
+    if (suppressLiveInTest) {
+      lastDelivery = {
+        at: new Date().toISOString(),
+        provider: 'in-app',
+        delivered: false,
+        recipients: [],
+        skippedReason: 'Outbound email suppressed during automated test runs.',
+      };
+      return lastDelivery;
+    }
 
     if (cfg.provider === 'in-app') {
       lastDelivery = {
@@ -384,7 +406,7 @@ export function createNotifier(env = process.env, deps = {}) {
     const evLabel = eventTitle ? `${eventTitle} (#${eventId})` : `Event #${eventId}`;
     const actorName = actor.name || driverName || 'A driver';
 
-    const subject = `[Troop 402 API] Reassignment Conflict on ${evLabel}`;
+    const subject = `[${cfg.appDisplayName}] Reassignment Conflict on ${evLabel}`;
     const lines = [
       `A driver self-service update flagged a carpool reassignment conflict on ${evLabel}.`,
       '',
@@ -420,7 +442,7 @@ export function createNotifier(env = process.env, deps = {}) {
       text: lines.join('\n'),
       html,
       threadKey: `event-${eventId}`,
-      threadTopic: eventTitle ? `Troop 402 API — ${eventTitle} (#${eventId})` : `Troop 402 API — Event #${eventId}`,
+      threadTopic: eventTitle ? `${cfg.appDisplayName} — ${eventTitle} (#${eventId})` : `${cfg.appDisplayName} — Event #${eventId}`,
     });
   }
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Car — Troop 402</title>
+  <title>My Car — Troop Data</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,13 +13,13 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop 402">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #eef2f7;
-      color: var(--t402-text);
+      color: var(--troop-text);
       margin: 0;
       padding: 0;
       line-height: 1.45;
@@ -36,7 +36,7 @@
     .drv-event-chip {
       font-size: 0.84rem;
       font-weight: 700;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -47,7 +47,7 @@
       font-weight: 800;
       text-transform: uppercase;
       letter-spacing: 0.05em;
-      color: var(--t402-primary);
+      color: var(--troop-primary);
       margin-bottom: 0.2rem;
     }
 
@@ -62,7 +62,7 @@
     .drv-step-sub {
       margin: 0 0 1rem;
       font-size: 0.86rem;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
     }
 
     .drv-choice-title {
@@ -73,7 +73,7 @@
 
     .drv-choice-desc {
       font-size: 0.79rem;
-      color: var(--t402-muted);
+      color: var(--troop-muted);
       margin-top: 0.1rem;
     }
 
@@ -81,8 +81,8 @@
     .drv-step-pane.active { display: block; }
 
     .drv-twh-preview {
-      background: var(--t402-surface-subtle);
-      border: 1px solid var(--t402-border-strong);
+      background: var(--troop-surface-subtle);
+      border: 1px solid var(--troop-border-strong);
       border-radius: 9px;
       padding: 0.6rem 0.8rem;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -99,30 +99,30 @@
   </style>
 </head>
 <body>
-  <main class="t402-wizard-shell">
+  <main class="troop-wizard-shell">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.55rem;">
-      <a href="/" style="font-size:0.84rem;font-weight:700;color:var(--t402-primary);text-decoration:none;">← Back to Events</a>
-      <a id="fullCarpoolLink" href="/carpool.html" style="font-size:0.82rem;font-weight:700;color:var(--t402-muted);text-decoration:none;">Event Carpool Report ↗</a>
+      <a href="/" style="font-size:0.84rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">← Back to Events</a>
+      <a id="fullCarpoolLink" href="/carpool.html" style="font-size:0.82rem;font-weight:700;color:var(--troop-muted);text-decoration:none;">Event Carpool ↗</a>
     </div>
 
     <!-- Clear Loading Splash Screen while TWH signup & carpool hydrate -->
-    <div id="drvLoadingCard" class="t402-loading-card">
-      <div class="t402-spinner" aria-hidden="true"></div>
-      <div style="font-size:1.05rem;font-weight:800;margin-bottom:0.25rem;">Loading your carpool signup…</div>
-      <div style="font-size:0.84rem;color:var(--t402-muted);">Checking TroopWebHost for your current seats, riders, and event schedule.</div>
+    <div id="drvLoadingCard" class="troop-loading-card">
+      <div class="troop-spinner" aria-hidden="true"></div>
+      <div class="troop-loading-title">Loading your carpool signup…</div>
+      <div class="troop-loading-sub">Checking TroopWebHost for your current seats, riders, and event schedule.</div>
     </div>
 
-    <div id="drvErrorBox" class="t402-banner danger" style="display:none;margin-bottom:1rem;"></div>
+    <div id="drvErrorBox" class="troop-banner danger" style="display:none;margin-bottom:1rem;"></div>
 
     <div id="drvWizardBody" style="display:none;">
       <div class="drv-top-row">
         <div class="drv-event-chip" id="drvEventTitle">My Car</div>
-        <button type="button" class="t402-btn t402-btn-secondary" id="openAllCarsBtn" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.8rem;">🚗🚗 All Cars</button>
+        <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="openAllCarsBtn">🚗🚗 All Cars</button>
       </div>
 
-      <div class="t402-progress" id="drvProgress"></div>
+      <div class="troop-progress" id="drvProgress"></div>
 
-      <div id="statusBanner" class="t402-banner info" style="display:none;margin-bottom:0.85rem;"></div>
+      <div id="statusBanner" class="troop-banner info" style="display:none;margin-bottom:0.85rem;"></div>
 
       <!-- STEP 1: Driving Plan -->
       <section class="drv-step-pane active" id="step-1">
@@ -130,32 +130,32 @@
         <h1 class="drv-step-title">Are you driving for this trip?</h1>
         <p class="drv-step-sub" id="step1StatusText">Signed in as —</p>
 
-        <div id="currentSignupBanner" class="t402-banner info" style="display:none;margin-bottom:0.85rem;"></div>
+        <div id="currentSignupBanner" class="troop-banner info" style="display:none;margin-bottom:0.85rem;"></div>
 
-        <div class="t402-choice-grid" id="planChoices">
-          <button type="button" class="t402-choice-card" data-plan="To and From">
-            <div class="t402-choice-icon">🚗</div>
+        <div class="troop-choice-grid" id="planChoices">
+          <button type="button" class="troop-choice-card" data-plan="To and From">
+            <div class="troop-choice-icon">🚗</div>
             <div>
               <div class="drv-choice-title">Driving Both Ways</div>
               <div class="drv-choice-desc">Take scouts to the event and bring scouts home</div>
             </div>
           </button>
-          <button type="button" class="t402-choice-card" data-plan="To Only">
-            <div class="t402-choice-icon">➡️</div>
+          <button type="button" class="troop-choice-card" data-plan="To Only">
+            <div class="troop-choice-icon">➡️</div>
             <div>
               <div class="drv-choice-title">Driving TO Event Only</div>
               <div class="drv-choice-desc">Drop-off / outbound leg only</div>
             </div>
           </button>
-          <button type="button" class="t402-choice-card" data-plan="From Only">
-            <div class="t402-choice-icon">⬅️</div>
+          <button type="button" class="troop-choice-card" data-plan="From Only">
+            <div class="troop-choice-icon">⬅️</div>
             <div>
               <div class="drv-choice-title">Driving FROM Event Only</div>
               <div class="drv-choice-desc">Pick-up / return leg only</div>
             </div>
           </button>
-          <button type="button" class="t402-choice-card" data-plan="Not Driving">
-            <div class="t402-choice-icon">🚫</div>
+          <button type="button" class="troop-choice-card" data-plan="Not Driving">
+            <div class="troop-choice-icon">🚫</div>
             <div>
               <div class="drv-choice-title">Not Driving</div>
               <div class="drv-choice-desc">Update attendance only — no vehicle needed</div>
@@ -163,11 +163,11 @@
           </button>
         </div>
 
-        <div class="t402-card" style="margin-top:0.85rem;padding:0.85rem 1rem;">
-          <div class="t402-label" style="margin-bottom:0.4rem;">Are you personally attending the event?</div>
-          <div class="t402-seg-group t402-seg-group-full" id="attendingSeg" role="radiogroup" aria-label="Attending">
-            <button type="button" class="t402-seg-btn" data-att="Y">✓ Yes, Attending</button>
-            <button type="button" class="t402-seg-btn" data-att="N">✕ Not Attending</button>
+        <div class="troop-card" style="margin-top:0.85rem;padding:0.85rem 1rem;">
+          <div class="troop-label" style="margin-bottom:0.4rem;">Are you attending the event?</div>
+          <div class="troop-seg-group troop-seg-group-full" id="attendingSeg" role="radiogroup" aria-label="Attending">
+            <button type="button" class="troop-seg-btn" data-att="Y">✓ Yes, Attending</button>
+            <button type="button" class="troop-seg-btn" data-att="N">✕ Not Attending</button>
           </div>
         </div>
       </section>
@@ -176,74 +176,74 @@
       <section class="drv-step-pane" id="step-2">
         <div class="drv-step-kicker">Step 2 of 4 · Outbound Leg</div>
         <h1 class="drv-step-title">Trip TO the Event</h1>
-        <p class="drv-step-sub">Tap any deviation below if your outbound departure differs from the troop plan, then confirm seats and riders.</p>
+        <p class="drv-step-sub">Change your departure time or pickup spot if needed, then confirm seats and riders.</p>
 
-        <div class="t402-route-card">
-          <div class="t402-route-stops">
-            <div class="t402-stop">
-              <div class="t402-stop-label">Pickup · Departure</div>
-              <div class="t402-stop-val" id="toPickupSummary">Scout Cabin</div>
+        <div class="troop-route-card">
+          <div class="troop-route-stops">
+            <div class="troop-stop">
+              <div class="troop-stop-label">Pickup · Departure</div>
+              <div class="troop-stop-val" id="toPickupSummary">Scout Cabin</div>
             </div>
-            <div class="t402-stop dest">
-              <div class="t402-stop-label">Destination</div>
-              <div class="t402-stop-val" id="toDestSummary">Event Location</div>
+            <div class="troop-stop dest">
+              <div class="troop-stop-label">Destination</div>
+              <div class="troop-stop-val" id="toDestSummary">Event Location</div>
             </div>
           </div>
-          <div class="t402-timeline-riders" id="toTimelineRiders"></div>
+          <div class="troop-timeline-riders" id="toTimelineRiders"></div>
         </div>
 
-        <div class="t402-jogger-grid" id="toJoggerGrid">
-          <button type="button" class="t402-jogger-pill" data-tojog="time">
+        <div class="troop-jogger-grid" id="toJoggerGrid">
+          <button type="button" class="troop-jogger-pill" data-tojog="time">
             <span>🕐 Different departure time</span>
-            <span class="t402-jogger-sub">Leaving earlier or later than the troop</span>
+            <span class="troop-jogger-sub">Leaving earlier or later than the troop</span>
           </button>
-          <button type="button" class="t402-jogger-pill" data-tojog="place">
+          <button type="button" class="troop-jogger-pill" data-tojog="place">
             <span>📍 Different pickup spot</span>
-            <span class="t402-jogger-sub" id="toDifferentPlaceSub">Not meeting at the Scout Cabin</span>
+            <span class="troop-jogger-sub" id="toDifferentPlaceSub">Not meeting at the Scout Cabin</span>
           </button>
         </div>
 
-        <div class="t402-route-card" id="toTimePlaceEditor" style="display:none;">
-          <div class="t402-label" style="margin-bottom:0.5rem;">Outbound Schedule &amp; Pickup</div>
+        <div class="troop-route-card" id="toTimePlaceEditor" style="display:none;">
+          <div class="troop-label" style="margin-bottom:0.5rem;">Outbound Schedule &amp; Pickup</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.55rem;" id="toTimeFields">
-            <div class="t402-field" style="margin-bottom:0.5rem;">
-              <label class="t402-label" for="toDepDate">Departure Date</label>
-              <input type="text" id="toDepDate" class="t402-input" placeholder="e.g., Fri Oct 10">
+            <div class="troop-field" style="margin-bottom:0.5rem;">
+              <label class="troop-label" for="toDepDate">Departure Date</label>
+              <input type="text" id="toDepDate" class="troop-input" placeholder="e.g., Fri Oct 10">
             </div>
-            <div class="t402-field" style="margin-bottom:0.5rem;">
-              <label class="t402-label" for="toDepTime">Departure Time</label>
-              <input type="text" id="toDepTime" class="t402-input" placeholder="e.g., 6:30 PM">
+            <div class="troop-field" style="margin-bottom:0.5rem;">
+              <label class="troop-label" for="toDepTime">Departure Time</label>
+              <input type="text" id="toDepTime" class="troop-input" placeholder="e.g., 6:30 PM">
             </div>
           </div>
-          <div class="t402-field" id="toPlaceField" style="margin-bottom:0;">
-            <label class="t402-label" for="toDepPlace">Pickup Location</label>
-            <input type="text" id="toDepPlace" class="t402-input" value="Scout Cabin" placeholder="Scout Cabin or custom pickup spot">
+          <div class="troop-field" id="toPlaceField" style="margin-bottom:0;">
+            <label class="troop-label" for="toDepPlace">Pickup Location</label>
+            <input type="text" id="toDepPlace" class="troop-input" value="Scout Cabin" placeholder="Scout Cabin or custom pickup spot">
           </div>
         </div>
 
-        <div class="t402-stepper-card">
-          <div class="t402-stepper-cap" aria-hidden="true">💺</div>
-          <div class="t402-stepper-body">
+        <div class="troop-stepper-card">
+          <div class="troop-stepper-cap" aria-hidden="true">💺</div>
+          <div class="troop-stepper-body">
             <div>
               <div style="font-size:0.92rem;font-weight:800;">Passenger Seats TO</div>
-              <div style="font-size:0.74rem;color:var(--t402-muted);">Excluding the driver seat</div>
+              <div style="font-size:0.74rem;color:var(--troop-muted);">Excluding the driver seat</div>
             </div>
-            <div class="t402-stepper-controls">
-              <button type="button" class="t402-step-circle" id="toSeatsMinus" aria-label="Decrease TO seats">−</button>
-              <div class="t402-seat-num" id="toSeatsNum">3</div>
-              <button type="button" class="t402-step-circle" id="toSeatsPlus" aria-label="Increase TO seats">+</button>
+            <div class="troop-stepper-controls">
+              <button type="button" class="troop-step-circle" id="toSeatsMinus" aria-label="Decrease TO seats">−</button>
+              <div class="troop-seat-num" id="toSeatsNum">3</div>
+              <button type="button" class="troop-step-circle" id="toSeatsPlus" aria-label="Increase TO seats">+</button>
             </div>
           </div>
         </div>
 
-        <div class="t402-card" style="padding:0.95rem 1rem;">
-          <div class="t402-label" style="margin-bottom:0.45rem;">Who is riding TO with you?</div>
+        <div class="troop-card" style="padding:0.95rem 1rem;">
+          <div class="troop-label" style="margin-bottom:0.45rem;">Who is riding TO with you?</div>
           <div id="toMyScoutsWrap" style="margin-bottom:0.65rem;display:none;">
-            <div style="font-size:0.74rem;font-weight:700;color:var(--t402-muted);margin-bottom:0.35rem;">⭐ MY SCOUTS</div>
-            <div class="t402-chip-list" id="toMyScoutsChips"></div>
+            <div style="font-size:0.74rem;font-weight:700;color:var(--troop-muted);margin-bottom:0.35rem;">⭐ MY SCOUTS</div>
+            <div class="troop-chip-list" id="toMyScoutsChips"></div>
           </div>
-          <input type="search" id="toRiderSearch" class="t402-input" style="margin-bottom:0.6rem;" placeholder="Search scouts or adults (including non-attending)…">
-          <div class="t402-chip-list" id="toRiderChips" style="max-height:200px;overflow-y:auto;"></div>
+          <input type="search" id="toRiderSearch" class="troop-input" style="margin-bottom:0.6rem;" placeholder="Search scouts or adults (including non-attending)…">
+          <div class="troop-chip-list" id="toRiderChips" style="max-height:200px;overflow-y:auto;"></div>
           <div id="toWarnBox" style="margin-top:0.7rem;"></div>
         </div>
       </section>
@@ -252,80 +252,80 @@
       <section class="drv-step-pane" id="step-3">
         <div class="drv-step-kicker">Step 3 of 4 · Return Leg</div>
         <h1 class="drv-step-title" id="step3Title">Anything different for the return trip?</h1>
-        <p class="drv-step-sub" id="step3Sub">Tap any deviation below that changes on the drive home. Otherwise tap the button below to keep the exact same return.</p>
+        <p class="drv-step-sub" id="step3Sub">Tap anything that changes on the drive home, or continue to keep the same return plan.</p>
 
-        <div id="returnPrefillBanner" class="t402-banner info" style="display:none;margin-bottom:0.8rem;"></div>
+        <div id="returnPrefillBanner" class="troop-banner info" style="display:none;margin-bottom:0.8rem;"></div>
 
-        <div class="t402-route-card">
-          <div class="t402-route-stops">
-            <div class="t402-stop">
-              <div class="t402-stop-label">Leaving Camp</div>
-              <div class="t402-stop-val" id="fromOriginSummary">Event Location</div>
+        <div class="troop-route-card">
+          <div class="troop-route-stops">
+            <div class="troop-stop">
+              <div class="troop-stop-label">Leaving Camp</div>
+              <div class="troop-stop-val" id="fromOriginSummary">Event Location</div>
             </div>
-            <div class="t402-stop dest">
-              <div class="t402-stop-label">Drop-off</div>
-              <div class="t402-stop-val" id="fromDropoffSummary">Scout Cabin</div>
+            <div class="troop-stop dest">
+              <div class="troop-stop-label">Drop-off</div>
+              <div class="troop-stop-val" id="fromDropoffSummary">Scout Cabin</div>
             </div>
           </div>
-          <div class="t402-timeline-riders" id="fromTimelineRiders"></div>
+          <div class="troop-timeline-riders" id="fromTimelineRiders"></div>
         </div>
 
-        <div class="t402-jogger-grid" id="returnJoggerGrid">
-          <button type="button" class="t402-jogger-pill" data-jog="time">
+        <div class="troop-jogger-grid" id="returnJoggerGrid">
+          <button type="button" class="troop-jogger-pill" data-jog="time">
             <span>🕐 Different return time</span>
-            <span class="t402-jogger-sub">Leaving camp early or later than the troop</span>
+            <span class="troop-jogger-sub">Leaving camp early or later than the troop</span>
           </button>
-          <button type="button" class="t402-jogger-pill" data-jog="place">
+          <button type="button" class="troop-jogger-pill" data-jog="place">
             <span>📍 Different drop-off</span>
-            <span class="t402-jogger-sub" id="fromDifferentPlaceSub">Not dropping off at the Scout Cabin</span>
+            <span class="troop-jogger-sub" id="fromDifferentPlaceSub">Not dropping off at the Scout Cabin</span>
           </button>
-          <button type="button" class="t402-jogger-pill" data-jog="seats">
+          <button type="button" class="troop-jogger-pill" data-jog="seats">
             <span>💺 Different # of seats</span>
-            <span class="t402-jogger-sub">e.g. extra open seat on the way home</span>
+            <span class="troop-jogger-sub">e.g. extra open seat on the way home</span>
           </button>
-          <button type="button" class="t402-jogger-pill" data-jog="riders">
+          <button type="button" class="troop-jogger-pill" data-jog="riders">
             <span>🎒 Different riders</span>
-            <span class="t402-jogger-sub">Adding or dropping a scout on return</span>
+            <span class="troop-jogger-sub">Adding or dropping a scout on return</span>
           </button>
         </div>
 
-        <div class="t402-route-card" id="fromTimePlaceEditor" style="display:none;">
-          <div class="t402-label" style="margin-bottom:0.5rem;">Return Schedule &amp; Drop-off</div>
+        <div class="troop-route-card" id="fromTimePlaceEditor" style="display:none;">
+          <div class="troop-label" style="margin-bottom:0.5rem;">Return Schedule &amp; Drop-off</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.55rem;" id="fromTimeFields">
-            <div class="t402-field" style="margin-bottom:0.5rem;">
-              <label class="t402-label" for="fromDepDate">Return Date</label>
-              <input type="text" id="fromDepDate" class="t402-input" placeholder="e.g., Sun Oct 12">
+            <div class="troop-field" style="margin-bottom:0.5rem;">
+              <label class="troop-label" for="fromDepDate">Return Date</label>
+              <input type="text" id="fromDepDate" class="troop-input" placeholder="e.g., Sun Oct 12">
             </div>
-            <div class="t402-field" style="margin-bottom:0.5rem;">
-              <label class="t402-label" for="fromDepTime">Leave Camp Time</label>
-              <input type="text" id="fromDepTime" class="t402-input" placeholder="e.g., 9:00 AM (early)">
+            <div class="troop-field" style="margin-bottom:0.5rem;">
+              <label class="troop-label" for="fromDepTime">Leave Camp Time</label>
+              <input type="text" id="fromDepTime" class="troop-input" placeholder="e.g., 9:00 AM (early)">
             </div>
           </div>
-          <div class="t402-field" id="fromPlaceField" style="margin-bottom:0;">
-            <label class="t402-label" for="fromDepPlace">Drop-off Location</label>
-            <input type="text" id="fromDepPlace" class="t402-input" value="Scout Cabin" placeholder="Scout Cabin or Home drop-off">
+          <div class="troop-field" id="fromPlaceField" style="margin-bottom:0;">
+            <label class="troop-label" for="fromDepPlace">Drop-off Location</label>
+            <input type="text" id="fromDepPlace" class="troop-input" value="Scout Cabin" placeholder="Scout Cabin or Home drop-off">
           </div>
         </div>
 
-        <div class="t402-stepper-card" id="fromSeatsEditor" style="display:none;">
-          <div class="t402-stepper-cap" aria-hidden="true">💺</div>
-          <div class="t402-stepper-body">
+        <div class="troop-stepper-card" id="fromSeatsEditor" style="display:none;">
+          <div class="troop-stepper-cap" aria-hidden="true">💺</div>
+          <div class="troop-stepper-body">
             <div>
               <div style="font-size:0.92rem;font-weight:800;">Passenger Seats FROM</div>
-              <div style="font-size:0.74rem;color:var(--t402-muted);">Excluding the driver seat</div>
+              <div style="font-size:0.74rem;color:var(--troop-muted);">Excluding the driver seat</div>
             </div>
-            <div class="t402-stepper-controls">
-              <button type="button" class="t402-step-circle" id="fromSeatsMinus" aria-label="Decrease FROM seats">−</button>
-              <div class="t402-seat-num" id="fromSeatsNum">3</div>
-              <button type="button" class="t402-step-circle" id="fromSeatsPlus" aria-label="Increase FROM seats">+</button>
+            <div class="troop-stepper-controls">
+              <button type="button" class="troop-step-circle" id="fromSeatsMinus" aria-label="Decrease FROM seats">−</button>
+              <div class="troop-seat-num" id="fromSeatsNum">3</div>
+              <button type="button" class="troop-step-circle" id="fromSeatsPlus" aria-label="Increase FROM seats">+</button>
             </div>
           </div>
         </div>
 
-        <div class="t402-card" id="fromRidersEditor" style="display:none;padding:0.95rem 1rem;">
-          <div class="t402-label" style="margin-bottom:0.45rem;">Who is riding FROM camp with you?</div>
-          <input type="search" id="fromRiderSearch" class="t402-input" style="margin-bottom:0.6rem;" placeholder="Search scouts or adults (including non-attending)…">
-          <div class="t402-chip-list" id="fromRiderChips" style="max-height:200px;overflow-y:auto;"></div>
+        <div class="troop-card" id="fromRidersEditor" style="display:none;padding:0.95rem 1rem;">
+          <div class="troop-label" style="margin-bottom:0.45rem;">Who is riding FROM camp with you?</div>
+          <input type="search" id="fromRiderSearch" class="troop-input" style="margin-bottom:0.6rem;" placeholder="Search scouts or adults (including non-attending)…">
+          <div class="troop-chip-list" id="fromRiderChips" style="max-height:200px;overflow-y:auto;"></div>
           <div id="fromWarnBox" style="margin-top:0.7rem;"></div>
         </div>
       </section>
@@ -336,84 +336,84 @@
         <h1 class="drv-step-title">Confirm My Car</h1>
         <p class="drv-step-sub">Review your carpool plan before saving to TroopWebHost.</p>
 
-        <div class="t402-ticket" id="reviewTicket"></div>
+        <div class="troop-ticket" id="reviewTicket"></div>
 
-        <div class="t402-card" id="reviewExtrasCard" style="padding:0.95rem 1rem;margin-bottom:0.85rem;">
-          <div class="t402-field" style="margin-bottom:0.75rem;">
-            <label class="t402-label" for="cargoNotes">🎒 Gear / Cargo Space (optional)</label>
-            <input type="text" id="cargoNotes" class="t402-input" maxlength="140" placeholder="e.g., Roof rack + room for 4 backpacks">
+        <div class="troop-card" id="reviewExtrasCard" style="padding:0.95rem 1rem;margin-bottom:0.85rem;">
+          <div class="troop-field" style="margin-bottom:0.75rem;">
+            <label class="troop-label" for="cargoNotes">🎒 Gear / Cargo Space (optional)</label>
+            <input type="text" id="cargoNotes" class="troop-input" maxlength="140" placeholder="e.g., Roof rack + room for 4 backpacks">
           </div>
-          <div class="t402-field" style="margin-bottom:0;">
-            <label class="t402-label" for="driverNote">💬 Notes (optional)</label>
-            <input type="text" id="driverNote" class="t402-input" maxlength="100" placeholder="Keep it brief — e.g., leaving 5:30pm, car seat space">
-            <div id="twhFitNotice" class="t402-banner warning" style="display:none;margin-top:0.55rem;padding:0.6rem 0.75rem;font-size:0.8rem;"></div>
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="driverNote">💬 Notes (optional)</label>
+            <input type="text" id="driverNote" class="troop-input" maxlength="100" placeholder="Keep it brief — e.g., leaving 5:30pm, car seat space">
+            <div id="twhFitNotice" class="troop-banner warning" style="display:none;margin-top:0.55rem;padding:0.6rem 0.75rem;font-size:0.8rem;"></div>
           </div>
         </div>
 
-        <div id="reviewConflictBanner" class="t402-banner danger" style="display:none;margin-bottom:0.85rem;"></div>
+        <div id="reviewConflictBanner" class="troop-banner danger" style="display:none;margin-bottom:0.85rem;"></div>
       </section>
     </div>
   </main>
 
   <!-- Sticky Bottom Wizard Navigation (hidden while loading) -->
-  <div class="t402-bottom-nav" id="drvBottomNav" style="display:none;">
-    <div class="t402-bottom-inner">
-      <button type="button" class="t402-btn t402-btn-secondary" id="drvBackBtn" style="display:none;">← Back</button>
-      <button type="button" class="t402-btn t402-btn-primary" id="drvNextBtn" style="flex:1;">Continue →</button>
+  <div class="troop-bottom-nav" id="drvBottomNav" style="display:none;">
+    <div class="troop-bottom-inner">
+      <button type="button" class="troop-btn troop-btn-secondary" id="drvBackBtn" style="display:none;">← Back</button>
+      <button type="button" class="troop-btn troop-btn-primary" id="drvNextBtn" style="flex:1;">Continue →</button>
     </div>
   </div>
 
   <!-- Slide-Over Drawer / Mobile Bottom Sheet: All Cars (with Clickable Person Popovers) -->
-  <div class="t402-drawer-backdrop" id="carpoolPeekBackdrop" role="dialog" aria-modal="true" aria-labelledby="carpoolPeekTitle">
-    <div class="t402-drawer">
-      <div class="t402-drawer-handle"></div>
-      <div class="t402-drawer-header">
-        <h3 class="t402-drawer-title" id="carpoolPeekTitle">🚗🚗 All Cars</h3>
-        <button type="button" class="t402-btn t402-btn-ghost" id="closePeekBtn" aria-label="Close All Cars drawer">✕</button>
+  <div class="troop-drawer-backdrop" id="carpoolPeekBackdrop" role="dialog" aria-modal="true" aria-labelledby="carpoolPeekTitle">
+    <div class="troop-drawer">
+      <div class="troop-drawer-handle"></div>
+      <div class="troop-drawer-header">
+        <h3 class="troop-drawer-title" id="carpoolPeekTitle">🚗🚗 All Cars</h3>
+        <button type="button" class="troop-btn troop-btn-ghost" id="closePeekBtn" aria-label="Close All Cars drawer">✕</button>
       </div>
-      <div class="t402-drawer-body" id="carpoolPeekBody"></div>
-      <div class="t402-drawer-footer">
-        <a id="peekFullPageLink" href="/carpool.html" class="t402-btn t402-btn-secondary">Event Carpool Report ↗</a>
-        <button type="button" class="t402-btn t402-btn-primary" id="closePeekFooterBtn">Done</button>
+      <div class="troop-drawer-body" id="carpoolPeekBody"></div>
+      <div class="troop-drawer-footer">
+        <a id="peekFullPageLink" href="/carpool.html" class="troop-btn troop-btn-secondary">Event Carpool ↗</a>
+        <button type="button" class="troop-btn troop-btn-primary" id="closePeekFooterBtn">Done</button>
       </div>
     </div>
   </div>
 
   <!-- Floating Person Contact Popover -->
-  <div class="t402-person-pop" id="driverPersonPop" role="dialog" aria-hidden="true">
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.5rem;margin-bottom:0.35rem;">
+  <div class="troop-person-pop" id="driverPersonPop" role="dialog" aria-hidden="true">
+    <div class="troop-person-pop-head">
       <div>
-        <strong id="dpPopName" style="font-size:0.94rem;"></strong>
-        <div id="dpPopRole" style="font-size:0.74rem;color:var(--t402-muted);"></div>
+        <div class="troop-person-pop-name" id="dpPopName"></div>
+        <div class="troop-person-pop-role" id="dpPopRole"></div>
       </div>
-      <button type="button" class="t402-btn t402-btn-ghost" id="dpPopClose" style="min-height:28px;padding:0 0.4rem;" aria-label="Close contact card">✕</button>
+      <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="dpPopClose" aria-label="Close contact card">✕</button>
     </div>
-    <div id="dpPopBody"></div>
+    <div class="troop-person-pop-body" id="dpPopBody"></div>
   </div>
 
   <!-- Serious Reassignment Confirmation Modal -->
-  <div class="t402-modal-backdrop" id="conflictModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="conflictModalTitle">
-    <div class="t402-modal t402-modal-danger">
-      <div class="t402-modal-header">
-        <h3 class="t402-modal-title" id="conflictModalTitle">⚠️ Reassigning Scout from Another Driver</h3>
-        <button type="button" class="t402-btn t402-btn-ghost" id="closeConflictModalBtn" aria-label="Close modal">✕</button>
+  <div class="troop-modal-backdrop" id="conflictModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="conflictModalTitle">
+    <div class="troop-modal troop-modal-danger">
+      <div class="troop-modal-header">
+        <h3 class="troop-modal-title" id="conflictModalTitle">⚠️ Reassigning Scout from Another Driver</h3>
+        <button type="button" class="troop-btn troop-btn-ghost" id="closeConflictModalBtn" aria-label="Close modal">✕</button>
       </div>
-      <div class="t402-modal-body">
-        <div class="t402-banner danger" style="margin-bottom:0.85rem;">
+      <div class="troop-modal-body">
+        <div class="troop-banner danger" style="margin-bottom:0.85rem;">
           <div id="conflictModalList"></div>
         </div>
         <p style="margin:0 0 0.65rem;">
           You are claiming scout(s) already listed in another driver's vehicle.
           <strong>You MUST notify the other driver and the scout's parent directly</strong> so nobody is left behind or double-booked at departure.
         </p>
-        <p style="margin:0;font-size:0.84rem;color:var(--t402-muted);">
+        <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">
           When you confirm, the Troop Carpool Coordinator will also be automatically notified of this reassignment.
         </p>
       </div>
-      <div class="t402-modal-footer">
-        <button type="button" class="t402-btn t402-btn-secondary" id="modalPeekCarpoolBtn">🚗🚗 All Cars</button>
-        <button type="button" class="t402-btn t402-btn-secondary" id="cancelConflictModalBtn">Cancel</button>
-        <button type="button" class="t402-btn t402-btn-danger" id="confirmConflictModalBtn">I Understand — Save &amp; Notify Coordinator</button>
+      <div class="troop-modal-footer">
+        <button type="button" class="troop-btn troop-btn-secondary" id="modalPeekCarpoolBtn">🚗🚗 All Cars</button>
+        <button type="button" class="troop-btn troop-btn-secondary" id="cancelConflictModalBtn">Cancel</button>
+        <button type="button" class="troop-btn troop-btn-danger" id="confirmConflictModalBtn">I Understand — Save &amp; Notify Coordinator</button>
       </div>
     </div>
   </div>
@@ -711,7 +711,7 @@
 
         let statusHtml = '';
         if (overBy > 0) {
-          statusHtml = `<span style="color:var(--t402-danger);">⚠️ Over by ${overBy}</span>`;
+          statusHtml = `<span style="color:var(--troop-danger);">⚠️ Over by ${overBy}</span>`;
         } else if (openSeats > 0) {
           statusHtml = `<span style="color:#047857;">${openSeats} open seat${openSeats === 1 ? '' : 's'}</span>`;
         } else if (totalSeats > 0) {
@@ -723,27 +723,27 @@
         const tiles = riders.map((r) => {
           const att = isAttendingEvent(r);
           const { top, bottom } = splitTileName(r);
-          const cls = att ? 't402-timeline-pill' : 't402-timeline-pill t402-timeline-pill-warn';
+          const cls = att ? 'troop-timeline-pill' : 'troop-timeline-pill troop-timeline-pill-warn';
           const sub = !att ? '⚠ Not Att.' : bottom;
-          return `<span class="${cls}">${esc(top)}${sub ? `<span class="t402-timeline-pill-sub">${esc(sub)}</span>` : ''}</span>`;
+          return `<span class="${cls}">${esc(top)}${sub ? `<span class="troop-timeline-pill-sub">${esc(sub)}</span>` : ''}</span>`;
         });
         for (let i = 0; i < openSeats; i += 1) {
           if (interactiveLeg) {
-            tiles.push(`<button type="button" class="t402-timeline-pill-open" data-open-seat-leg="${esc(interactiveLeg)}" title="Tap to add a rider to this open seat">+<span class="t402-timeline-pill-sub">Open</span></button>`);
+            tiles.push(`<button type="button" class="troop-timeline-pill-open" data-open-seat-leg="${esc(interactiveLeg)}" title="Tap to add a rider to this open seat">+<span class="troop-timeline-pill-sub">Open</span></button>`);
           } else {
-            tiles.push('<span class="t402-timeline-pill-open">+<span class="t402-timeline-pill-sub">Open</span></span>');
+            tiles.push('<span class="troop-timeline-pill-open">+<span class="troop-timeline-pill-sub">Open</span></span>');
           }
         }
         if (!tiles.length) {
-          tiles.push('<span style="font-size:0.84rem;color:var(--t402-muted);font-style:italic;">No seats configured</span>');
+          tiles.push('<span style="font-size:0.84rem;color:var(--troop-muted);font-style:italic;">No seats configured</span>');
         }
         return `
-          <div class="t402-timeline-riders-head">
+          <div class="troop-timeline-riders-head">
             <span>${esc(label)}</span>
             ${statusHtml}
           </div>
-          <div class="t402-timeline-pills">${tiles.join('')}</div>
-          <div class="t402-timeline-scroll-track" aria-hidden="true"><div class="t402-timeline-scroll-thumb"></div></div>
+          <div class="troop-timeline-pills">${tiles.join('')}</div>
+          <div class="troop-timeline-scroll-track" aria-hidden="true"><div class="troop-timeline-scroll-thumb"></div></div>
         `;
       }
 
@@ -760,7 +760,7 @@
           if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
         } else {
           const search = document.getElementById('toRiderSearch');
-          const card = search?.closest('.t402-card') || search;
+          const card = search?.closest('.troop-card') || search;
           if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
       }
@@ -770,11 +770,11 @@
         rootEl.querySelectorAll('[data-open-seat-leg]').forEach((btn) => {
           btn.addEventListener('click', () => snapToRiderPicker(btn.getAttribute('data-open-seat-leg')));
         });
-        rootEl.querySelectorAll('.t402-timeline-pills').forEach((strip) => {
-          const track = strip.nextElementSibling?.classList?.contains('t402-timeline-scroll-track')
+        rootEl.querySelectorAll('.troop-timeline-pills').forEach((strip) => {
+          const track = strip.nextElementSibling?.classList?.contains('troop-timeline-scroll-track')
             ? strip.nextElementSibling
             : null;
-          const thumb = track?.querySelector('.t402-timeline-scroll-thumb') || null;
+          const thumb = track?.querySelector('.troop-timeline-scroll-thumb') || null;
           const sync = () => {
             const maxScroll = strip.scrollWidth - strip.clientWidth;
             const overflows = maxScroll > 2;
@@ -804,15 +804,15 @@
         const cmap = leg === 'TO' ? toMap : fromMap;
         const alerts = [];
         if (set.size > seats) {
-          alerts.push(`<div class="t402-banner warning" style="margin-bottom:0.45rem;"><div><strong>Capacity notice:</strong> ${set.size} rider(s) selected for ${seats} seat(s).</div></div>`);
+          alerts.push(`<div class="troop-banner warning" style="margin-bottom:0.45rem;"><div><strong>Capacity notice:</strong> ${set.size} rider(s) selected for ${seats} seat(s).</div></div>`);
         }
         const nonAtt = Array.from(set).filter((r) => !isAttendingEvent(r));
         if (nonAtt.length) {
-          alerts.push(`<div class="t402-banner warning" style="margin-bottom:0.45rem;"><div><strong>⚠️ Not Signed Up Yet:</strong> ${nonAtt.map((n) => esc(compactName(n))).join(', ')} — not currently marked attending on TroopWebHost.</div></div>`);
+          alerts.push(`<div class="troop-banner warning" style="margin-bottom:0.45rem;"><div><strong>⚠️ Not Signed Up Yet:</strong> ${nonAtt.map((n) => esc(compactName(n))).join(', ')} — not currently marked attending on TroopWebHost.</div></div>`);
         }
         const confs = Array.from(set).filter((r) => cmap.has(normName(r)));
         if (confs.length) {
-          alerts.push(`<div class="t402-banner danger"><div><strong>⚠️ Reassignment Notice:</strong> ${confs.map((r) => `<strong>${esc(compactName(r))}</strong> (with ${esc(compactName(cmap.get(normName(r))))})`).join(', ')}. Saving requires confirmation.</div></div>`);
+          alerts.push(`<div class="troop-banner danger"><div><strong>⚠️ Reassignment Notice:</strong> ${confs.map((r) => `<strong>${esc(compactName(r))}</strong> (with ${esc(compactName(cmap.get(normName(r))))})`).join(', ')}. Saving requires confirmation.</div></div>`);
         }
         warnEl.innerHTML = alerts.join('');
       }
@@ -870,17 +870,17 @@
             const sel = hasRider(set, p.name);
             const otherDrv = cmap.get(normName(p.name));
             const isWarn = Boolean(otherDrv) || !p.attending;
-            const cls = ['t402-chip', sel ? 'selected' : '', isWarn ? 'conflict' : ''].filter(Boolean).join(' ');
+            const cls = ['troop-chip', sel ? 'selected' : '', isWarn ? 'conflict' : ''].filter(Boolean).join(' ');
             const icon = sel ? '✓ ' : (isWarn ? '⚠️ ' : '');
             const badges = [];
-            if (otherDrv) badges.push(`<span class="t402-chip-badge">With ${esc(compactName(otherDrv))}</span>`);
-            if (p.isAdult && p.attending) badges.push('<span class="t402-chip-badge">Adult</span>');
-            if (!p.attending) badges.push(`<span class="t402-chip-badge">${p.isAdult ? 'Adult · ' : ''}Not Attending</span>`);
+            if (otherDrv) badges.push(`<span class="troop-chip-badge">With ${esc(compactName(otherDrv))}</span>`);
+            if (p.isAdult && p.attending) badges.push('<span class="troop-chip-badge">Adult</span>');
+            if (!p.attending) badges.push(`<span class="troop-chip-badge">${p.isAdult ? 'Adult · ' : ''}Not Attending</span>`);
             return `<button type="button" class="${cls}" data-r="${esc(p.name)}">${icon}${esc(compactName(p.name))} ${badges.join(' ')}</button>`;
           }).join('')
           : (!q
-            ? '<span style="font-size:0.84rem;color:var(--t402-muted);">All attending scouts currently have rides. Type above to search any scout or adult.</span>'
-            : '<span style="font-size:0.84rem;color:var(--t402-muted);">No matching scouts or adults found.</span>');
+            ? '<span style="font-size:0.84rem;color:var(--troop-muted);">All attending scouts currently have rides. Type above to search any scout or adult.</span>'
+            : '<span style="font-size:0.84rem;color:var(--troop-muted);">No matching scouts or adults found.</span>');
 
         containerEl.querySelectorAll('[data-r]').forEach((btn) => {
           btn.addEventListener('click', () => {
@@ -914,8 +914,8 @@
         box.innerHTML = names.map((canon) => {
           const att = isAttendingEvent(canon);
           const sel = hasRider(wiz.toRiders, canon);
-          const cls = ['t402-chip', sel ? 'selected' : '', !att ? 'conflict' : ''].filter(Boolean).join(' ');
-          return `<button type="button" class="${cls}" data-my="${esc(canon)}">${sel ? '✓ ' : '⭐ '}${esc(compactName(canon))}${!att ? ' <span class="t402-chip-badge">Not Attending</span>' : ''}</button>`;
+          const cls = ['troop-chip', sel ? 'selected' : '', !att ? 'conflict' : ''].filter(Boolean).join(' ');
+          return `<button type="button" class="${cls}" data-my="${esc(canon)}">${sel ? '✓ ' : '⭐ '}${esc(compactName(canon))}${!att ? ' <span class="troop-chip-badge">Not Attending</span>' : ''}</button>`;
         }).join('');
         box.querySelectorAll('[data-my]').forEach((btn) => {
           btn.addEventListener('click', () => {
@@ -940,7 +940,7 @@
       function renderOutboundStep() {
         document.getElementById('toPickupSummary').textContent = `${getOutboundPlaceLabel()} · ${getOutboundWhenLabel()}`;
         document.getElementById('toDestSummary').textContent = eventInfo.location || eventInfo.title;
-        document.querySelectorAll('#toJoggerGrid .t402-jogger-pill').forEach((p) => {
+        document.querySelectorAll('#toJoggerGrid .troop-jogger-pill').forEach((p) => {
           p.classList.toggle('active', wiz.toJoggers.has(p.getAttribute('data-tojog')));
         });
         const showTime = wiz.toJoggers.has('time');
@@ -962,7 +962,7 @@
           ? 'Tap any deviation below if your return schedule differs from the troop plan, then confirm seats and riders.'
           : 'Tap any deviation below that changes on the drive home. Otherwise tap the button below to keep the exact same return.';
 
-        document.querySelectorAll('#returnJoggerGrid .t402-jogger-pill').forEach((p) => {
+        document.querySelectorAll('#returnJoggerGrid .troop-jogger-pill').forEach((p) => {
           const jog = p.getAttribute('data-jog');
           const hideForFromOnly = isFromOnly && (jog === 'seats' || jog === 'riders');
           p.style.display = hideForFromOnly ? 'none' : 'flex';
@@ -1007,12 +1007,12 @@
 
         if (isNotDriving) {
           el.innerHTML = `
-            <div class="t402-ticket-leg">
+            <div class="troop-ticket-leg">
               <div class="drv-ticket-head">
                 <strong>🚫 Not Driving</strong>
-                <span class="t402-car-seat-pill">${wiz.attending === 'Y' ? 'Attending' : 'Not Attending'}</span>
+                <span class="troop-car-seat-pill">${wiz.attending === 'Y' ? 'Attending' : 'Not Attending'}</span>
               </div>
-              <div style="font-size:0.84rem;color:var(--t402-muted);">No carpool seats offered for this event.</div>
+              <div style="font-size:0.84rem;color:var(--troop-muted);">No carpool seats offered for this event.</div>
             </div>
           `;
         } else {
@@ -1020,18 +1020,18 @@
           const legs = [];
           if (wiz.plan !== 'From Only') {
             legs.push(`
-              <div class="t402-ticket-leg">
+              <div class="troop-ticket-leg">
                 <div class="drv-ticket-head"><strong>➡️ Outbound (TO)</strong></div>
-                <div style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.5rem;">📍 ${esc(getOutboundPlaceLabel())} → ${esc(eventInfo.location || eventInfo.title)} · 🕐 ${esc(getOutboundWhenLabel())}</div>
+                <div style="font-size:0.8rem;color:var(--troop-muted);margin-bottom:0.5rem;">📍 ${esc(getOutboundPlaceLabel())} → ${esc(eventInfo.location || eventInfo.title)} · 🕐 ${esc(getOutboundWhenLabel())}</div>
                 ${renderTimelineRidersHtml(effToRiders, effToSeats, 'Outbound Car')}
               </div>
             `);
           }
           if (wiz.plan !== 'To Only') {
             legs.push(`
-              <div class="t402-ticket-leg">
+              <div class="troop-ticket-leg">
                 <div class="drv-ticket-head"><strong>⬅️ Return (FROM)</strong></div>
-                <div style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.5rem;">📍 ${esc(eventInfo.location || eventInfo.title)} → ${esc(getReturnPlaceLabel())} · 🕐 ${esc(getReturnWhenLabel())}</div>
+                <div style="font-size:0.8rem;color:var(--troop-muted);margin-bottom:0.5rem;">📍 ${esc(eventInfo.location || eventInfo.title)} → ${esc(getReturnPlaceLabel())} · 🕐 ${esc(getReturnWhenLabel())}</div>
                 ${renderTimelineRidersHtml(effFromRiders, effFromSeats, 'Return Car')}
               </div>
             `);
@@ -1072,7 +1072,7 @@
         const idx = Math.max(0, flow.indexOf(wiz.step));
         document.getElementById('drvProgress').innerHTML = flow.map((s, i) => {
           const cls = i < idx ? 'done' : (i === idx ? 'active' : '');
-          return `<div class="t402-prog-seg ${cls}"></div>`;
+          return `<div class="troop-prog-seg ${cls}"></div>`;
         }).join('');
 
         document.querySelectorAll('.drv-step-pane').forEach((p) => p.classList.remove('active'));
@@ -1169,16 +1169,16 @@
         document.getElementById('dpPopRole').textContent = info.role;
         const lines = [];
         if (info.phones.length) {
-          lines.push(info.phones.map((ph) => `<div>📞 <a href="tel:${esc(ph.replace(/[^0-9+]/g, ''))}" style="color:var(--t402-primary);text-decoration:none;font-weight:600;">${esc(ph)}</a></div>`).join(''));
+          lines.push(info.phones.map((ph) => `<div>📞 <a href="tel:${esc(ph.replace(/[^0-9+]/g, ''))}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;">${esc(ph)}</a></div>`).join(''));
         }
         if (info.email) {
-          lines.push(`<div>✉️ <a href="mailto:${esc(info.email)}" style="color:var(--t402-primary);text-decoration:none;font-weight:600;word-break:break-all;">${esc(info.email)}</a></div>`);
+          lines.push(`<div>✉️ <a href="mailto:${esc(info.email)}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;word-break:break-all;">${esc(info.email)}</a></div>`);
         }
         if (!info.phones.length && !info.email) {
-          lines.push('<div style="color:var(--t402-muted);font-style:italic;">No phone or email on file.</div>');
+          lines.push('<div style="color:var(--troop-muted);font-style:italic;">No phone or email on file.</div>');
         }
         if (info.extra.length) {
-          lines.push(`<div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--t402-border);font-size:0.78rem;color:#334155;">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
+          lines.push(`<div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--troop-border);font-size:0.78rem;color:#334155;">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
         }
         document.getElementById('dpPopBody').innerHTML = lines.join('');
 
@@ -1190,9 +1190,9 @@
       }
 
       function renderRiderPillsHtml(names, openCount) {
-        const pills = names.map((nm) => `<button type="button" class="t402-rider-pill" data-pop-person="${esc(nm)}" data-pop-kind="rider">${esc(compactName(nm))}</button>`);
-        if (openCount > 0) pills.push(`<span class="t402-rider-pill-open">+${openCount} open</span>`);
-        if (!pills.length) return '<span style="font-size:0.78rem;color:var(--t402-muted);font-style:italic;">No riders assigned</span>';
+        const pills = names.map((nm) => `<button type="button" class="troop-rider-pill" data-pop-person="${esc(nm)}" data-pop-kind="rider">${esc(compactName(nm))}</button>`);
+        if (openCount > 0) pills.push(`<span class="troop-rider-pill-open">+${openCount} open</span>`);
+        if (!pills.length) return '<span style="font-size:0.78rem;color:var(--troop-muted);font-style:italic;">No riders assigned</span>';
         return pills.join('');
       }
 
@@ -1209,26 +1209,26 @@
         });
 
         const filterBar = `
-          <div class="t402-seg-group t402-seg-group-full" id="peekFilterSeg" style="margin-bottom:0.85rem;">
-            <button type="button" class="t402-seg-btn ${peekFilter === 'all' ? 'active' : ''}" data-pfilter="all">🚘 All (${drivers.length})</button>
-            <button type="button" class="t402-seg-btn ${peekFilter === 'open' ? 'active' : ''}" data-pfilter="open">🟢 Open (${openDrivers.length})</button>
-            <button type="button" class="t402-seg-btn ${peekFilter === 'needs' ? 'active' : ''}" data-pfilter="needs">⚠️ Needs Ride (${needsRide.length})</button>
+          <div class="troop-seg-group troop-seg-group-full" id="peekFilterSeg" style="margin-bottom:0.85rem;">
+            <button type="button" class="troop-seg-btn ${peekFilter === 'all' ? 'active' : ''}" data-pfilter="all">🚘 All (${drivers.length})</button>
+            <button type="button" class="troop-seg-btn ${peekFilter === 'open' ? 'active' : ''}" data-pfilter="open">🟢 Open (${openDrivers.length})</button>
+            <button type="button" class="troop-seg-btn ${peekFilter === 'needs' ? 'active' : ''}" data-pfilter="needs">⚠️ Needs Ride (${needsRide.length})</button>
           </div>
         `;
 
         let bodyHtml = '';
         if (peekFilter === 'needs') {
           bodyHtml = !needsRide.length
-            ? '<div class="t402-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
-            : `<div style="font-size:0.8rem;color:var(--t402-muted);margin-bottom:0.6rem;">Tap any scout for parent contact info:</div>
-               <div class="t402-rider-pills">${needsRide.map((s) => {
+            ? '<div class="troop-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
+            : `<div style="font-size:0.8rem;color:var(--troop-muted);margin-bottom:0.6rem;">Tap any scout for parent contact info:</div>
+               <div class="troop-rider-pills">${needsRide.map((s) => {
                  const tag = (!s.assignedDriverTo && !s.assignedDriverFrom) ? '' : (!s.assignedDriverTo ? ' (TO)' : ' (FROM)');
-                 return `<button type="button" class="t402-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name))}${esc(tag)}</button>`;
+                 return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name))}${esc(tag)}</button>`;
                }).join('')}</div>`;
         } else {
           const visible = peekFilter === 'open' ? openDrivers : drivers;
           bodyHtml = !visible.length
-            ? '<div style="color:var(--t402-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
+            ? '<div style="color:var(--troop-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
             : visible.map((d) => {
               const isMe = samePerson(d.name, me);
               const toN = getDriverLegRiders(d, 'TO');
@@ -1241,30 +1241,30 @@
               const isFromOnly = /^from(\s*only)?$/i.test(dir);
               const same = !isToOnly && !isFromOnly && toN.length === fromN.length && toN.every((n, i) => samePerson(n, fromN[i])) && openTo === openFrom;
               const icon = isToOnly ? '➡️' : (isFromOnly ? '⬅️' : '🚗');
-              const cardCls = ['t402-car-card', isMe ? 'is-me' : '', !same ? 't402-car-card-split' : ''].filter(Boolean).join(' ');
+              const cardCls = ['troop-car-card', isMe ? 'is-me' : '', !same ? 'troop-car-card-split' : ''].filter(Boolean).join(' ');
               const pill = isToOnly
-                ? '<span class="t402-car-seat-pill is-split">➡️ To Only</span>'
+                ? '<span class="troop-car-seat-pill is-split">➡️ To Only</span>'
                 : (isFromOnly
-                  ? '<span class="t402-car-seat-pill is-split">⬅️ From Only</span>'
+                  ? '<span class="troop-car-seat-pill is-split">⬅️ From Only</span>'
                   : (!same
-                    ? '<span class="t402-car-seat-pill is-split">⇄ Split</span>'
-                    : (openTo > 0 ? `<span class="t402-car-seat-pill has-open">${openTo} open</span>` : '<span class="t402-car-seat-pill">Full</span>')));
+                    ? '<span class="troop-car-seat-pill is-split">⇄ Split</span>'
+                    : (openTo > 0 ? `<span class="troop-car-seat-pill has-open">${openTo} open</span>` : '<span class="troop-car-seat-pill">Full</span>')));
 
               return `
                 <div class="${cardCls}">
-                  <div class="t402-car-cap" aria-hidden="true">${icon}</div>
-                  <div class="t402-car-main">
-                    <div class="t402-car-head">
-                      <div class="t402-car-driver">
-                        <button type="button" class="t402-person-btn" data-pop-person="${esc(d.name)}" data-pop-kind="driver">${esc(compactName(d.name))}${isMe ? ' (You)' : ''}</button>
+                  <div class="troop-car-cap" aria-hidden="true">${icon}</div>
+                  <div class="troop-car-main">
+                    <div class="troop-car-head">
+                      <div class="troop-car-driver">
+                        <button type="button" class="troop-person-btn" data-pop-person="${esc(d.name)}" data-pop-kind="driver">${esc(compactName(d.name))}${isMe ? ' (You)' : ''}</button>
                       </div>
                       ${pill}
                     </div>
                     ${same
-                      ? `<div class="t402-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div>`
-                      : `<div class="t402-leg-rows">
-                           ${!isFromOnly ? `<div class="t402-leg-row"><span class="t402-leg-tag to">TO</span><div class="t402-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div></div>` : ''}
-                           ${!isToOnly ? `<div class="t402-leg-row"><span class="t402-leg-tag from">FROM</span><div class="t402-rider-pills">${renderRiderPillsHtml(fromN, openFrom)}</div></div>` : ''}
+                      ? `<div class="troop-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div>`
+                      : `<div class="troop-leg-rows">
+                           ${!isFromOnly ? `<div class="troop-leg-row"><span class="troop-leg-tag to">TO</span><div class="troop-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div></div>` : ''}
+                           ${!isToOnly ? `<div class="troop-leg-row"><span class="troop-leg-tag from">FROM</span><div class="troop-rider-pills">${renderRiderPillsHtml(fromN, openFrom)}</div></div>` : ''}
                          </div>`
                     }
                   </div>
@@ -1274,7 +1274,7 @@
         }
 
         peekBody.innerHTML = filterBar + bodyHtml;
-        peekBody.querySelectorAll('#peekFilterSeg .t402-seg-btn').forEach((btn) => {
+        peekBody.querySelectorAll('#peekFilterSeg .troop-seg-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
             peekFilter = btn.getAttribute('data-pfilter') || 'all';
             closePersonPop();
@@ -1364,7 +1364,7 @@
             : '';
           const toastMsg = `${eventInfo.title || `Event #${eventId}`} — ${data.drivingToFrom || wiz.plan}${notifNote}`;
           try {
-            sessionStorage.setItem('t402_toast', JSON.stringify({
+            sessionStorage.setItem('troop_toast', JSON.stringify({
               title: '✓ My Car Saved',
               message: toastMsg,
               tone: data.conflicts?.length ? 'warning' : 'success',
@@ -1409,7 +1409,7 @@
           nextBtn.textContent = '✓ Saved — Returning to Events…';
           window.location.href = '/';
         } catch (err) {
-          statusBanner.className = 't402-banner danger';
+          statusBanner.className = 'troop-banner danger';
           statusBanner.style.display = 'flex';
           statusBanner.innerHTML = `<div><strong>Save failed:</strong> ${esc(err.message || err)}</div>`;
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1422,23 +1422,23 @@
       }
 
       // Wire Step 1
-      document.querySelectorAll('#planChoices .t402-choice-card').forEach((card) => {
+      document.querySelectorAll('#planChoices .troop-choice-card').forEach((card) => {
         card.addEventListener('click', () => {
           wiz.plan = card.getAttribute('data-plan');
-          document.querySelectorAll('#planChoices .t402-choice-card').forEach((c) => c.classList.toggle('selected', c === card));
+          document.querySelectorAll('#planChoices .troop-choice-card').forEach((c) => c.classList.toggle('selected', c === card));
           maybeAutoSeedSeats();
           renderStep();
         });
       });
-      document.querySelectorAll('#attendingSeg .t402-seg-btn').forEach((btn) => {
+      document.querySelectorAll('#attendingSeg .troop-seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           wiz.attending = btn.getAttribute('data-att');
-          document.querySelectorAll('#attendingSeg .t402-seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          document.querySelectorAll('#attendingSeg .troop-seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
         });
       });
 
       // Wire Step 2
-      document.querySelectorAll('#toJoggerGrid .t402-jogger-pill').forEach((pill) => {
+      document.querySelectorAll('#toJoggerGrid .troop-jogger-pill').forEach((pill) => {
         pill.addEventListener('click', () => {
           const jog = pill.getAttribute('data-tojog');
           if (wiz.toJoggers.has(jog)) wiz.toJoggers.delete(jog);
@@ -1452,7 +1452,7 @@
       document.getElementById('toRiderSearch').addEventListener('input', (e) => renderRiderChipsFor('TO', document.getElementById('toRiderChips'), e.target.value));
 
       // Wire Step 3
-      document.querySelectorAll('#returnJoggerGrid .t402-jogger-pill').forEach((pill) => {
+      document.querySelectorAll('#returnJoggerGrid .troop-jogger-pill').forEach((pill) => {
         pill.addEventListener('click', () => {
           const jog = pill.getAttribute('data-jog');
           if (wiz.returnJoggers.has(jog)) wiz.returnJoggers.delete(jog);
@@ -1547,7 +1547,7 @@
             end: meta.end || fb.end || '',
           };
           document.getElementById('drvEventTitle').textContent = eventInfo.title;
-          document.title = `My Car — ${eventInfo.title} — Troop 402`;
+          document.title = `My Car — ${eventInfo.title} — ${(window.TroopAuth?.getBranding?.()?.displayName || 'Troop Data')}`;
           document.getElementById('step1StatusText').textContent = `Signed in as ${currentUser.name || currentUser.displayName || 'Driver'}. Updates apply only to your own signup.`;
 
           const myDrv = (data.drivers || []).find((d) => samePerson(d.name, currentUser.name)) || null;
@@ -1585,19 +1585,19 @@
             const seatSummary = wiz.toSeats !== wiz.fromSeats
               ? `<strong>TO: ${wiz.toSeats}</strong> / <strong>FROM: ${wiz.fromSeats}</strong> seat(s)`
               : `<strong>${maxS}</strong> passenger seat(s)`;
-            currentSignupBanner.className = 't402-banner success';
+            currentSignupBanner.className = 'troop-banner success';
             currentSignupBanner.style.display = 'flex';
             currentSignupBanner.innerHTML = `<div><strong>Current Status on TroopWebHost:</strong> Driving (${esc(wiz.plan)}, ${seatSummary}, Attending: <strong>${wiz.attending === 'Y' ? 'Yes' : 'No'}</strong>).</div>`;
           } else if (myAdult) {
             wiz.attending = 'Y';
             wiz.plan = 'Not Driving';
-            currentSignupBanner.className = 't402-banner info';
+            currentSignupBanner.className = 'troop-banner info';
             currentSignupBanner.style.display = 'flex';
             currentSignupBanner.innerHTML = '<div><strong>Current Status on TroopWebHost:</strong> Signed up as <strong>Attending (Not Driving)</strong>.</div>';
           } else {
             wiz.attending = 'N';
             wiz.plan = 'Not Driving';
-            currentSignupBanner.className = 't402-banner warning';
+            currentSignupBanner.className = 'troop-banner warning';
             currentSignupBanner.style.display = 'flex';
             currentSignupBanner.innerHTML = '<div><strong>Current Status on TroopWebHost:</strong> Not currently signed up for this event.</div>';
           }
@@ -1607,8 +1607,8 @@
             document.getElementById('driverNote').value = mySidecar.extendedNotes || mySidecar.shortNote || '';
           }
 
-          document.querySelectorAll('#planChoices .t402-choice-card').forEach((c) => c.classList.toggle('selected', c.getAttribute('data-plan') === wiz.plan));
-          document.querySelectorAll('#attendingSeg .t402-seg-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-att') === wiz.attending));
+          document.querySelectorAll('#planChoices .troop-choice-card').forEach((c) => c.classList.toggle('selected', c.getAttribute('data-plan') === wiz.plan));
+          document.querySelectorAll('#attendingSeg .troop-seg-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-att') === wiz.attending));
 
           loadingCard.style.display = 'none';
           wizardBody.style.display = 'block';

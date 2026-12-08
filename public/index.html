@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Upcoming Events — Troop 402 Carpool</title>
+  <title>Home — Troop Data</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,28 +13,24 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop 402">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #f8fafc;
-      color: #0f172a;
-    }
-    .home-wrap {
-      max-width: 1060px;
-      margin: 0 auto;
-      padding: 1.25rem 1rem 3rem;
+      background: var(--troop-bg);
+      color: var(--troop-text);
+      line-height: 1.5;
     }
     .home-head {
       display: flex;
+      flex-wrap: wrap;
       align-items: flex-end;
       justify-content: space-between;
-      gap: 1rem;
-      flex-wrap: wrap;
-      margin-bottom: 1rem;
+      gap: 0.75rem 1rem;
+      margin-bottom: 1.15rem;
     }
     .home-head h1 {
       margin: 0;
@@ -45,193 +41,292 @@
     .home-head p {
       margin: 0.25rem 0 0;
       font-size: 0.9rem;
-      color: #64748b;
+      color: var(--troop-muted);
     }
-    .controls {
-      display: flex;
-      gap: 0.65rem;
-      align-items: center;
-      flex-wrap: wrap;
-      margin-bottom: 1.15rem;
-    }
-    .search-input {
-      flex: 1;
-      min-width: 210px;
-      padding: 0.65rem 0.85rem;
-      border: 1.5px solid #cbd5e1;
-      border-radius: 10px;
-      font-size: 0.95rem;
-      background: #ffffff;
-    }
-    .search-input:focus {
-      outline: none;
-      border-color: #2563eb;
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
-    }
-    .filter-pills {
-      display: inline-flex;
-      gap: 0.45rem;
-      flex-wrap: wrap;
-    }
-    .filter-pill {
-      padding: 0.55rem 0.9rem;
-      border-radius: 999px;
-      border: 1.5px solid #cbd5e1;
-      background: #ffffff;
-      color: #475569;
-      font-size: 0.84rem;
-      font-weight: 700;
-      cursor: pointer;
-      transition: all 0.15s;
-      white-space: nowrap;
-    }
-    .filter-pill:hover {
-      border-color: #94a3b8;
-      color: #0f172a;
-    }
-    .filter-pill.active {
-      background: #2563eb;
-      border-color: #2563eb;
-      color: #ffffff;
-      box-shadow: 0 2px 6px rgba(37, 99, 235, 0.25);
-    }
-    .event-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
-      gap: 1rem;
-    }
-    .event-card {
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 14px;
-      padding: 1.2rem;
+    .home-col {
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
-      gap: 0.85rem;
-      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
-      transition: box-shadow 0.15s, border-color 0.15s;
-    }
-    .event-card:not(.t402-card-disabled):hover {
-      border-color: #cbd5e1;
-      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
-    }
-    .event-type {
-      display: inline-block;
-      font-size: 0.72rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: #1d4ed8;
-      background: #eff6ff;
-      padding: 0.18rem 0.5rem;
-      border-radius: 999px;
-      margin-bottom: 0.45rem;
-    }
-    .event-title {
-      margin: 0;
-      font-size: 1.05rem;
-      font-weight: 800;
-      color: #0f172a;
-      line-height: 1.3;
-    }
-    .event-meta {
-      margin-top: 0.45rem;
-      font-size: 0.85rem;
-      color: #475569;
-      display: flex;
-      flex-direction: column;
-      gap: 0.2rem;
-    }
-    .card-actions {
-      display: flex;
-      gap: 0.5rem;
-      flex-wrap: nowrap;
-    }
-    .card-actions > .t402-btn,
-    .card-actions > .t402-dropdown {
-      flex: 1 1 0;
+      gap: 1.15rem;
       min-width: 0;
     }
-    @media (max-width: 480px) {
-      .card-actions {
-        gap: 0.38rem;
-      }
-      .card-actions .t402-btn {
-        padding: 0 0.42rem;
-        font-size: 0.78rem;
-        gap: 0.25rem;
-      }
+    .home-sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.7rem;
     }
-    .btn {
-      flex: 1;
-      text-align: center;
-      text-decoration: none;
-      padding: 0.62rem 0.8rem;
+    .home-sec-title {
+      margin: 0;
+      font-size: 1.04rem;
+      font-weight: 800;
+      color: var(--troop-text);
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .comp-member-box {
+      padding: 0.85rem 0.95rem;
+      border-radius: 11px;
+      border: 1px solid var(--troop-border);
+      background: var(--troop-bg);
+    }
+    .comp-member-box + .comp-member-box {
+      margin-top: 0.65rem;
+    }
+    .comp-member-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.5rem;
+    }
+    .comp-pills-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+    .profile-form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 0.65rem 0.85rem;
+    }
+    .profile-subblock {
+      padding: 0.85rem 0.95rem;
+      border-radius: 10px;
+      border: 1px solid var(--troop-border);
+      background: var(--troop-bg);
+      margin-bottom: 0.75rem;
+    }
+    .spotlight-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.85rem;
+    }
+    .faq-preview-row {
+      padding: 0.6rem 0;
+      border-bottom: 1px solid var(--troop-border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.6rem;
+    }
+    .faq-preview-row:last-child {
+      border-bottom: none;
+      padding-bottom: 0;
+    }
+    .hidden { display: none !important; }
+    .profile-scout-card {
+      margin-top: 0.45rem;
+      padding: 0.5rem 0.68rem;
       border-radius: 9px;
-      font-size: 0.86rem;
-      font-weight: 700;
-      transition: background 0.15s;
-      white-space: nowrap;
-    }
-    .btn-primary {
-      background: #2563eb;
-      color: #ffffff;
-    }
-    .btn-primary:hover {
-      background: #1d4ed8;
-    }
-    .btn-coord {
-      background: #f1f5f9;
-      color: #0f172a;
-      border: 1px solid #cbd5e1;
-    }
-    .btn-coord:hover {
-      background: #e2e8f0;
-    }
-    .status-box {
-      text-align: center;
-      padding: 2.5rem 1rem;
-      color: #64748b;
-      background: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 14px;
+      border: 1px solid var(--troop-border);
+      background: var(--troop-bg);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.35rem 0.6rem;
     }
   </style>
 </head>
 <body>
-  <main class="home-wrap">
-    <div class="home-head">
-      <div>
-        <h1>Upcoming Troop 402 Outings</h1>
-        <p id="welcomeSubtitle">Select an event to view carpool assignments.</p>
+  <main class="troop-container">
+    <!-- Full-Width Compact Notification Strip (below global nav bar) -->
+    <div id="homeNotifStrip" class="troop-notif-strip hidden" aria-label="Notifications"></div>
+
+    <div class="troop-home-grid">
+      <!-- Left / Primary Column -->
+      <div class="home-col">
+        <!-- 1. Primary Next Event Spotlight -->
+        <section class="troop-card troop-card-spotlight" id="spotlightSection">
+          <div class="home-sec-head">
+            <h2 class="home-sec-title">🏕️ Next Outing</h2>
+            <a href="/events.html" style="font-size:0.82rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">View All Events &rarr;</a>
+          </div>
+          <div id="spotlightBody">
+            <div style="font-size:0.86rem;color:var(--troop-muted);">Loading your next outing…</div>
+          </div>
+        </section>
+
+        <!-- 2. Family & Personal Compliance Hub -->
+        <section class="troop-card troop-card-compliance" id="complianceSection">
+          <div class="home-sec-head">
+            <h2 class="home-sec-title">🛡️ Compliance</h2>
+            <span id="annualMedDeadlinePill" class="troop-pill troop-pill-muted hidden"></span>
+          </div>
+          <div id="complianceBody">
+            <div style="font-size:0.86rem;color:var(--troop-muted);">Checking compliance records…</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right / Secondary Column -->
+      <div class="home-col">
+        <!-- 4. Member / Driver Profile & Adult Self-Edit -->
+        <section class="troop-card" id="profileSection">
+          <div class="home-sec-head">
+            <h2 class="home-sec-title">👤 Member &amp; Driver Profile</h2>
+            <button type="button" id="toggleEditProfileBtn" class="troop-btn troop-btn-secondary troop-btn-sm hidden">✏️ Edit Details</button>
+          </div>
+          <div id="profileReadSummary" style="font-size:0.86rem;color:var(--troop-muted);">Loading profile…</div>
+
+          <!-- Adult-Only Self-Edit Panel (collapsible) -->
+          <div id="profileEditWrap" class="hidden" style="margin-top:0.85rem;border-top:1px solid var(--troop-border);padding-top:0.85rem;">
+            <div id="profileTargetTabs" class="troop-tab-bar" style="margin-bottom:0.75rem;"></div>
+
+            <form id="profileTwhForm">
+              <div class="profile-subblock">
+                <div style="font-size:0.8rem;font-weight:800;margin-bottom:0.5rem;">Contact &amp; Address (Saves to TroopWebHost)</div>
+                <div class="profile-form-grid">
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profCellPhone">Cell Phone</label>
+                    <input type="tel" id="profCellPhone" class="troop-input" placeholder="(925) 555-0100">
+                  </div>
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profHomePhone">Home Phone</label>
+                    <input type="tel" id="profHomePhone" class="troop-input" placeholder="(925) 555-0101">
+                  </div>
+                  <div class="troop-field hidden" id="profWorkPhoneWrap" style="margin-bottom:0;">
+                    <label class="troop-label" for="profWorkPhone">Work Phone</label>
+                    <input type="tel" id="profWorkPhone" class="troop-input" placeholder="(925) 555-0102">
+                  </div>
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profAddress">Street Address</label>
+                    <input type="text" id="profAddress" class="troop-input" maxlength="120">
+                  </div>
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profCity">City</label>
+                    <input type="text" id="profCity" class="troop-input" maxlength="60">
+                  </div>
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profAllergies">Allergies</label>
+                    <input type="text" id="profAllergies" class="troop-input" maxlength="200">
+                  </div>
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profDietary">Dietary Restrictions</label>
+                    <input type="text" id="profDietary" class="troop-input" maxlength="200">
+                  </div>
+                </div>
+
+                <div style="margin-top:0.65rem;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+                  <div style="font-size:0.8rem;color:var(--troop-muted);">
+                    Email (read-only): <strong id="profReadOnlyEmail">—</strong>
+                  </div>
+                  <button type="button" id="openEmailReqModalBtn" class="troop-btn troop-btn-ghost troop-btn-sm">✉️ Request Email Change</button>
+                </div>
+              </div>
+
+              <!-- Adult Driver Vehicle Block -->
+              <div id="profVehicleBlock" class="profile-subblock hidden">
+                <div style="font-size:0.8rem;font-weight:800;margin-bottom:0.5rem;">Vehicle Details (Saves to TroopWebHost)</div>
+                <div class="profile-form-grid">
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profVehicle">Make / Model / Year</label>
+                    <input type="text" id="profVehicle" class="troop-input" placeholder="e.g. 2022 Honda Pilot" maxlength="120">
+                  </div>
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profSeatBelts">Total Seat Belts</label>
+                    <input type="number" id="profSeatBelts" class="troop-input" min="0" max="20">
+                  </div>
+                  <div class="troop-field" style="margin-bottom:0;">
+                    <label class="troop-label" for="profLicensePlate">License Plate</label>
+                    <input type="text" id="profLicensePlate" class="troop-input" maxlength="30">
+                  </div>
+                </div>
+              </div>
+
+              <!-- Venmo Reimbursement Opt-In (Adult Self Only; Input Gated Behind Consent Checkbox!) -->
+              <div id="profVenmoBlock" class="profile-subblock hidden">
+                <label style="display:flex;align-items:flex-start;gap:0.55rem;cursor:pointer;font-size:0.84rem;font-weight:600;color:var(--troop-text);">
+                  <input type="checkbox" id="profVenmoConsent" style="width:18px;height:18px;margin-top:2px;flex-shrink:0;">
+                  <span>Share my Venmo handle with troop families for gas sharing.</span>
+                </label>
+                <div id="profVenmoHandleWrap" class="hidden" style="margin-top:0.65rem;">
+                  <label class="troop-label" for="profVenmoHandle">Venmo Handle</label>
+                  <input type="text" id="profVenmoHandle" class="troop-input" placeholder="@YourVenmoHandle" maxlength="40">
+                </div>
+              </div>
+
+              <!-- Scout Booster Preference (Scout target Only) -->
+              <div id="profBoosterBlock" class="profile-subblock hidden">
+                <label class="troop-label" for="profBoosterStatus">California AB 435 Booster Preference</label>
+                <select id="profBoosterStatus" class="troop-select">
+                  <option value="">Not specified</option>
+                  <option value="needs_booster">Uses / will supply booster seat</option>
+                  <option value="passes_5step">Passes 5-Step Seat Belt Fit Test in most vehicles</option>
+                </select>
+                <div style="font-size:0.76rem;color:var(--troop-muted);margin-top:0.35rem;">
+                  Required review starting Jan 1, 2027 (ages 8–15). <a href="/seatbelt-law.html" style="color:var(--troop-primary);font-weight:700;">Read 5-Step Visual Guide &rarr;</a>
+                </div>
+              </div>
+
+              <div style="display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;">
+                <button type="submit" id="saveProfileBtn" class="troop-btn troop-btn-positive">💾 Save Profile</button>
+                <span id="profileSaveStatus" style="font-size:0.82rem;font-weight:600;color:var(--troop-muted);"></span>
+              </div>
+            </form>
+          </div>
+
+          <div id="scoutReadOnlyEmailRow" class="hidden" style="margin-top:0.65rem;">
+            <button type="button" id="scoutEmailReqBtn" class="troop-btn troop-btn-ghost troop-btn-sm">✉️ Request Email Change</button>
+          </div>
+        </section>
+
+        <!-- 5. Pinned FAQs Preview -->
+        <section class="troop-card" id="faqPreviewSection">
+          <div class="home-sec-head">
+            <h2 class="home-sec-title">❓ FAQs</h2>
+            <a href="/faq.html" style="font-size:0.82rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">View All FAQs &rarr;</a>
+          </div>
+          <div id="pinnedFaqsBody">
+            <div style="font-size:0.86rem;color:var(--troop-muted);">Loading pinned guides…</div>
+          </div>
+        </section>
       </div>
     </div>
-
-    <div class="controls">
-      <div class="filter-pills" role="tablist" aria-label="Event filter">
-        <button type="button" id="filterCarpoolBtn" class="filter-pill active" aria-selected="true">
-          🦉 Carpool Events (<span id="carpoolEventsCount">…</span>)
-        </button>
-        <button type="button" id="filterAllBtn" class="filter-pill" aria-selected="false">
-          📋 All Events (<span id="allEventsCount">…</span>)
-        </button>
-      </div>
-      <input id="eventSearch" class="search-input" type="search" placeholder="Search events by title or location..." aria-label="Search events">
-    </div>
-
-    <div id="ridesSyncNote" class="t402-inline-sync" style="display:none;" role="status" aria-live="polite"></div>
-
-    <div id="eventsContainer" class="status-box">Loading upcoming events...</div>
   </main>
 
-  <!-- Floating Bottom Toast -->
-  <div id="t402Toast" class="t402-toast" role="status" aria-live="polite" aria-hidden="true">
-    <div class="t402-toast-body">
-      <div class="t402-toast-title" id="t402ToastTitle"></div>
-      <div class="t402-toast-msg" id="t402ToastMsg"></div>
+  <!-- Email Change Request Modal -->
+  <div id="emailReqBackdrop" class="troop-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="emailReqTitle">
+    <div class="troop-modal">
+      <div class="troop-modal-header">
+        <h3 class="troop-modal-title" id="emailReqTitle">✉️ Request Email Address Change</h3>
+        <button type="button" class="troop-btn troop-btn-ghost" id="closeEmailReqBtn" aria-label="Close">✕</button>
+      </div>
+      <form id="emailReqForm">
+        <div class="troop-modal-body">
+          <p style="margin-top:0;font-size:0.86rem;color:#334155;">
+            A coordinator will update the email in TroopWebHost for <strong id="emailReqTargetName">your account</strong> (used for sign-in codes and troop notices).
+          </p>
+          <div class="troop-field">
+            <label class="troop-label" for="emailReqInput">Requested New Email Address</label>
+            <input type="email" id="emailReqInput" class="troop-input" placeholder="new-email@example.com" required>
+          </div>
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="emailReqReason">Notes for Coordinator (Optional)</label>
+            <textarea id="emailReqReason" class="troop-textarea" rows="2" placeholder="e.g. Replace shared family email with personal address"></textarea>
+          </div>
+          <div id="emailReqStatus" style="margin-top:0.6rem;font-size:0.84rem;font-weight:600;"></div>
+        </div>
+        <div class="troop-modal-footer">
+          <button type="button" class="troop-btn troop-btn-secondary" id="cancelEmailReqBtn">Cancel</button>
+          <button type="submit" id="submitEmailReqBtn" class="troop-btn troop-btn-primary">📨 Send Request</button>
+        </div>
+      </form>
     </div>
-    <button type="button" class="t402-toast-close" id="t402ToastClose" aria-label="Dismiss notification">×</button>
+  </div>
+
+  <!-- Floating Bottom Toast -->
+  <div id="troopToast" class="troop-toast" role="status" aria-live="polite" aria-hidden="true">
+    <div class="troop-toast-body">
+      <div class="troop-toast-title" id="troopToastTitle"></div>
+      <div class="troop-toast-msg" id="troopToastMsg"></div>
+    </div>
+    <button type="button" class="troop-toast-close" id="troopToastClose" aria-label="Dismiss notification">×</button>
   </div>
 
   <script src="/shared/person-utils.js"></script>
@@ -239,611 +334,556 @@
   <script src="/shared/all-cars-drawer.js"></script>
   <script>
     (function () {
-      const container = document.getElementById('eventsContainer');
-      const ridesSyncNoteEl = document.getElementById('ridesSyncNote');
-      const searchInput = document.getElementById('eventSearch');
-      const filterCarpoolBtn = document.getElementById('filterCarpoolBtn');
-      const filterAllBtn = document.getElementById('filterAllBtn');
-      const carpoolCountEl = document.getElementById('carpoolEventsCount');
-      const allCountEl = document.getElementById('allEventsCount');
-      const subtitleEl = document.getElementById('welcomeSubtitle');
-
-      const toastEl = document.getElementById('t402Toast');
-      const toastTitleEl = document.getElementById('t402ToastTitle');
-      const toastMsgEl = document.getElementById('t402ToastMsg');
-      const toastCloseBtn = document.getElementById('t402ToastClose');
-      let toastTimer = null;
-
-      let allEvents = [];
-      let mySummaries = {};
-      let currentFilter = 'carpool'; // 'carpool' | 'all'
-      let currentUser = null;
-
+      const CACHE_KEY = 'troop_home_cache';
       const esc = (s) => window.TroopUtils.escapeHtml(String(s ?? ''));
 
-      function showInlineSync(text) {
-        if (!ridesSyncNoteEl) return;
-        ridesSyncNoteEl.innerHTML = `<span class="t402-spinner-sm" aria-hidden="true"></span><span>${esc(text)}</span>`;
-        ridesSyncNoteEl.style.display = 'flex';
-      }
+      let currentUser = null;
+      let homeData = null;
+      let selectedProfileIdx = 0;
+      let profileEditOpen = false;
+      let toastTimer = null;
 
-      function hideInlineSync() {
-        if (!ridesSyncNoteEl) return;
-        ridesSyncNoteEl.style.display = 'none';
-        ridesSyncNoteEl.innerHTML = '';
-      }
+      const toastEl = document.getElementById('troopToast');
+      const toastTitleEl = document.getElementById('troopToastTitle');
+      const toastMsgEl = document.getElementById('troopToastMsg');
 
-      function hideToast() {
+      function showToast(title, msg, tone) {
         if (!toastEl) return;
-        toastEl.classList.remove('open');
-        toastEl.setAttribute('aria-hidden', 'true');
-        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
-      }
-
-      function showToast(title, message, tone) {
-        if (!toastEl) return;
-        toastEl.classList.toggle('t402-toast-warning', tone === 'warning');
-        toastTitleEl.textContent = title || 'Saved';
-        toastMsgEl.textContent = message || '';
+        toastEl.classList.toggle('troop-toast-warning', tone === 'warning');
+        toastTitleEl.textContent = title || 'Updated';
+        toastMsgEl.textContent = msg || '';
         toastEl.setAttribute('aria-hidden', 'false');
         requestAnimationFrame(() => toastEl.classList.add('open'));
         if (toastTimer) clearTimeout(toastTimer);
-        toastTimer = setTimeout(hideToast, 6500);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.remove('open');
+          toastEl.setAttribute('aria-hidden', 'true');
+        }, 5500);
       }
+      document.getElementById('troopToastClose')?.addEventListener('click', () => {
+        toastEl.classList.remove('open');
+        toastEl.setAttribute('aria-hidden', 'true');
+      });
 
-      toastCloseBtn?.addEventListener('click', hideToast);
-
-      function consumePendingToast() {
-        try {
-          const raw = sessionStorage.getItem('t402_toast');
-          if (!raw) return;
-          sessionStorage.removeItem('t402_toast');
-          const parsed = JSON.parse(raw);
-          if (parsed && (parsed.title || parsed.message)) {
-            showToast(parsed.title || '✓ Saved', parsed.message || '', parsed.tone || 'success');
-          }
-        } catch {}
-      }
-
-      function updateCounts() {
-        const carpoolCount = allEvents.filter((ev) => Boolean(ev.isCarpoolCandidate)).length;
-        if (carpoolCountEl) carpoolCountEl.textContent = String(carpoolCount);
-        if (allCountEl) allCountEl.textContent = String(allEvents.length);
-      }
-
-      function setFilter(nextFilter) {
-        currentFilter = nextFilter;
-        filterCarpoolBtn.classList.toggle('active', nextFilter === 'carpool');
-        filterCarpoolBtn.setAttribute('aria-selected', String(nextFilter === 'carpool'));
-        filterAllBtn.classList.toggle('active', nextFilter === 'all');
-        filterAllBtn.setAttribute('aria-selected', String(nextFilter === 'all'));
-        renderEvents();
-      }
-
-      function renderCompactPills(riders, openCount) {
-        const parts = (riders || []).map((r) => `<span class="t402-mycar-pill">${esc(r.compact || r.name)}</span>`);
-        if (openCount > 0) parts.push(`<span class="t402-mycar-pill-open">+${openCount} open</span>`);
-        if (!parts.length) return '<span class="t402-mycar-leg-sub" style="font-style:italic;">No riders assigned yet</span>';
-        return parts.join('');
-      }
-
-      function renderMyCarSummaryHtml(summary) {
-        if (!summary) return '';
-        const car = summary.myCar;
-        const scouts = summary.myScouts || [];
-        const blocks = [];
-
-        if (car) {
-          const plan = car.drivingToFrom || 'To and From';
-          const isNotDriving = /^not\s*driving$/i.test(plan);
-          const isToOnly = /^to(\s*only)?$/i.test(plan);
-          const isFromOnly = /^from(\s*only)?$/i.test(plan);
-
-          if (isNotDriving) {
-            blocks.push(`
-              <div class="t402-mycar-leg">
-                <div class="t402-mycar-leg-head" style="margin-bottom:0;">
-                  <span class="t402-mycar-leg-title">🚫 Not Driving</span>
-                  <span class="t402-mycar-leg-sub">${car.attending === 'N' ? 'Not Attending' : 'Attending'}</span>
-                </div>
-              </div>
-            `);
-          } else {
-            if (!isFromOnly) {
-              const toSub = [car.departureToPlace || 'Scout Cabin', car.departureToTime || 'Standard departure'].filter(Boolean).join(' · ');
-              blocks.push(`
-                <div class="t402-mycar-leg">
-                  <div class="t402-mycar-leg-head">
-                    <span class="t402-mycar-leg-title">➡️ Outbound (TO)</span>
-                    <span class="t402-mycar-leg-sub">${esc(toSub)}</span>
-                  </div>
-                  <div class="t402-mycar-pills">${renderCompactPills(car.toRiders, car.openSeatsTo)}</div>
-                </div>
-              `);
-            }
-            if (!isToOnly) {
-              const fromSub = [car.departureFromPlace || 'Scout Cabin', car.departureFromTime || 'Standard return'].filter(Boolean).join(' · ');
-              blocks.push(`
-                <div class="t402-mycar-leg">
-                  <div class="t402-mycar-leg-head">
-                    <span class="t402-mycar-leg-title">⬅️ Return (FROM)</span>
-                    <span class="t402-mycar-leg-sub">${esc(fromSub)}</span>
-                  </div>
-                  <div class="t402-mycar-pills">${renderCompactPills(car.fromRiders, car.openSeatsFrom)}</div>
-                </div>
-              `);
-            }
-          }
-
-          const notesLine = [car.cargoNotes ? `🎒 ${car.cargoNotes}` : '', car.note ? `💬 ${car.note}` : ''].filter(Boolean).join('  ·  ');
-          if (notesLine && !isNotDriving) {
-            blocks.push(`<div class="t402-mycar-leg"><div class="t402-mycar-note" style="margin-top:0;">${esc(notesLine)}</div></div>`);
-          }
-        } else if (scouts.length > 0) {
-          const scoutPills = scouts.map((s) => {
-            let rideTxt = (summary.preliminary && !s.assignedDriverTo && !s.assignedDriverFrom) ? 'Checking ride…' : 'Needs ride';
-            if (s.assignedDriverTo && s.assignedDriverFrom) {
-              rideTxt = s.assignedDriverTo === s.assignedDriverFrom ? `w/ ${s.assignedDriverTo}` : `TO ${s.assignedDriverTo} / FROM ${s.assignedDriverFrom}`;
-            } else if (s.assignedDriverTo) {
-              rideTxt = `TO ${s.assignedDriverTo}`;
-            } else if (s.assignedDriverFrom) {
-              rideTxt = `FROM ${s.assignedDriverFrom}`;
-            }
-            return `<span class="t402-mycar-pill">${esc(s.compact)} · ${esc(rideTxt)}</span>`;
-          }).join('');
-          const spinnerHtml = summary.preliminary ? '<span class="t402-spinner-sm" aria-hidden="true"></span>' : '';
-          blocks.push(`
-            <div class="t402-mycar-leg">
-              <div class="t402-mycar-leg-head">
-                <span class="t402-mycar-leg-title" style="display:inline-flex;align-items:center;gap:0.4rem;">${spinnerHtml}🎒 Signed-Up Scout${scouts.length > 1 ? 's' : ''}</span>
-              </div>
-              <div class="t402-mycar-pills">${scoutPills}</div>
-            </div>
-          `);
-        } else if (summary.preliminary) {
-          blocks.push(`
-            <div class="t402-mycar-leg">
-              <div class="t402-mycar-leg-head" style="margin-bottom:0;">
-                <span class="t402-mycar-leg-title" style="display:inline-flex;align-items:center;gap:0.4rem;">
-                  <span class="t402-spinner-sm" aria-hidden="true"></span>
-                  Checking carpool details…
-                </span>
-              </div>
-            </div>
-          `);
+      function statusPillHtml(label, status) {
+        if (status === 'current' || status === 'ok') {
+          return `<span class="troop-pill troop-pill-ok">✓ ${esc(label)}</span>`;
         }
-
-        if (!blocks.length) return '';
-        return `<div class="t402-mycar-summary">${blocks.join('')}</div>`;
+        if (status === 'expiring_soon' || status === 'warning') {
+          return `<span class="troop-pill troop-pill-warn">⚠ ${esc(label)}</span>`;
+        }
+        if (status === 'expired' || status === 'missing') {
+          return `<span class="troop-pill troop-pill-danger">✕ ${esc(label)}</span>`;
+        }
+        return `<span class="troop-pill troop-pill-muted">${esc(label)}</span>`;
       }
 
-      function renderEvents() {
-        updateCounts();
-        const q = (searchInput.value || '').trim().toLowerCase();
-        const caps = currentUser?.capabilities || {};
-
-        const filtered = allEvents.filter((ev) => {
-          if (currentFilter === 'carpool' && !ev.isCarpoolCandidate) return false;
-          if (!q) return true;
-          return `${ev.title || ''} ${ev.location || ''} ${ev.eventType || ''}`.toLowerCase().includes(q);
-        });
-
-        if (filtered.length === 0) {
-          container.className = 'status-box';
-          container.textContent = allEvents.length === 0
-            ? 'No upcoming events found.'
-            : 'No events match your filter. Try switching to "All Events".';
+      function renderNotifications() {
+        const stripEl = document.getElementById('homeNotifStrip');
+        if (!stripEl) return;
+        const notifs = homeData?.notifications || [];
+        if (!notifs.length) {
+          stripEl.innerHTML = '';
+          stripEl.classList.add('hidden');
           return;
         }
-
-        // Pin personally signed-up events to the top while preserving chronological order within each group
-        const sorted = [...filtered].sort((a, b) => {
-          const aMine = Boolean(mySummaries[String(a.id)]?.isSignedUp);
-          const bMine = Boolean(mySummaries[String(b.id)]?.isSignedUp);
-          if (aMine !== bMine) return aMine ? -1 : 1;
-          return 0;
-        });
-
-        container.className = 'event-grid';
-        container.innerHTML = sorted.map((ev) => {
-          const id = encodeURIComponent(ev.id);
-          const hasCarpool = Boolean(ev.isCarpoolCandidate);
-          const summary = mySummaries[String(ev.id)] || null;
-          const isMine = Boolean(summary?.isSignedUp);
-
-          const disableCornerBtn = (hasCarpool && caps.canCoordinate)
-            ? `<button type="button" class="t402-btn-card-dismiss" data-carpool-toggle="${id}" data-next-enabled="false" title="Remove troop carpool from this event">❌ No Carpool</button>`
-            : '';
-
-          let actionsHtml = '';
-          if (hasCarpool) {
-            const safeTitleAttr = esc(ev.title || `Event #${ev.id}`);
-            const driveBtn = caps.canDrive
-              ? `<a href="/driver.html?id=${id}" class="t402-btn t402-btn-positive">🚘 My Car</a>`
-              : '';
-            const coordItem = caps.canCoordinate
-              ? `<a href="/coordinator.html?id=${id}" class="t402-dropdown-item">📋 Coordinator Worksheet</a>`
-              : '';
-            const reportsMenu = `
-              <div class="t402-dropdown">
-                <button type="button" class="t402-btn t402-btn-secondary" data-reports-toggle aria-haspopup="menu" aria-expanded="false">📊 Reports ▾</button>
-                <div class="t402-dropdown-menu" role="menu">
-                  <a href="/carpool.html?id=${id}" class="t402-dropdown-item" role="menuitem">🚗 Event Carpool Report</a>
-                  ${coordItem}
-                  <div class="t402-dropdown-divider"></div>
-                  <a href="/carpool.html?id=${id}&openCustomReport=1" class="t402-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
-                  <button type="button" class="t402-dropdown-item" role="menuitem" data-download-legacy="${id}" data-event-title="${safeTitleAttr}">📥 Legacy Spreadsheet (.xlsx)</button>
-                </div>
-              </div>
-            `;
-            actionsHtml = `
-              <button type="button" class="t402-btn t402-btn-primary" data-open-all-cars="${id}" data-event-title="${safeTitleAttr}">🚗🚗 All Cars</button>
-              ${driveBtn}
-              ${reportsMenu}
-            `;
-          } else if (caps.canCoordinate) {
-            const nextVal = ev.isCarpoolHeuristic ? 'auto' : 'true';
-            actionsHtml = `
-              <button type="button" class="t402-btn t402-btn-positive" data-carpool-toggle="${id}" data-next-enabled="${nextVal}" title="Enable troop carpool for this event">+ Add Carpool</button>
-            `;
+        stripEl.classList.remove('hidden');
+        stripEl.innerHTML = notifs.map((n) => {
+          const isRideNotif = n.type === 'venmo' || n.type === 'ride';
+          let descHtml = '';
+          if (isRideNotif) {
+            const rideParts = [];
+            if (n.driverPhone) {
+              const telDigits = String(n.driverPhone).replace(/[^\d+]/g, '');
+              rideParts.push(
+                telDigits
+                  ? `📞 <a href="${esc(`tel:${telDigits}`)}" class="troop-notif-inline-link" style="margin-left:0;">${esc(n.driverPhone)}</a>`
+                  : `📞 ${esc(n.driverPhone)}`,
+              );
+            }
+            if (n.venmoUrl && n.venmoHandle) {
+              const venmoLinkHtml = `<a href="${esc(n.venmoUrl)}" target="_blank" rel="noopener" class="troop-notif-inline-link" style="margin-left:0;">${esc(n.venmoHandle)} ↗</a>`;
+              rideParts.push(`Driver Venmo for gas share: ${venmoLinkHtml}`);
+              if (n.estimatedGasCost) {
+                rideParts.push(`Est. round-trip vehicle gas ~$${Number(n.estimatedGasCost).toFixed(2)}`);
+              }
+            }
+            if (rideParts.length > 0) {
+              descHtml = `<span class="troop-notif-row-desc"> — ${rideParts.join(' • ')}</span>`;
+            } else if (n.detail) {
+              descHtml = `<span class="troop-notif-row-desc"> — ${esc(n.detail)}</span>`;
+            }
           } else {
-            actionsHtml = `<span style="font-size:0.8rem;color:#64748b;font-style:italic;">No troop carpool organized for this event</span>`;
+            const inlineLink = (n.actionHref && n.actionLabel)
+              ? ` <a href="${esc(n.actionHref)}" class="troop-notif-inline-link">${esc(n.actionLabel)} &rarr;</a>`
+              : '';
+            descHtml = (n.detail || inlineLink)
+              ? `<span class="troop-notif-row-desc">${n.detail ? ` — ${esc(n.detail)}` : ''}${inlineLink}</span>`
+              : '';
           }
-
-          if (isMine && hasCarpool) {
-            const badgeText = summary.isDriving ? '🚘 You\'re Driving' : '✓ Signed Up';
-            const summaryHtml = renderMyCarSummaryHtml(summary);
-            return `
-              <article class="t402-event-card-mine">
-                <div>
-                  <div class="t402-card-head-row">
-                    <div class="t402-mine-badges" style="margin-bottom:0;">
-                      <span class="t402-mine-badge">${badgeText}</span>
-                      <span class="t402-mine-type">${esc(ev.eventType || 'Troop Event')}</span>
-                    </div>
-                    ${disableCornerBtn}
-                  </div>
-                  <h2 class="t402-mine-title">${esc(ev.title || `Event #${ev.id}`)}</h2>
-                  <div class="t402-mine-meta">
-                    ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
-                    ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
-                  </div>
-                </div>
-                ${summaryHtml}
-                <div class="t402-mine-actions">
-                  ${actionsHtml}
-                </div>
-              </article>
-            `;
-          }
-
-          const cardCls = hasCarpool ? 'event-card' : 'event-card t402-card-disabled';
-          const noCarpoolBadge = !hasCarpool
-            ? `<span class="event-type" style="background:#f1f5f9;color:#475569;margin-left:0.3rem;">No Troop Carpool</span>`
+          const actionsHtml = n.dismissable
+            ? `
+              <div class="troop-notif-row-actions">
+                <button type="button" class="troop-notif-dismiss" data-dismiss-notif="${esc(n.id)}" data-dismiss-summary="${esc(n.title)}">Dismiss</button>
+              </div>
+            `
             : '';
-
           return `
-            <article class="${cardCls}">
-              <div class="t402-card-body">
-                <div class="t402-card-head-row">
-                  <div>
-                    <span class="event-type" style="margin-bottom:0;">${esc(ev.eventType || 'Troop Event')}</span>
-                    ${noCarpoolBadge}
-                  </div>
-                  ${disableCornerBtn}
-                </div>
-                <h2 class="event-title">${esc(ev.title || `Event #${ev.id}`)}</h2>
-                <div class="event-meta">
-                  ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
-                  ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
-                </div>
+            <div class="troop-notif-row ${esc(n.severity || 'info')}">
+              <div class="troop-notif-row-main">
+                <span class="troop-notif-row-title">${esc(n.title)}</span>${descHtml}
               </div>
-              <div class="card-actions">
-                ${actionsHtml}
-              </div>
-            </article>
+              ${actionsHtml}
+            </div>
           `;
         }).join('');
 
-        // Wire All Cars Drawer trigger
-        container.querySelectorAll('[data-open-all-cars]').forEach((btn) => {
+        stripEl.querySelectorAll('[data-dismiss-notif]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const key = btn.getAttribute('data-dismiss-notif');
+            const summary = btn.getAttribute('data-dismiss-summary') || '';
+            btn.disabled = true;
+            try {
+              const res = await window.TroopAuth.apiFetch('/api/notifications/dismiss', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ key, summary }),
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.error || 'Could not dismiss notification');
+              homeData.notifications = (homeData.notifications || []).filter((x) => x.id !== key);
+              try { localStorage.setItem(CACHE_KEY, JSON.stringify(homeData)); } catch {}
+              renderNotifications();
+              showToast('✓ Dismissed', 'Notification cleared.', 'success');
+            } catch (err) {
+              btn.disabled = false;
+              showToast('Notice', err.message || 'Unable to dismiss.', 'warning');
+            }
+          });
+        });
+      }
+
+      function renderSpotlight() {
+        const bodyEl = document.getElementById('spotlightBody');
+
+        const ev = homeData?.primaryEvent;
+        if (!ev) {
+          bodyEl.innerHTML = '<div style="font-size:0.88rem;color:var(--troop-muted);">No upcoming carpool outings found. Check Events to browse the calendar.</div>';
+          return;
+        }
+        const statusBadge = ev.isDriving
+          ? '<span class="troop-pill troop-pill-ok">🚘 You\'re Driving</span>'
+          : (ev.isSignedUp ? '<span class="troop-pill troop-pill-info">✓ Signed Up</span>' : '<span class="troop-pill troop-pill-muted">Next Troop Outing</span>');
+
+        const log = ev.logistics || {};
+        const chips = [];
+        if (log.expectedMiles !== null && log.expectedMiles !== undefined) chips.push(`<span class="troop-logistics-chip">🛣️ ${esc(log.expectedMiles)} mi RT</span>`);
+        if (log.computedGasCost !== null && log.computedGasCost !== undefined) chips.push(`<span class="troop-logistics-chip">⛽ Est. $${Number(log.computedGasCost).toFixed(2)}</span>`);
+        if (Array.isArray(log.gearRequirements) && log.gearRequirements.length) chips.push(`<span class="troop-logistics-chip">🎒 ${esc(log.gearRequirements.join(', '))}</span>`);
+        if (log.driverDeadline) chips.push(`<span class="troop-logistics-chip">⏰ Driver deadline: ${esc(log.driverDeadline)}</span>`);
+
+        const driveLink = currentUser?.capabilities?.canDrive
+          ? `<a href="/driver.html?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
+          : '';
+
+        bodyEl.innerHTML = `
+          <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.4rem;">
+            ${statusBadge}
+            <span class="troop-pill troop-pill-muted">${esc(ev.eventType || 'Troop Event')}</span>
+          </div>
+          <h3 style="margin:0 0 0.3rem;font-size:1.12rem;font-weight:800;"><a href="/carpool.html?id=${encodeURIComponent(ev.id)}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h3>
+          <div style="font-size:0.85rem;color:#334155;display:flex;flex-direction:column;gap:0.18rem;">
+            ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
+            ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
+          </div>
+          ${chips.length ? `<div class="troop-logistics-grid" style="margin-top:0.65rem;">${chips.join('')}</div>` : ''}
+          <div class="spotlight-actions">
+            <button type="button" class="troop-btn troop-btn-primary" data-open-all-cars="${esc(ev.id)}" data-event-title="${esc(ev.title || `Event #${ev.id}`)}">🚗🚗 All Cars</button>
+            ${driveLink}
+          </div>
+        `;
+        bodyEl.querySelectorAll('[data-open-all-cars]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const evId = btn.getAttribute('data-open-all-cars');
             const evTitle = btn.getAttribute('data-event-title') || '';
-            if (window.TroopAllCarsDrawer) {
+            if (window.TroopAllCarsDrawer?.open) {
               window.TroopAllCarsDrawer.open({ eventId: evId, eventTitle: evTitle, currentUser });
             } else {
               window.location.href = `/carpool.html?id=${encodeURIComponent(evId)}`;
             }
           });
         });
-
-        // Wire Reports Dropdown trigger
-        const closeAllDropdowns = () => {
-          container.querySelectorAll('.t402-dropdown.open').forEach((dd) => {
-            dd.classList.remove('open');
-            const t = dd.querySelector('[data-reports-toggle]');
-            if (t) t.setAttribute('aria-expanded', 'false');
-          });
-        };
-
-        container.querySelectorAll('[data-reports-toggle]').forEach((btn) => {
-          btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            const dd = btn.closest('.t402-dropdown');
-            const wasOpen = dd.classList.contains('open');
-            closeAllDropdowns();
-            if (!wasOpen) {
-              const menu = dd.querySelector('.t402-dropdown-menu');
-              const rect = btn.getBoundingClientRect();
-              if (menu) {
-                if (rect.top < 220) {
-                  menu.style.top = 'calc(100% + 6px)';
-                  menu.style.bottom = 'auto';
-                } else {
-                  menu.style.bottom = 'calc(100% + 6px)';
-                  menu.style.top = 'auto';
-                }
-              }
-              dd.classList.add('open');
-              btn.setAttribute('aria-expanded', 'true');
-            }
-          });
-        });
-
-        // Wire Legacy Spreadsheet (.xlsx) direct download
-        container.querySelectorAll('[data-download-legacy]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            closeAllDropdowns();
-            const evId = btn.getAttribute('data-download-legacy');
-            const evTitle = btn.getAttribute('data-event-title') || `Event_${evId}`;
-            showToast('⏳ Preparing Spreadsheet…', `Generating Legacy Excel (.xlsx) for ${evTitle}…`, 'success');
-            try {
-              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(evId)}/carpool.xlsx`);
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const blob = await res.blob();
-              const safeTitle = evTitle.replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '').slice(0, 40) || evId;
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `carpool_${evId}_${safeTitle}.xlsx`;
-              document.body.appendChild(a);
-              a.click();
-              a.remove();
-              setTimeout(() => URL.revokeObjectURL(url), 4000);
-              showToast('✓ Spreadsheet Downloaded', `carpool_${evId}_${safeTitle}.xlsx`, 'success');
-            } catch (err) {
-              showToast('Download Failed', err.message || 'Could not download spreadsheet.', 'warning');
-            }
-          });
-        });
-
-        container.querySelectorAll('[data-carpool-toggle]').forEach((btn) => {
-          btn.addEventListener('click', async () => {
-            const eventId = btn.getAttribute('data-carpool-toggle');
-            const nextRaw = btn.getAttribute('data-next-enabled');
-            const carpoolEnabled = nextRaw === 'auto' ? null : (nextRaw === 'true');
-            btn.disabled = true;
-            try {
-              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ carpoolEnabled }),
-              });
-              if (!res.ok) throw new Error('Failed to save carpool setting');
-              const target = allEvents.find((e) => String(e.id) === String(eventId));
-              if (target) {
-                target.carpoolOverride = carpoolEnabled;
-                target.isCarpoolCandidate = carpoolEnabled !== null ? carpoolEnabled : Boolean(target.isCarpoolHeuristic);
-              }
-              try { localStorage.setItem('twh_manager_events_cache', JSON.stringify(allEvents)); } catch {}
-              renderEvents();
-            } catch (err) {
-              btn.disabled = false;
-              alert('Could not update event carpool setting: ' + (err.message || err));
-            }
-          });
-        });
       }
 
-      document.addEventListener('click', (e) => {
-        if (!e.target.closest('.t402-dropdown')) {
-          container.querySelectorAll('.t402-dropdown.open').forEach((dd) => {
-            dd.classList.remove('open');
-            const t = dd.querySelector('[data-reports-toggle]');
-            if (t) t.setAttribute('aria-expanded', 'false');
-          });
+      function renderComplianceHub() {
+        const bodyEl = document.getElementById('complianceBody');
+        const dlPill = document.getElementById('annualMedDeadlinePill');
+        if (dlPill) {
+          if (homeData?.annualMedFormDeadline) {
+            dlPill.textContent = `Med Deadline: ${homeData.annualMedFormDeadline}`;
+            dlPill.classList.remove('hidden');
+          } else {
+            dlPill.classList.add('hidden');
+          }
         }
+
+        const family = homeData?.familyCompliance || [];
+        if (!family.length) {
+          bodyEl.innerHTML = '<div style="font-size:0.86rem;color:var(--troop-muted);">Compliance status unavailable until troop roster syncs.</div>';
+          return;
+        }
+        bodyEl.innerHTML = family.map((m) => {
+          const c = m.compliance || {};
+          const medA = c.medical?.partA || {};
+          const medB = c.medical?.partB || {};
+          const medC = c.medical?.partC || {};
+          const pills = [];
+          pills.push(statusPillHtml(`BSA Reg${c.bsa?.expiresAt ? ` (${c.bsa.expiresAt})` : ''}`, c.bsa?.status));
+          const abWorst = (medA.status === 'expired' || medB.status === 'expired')
+            ? 'expired'
+            : ((medA.status === 'missing' || medB.status === 'missing') ? 'missing' : ((medA.status === 'expiring_soon' || medB.status === 'expiring_soon') ? 'expiring_soon' : 'current'));
+          const abExp = medA.expiresAt || medB.expiresAt;
+          pills.push(statusPillHtml(`Med A/B${abExp ? ` (${abExp})` : ''}`, abWorst));
+          pills.push(statusPillHtml(`Med C${medC.expiresAt ? ` (${medC.expiresAt})` : ' (>72h trips)'}`, medC.status === 'missing' ? 'muted' : medC.status));
+
+          if (m.isAdult && c.training) {
+            pills.push(statusPillHtml(`SYT${c.training.syt?.expiresAt ? ` (${c.training.syt.expiresAt})` : ''}`, c.training.syt?.status));
+            pills.push(statusPillHtml('AB-506', c.training.ab506?.status));
+            pills.push(statusPillHtml('Live Scan', c.training.liveScan?.status));
+          }
+
+          if (c.swim?.level) {
+            pills.push(`<span class="troop-pill troop-pill-info">🏊 ${esc(c.swim.level)}${c.swim.date ? ` (${esc(c.swim.date)})` : ''}</span>`);
+          } else {
+            pills.push('<span class="troop-pill troop-pill-muted">🏊 Swim: None on file</span>');
+          }
+          pills.push(statusPillHtml(c.contact?.status === 'ok' ? 'Contact Info OK' : 'Missing Phone/Email', c.contact?.status));
+          if (!m.isAdult && m.profile?.boosterStatus) {
+            pills.push(`<span class="troop-pill troop-pill-info">${m.profile.boosterStatus === 'needs_booster' ? '🪑 Booster Needed' : '✓ 5-Step Seat Fit'}</span>`);
+          }
+
+          const roleLbl = m.isAdult ? 'Adult' : (m.patrol ? `Scout · ${m.patrol}` : 'Scout');
+          return `
+            <div class="comp-member-box">
+              <div class="comp-member-head">
+                <strong>${esc(m.displayName)}${m.isSelf ? ' (You)' : ''}</strong>
+                <span class="troop-pill troop-pill-muted">${esc(roleLbl)}</span>
+              </div>
+              <div class="comp-pills-wrap">${pills.join('')}</div>
+            </div>
+          `;
+        }).join('');
+      }
+
+      function populateProfileEditor() {
+        const family = homeData?.familyCompliance || [];
+        const canEdit = Boolean(homeData?.canSelfEdit);
+        const toggleBtn = document.getElementById('toggleEditProfileBtn');
+        const editWrap = document.getElementById('profileEditWrap');
+        const readEl = document.getElementById('profileReadSummary');
+        const scoutEmailRow = document.getElementById('scoutReadOnlyEmailRow');
+
+        if (!family.length) {
+          readEl.textContent = 'Profile data is not available yet.';
+          return;
+        }
+
+        const self = family[0];
+        const sc = self.contact || {};
+        const selfProf = self.profile || {};
+        const summaryLines = [
+          `<div><strong>${esc(self.displayName)}</strong>${sc.email ? ` • ${esc(sc.email)}` : ''}</div>`,
+          `<div>📞 ${esc(sc.cellPhone || sc.homePhone || sc.phone || 'No phone on file')}${sc.address ? ` • 📍 ${esc(sc.address)}${sc.city ? `, ${esc(sc.city)}` : ''}` : ''}</div>`,
+        ];
+        if (self.isAdult) {
+          summaryLines.push(`<div>🚗 ${esc(sc.vehicle || 'No vehicle saved')}${sc.seatBelts ? ` (${esc(sc.seatBelts)} seat belts)` : ''}${selfProf.venmoShareConsent && selfProf.venmoHandle ? ` • 💸 Venmo: <strong>${esc(selfProf.venmoHandle)}</strong>` : ''}</div>`);
+        }
+        const linkedScouts = family.slice(1);
+        const scoutsSummaryHtml = linkedScouts.length
+          ? `<div style="margin-top:0.55rem;">
+              <div style="font-size:0.75rem;font-weight:800;text-transform:uppercase;letter-spacing:0.04em;color:var(--troop-muted);margin-bottom:0.25rem;">Linked Scout${linkedScouts.length === 1 ? '' : 's'}</div>
+              ${linkedScouts.map((s) => {
+                const sContact = s.contact || {};
+                const sProf = s.profile || {};
+                const bStatus = sProf.boosterStatus;
+                const boosterPill = bStatus === 'needs_booster'
+                  ? '<span class="troop-pill troop-pill-warn">🪑 Needs Booster</span>'
+                  : (bStatus === 'passes_5step'
+                    ? '<span class="troop-pill troop-pill-ok">✓ Passes 5-Step</span>'
+                    : '<span class="troop-pill troop-pill-muted">Booster: Not provided</span>');
+                const metaParts = [s.patrol || '', sContact.cellPhone || sContact.phone || '', sContact.allergies ? `Allergies: ${sContact.allergies}` : ''].filter(Boolean);
+                return `
+                  <div class="profile-scout-card">
+                    <div style="min-width:0;">
+                      <strong>🥾 ${esc(s.displayName)}</strong>
+                      ${metaParts.length ? `<div style="font-size:0.78rem;color:var(--troop-muted);">${esc(metaParts.join(' • '))}</div>` : ''}
+                    </div>
+                    <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+                      ${boosterPill}
+                      <a href="/seatbelt-law.html" style="font-size:0.75rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">AB 435 &rarr;</a>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>`
+          : '';
+        readEl.innerHTML = `<div style="display:flex;flex-direction:column;gap:0.25rem;color:#334155;">${summaryLines.join('')}${scoutsSummaryHtml}</div>`;
+
+        if (canEdit) {
+          toggleBtn.classList.remove('hidden');
+          scoutEmailRow.classList.add('hidden');
+        } else {
+          toggleBtn.classList.add('hidden');
+          editWrap.classList.add('hidden');
+          scoutEmailRow.classList.remove('hidden');
+          return;
+        }
+
+        if (selectedProfileIdx >= family.length) selectedProfileIdx = 0;
+        const tabsEl = document.getElementById('profileTargetTabs');
+        tabsEl.innerHTML = family.map((m, idx) => `
+          <button type="button" class="troop-tab-btn ${idx === selectedProfileIdx ? 'active' : ''}" data-prof-tab="${idx}">
+            ${esc(m.displayName)}${m.isSelf ? ' (Me)' : ''}
+          </button>
+        `).join('');
+        tabsEl.querySelectorAll('[data-prof-tab]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            selectedProfileIdx = parseInt(btn.getAttribute('data-prof-tab'), 10) || 0;
+            populateProfileEditor();
+          });
+        });
+
+        const target = family[selectedProfileIdx];
+        const c = target.contact || {};
+        const p = target.profile || {};
+        document.getElementById('profCellPhone').value = c.cellPhone || '';
+        document.getElementById('profHomePhone').value = c.homePhone || '';
+        document.getElementById('profWorkPhone').value = c.workPhone || '';
+        document.getElementById('profAddress').value = c.address || '';
+        document.getElementById('profCity').value = c.city || '';
+        document.getElementById('profAllergies').value = c.allergies || '';
+        document.getElementById('profDietary').value = c.dietary || '';
+        document.getElementById('profReadOnlyEmail').textContent = c.email || 'None on file';
+
+        const isAdultTarget = Boolean(target.isAdult);
+        document.getElementById('profWorkPhoneWrap').classList.toggle('hidden', !isAdultTarget);
+        document.getElementById('profVehicleBlock').classList.toggle('hidden', !isAdultTarget);
+        document.getElementById('profVenmoBlock').classList.toggle('hidden', !(isAdultTarget && target.isSelf));
+        document.getElementById('profBoosterBlock').classList.toggle('hidden', isAdultTarget);
+
+        if (isAdultTarget) {
+          document.getElementById('profVehicle').value = c.vehicle || '';
+          document.getElementById('profSeatBelts').value = c.seatBelts ? String(c.seatBelts) : '';
+          document.getElementById('profLicensePlate').value = c.licensePlate || '';
+          if (target.isSelf) {
+            const consentCb = document.getElementById('profVenmoConsent');
+            consentCb.checked = Boolean(p.venmoShareConsent);
+            document.getElementById('profVenmoHandle').value = p.venmoShareConsent ? (p.venmoHandle || '') : '';
+            document.getElementById('profVenmoHandleWrap').classList.toggle('hidden', !consentCb.checked);
+          }
+        } else {
+          document.getElementById('profBoosterStatus').value = p.boosterStatus || '';
+        }
+      }
+
+      document.getElementById('profVenmoConsent')?.addEventListener('change', (e) => {
+        const checked = Boolean(e.target.checked);
+        document.getElementById('profVenmoHandleWrap').classList.toggle('hidden', !checked);
+        if (!checked) {
+          document.getElementById('profVenmoHandle').value = '';
+        }
+      });
+
+      document.getElementById('toggleEditProfileBtn')?.addEventListener('click', () => {
+        profileEditOpen = !profileEditOpen;
+        document.getElementById('profileEditWrap').classList.toggle('hidden', !profileEditOpen);
+        document.getElementById('toggleEditProfileBtn').textContent = profileEditOpen ? '✕ Close Editor' : '✏️ Edit Details';
+      });
+
+      document.getElementById('profileTwhForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const family = homeData?.familyCompliance || [];
+        const target = family[selectedProfileIdx];
+        if (!target) return;
+
+        const btn = document.getElementById('saveProfileBtn');
+        const statusEl = document.getElementById('profileSaveStatus');
+        btn.disabled = true;
+        btn.textContent = 'Saving…';
+        statusEl.textContent = '';
+
+        try {
+          const c = target.contact || {};
+          const rawUpdates = {
+            cellPhone: document.getElementById('profCellPhone').value.trim(),
+            homePhone: document.getElementById('profHomePhone').value.trim(),
+            address: document.getElementById('profAddress').value.trim(),
+            city: document.getElementById('profCity').value.trim(),
+            allergies: document.getElementById('profAllergies').value.trim(),
+            dietary: document.getElementById('profDietary').value.trim(),
+          };
+          if (target.isAdult) {
+            rawUpdates.workPhone = document.getElementById('profWorkPhone').value.trim();
+            rawUpdates.vehicle = document.getElementById('profVehicle').value.trim();
+            const sbVal = document.getElementById('profSeatBelts').value;
+            rawUpdates.seatBelts = sbVal === '' ? '' : Number(sbVal);
+            rawUpdates.licensePlate = document.getElementById('profLicensePlate').value.trim();
+          }
+          const twhUpdates = {};
+          for (const [k, v] of Object.entries(rawUpdates)) {
+            const prevVal = k === 'seatBelts'
+              ? (c.seatBelts ? Number(c.seatBelts) : '')
+              : String(c[k] || '').trim();
+            if (v !== prevVal && !(k === 'seatBelts' && v === '')) {
+              twhUpdates[k] = v;
+            }
+          }
+          const payload = { targetMemberName: target.name };
+          if (Object.keys(twhUpdates).length > 0) {
+            payload.twhUpdates = twhUpdates;
+          }
+          if (target.isAdult) {
+            if (target.isSelf) {
+              const consent = Boolean(document.getElementById('profVenmoConsent').checked);
+              payload.venmoShareConsent = consent;
+              payload.venmoHandle = consent ? document.getElementById('profVenmoHandle').value.trim() : '';
+            }
+          } else {
+            payload.boosterStatus = document.getElementById('profBoosterStatus').value;
+          }
+
+          const res = await window.TroopAuth.apiFetch('/api/me/profile', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Failed to save profile.');
+          showToast('✓ Profile Saved', `Updated profile for ${target.displayName}.`, 'success');
+          statusEl.textContent = 'Saved ✓';
+          await refreshHomeData();
+        } catch (err) {
+          statusEl.textContent = err.message || 'Save failed';
+          showToast('Save Error', err.message || 'Could not update profile.', 'warning');
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '💾 Save Profile';
+        }
+      });
+
+      function renderPinnedFaqs() {
+        const bodyEl = document.getElementById('pinnedFaqsBody');
+        const faqs = homeData?.pinnedFaqs || [];
+        if (!faqs.length) {
+          bodyEl.innerHTML = '<div style="font-size:0.86rem;color:var(--troop-muted);">Visit the FAQs page for troop carpool &amp; compliance guides.</div>';
+          return;
+        }
+        bodyEl.innerHTML = faqs.map((f) => `
+          <div class="faq-preview-row">
+            <div style="min-width:0;">
+              <div style="font-size:0.72rem;font-weight:700;color:var(--troop-muted);text-transform:uppercase;">${esc(f.category || 'Guide')}</div>
+              <a href="/faq.html#${encodeURIComponent(f.slug)}" style="font-weight:700;font-size:0.88rem;color:var(--troop-text);text-decoration:none;">${esc(f.title)}</a>
+            </div>
+            <a href="/faq.html#${encodeURIComponent(f.slug)}" style="font-size:0.8rem;font-weight:700;color:var(--troop-primary);text-decoration:none;white-space:nowrap;">Read &rarr;</a>
+          </div>
+        `).join('');
+      }
+
+      // Email Change Request Modal
+      const emailBackdrop = document.getElementById('emailReqBackdrop');
+      function openEmailReqModal() {
+        const family = homeData?.familyCompliance || [];
+        const target = family[selectedProfileIdx] || family[0];
+        document.getElementById('emailReqTargetName').textContent = target ? target.displayName : 'your account';
+        document.getElementById('emailReqStatus').textContent = '';
+        emailBackdrop.classList.add('open');
+      }
+      function closeEmailReqModal() {
+        emailBackdrop.classList.remove('open');
+      }
+      document.getElementById('openEmailReqModalBtn')?.addEventListener('click', openEmailReqModal);
+      document.getElementById('scoutEmailReqBtn')?.addEventListener('click', openEmailReqModal);
+      document.getElementById('closeEmailReqBtn')?.addEventListener('click', closeEmailReqModal);
+      document.getElementById('cancelEmailReqBtn')?.addEventListener('click', closeEmailReqModal);
+      emailBackdrop?.addEventListener('click', (e) => {
+        if (e.target === emailBackdrop) closeEmailReqModal();
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') {
-          container.querySelectorAll('.t402-dropdown.open').forEach((dd) => {
-            dd.classList.remove('open');
-            const t = dd.querySelector('[data-reports-toggle]');
-            if (t) t.setAttribute('aria-expanded', 'false');
+        if (e.key === 'Escape') closeEmailReqModal();
+      });
+
+      document.getElementById('emailReqForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const family = homeData?.familyCompliance || [];
+        const target = family[selectedProfileIdx] || family[0];
+        const btn = document.getElementById('submitEmailReqBtn');
+        const statusEl = document.getElementById('emailReqStatus');
+        btn.disabled = true;
+        btn.textContent = 'Sending…';
+        statusEl.textContent = '';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/me/email-change-request', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              targetMemberName: target ? target.name : '',
+              requestedEmail: document.getElementById('emailReqInput').value.trim(),
+              reason: document.getElementById('emailReqReason').value.trim(),
+            }),
           });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || 'Request failed');
+          document.getElementById('emailReqInput').value = '';
+          document.getElementById('emailReqReason').value = '';
+          closeEmailReqModal();
+          showToast('✓ Request Sent', 'A coordinator has been notified of your email update request.', 'success');
+        } catch (err) {
+          statusEl.style.color = '#b91c1c';
+          statusEl.textContent = err.message || 'Unable to submit request.';
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '📨 Send Request';
         }
       });
 
-      async function syncMySummaries() {
-        const prevSummariesStr = JSON.stringify(mySummaries);
-        const carpoolEvents = allEvents.filter((ev) => Boolean(ev.isCarpoolCandidate));
-        if (!carpoolEvents.length) return false;
-
-        try {
-          window.TroopAuth?.setSyncState?.('syncing', 'Rides…');
-          showInlineSync('Checking TroopWebHost for your rides…');
-
-          let matchedIds = [];
-          let discoverySource = 'fallback';
-          try {
-            const sigRes = await window.TroopAuth.apiFetch('/api/events/my-signups');
-            if (sigRes.ok) {
-              const sigData = await sigRes.json();
-              matchedIds = Array.isArray(sigData.matchedEventIds) ? sigData.matchedEventIds.map(String) : [];
-              discoverySource = sigData.discoverySource || 'fallback';
-              if (discoverySource === 'twh_59976') {
-                const matchedSet = new Set(matchedIds);
-                for (const k of Object.keys(mySummaries)) {
-                  if (!matchedSet.has(k)) {
-                    delete mySummaries[k];
-                  }
-                }
-                const prelimMap = (sigData.preliminarySummaries && typeof sigData.preliminarySummaries === 'object')
-                  ? sigData.preliminarySummaries
-                  : {};
-                for (const [evId, prelim] of Object.entries(prelimMap)) {
-                  if (!mySummaries[evId]) {
-                    mySummaries[evId] = prelim;
-                  } else if (
-                    mySummaries[evId].fromSidecar
-                    && Array.isArray(prelim?.myScouts)
-                    && prelim.myScouts.length > 0
-                    && (!Array.isArray(mySummaries[evId].myScouts) || mySummaries[evId].myScouts.length === 0)
-                  ) {
-                    mySummaries[evId] = {
-                      ...mySummaries[evId],
-                      myScouts: prelim.myScouts,
-                    };
-                  }
-                }
-                renderEvents();
-              }
-            } else {
-              matchedIds = carpoolEvents.map((ev) => String(ev.id)).slice(0, 15);
-            }
-          } catch {
-            matchedIds = carpoolEvents.map((ev) => String(ev.id)).slice(0, 15);
-          }
-
-          if (matchedIds.length === 0) {
-            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
-            renderEvents();
-          } else {
-            const BATCH_SIZE = 3;
-            const batches = [];
-            for (let i = 0; i < matchedIds.length; i += BATCH_SIZE) {
-              batches.push(matchedIds.slice(i, i + BATCH_SIZE));
-            }
-            const totalBatches = batches.length;
-            for (let b = 0; b < totalBatches; b++) {
-              const batch = batches[b];
-              const batchNum = b + 1;
-              if (totalBatches > 1) {
-                window.TroopAuth?.setSyncState?.('syncing', `Rides ${batchNum}/${totalBatches}`);
-                showInlineSync(`Loading ride details (${batchNum}/${totalBatches})…`);
-              } else {
-                showInlineSync('Loading your ride details…');
-              }
-
-              const res = await window.TroopAuth.apiFetch(`/api/events/my-summary?ids=${encodeURIComponent(batch.join(','))}`);
-              if (!res.ok) continue;
-              const batchData = await res.json();
-              const batchSummaries = (batchData && batchData.summaries && typeof batchData.summaries === 'object')
-                ? batchData.summaries
-                : {};
-              for (const id of batch) {
-                if (batchSummaries[id]) {
-                  mySummaries[id] = batchSummaries[id];
-                } else {
-                  delete mySummaries[id];
-                }
-              }
-              try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
-              renderEvents();
-            }
-          }
-
-          return JSON.stringify(mySummaries) !== prevSummariesStr;
-        } catch {
-          // Non-fatal; standard cards remain visible
-          return false;
-        } finally {
-          hideInlineSync();
-        }
+      function renderAll() {
+        renderNotifications();
+        renderSpotlight();
+        renderComplianceHub();
+        populateProfileEditor();
+        renderPinnedFaqs();
       }
 
-      searchInput.addEventListener('input', renderEvents);
-      filterCarpoolBtn.addEventListener('click', () => setFilter('carpool'));
-      filterAllBtn.addEventListener('click', () => setFilter('all'));
+      async function refreshHomeData() {
+        const res = await window.TroopAuth.apiFetch('/api/home');
+        if (!res.ok) throw new Error('Failed to load Home overview');
+        const data = await res.json();
+        const prevStr = JSON.stringify(homeData || {});
+        const nextStr = JSON.stringify(data || {});
+        homeData = data;
+        try { localStorage.setItem(CACHE_KEY, nextStr); } catch {}
+        renderAll();
+        return { updated: prevStr !== nextStr };
+      }
 
       async function init() {
-        consumePendingToast();
         currentUser = await window.TroopAuth.ready();
         if (!currentUser) return;
-        const caps = currentUser.capabilities || {};
-        if (caps.canCoordinate) {
-          subtitleEl.textContent = 'Select an outing to view carpools or open the Coordinator Worksheet.';
-        } else {
-          subtitleEl.textContent = 'Select an outing to view carpool assignments and driver details.';
-        }
 
-        // Load cached personal summaries immediately so returning from My Car shows fresh dark card right away
         try {
-          const cachedSum = JSON.parse(localStorage.getItem('twh_my_event_summaries') || '{}');
-          if (cachedSum && typeof cachedSum === 'object') mySummaries = cachedSum;
+          const cached = localStorage.getItem(CACHE_KEY);
+          if (cached) {
+            homeData = JSON.parse(cached);
+            renderAll();
+          }
         } catch {}
 
-        const cacheKey = 'twh_manager_events_cache';
-        const prevCachedStr = localStorage.getItem(cacheKey) || '';
-        let renderedFromCache = false;
-        if (prevCachedStr) {
-          try {
-            const cached = JSON.parse(prevCachedStr);
-            if (Array.isArray(cached) && cached.length > 0) {
-              allEvents = cached;
-              renderEvents();
-              renderedFromCache = true;
-            }
-          } catch {}
-        }
-
-        const syncFn = async () => {
-          const res = await window.TroopAuth.apiFetch('/api/events');
-          if (!res.ok) throw new Error('Failed to load events');
-          const data = await res.json();
-          allEvents = Array.isArray(data.events) ? data.events : [];
-          const nextStr = JSON.stringify(allEvents);
-          try { localStorage.setItem(cacheKey, nextStr); } catch {}
-          const eventsChanged = Boolean(renderedFromCache && prevCachedStr !== nextStr);
-
-          if (data && data.sidecarSummaries && typeof data.sidecarSummaries === 'object') {
-            for (const [evId, scSummary] of Object.entries(data.sidecarSummaries)) {
-              if (!scSummary || typeof scSummary !== 'object') continue;
-              const existing = mySummaries[evId];
-              const mergedScouts = (Array.isArray(scSummary.myScouts) && scSummary.myScouts.length > 0)
-                ? scSummary.myScouts
-                : (Array.isArray(existing?.myScouts) ? existing.myScouts : []);
-              mySummaries[evId] = {
-                ...scSummary,
-                myScouts: mergedScouts,
-              };
-            }
-            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
-          }
-
-          renderEvents();
-
-          // Stage 2: progressive TWH signup discovery & ride hydration inside same trackSync
-          const ridesChanged = await syncMySummaries();
-          return { updated: Boolean(eventsChanged || ridesChanged) };
-        };
-
-        try {
-          if (window.TroopAuth && window.TroopAuth.trackSync) {
-            await window.TroopAuth.trackSync('Events…', syncFn);
-          } else {
-            await syncFn();
-          }
-        } catch (err) {
-          if (!renderedFromCache) {
-            container.className = 'status-box';
-            container.textContent = 'Could not load upcoming events from TroopWebHost. Please refresh in a moment.';
-          }
-        }
+        await window.TroopAuth.trackSync('Home…', refreshHomeData);
       }
 
-      init();
+      init().catch((err) => {
+        document.getElementById('notificationsList').innerHTML = `<div class="troop-banner danger">${esc(err?.message || 'Unable to load dashboard.')}</div>`;
+      });
     })();
   </script>
 </body>

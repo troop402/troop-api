@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: troop-api
-  version: 0.3.0-alpha
+  version: 0.3.1-alpha
   description: |
     Alpha API for troop data integration, TroopWebHost roster exports, upcoming events, self-service driver updates, admin configuration, and carpool intelligence.
     Enforces a 4-capability (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) authentication architecture:
@@ -53,8 +53,8 @@ paths:
   /api/auth/token:
     post:
       operationId: acquireAuthToken
-      summary: Acquire role-based session token
-      description: Validates application key or coordinator password and returns a signed bearer token.
+      summary: Acquire read-only viewer session token
+      description: Validates the shared application key (`appKey`) and returns a signed read-only viewer bearer token.
       security: []
       requestBody:
         required: true
@@ -62,13 +62,12 @@ paths:
           application/json:
             schema:
               type: object
+              required:
+                - appKey
               properties:
                 appKey:
                   type: string
-                  description: Application key for viewer role
-                password:
-                  type: string
-                  description: Coordinator password for coordinator role
+                  description: Shared application key for read-only viewer role
       responses:
         '200':
           description: Token successfully issued
@@ -83,7 +82,7 @@ paths:
                     type: string
                   role:
                     type: string
-                    enum: [viewer, coordinator]
+                    enum: [viewer]
                   expiresIn:
                     type: integer
                   expiresInMs:
@@ -91,121 +90,11 @@ paths:
                   expiresAt:
                     type: integer
                   authAt:
-                    type: integer
-                  maxSessionMs:
-                    type: integer
-                  idleTimeoutMs:
                     type: integer
         '400':
-          description: Either appKey or password is required
+          description: appKey is required
         '401':
-          description: Incorrect key or password
-
-  /api/auth/coordinator-login:
-    post:
-      operationId: loginCoordinator
-      summary: Authenticate coordinator session
-      description: Validates coordinator password and returns a signed bearer token.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - password
-              properties:
-                password:
-                  type: string
-                  example: 'scouts-lead-the-way'
-      responses:
-        '200':
-          description: Session successfully authenticated
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ok:
-                    type: boolean
-                  token:
-                    type: string
-                  expiresIn:
-                    type: integer
-                  expiresInMs:
-                    type: integer
-                  expiresAt:
-                    type: integer
-                  authAt:
-                    type: integer
-                  maxSessionMs:
-                    type: integer
-                  idleTimeoutMs:
-                    type: integer
-        '400':
-          description: Password is required
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-        '401':
-          description: Incorrect password
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
-
-  /api/auth/refresh:
-    post:
-      operationId: refreshAuthToken
-      summary: Refresh active session token
-      description: Validates current unexpired bearer token, resets the idle timeout, and issues a new signed bearer token while preserving the original authentication timestamp up to the absolute session limit (e.g. 24 hours).
-      security:
-        - BearerAuth: []
-        - CoordinatorBearerAuth: []
-      responses:
-        '200':
-          description: Session successfully refreshed
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  ok:
-                    type: boolean
-                  token:
-                    type: string
-                  role:
-                    type: string
-                    enum: [viewer, coordinator]
-                  expiresIn:
-                    type: integer
-                  expiresInMs:
-                    type: integer
-                  expiresAt:
-                    type: integer
-                  authAt:
-                    type: integer
-                  maxSessionMs:
-                    type: integer
-                  idleTimeoutMs:
-                    type: integer
-        '401':
-          description: Session token invalid, expired, or 24-hour maximum duration exceeded
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: string
+          description: Incorrect troop application key
 
   /api/export-roster:
     post:
@@ -623,6 +512,20 @@ paths:
           schema:
             type: string
             example: '1983'
+        - name: forceRefresh
+          in: query
+          required: false
+          description: Bypass short-lived server carpool cache and scrape live data from TroopWebHost
+          schema:
+            type: boolean
+            default: false
+        - name: includeDetails
+          in: query
+          required: false
+          description: Include slow TroopWebHost HTML detail/location/document scrapes (`twhDetails`). Pass `0` or `false` for fast drawer views such as All Cars.
+          schema:
+            type: boolean
+            default: true
       responses:
         '200':
           description: Detailed carpool and attendance analysis
@@ -1304,6 +1207,62 @@ paths:
         '500':
           description: TroopWebHost writeback failure
 
+  /api/events/{id}/family-attendance:
+    post:
+      operationId: updateFamilyEventAttendance
+      summary: Batch-update attendance status for authorized household members
+      description: Allows a signed-in adult to update TroopWebHost Participation (`Y`, `N`, or `?`) for themselves, spouse/co-parent, and linked Scouts in a single form submission.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [updates]
+              properties:
+                updates:
+                  type: array
+                  items:
+                    type: object
+                    required: [memberName, attending]
+                    properties:
+                      memberName:
+                        type: string
+                      attending:
+                        type: string
+                        enum: ['Y', 'N', '?']
+      responses:
+        '200':
+          description: Household attendance updated on TroopWebHost and saved to sidecar
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  eventId:
+                    type: string
+                  updated:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          description: Invalid event ID or attendance update payload
+        '401':
+          description: Authentication required
+        '403':
+          description: Target member is outside caller's household
+        '500':
+          description: Failed to update TroopWebHost attendance
+
   /api/events/{id}/carpool-setting:
     post:
       operationId: setEventCarpoolOverride
@@ -1544,11 +1503,260 @@ paths:
         '403':
           description: Site Administrator privileges required
 
+  /manifest.webmanifest:
+    get:
+      operationId: getWebAppManifest
+      summary: Serve dynamic PWA web app manifest
+      description: Returns dynamic application branding (`organizationName`, `appName`) configured in App Settings without auth redirects.
+      security: []
+      responses:
+        '200':
+          description: Dynamic PWA manifest JSON
+          content:
+            application/manifest+json:
+              schema:
+                type: object
+
+  /api/home:
+    get:
+      operationId: getMemberHome
+      summary: Get personalized Home overview
+      description: Returns branding, member profile, family compliance status, Tier 1 sticky compliance alerts, Tier 2 dismissable carpool ride & Venmo gas-share notifications, primary spotlight event, and pinned FAQs.
+      responses:
+        '200':
+          description: Home payload
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          description: Authentication required
+
+  /api/notifications/dismiss:
+    post:
+      operationId: dismissNotification
+      summary: Dismiss a non-sticky user notification with audit trail
+      description: Allows dismissing `venmo:*` and `ride:*` carpool notifications (writing an audit entry); rejects sticky compliance keys with HTTP 400.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key:
+                  type: string
+                summary:
+                  type: string
+      responses:
+        '200':
+          description: Dismissed
+        '400':
+          description: Sticky or invalid notification key
+        '401':
+          description: Authentication required
+
+  /api/me/profile:
+    post:
+      operationId: updateMyProfile
+      summary: Update member Venmo preference, scout booster status, or adult self-service contact/vehicle info
+      description: Persists opted-in Venmo handle and scout CA AB 435 booster status in `users/member-profiles.json`; adults (non-Scout) may write allowed contact, vehicle, and emergency contact fields back to TroopWebHost (Forms 127/110), excluding direct email changes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                targetMemberName:
+                  type: string
+                venmoShareConsent:
+                  type: boolean
+                venmoHandle:
+                  type: string
+                boosterStatus:
+                  type: string
+                  enum: ['', 'needs_booster', 'passes_5step']
+                twhUpdates:
+                  type: object
+      responses:
+        '200':
+          description: Profile updated
+        '400':
+          description: Disallowed email field or invalid input
+        '401':
+          description: Authentication required
+        '403':
+          description: Scout TWH write attempt or unlinked family member
+
+  /api/me/email-change-request:
+    post:
+      operationId: requestEmailChange
+      summary: Submit an audited request to update a member email address in TroopWebHost
+      description: Emails coordinators/owner and records an `email_change_request` entry in the audit log instead of mutating login email directly.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestedEmail]
+              properties:
+                targetMemberName:
+                  type: string
+                requestedEmail:
+                  type: string
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Request recorded
+        '400':
+          description: Invalid email address
+        '401':
+          description: Authentication required
+
+  /api/faqs:
+    get:
+      operationId: getFaqs
+      summary: List troop FAQs and safety guides
+      responses:
+        '200':
+          description: Array of FAQs and categories
+        '401':
+          description: Authentication required
+    post:
+      operationId: mutateFaqs
+      summary: Add, edit, reorder, delete, or reset troop FAQs (Coordinator or Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                  enum: [upsert, delete, reorder, reset]
+                slug:
+                  type: string
+                faq:
+                  type: object
+      responses:
+        '200':
+          description: Updated FAQ list
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+
+  /api/events/{id}/pin:
+    post:
+      operationId: pinEvent
+      summary: Pin or unpin an event on Tools & Settings Events tab (Coordinator or Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                pinned:
+                  type: boolean
+                title:
+                  type: string
+      responses:
+        '200':
+          description: Updated pinned events list
+        '400':
+          description: Invalid event ID
+        '403':
+          description: Coordinator privileges required
+
+  /api/events/{id}/logistics:
+    post:
+      operationId: updateEventLogistics
+      summary: Update event miles, projected gas cost, gear requirements, driver deadline, and min extra seats (Coordinator or Admin)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expectedMiles:
+                  type: number
+                projectedGasCost:
+                  type: number
+                gearRequirements:
+                  type: array
+                  items:
+                    type: string
+                gearNotes:
+                  type: string
+                driverDeadline:
+                  type: string
+                minExtraSeats:
+                  type: integer
+      responses:
+        '200':
+          description: Updated logistics sidecar metadata
+        '400':
+          description: Invalid event ID
+        '403':
+          description: Coordinator privileges required
+
+  /api/reminders/preview:
+    get:
+      operationId: previewDueReminders
+      summary: Dry-run compliance and deadline reminder evaluation (Coordinator or Admin)
+      responses:
+        '200':
+          description: Dry-run reminder sweep preview
+        '403':
+          description: Coordinator privileges required
+
+  /api/reminders/send:
+    post:
+      operationId: sendDueReminders
+      summary: Dispatch due compliance reminder emails with 7-day per-item cooldown (Coordinator or Admin)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dryRun:
+                  type: boolean
+                keys:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        '200':
+          description: Reminder sweep result
+        '403':
+          description: Coordinator privileges required
+
   /api/storage/status:
     get:
       operationId: getStorageStatus
       summary: Inspect persistent storage sync state and cache metadata
-      description: Returns current storage backend mode (`fs`, `github`, `hybrid`, `memory`), tracked file SHAs, and roster cache timestamps (Coordinator or Admin).
+      description: Returns current storage backend mode (`fs`, `github`, `hybrid`, `memory`), tracked file SHAs, and roster cache timestamps (Site Admin only).
       responses:
         '200':
           description: Storage and cache status
@@ -1559,13 +1767,13 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Coordinator privileges required
+          description: Site Administrator privileges required
 
   /api/storage/pull:
     post:
       operationId: pullStorageFromGithub
       summary: Pull persisted files from private GitHub data repo to local disk
-      description: Syncs `config`, `cache`, `events`, and `audit` snapshots from `GITHUB_DATA_REPO` to `DATA_DIR` (Coordinator or Admin).
+      description: Syncs `config`, `cache`, `events`, and `audit` snapshots from `GITHUB_DATA_REPO` to `DATA_DIR` (Site Admin only).
       requestBody:
         required: false
         content:
@@ -1589,13 +1797,13 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Coordinator privileges required
+          description: Site Administrator privileges required
 
   /api/storage/push:
     post:
       operationId: pushStorageToGithub
       summary: Push a local data file to private GitHub data repo
-      description: Pushes a single file from `DATA_DIR` to `GITHUB_DATA_REPO`, detecting remote SHA conflicts unless `force` is true (Coordinator or Admin).
+      description: Pushes a single file from `DATA_DIR` to `GITHUB_DATA_REPO`, detecting remote SHA conflicts unless `force` is true (Site Admin only).
       requestBody:
         required: true
         content:
@@ -1623,7 +1831,7 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Coordinator privileges required
+          description: Site Administrator privileges required
         '409':
           description: Remote GitHub SHA conflict detected
 
@@ -1653,6 +1861,6 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Signed coordinator session bearer token issued by /api/auth/token or /api/auth/coordinator-login
+      description: Signed coordinator session bearer token issued via TroopWebHost/email login cookies or test harness tokens
 
 

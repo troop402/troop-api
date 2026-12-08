@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sign In — Troop 402 Carpool</title>
+  <title>Sign In — Troop Data</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop 402">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     * { box-sizing: border-box; }
@@ -22,7 +22,7 @@
       min-height: 100vh;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
-      color: #0f172a;
+      color: var(--troop-text);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -31,7 +31,7 @@
     .login-card {
       width: 100%;
       max-width: 440px;
-      background: #ffffff;
+      background: var(--troop-surface);
       border-radius: 16px;
       box-shadow: 0 20px 50px rgba(15, 23, 42, 0.35);
       overflow: hidden;
@@ -39,7 +39,7 @@
     .login-header {
       padding: 1.75rem 1.75rem 1.25rem;
       text-align: center;
-      border-bottom: 1px solid #e2e8f0;
+      border-bottom: 1px solid var(--troop-border);
     }
     .login-header .logo {
       font-size: 2rem;
@@ -49,16 +49,16 @@
       margin: 0;
       font-size: 1.35rem;
       font-weight: 800;
-      color: #0f172a;
+      color: var(--troop-text);
     }
     .login-header p {
       margin: 0.35rem 0 0;
       font-size: 0.88rem;
-      color: #64748b;
+      color: var(--troop-muted);
     }
     .tab-bar {
       display: flex;
-      background: #f1f5f9;
+      background: var(--troop-surface-subtle);
       padding: 0.35rem;
       margin: 1.25rem 1.5rem 0;
       border-radius: 10px;
@@ -77,8 +77,8 @@
       transition: all 0.15s;
     }
     .tab-btn.active {
-      background: #ffffff;
-      color: #1d4ed8;
+      background: var(--troop-surface);
+      color: var(--troop-primary-dark);
       box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
     }
     .login-body {
@@ -97,20 +97,20 @@
     .field input {
       width: 100%;
       padding: 0.72rem 0.85rem;
-      border: 1.5px solid #cbd5e1;
+      border: 1.5px solid var(--troop-border-strong);
       border-radius: 9px;
       font-size: 1rem;
-      color: #0f172a;
+      color: var(--troop-text);
       transition: border-color 0.15s, box-shadow 0.15s;
     }
     .field input:focus {
       outline: none;
-      border-color: #2563eb;
+      border-color: var(--troop-primary);
       box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
     }
     .hint {
       font-size: 0.78rem;
-      color: #64748b;
+      color: var(--troop-muted);
       margin-top: 0.35rem;
       line-height: 1.4;
     }
@@ -119,7 +119,7 @@
       padding: 0.8rem 1rem;
       border: none;
       border-radius: 10px;
-      background: #2563eb;
+      background: var(--troop-primary);
       color: #ffffff;
       font-size: 0.96rem;
       font-weight: 700;
@@ -127,7 +127,7 @@
       transition: background 0.15s;
     }
     .submit-btn:hover:not(:disabled) {
-      background: #1d4ed8;
+      background: var(--troop-primary-dark);
     }
     .submit-btn:disabled {
       opacity: 0.65;
@@ -165,32 +165,32 @@
       align-items: center;
       justify-content: space-between;
       padding: 0.75rem 0.9rem;
-      border: 1.5px solid #cbd5e1;
+      border: 1.5px solid var(--troop-border-strong);
       border-radius: 10px;
-      background: #f8fafc;
+      background: var(--troop-bg);
       cursor: pointer;
       text-align: left;
       transition: border-color 0.15s, background 0.15s;
     }
     .disambig-item:hover {
-      border-color: #2563eb;
+      border-color: var(--troop-primary);
       background: #eff6ff;
     }
     .disambig-name {
       font-weight: 700;
       font-size: 0.95rem;
-      color: #0f172a;
+      color: var(--troop-text);
     }
     .disambig-meta {
       font-size: 0.78rem;
-      color: #64748b;
+      color: var(--troop-muted);
       margin-top: 0.15rem;
     }
     .back-link {
       margin-top: 0.75rem;
       background: none;
       border: none;
-      color: #2563eb;
+      color: var(--troop-primary);
       font-size: 0.84rem;
       font-weight: 600;
       cursor: pointer;
@@ -206,14 +206,14 @@
     .demo-section {
       margin-top: 1.4rem;
       padding-top: 1.15rem;
-      border-top: 1px dashed #cbd5e1;
+      border-top: 1px dashed var(--troop-border-strong);
     }
     .demo-title {
       font-size: 0.76rem;
       font-weight: 700;
       text-transform: uppercase;
       letter-spacing: 0.05em;
-      color: #64748b;
+      color: var(--troop-muted);
       margin: 0 0 0.65rem;
       text-align: center;
     }
@@ -225,8 +225,8 @@
     .demo-btn {
       padding: 0.55rem 0.4rem;
       border-radius: 8px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
+      border: 1px solid var(--troop-border-strong);
+      background: var(--troop-bg);
       color: #334155;
       font-size: 0.78rem;
       font-weight: 700;
@@ -244,7 +244,7 @@
   <main class="login-card">
     <div class="login-header">
       <div class="logo">🦉</div>
-      <h1>Troop 402</h1>
+      <h1 id="loginBrandHeading">Troop Data</h1>
       <p id="loginSubtitle">Sign in with a 6-digit email code or TroopWebHost account</p>
     </div>
 
@@ -267,7 +267,7 @@
           <div class="field">
             <label for="emailInput">Email Address on Troop Roster</label>
             <input id="emailInput" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
-            <div class="hint">We'll email you a one-time 6-digit verification code (just like McDonald's sign-in). No password needed.</div>
+            <div class="hint">We'll email you a 6-digit sign-in code. No password needed.</div>
           </div>
           <button type="submit" class="submit-btn" id="emailStartBtn">Send 6-Digit Sign-In Code</button>
         </form>
@@ -288,7 +288,7 @@
 
         <div id="emailStep3" class="hidden">
           <p style="margin:0; font-size:0.88rem; color:#334155; font-weight:600;">
-            Multiple Troop 402 accounts share this email address. Select your account:
+            Multiple troop accounts share this email address. Select your account:
           </p>
           <div id="emailDisambigList" class="disambig-list"></div>
           <button type="button" class="back-link" id="emailPickBackBtn">&larr; Use a different email</button>
@@ -299,7 +299,7 @@
       <form id="twhForm" class="hidden">
         <div class="field">
           <label for="twhUsername">TroopWebHost User ID</label>
-          <input id="twhUsername" name="username" type="text" autocomplete="username" placeholder="e.g. KMcguire" required>
+          <input id="twhUsername" name="username" type="text" autocomplete="username" placeholder="e.g. JSmith" required>
         </div>
         <div class="field">
           <label for="twhPassword">TroopWebHost Password</label>
@@ -315,14 +315,14 @@
           <div class="field">
             <label for="phoneInput">Your Mobile or Home Phone Number</label>
             <input id="phoneInput" name="phone" type="tel" autocomplete="tel" placeholder="(925) 555-1234" required>
-            <div class="hint">Matched against your Troop 402 roster contact record.</div>
+            <div class="hint">Matched against your troop roster contact record.</div>
           </div>
           <button type="submit" class="submit-btn" id="phoneSubmitBtn">Continue</button>
         </div>
 
         <div id="phoneStep2" class="hidden">
           <p style="margin:0; font-size:0.88rem; color:#334155; font-weight:600;">
-            Multiple Troop 402 accounts share this phone number. Select your name:
+            Multiple troop accounts share this phone number. Select your name:
           </p>
           <div id="disambigList" class="disambig-list"></div>
           <button type="button" class="back-link" id="phoneBackBtn">&larr; Use a different phone number</button>
@@ -442,11 +442,13 @@
 
       document.getElementById('emailBackBtn').addEventListener('click', () => {
         clearAlert();
+        lastAutoEmailCode = '';
         document.getElementById('emailCodeInput').value = '';
         showEmailStep(1);
       });
       document.getElementById('emailPickBackBtn').addEventListener('click', () => {
         clearAlert();
+        lastAutoEmailCode = '';
         document.getElementById('emailCodeInput').value = '';
         showEmailStep(1);
       });
@@ -461,6 +463,10 @@
       fetch('/api/auth/config', { credentials: 'same-origin' })
         .then((r) => r.ok ? r.json() : {})
         .then((cfg) => {
+          const brandName = cfg?.branding?.displayName || 'Troop Data';
+          const brandHeadingEl = document.getElementById('loginBrandHeading');
+          if (brandHeadingEl) brandHeadingEl.textContent = brandName;
+          document.title = `Sign In — ${brandName}`;
           if (cfg.enableDemoLogin) {
             demoSection.classList.remove('hidden');
           }
@@ -507,6 +513,7 @@
           const data = await requestEmailCode(email);
           pendingEmail = data.email || email;
           emailSentPrompt.innerHTML = `We sent a 6-digit code to <strong>${window.TroopUtils.escapeHtml(pendingEmail)}</strong>.`;
+          lastAutoEmailCode = '';
           document.getElementById('emailCodeInput').value = '';
           showEmailStep(2);
           document.getElementById('emailCodeInput').focus();
@@ -522,6 +529,7 @@
       emailResendBtn.addEventListener('click', async () => {
         if (!pendingEmail) return;
         clearAlert();
+        lastAutoEmailCode = '';
         emailResendBtn.disabled = true;
         try {
           const data = await requestEmailCode(pendingEmail);
@@ -533,14 +541,35 @@
         }
       });
 
-      // Email Step 2: Verify 6-Digit Code
+      // Email Step 2: Verify 6-Digit Code (auto-submits once 6 digits are typed or pasted)
+      let isEmailCodeVerifying = false;
+      let lastAutoEmailCode = '';
+      const emailCodeInputEl = document.getElementById('emailCodeInput');
+      emailCodeInputEl.addEventListener('input', (e) => {
+        const digits = String(e.target.value || '').replace(/\D/g, '');
+        if (digits.length < 6) {
+          lastAutoEmailCode = '';
+          return;
+        }
+        if (digits.length === 6 && !isEmailCodeVerifying && digits !== lastAutoEmailCode) {
+          lastAutoEmailCode = digits;
+          if (typeof emailStep2.requestSubmit === 'function') {
+            emailStep2.requestSubmit();
+          } else {
+            emailStep2.dispatchEvent(new Event('submit', { cancelable: true }));
+          }
+        }
+      });
+
       emailStep2.addEventListener('submit', async (e) => {
         e.preventDefault();
+        if (isEmailCodeVerifying) return;
         clearAlert();
         const btn = document.getElementById('emailVerifyBtn');
-        const code = document.getElementById('emailCodeInput').value.trim();
+        const code = emailCodeInputEl.value.trim();
         if (!pendingEmail || !code) return;
 
+        isEmailCodeVerifying = true;
         btn.disabled = true;
         btn.textContent = 'Verifying code…';
         try {
@@ -580,6 +609,7 @@
         } catch {
           showAlert('Unable to reach server. Please try again.');
         } finally {
+          isEmailCodeVerifying = false;
           btn.disabled = false;
           btn.textContent = 'Verify & Sign In';
         }
@@ -657,7 +687,7 @@
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
-            showAlert(data.error || 'Could not find a matching Troop 402 account for that phone number.');
+            showAlert(data.error || 'Could not find a matching troop account for that phone number.');
             return;
           }
           if (data.status === 'authenticated') {
