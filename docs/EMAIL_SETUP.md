@@ -28,7 +28,7 @@ By default, `notifications.js` selects the active transport as follows (with Adm
 2. **Gmail / Generic SMTP** — selected when `GMAIL_USER` + encrypted `GMAIL_APP_PASSWORD` OR `SMTP_HOST` + `SMTP_USER` + encrypted `SMTP_PASS` (or Admin Vault `smtpPass`) are configured.
 3. **In-App Fallback (Post-Setup Only)** — if `EMAIL_PROVIDER=none` or `EMAIL_DISABLE_OUTBOUND=true` (useful in staging/local test environments to suppress all outbound emails), conflict alerts still write to the in-app Audit Log. *(Initial setup Phase 2 requires an active email transport to verify `OWNER_EMAIL`.)*
 
-You can also control whether admin notices (such as member email-change requests) CC `OWNER_EMAIL` via **Tools & Settings → Settings → Copy Site Owner (`OWNER_EMAIL`)** (off by default, so `OWNER_EMAIL` stays isolated for Site Admin sign-in recovery unless opted in).
+You can also control whether admin notices (such as member email-change requests) CC `OWNER_EMAIL` via **Tools & Settings → Settings → Copy Site Owner (`OWNER_EMAIL`)** (off by default, so `OWNER_EMAIL` stays isolated for Site Admin sign-in recovery unless opted in). All outbound system emails (sign-in codes, conflict notices, and coordinator reminders) automatically set **`Reply-To`** to your configured Coordinator notification email list (`coordinatorNotifyEmails` in Admin Settings merged with `NOTIFY_COORDINATOR_EMAILS`, preserving Admin Settings order first).
 
 ---
 

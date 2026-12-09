@@ -68,7 +68,7 @@ EMAIL_FROM=Troop Data <carpool@example.com>
 
 ## Overriding Email Settings After Setup (No Restart Needed)
 
-Once setup completes, Site Admins can inspect host environment defaults, switch providers, update `RESEND_API_KEY` / `SMTP_PASS`, or toggle **Copy Site Owner (`OWNER_EMAIL`) on Coordinator & Email-Change Requests** (default off) live from **⚙️ Tools & Settings → Settings → ✉️ Email & SMTP Transport**. Vault overrides save encrypted inside `config/secrets.enc.json` and take effect immediately without restarting the server. Host environment variables remain an automatic fallback when overrides are blank; setting `EMAIL_DISABLE_OUTBOUND=true` forces In-App Only mode in staging or local test environments.
+Once setup completes, Site Admins can inspect host environment defaults, switch providers, update `RESEND_API_KEY` / `SMTP_PASS`, or toggle **Copy Site Owner (`OWNER_EMAIL`) on Coordinator & Email-Change Requests** (default off) live from **⚙️ Tools & Settings → Settings → ✉️ Email & SMTP Transport**. Outbound system emails automatically set **`Reply-To`** to your configured Coordinator email list (`coordinatorNotifyEmails` in **Outings & Carpool** merged with `NOTIFY_COORDINATOR_EMAILS`, preserving Admin Settings order first). Vault overrides save encrypted inside `config/secrets.enc.json` and take effect immediately without restarting the server. Host environment variables remain an automatic fallback when overrides are blank; setting `EMAIL_DISABLE_OUTBOUND=true` forces In-App Only mode in staging or local test environments.
 
 ---
 

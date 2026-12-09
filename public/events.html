@@ -752,13 +752,16 @@
         }
 
         const syncFn = async () => {
+          const prevEventsStr = allEvents.length > 0 ? JSON.stringify(allEvents) : prevCachedStr;
+          const prevSidecarStr = JSON.stringify(mySummaries);
+          const hadRenderedList = renderedFromCache || allEvents.length > 0;
           const res = await window.TroopAuth.apiFetch('/api/events');
           if (!res.ok) throw new Error('Failed to load events');
           const data = await res.json();
           allEvents = Array.isArray(data.events) ? data.events : [];
           const nextStr = JSON.stringify(allEvents);
           try { localStorage.setItem(cacheKey, nextStr); } catch {}
-          const eventsChanged = Boolean(renderedFromCache && prevCachedStr !== nextStr);
+          const eventsChanged = Boolean(hadRenderedList && prevEventsStr !== nextStr);
 
           if (data && data.sidecarSummaries && typeof data.sidecarSummaries === 'object') {
             for (const [evId, scSummary] of Object.entries(data.sidecarSummaries)) {
@@ -775,11 +778,15 @@
             try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
           }
 
-          renderEvents();
+          const sidecarsChanged = prevSidecarStr !== JSON.stringify(mySummaries);
+          if (!hadRenderedList || eventsChanged || sidecarsChanged) {
+            renderEvents();
+          }
+          renderedFromCache = true;
 
           // Stage 2: progressive TWH signup discovery & ride hydration inside same trackSync
           const ridesChanged = await syncMySummaries();
-          return { updated: Boolean(eventsChanged || ridesChanged) };
+          return { updated: Boolean(eventsChanged || sidecarsChanged || ridesChanged) };
         };
 
         try {
@@ -788,6 +795,11 @@
           } else {
             await syncFn();
           }
+          window.TroopAuth?.registerAutoRefresh?.({
+            label: 'Checking events…',
+            refresh: syncFn,
+            isBusy: () => Boolean(document.querySelector('.troop-drawer-backdrop.open')) || document.activeElement === searchInput,
+          });
         } catch (err) {
           if (!renderedFromCache) {
             container.className = 'status-box';

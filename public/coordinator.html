@@ -72,6 +72,22 @@
       flex-wrap: wrap;
       gap: 1rem;
     }
+    @media (min-width: 1120px) {
+      header:not(.troop-auth-bar) {
+        padding-right: 360px;
+      }
+    }
+    @media (max-width: 1119px) {
+      header:not(.troop-auth-bar) {
+        padding-top: 76px;
+      }
+    }
+    @media print {
+      header:not(.troop-auth-bar) {
+        padding-top: 0 !important;
+        padding-right: 0 !important;
+      }
+    }
 
     .header-titles h1 {
       font-size: 1.65rem;
@@ -1441,7 +1457,7 @@
           <!-- Navigation -->
           <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
             <button type="button" id="coordLogisticsBtn" class="btn" onclick="openLogisticsModal()" title="Configure event miles, gear requirements, driver deadline, and min extra seats">📦 Logistics</button>
-            <button type="button" id="coordHistoryBtn" class="btn" onclick="openCoordinatorHistoryDrawer()" title="View timestamped audit log and TWH snapshots for this event">🕒 History</button>
+            <button type="button" id="coordHistoryBtn" class="btn" onclick="toggleCoordinatorHistoryBox()" title="Expand or collapse the floating Event Change History box">🕒 History</button>
             <button type="button" id="coordCarpoolToggleBtn" class="btn" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">❌ No Carpool</button>
             <button type="button" id="refreshBtn" class="btn" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">🔄 Refresh</button>
             <a id="viewCarpoolLink" href="#" class="btn">🚗 Carpool View</a>
@@ -1654,6 +1670,7 @@
           <span class="section-subtitle">Scouts who still need ride placement (<span id="unassignedTotalCount">0</span> scouts)</span>
         </div>
         <div id="waitlistContainer" class="waitlist-grid"></div>
+        <div id="ownRideSummaryBar" style="display:none;margin-top:0.85rem;"></div>
       </div>
     </div>
   </div>
@@ -2133,8 +2150,8 @@
       if (match) eventId = match[1];
     }
 
-    // Storage keys conforming to Contract 10.6
-    const carpoolStorageKey = `twh_event_carpool_${eventId}`;
+    // Storage keys conforming to Contract 10.6 (kept distinct from Carpool View family summary key)
+    const carpoolStorageKey = `twh_coord_carpool_${eventId}`;
     const draftStorageKey = `twh_coord_draft_${eventId}`;
     const legacyDraftKey = `troop402_coord_v1_${eventId}`;
 
@@ -2821,6 +2838,9 @@
 
         loadUndoHistory();
         renderPage();
+        if (typeof window.refreshCoordinatorHistory === 'function') {
+          window.refreshCoordinatorHistory({ silent: true });
+        }
         updateSyncBadge('idle', 'Website Connected');
         if (window.TroopAuth && window.TroopAuth.setSyncState) {
           window.TroopAuth.setSyncState(renderedFromCache ? 'updated' : 'fresh', renderedFromCache ? 'Updated' : 'Up to date', 3500);
@@ -3732,18 +3752,43 @@
       const assignedToSet = getAssignedScoutNormalizedSet('TO');
       const assignedFromSet = getAssignedScoutNormalizedSet('FROM');
 
-      // Filter scouts who are unassigned in at least one direction
+      // Filter scouts who still need a ride in at least one direction (excluding Own Ride legs)
       const waitlist = allScouts.filter(s => {
         const norm = normalizeName(s.name);
-        return !assignedToSet.has(norm) || !assignedFromSet.has(norm);
+        const tp = s.travelPlan || {};
+        const needsTo = !assignedToSet.has(norm) && !tp.ownRideTo;
+        const needsFrom = !assignedFromSet.has(norm) && !tp.ownRideFrom;
+        return needsTo || needsFrom;
       });
+
+      const ownRideScouts = allScouts.filter(s => s.travelPlan?.ownRideTo || s.travelPlan?.ownRideFrom);
+      const ownRideBar = document.getElementById('ownRideSummaryBar');
+      if (ownRideBar) {
+        if (ownRideScouts.length > 0) {
+          ownRideBar.style.display = 'block';
+          ownRideBar.innerHTML = `
+            <div style="padding:0.75rem 0.9rem;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;font-size:0.82rem;color:#065f46;">
+              <strong>🚗 Self-Transport / Own Ride (${ownRideScouts.length}):</strong>
+              <span style="margin-left:0.35rem;">${ownRideScouts.map(s => {
+                const tp = s.travelPlan || {};
+                const legLabel = (tp.ownRideTo && tp.ownRideFrom) ? 'Both ways' : (tp.ownRideTo ? 'TO only' : 'FROM only');
+                const noteTxt = tp.note ? ` — "${tp.note}"` : '';
+                return `${escapeHtml(formatLastFirst(s.name))} (${escapeHtml(legLabel)})${escapeHtml(noteTxt)}`;
+              }).join(' · ')}</span>
+            </div>
+          `;
+        } else {
+          ownRideBar.style.display = 'none';
+          ownRideBar.innerHTML = '';
+        }
+      }
 
       document.getElementById('unassignedTotalCount').textContent = waitlist.length;
 
       if (waitlist.length === 0) {
         container.innerHTML = `
           <div style="grid-column: 1 / -1; padding: 1.5rem; text-align: center; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; color: #065f46; font-weight: 700;">
-            🎉 All attending scouts are assigned to rides in both directions!
+            🎉 All attending scouts needing carpool are placed in rides!
           </div>
         `;
         return;
@@ -3751,8 +3796,9 @@
 
       container.innerHTML = waitlist.map(s => {
         const norm = normalizeName(s.name);
-        const needsTo = !assignedToSet.has(norm);
-        const needsFrom = !assignedFromSet.has(norm);
+        const tp = s.travelPlan || {};
+        const needsTo = !assignedToSet.has(norm) && !tp.ownRideTo;
+        const needsFrom = !assignedFromSet.has(norm) && !tp.ownRideFrom;
 
         let badgeHtml = '';
         if (needsTo && needsFrom) {
@@ -3769,6 +3815,13 @@
         const boosterTag = s.boosterStatus === 'needs_booster'
           ? '<span class="badge" style="background:#fef3c7; color:#92400e; margin-left:0.25rem;">🪑 Booster</span>'
           : '';
+        const pendingReqs = Array.isArray(s.pendingSeatRequests) ? s.pendingSeatRequests : [];
+        const pendingTag = pendingReqs.length > 0
+          ? `<div style="font-size:0.74rem;color:#5b21b6;background:#f5f3ff;padding:0.18rem 0.4rem;border-radius:3px;margin-top:3px;border:1px solid #ddd6fe;">⏳ Requested w/ ${escapeHtml(toDisplayName(pendingReqs[0].driverName))} (${escapeHtml((pendingReqs[0].remainingLegs || pendingReqs[0].legs || []).join(' & '))})</div>`
+          : '';
+        const travelNoteHtml = tp.note
+          ? `<div style="font-size:0.75rem;color:#065f46;background:#ecfdf5;padding:0.2rem 0.4rem;border-radius:3px;margin-top:3px;border:1px solid #a7f3d0;">🚗 Travel note: ${escapeHtml(tp.note)}</div>`
+          : '';
 
         return `
           <div class="waitlist-card">
@@ -3782,6 +3835,8 @@
               ${s.medicalNeeded ? ` • <span style="color:#b45309; font-weight:600;">Needs Med ${escapeHtml(s.medicalNeeded)}</span>` : ''}
             </div>
             ${extraCompHtml}
+            ${pendingTag}
+            ${travelNoteHtml}
             ${s.comment ? `<div style="font-size:0.75rem; color:#1e40af; background:#eff6ff; padding:0.2rem 0.4rem; border-radius:3px; margin-top:3px; border:1px solid #bfdbfe;">💬 ${escapeHtml(s.comment)}</div>` : ''}
             ${s.rideNote ? `<div style="font-size:0.75rem; color:#b45309; background:#fffbeb; padding:0.2rem 0.4rem; border-radius:3px; margin-top:2px;">${escapeHtml(s.rideNote)}</div>` : ''}
           </div>
@@ -3827,14 +3882,15 @@
       const openSeatsTo = Math.max(0, totalSeatsTo - filledSlotsTo);
       const openSeatsFrom = Math.max(0, totalSeatsFrom - filledSlotsFrom);
 
-      // Scouts needing a ride
-      const needsToCount = Math.max(0, totalScouts - assignedToCount);
-      const needsFromCount = Math.max(0, totalScouts - assignedFromCount);
+      // Scouts needing a ride (excluding Own Ride legs)
+      const needsToCount = allScouts.filter(s => !assignedToSet.has(normalizeName(s.name)) && !s.travelPlan?.ownRideTo).length;
+      const needsFromCount = allScouts.filter(s => !assignedFromSet.has(normalizeName(s.name)) && !s.travelPlan?.ownRideFrom).length;
 
       // Scouts missing a ride in ONE OR BOTH directions (Waitlist)
       const waitlistScouts = allScouts.filter(s => {
         const norm = normalizeName(s.name);
-        return !assignedToSet.has(norm) || !assignedFromSet.has(norm);
+        const tp = s.travelPlan || {};
+        return (!assignedToSet.has(norm) && !tp.ownRideTo) || (!assignedFromSet.has(norm) && !tp.ownRideFrom);
       });
       const waitlistTotal = waitlistScouts.length;
 
@@ -4497,6 +4553,9 @@
         carpoolBaseline.logistics = data.logistics || payload;
         renderCoordinatorLogisticsStrip();
         closeModal('logisticsModal');
+        if (typeof window.refreshCoordinatorHistory === 'function') {
+          window.refreshCoordinatorHistory({ silent: true });
+        }
       } catch (err) {
         if (errBox) {
           errBox.textContent = err.message || 'Failed to save event logistics.';
@@ -5527,6 +5586,22 @@
 
       const isDriver = (toDriver?.attending !== 'N' && fromDriver?.attending !== 'N');
       const baselineComment = toDriver?.baselineComment !== undefined ? toDriver.baselineComment : (fromDriver?.baselineComment || '');
+      const baselineDrv = (carpoolBaseline?.drivers || []).find(d => normalizeName(d.name) === norm) || null;
+      const fallbackBaselineSeats = baselineDrv
+        ? (baselineDrv.baselinePassengerSeats !== undefined
+          ? baselineDrv.baselinePassengerSeats
+          : (baselineDrv.toSeats !== undefined && baselineDrv.toSeats !== null
+            ? baselineDrv.toSeats
+            : (baselineDrv.fromSeats !== undefined && baselineDrv.fromSeats !== null
+              ? baselineDrv.fromSeats
+              : (baselineDrv.seats > 0 ? Math.max(0, baselineDrv.seats - 1) : 0))))
+        : undefined;
+      const baselineSeats = toDriver?.baselineSeats !== undefined
+        ? toDriver.baselineSeats
+        : (fromDriver?.baselineSeats !== undefined ? fromDriver.baselineSeats : fallbackBaselineSeats);
+      const baselineDrivingToFrom = toDriver?.baselineDrivingToFrom !== undefined
+        ? toDriver.baselineDrivingToFrom
+        : (fromDriver?.baselineDrivingToFrom !== undefined ? fromDriver.baselineDrivingToFrom : baselineDrv?.drivingToFrom);
 
       updateSyncBadge('saving', `Saving ${toDisplayName(driverName)} to Website...`);
 
@@ -5544,6 +5619,8 @@
             drivingToFrom,
             isDriver,
             baselineComment,
+            ...(baselineSeats !== undefined ? { baselineSeats } : {}),
+            ...(baselineDrivingToFrom !== undefined ? { baselineDrivingToFrom } : {}),
             force: Boolean(force),
           }),
         });
@@ -5589,17 +5666,24 @@
         if (toDriver) {
           toDriver.baselineComment = updatedComment;
           toDriver.comment = updatedComment;
+          if (passengerSeats !== undefined) toDriver.baselineSeats = passengerSeats;
+          if (drivingToFrom !== undefined) toDriver.baselineDrivingToFrom = drivingToFrom;
         }
         if (fromDriver) {
           fromDriver.baselineComment = updatedComment;
           fromDriver.comment = updatedComment;
+          if (passengerSeats !== undefined) fromDriver.baselineSeats = passengerSeats;
+          if (drivingToFrom !== undefined) fromDriver.baselineDrivingToFrom = drivingToFrom;
         }
 
         if (carpoolBaseline && carpoolBaseline.drivers) {
           const bd = carpoolBaseline.drivers.find(d => normalizeName(d.name) === norm);
           if (bd) {
             bd.comment = updatedComment;
-            if (passengerSeats !== undefined) bd.seats = passengerSeats;
+            if (passengerSeats !== undefined) {
+              bd.seats = passengerSeats;
+              bd.baselinePassengerSeats = passengerSeats;
+            }
             if (drivingToFrom !== undefined) bd.drivingToFrom = drivingToFrom;
             if (toDriver) bd.toSeats = toDriver.seats;
             if (fromDriver) bd.fromSeats = fromDriver.seats;
@@ -5626,6 +5710,9 @@
 
         updateSyncBadge('success', '✓ Saved to Website');
         triggerEventWarmup(true);
+        if (typeof window.refreshCoordinatorHistory === 'function') {
+          window.refreshCoordinatorHistory({ silent: true });
+        }
         return true;
       } catch (err) {
         console.error('Failed to persist driver change to TWH:', err);
@@ -6260,32 +6347,41 @@
       triggerEventWarmup();
     }, 2.5 * 60 * 1000);
 
-    window.addEventListener('focus', async () => {
-      const now = Date.now();
-      triggerEventWarmup();
-      if (now - lastBlurTime >= 15000 && now - lastFocusCheckTime >= 15000) {
-        lastFocusCheckTime = now;
-        await checkTwhDisparity();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        triggerEventWarmup();
       }
+    });
+
+    window.TroopAuth?.registerAutoRefresh?.({
+      label: 'Checking updates…',
+      refresh: async () => {
+        triggerEventWarmup();
+        return await checkTwhDisparity();
+      },
+      isBusy: () => pendingDriversToSync.size > 0 || isSyncInProgress,
     });
 
     async function checkTwhDisparity() {
       try {
         const res = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/twh-status`);
-        if (!res.ok) return;
+        if (!res.ok) return { updated: false };
         const data = await res.json();
         const incomingNorm = data.normalizedSignature || data.signature;
         if (lastNormalizedSignature && incomingNorm && incomingNorm !== lastNormalizedSignature) {
           // If clean with no in-flight edits, aggressively reload and adopt fresh data!
           if (pendingDriversToSync.size === 0 && !isSyncInProgress) {
             await autoAdoptFreshServerData();
+            return { updated: true };
           } else {
             showDisparityToast();
           }
         }
+        return { updated: false };
       } catch (err) {
-        if (err.isAuthChallenge) return;
+        if (err.isAuthChallenge) return { updated: false };
         console.warn('Failed to check TWH status:', err);
+        return { updated: false };
       }
     }
 
@@ -6371,6 +6467,9 @@
         if (db) db.style.display = 'none';
 
         renderPage();
+        if (typeof window.refreshCoordinatorHistory === 'function') {
+          window.refreshCoordinatorHistory({ silent: true });
+        }
         updateSyncBadge('success', '✓ Refreshed with Website');
       } catch (err) {
         if (err.isAuthChallenge) return;
@@ -7080,43 +7179,72 @@
     <div class="person-popover-body" id="popoverBody"></div>
   </div>
 
-  <!-- Slide-Over Coordinator Audit History Drawer -->
-  <div class="troop-drawer-backdrop no-print" id="coordHistoryBackdrop" role="dialog" aria-modal="true" aria-labelledby="coordHistoryTitle">
-    <div class="troop-drawer" style="width:500px;">
-      <div class="troop-drawer-handle"></div>
-      <div class="troop-drawer-header">
-        <h3 class="troop-drawer-title" id="coordHistoryTitle">🕒 Event Change History</h3>
-        <button type="button" class="troop-btn troop-btn-ghost" id="closeCoordHistoryBtn" aria-label="Close history drawer">✕</button>
-      </div>
-      <div class="troop-drawer-body">
-        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:0.85rem;">
-          <div class="troop-seg-group" id="historyTypeSeg">
-            <button type="button" class="troop-seg-btn active" data-type="">All</button>
-            <button type="button" class="troop-seg-btn" data-type="change">App Changes</button>
-            <button type="button" class="troop-seg-btn" data-type="state_snapshot">TWH Snapshots</button>
-          </div>
-          <input type="search" id="historyDriverSearch" class="troop-input" style="min-height:38px;flex:1;min-width:150px;" placeholder="Filter by driver…">
+  <!-- Floating Upper-Right Collapsible Coordinator Event History Box -->
+  <aside id="coordHistoryFloat" class="troop-history-float no-print" aria-label="Event change history">
+    <div class="troop-history-float-bar">
+      <div class="troop-history-bar-main">
+        <div class="troop-history-bar-kicker">
+          <span>🕒 Last edit:</span>
+          <span id="coordHistoryLastTime" class="troop-history-bar-time">—</span>
+          <span id="coordHistoryLastWhere" class="troop-audit-badge is-muted">Loading…</span>
         </div>
-        <div id="coordHistoryMeta" style="font-size:0.78rem;color:var(--troop-muted);margin-bottom:0.7rem;"></div>
-        <div id="coordHistoryFeed" class="troop-audit-feed">
-          <div style="color:var(--troop-muted);font-size:0.86rem;">Open to load event audit history…</div>
-        </div>
+        <div id="coordHistoryLastSummary" class="troop-history-bar-summary">Checking event edit history…</div>
       </div>
-      <div class="troop-drawer-footer">
-        <button type="button" class="troop-btn troop-btn-secondary" id="refreshCoordHistoryBtn">🔄 Refresh</button>
-        <button type="button" class="troop-btn troop-btn-primary" id="doneCoordHistoryBtn">Close</button>
+      <div class="troop-history-bar-actions">
+        <button type="button" id="toggleCoordHistoryExpandBtn" class="troop-btn troop-btn-secondary troop-btn-xs troop-history-expand-btn" aria-expanded="false" aria-controls="coordHistoryPanel" aria-label="Expand change history" title="Expand change history">▾</button>
       </div>
     </div>
-  </div>
+
+    <div id="coordHistoryPanel" class="troop-history-float-panel" role="region" aria-label="Event change history details">
+      <div class="troop-history-controls">
+        <div class="troop-history-filter-row">
+          <div class="troop-seg-group" id="historySourceSeg">
+            <button type="button" class="troop-seg-btn active" data-source="">All</button>
+            <button type="button" class="troop-seg-btn" data-source="app">App</button>
+            <button type="button" class="troop-seg-btn" data-source="troopwebhost" title="TroopWebHost">TWH</button>
+          </div>
+          <input type="search" id="historyDriverSearch" class="troop-input" style="min-height:32px;font-size:0.78rem;padding:0.25rem 0.55rem;flex:1;min-width:120px;" placeholder="Filter driver or user…">
+          <button type="button" id="refreshCoordHistoryBtn" class="troop-btn troop-btn-secondary troop-btn-xs" title="Reload event history">🔄</button>
+        </div>
+        <div class="troop-history-toggle-row">
+          <label class="troop-history-toggle-label">
+            <input type="checkbox" id="historyShowUnchangedCb">
+            <span>Show unchanged snapshots &amp; baseline (<span id="historyUnchangedCount">0</span>)</span>
+          </label>
+          <span id="coordHistoryMeta" class="troop-history-meta"></span>
+        </div>
+      </div>
+      <div class="troop-history-float-body">
+        <div id="coordHistoryFeed" class="troop-audit-feed">
+          <div style="color:var(--troop-muted);font-size:0.84rem;">Loading event change history…</div>
+        </div>
+      </div>
+    </div>
+  </aside>
 
   <script>
     (function () {
-      const backdrop = document.getElementById('coordHistoryBackdrop');
+      const floatEl = document.getElementById('coordHistoryFloat');
+      const expandBtn = document.getElementById('toggleCoordHistoryExpandBtn');
+      const lastTimeEl = document.getElementById('coordHistoryLastTime');
+      const lastWhereEl = document.getElementById('coordHistoryLastWhere');
+      const lastSummaryEl = document.getElementById('coordHistoryLastSummary');
       const feedEl = document.getElementById('coordHistoryFeed');
       const metaEl = document.getElementById('coordHistoryMeta');
+      const unchangedCountEl = document.getElementById('historyUnchangedCount');
       const searchEl = document.getElementById('historyDriverSearch');
-      let activeType = '';
+      const showUnchangedCb = document.getElementById('historyShowUnchangedCb');
+
+      let activeSource = '';
       let cachedEntries = [];
+      let cachedSummaryMeta = {
+        totalCount: 0,
+        effectiveChangeCount: 0,
+        unchangedCount: 0,
+        lastEdit: null,
+      };
+      let isExpanded = false;
+      let isLoading = false;
 
       const escHtml = (s) => (window.TroopUtils && window.TroopUtils.escapeHtml)
         ? window.TroopUtils.escapeHtml(s)
@@ -7131,51 +7259,225 @@
         }
       }
 
-      function renderFeed() {
-        const q = (searchEl?.value || '').trim().toLowerCase();
-        const filtered = cachedEntries.filter((e) => {
-          if (activeType && e.entryType !== activeType) return false;
-          if (q) {
-            const hay = `${e.driver?.name || ''} ${e.driver?.displayName || ''} ${e.actor?.name || ''} ${JSON.stringify(e.changes || '')}`.toLowerCase();
-            if (!hay.includes(q)) return false;
+      function fmtFullTime(ts) {
+        if (!ts) return '';
+        try {
+          return new Date(ts).toLocaleString();
+        } catch {
+          return String(ts);
+        }
+      }
+
+      function badgeClassForEntry(e) {
+        if (!e) return 'is-muted';
+        if (e.sourceBucket === 'troopwebhost') {
+          return e.isUnchanged ? 'is-muted' : 'is-twh';
+        }
+        if (e.entryType === 'attendance') return 'is-attendance';
+        if (e.entryType === 'logistics') return 'is-logistics';
+        if (e.entryType === 'scout_travel' || e.entryType === 'seat_request') return 'is-app';
+        if (e.isUnchanged) return 'is-muted';
+        return 'is-app';
+      }
+
+      function badgeLabelForEntry(e, compact = false) {
+        if (!e) return '—';
+        if (e.sourceBucket === 'troopwebhost') return 'TWH';
+        const where = e.where || '';
+        if (compact) {
+          if (e.entryType === 'scout_travel') return 'Travel';
+          if (e.entryType === 'seat_request') return 'Seat Req';
+          if (where === 'App · Coordinator') return 'Coordinator';
+          if (where === 'App · Driver Portal') return 'Driver';
+          if (where === 'App · Carpool Page') return 'Carpool';
+          return 'App';
+        }
+        return where || 'App';
+      }
+
+      function badgeTitleForEntry(e) {
+        if (!e) return '';
+        if (e.sourceBucket === 'troopwebhost') return 'TroopWebHost';
+        return e.where || 'App';
+      }
+
+      function formatChangeDiffLines(c) {
+        if (!c || !c.field) return '';
+        const fromVal = c.from !== undefined ? c.from : c.before;
+        const toVal = c.to !== undefined ? c.to : c.after;
+        if (c.field === 'seats') {
+          return `Passenger seats: ${fromVal ?? '?'} → ${toVal ?? '?'}`;
+        }
+        if (c.field === 'drivingToFrom') {
+          return `Driving: ${fromVal || '?'} → ${toVal || '?'}`;
+        }
+        if (c.field === 'attending') {
+          return `Attending: ${fromVal || '?'} → ${toVal || '?'}`;
+        }
+        if (c.field === 'comment') {
+          const fromTxt = (fromVal === null || fromVal === undefined) ? '?' : `"${fromVal}"`;
+          const toTxt = `"${toVal ?? ''}"`;
+          return `Comment: ${fromTxt} → ${toTxt}`;
+        }
+        return `${c.field}: ${fromVal ?? ''} → ${toVal ?? ''}`;
+      }
+
+      function formatEntrySearchText(e) {
+        const parts = [
+          e.driver?.name,
+          e.driver?.displayName,
+          e.actor?.name,
+          e.actor?.displayName,
+          e.actorLabel,
+          e.where,
+          e.summary,
+          JSON.stringify(e.normalizedChanges || e.changes || ''),
+          JSON.stringify(e.diff?.details || ''),
+          JSON.stringify(e.updates || ''),
+        ];
+        return parts.filter(Boolean).join(' ').toLowerCase();
+      }
+
+      function renderTopSummaryBar() {
+        const le = cachedSummaryMeta.lastEdit;
+        if (unchangedCountEl) {
+          unchangedCountEl.textContent = String(cachedSummaryMeta.unchangedCount || 0);
+        }
+        if (!le) {
+          if (lastTimeEl) {
+            lastTimeEl.textContent = 'None yet';
+            lastTimeEl.removeAttribute('title');
           }
+          if (lastWhereEl) {
+            lastWhereEl.className = 'troop-audit-badge is-muted';
+            lastWhereEl.textContent = cachedSummaryMeta.totalCount > 0 ? 'Baseline only' : 'No history';
+          }
+          if (lastSummaryEl) {
+            lastSummaryEl.textContent = cachedSummaryMeta.totalCount > 0
+              ? 'No edits recorded since initial TroopWebHost baseline.'
+              : 'No edits recorded for this event yet.';
+          }
+          return;
+        }
+
+        if (lastTimeEl) {
+          lastTimeEl.textContent = fmtTime(le.timestamp);
+          lastTimeEl.title = fmtFullTime(le.timestamp);
+        }
+        if (lastWhereEl) {
+          lastWhereEl.className = `troop-audit-badge ${badgeClassForEntry(le)}`;
+          lastWhereEl.textContent = badgeLabelForEntry(le, true);
+          lastWhereEl.title = badgeTitleForEntry(le);
+        }
+        if (lastSummaryEl) {
+          const actor = le.actorLabel || '';
+          const summary = le.summary || '';
+          if (actor && summary && !summary.toLowerCase().startsWith(actor.toLowerCase())) {
+            lastSummaryEl.innerHTML = `<strong>${escHtml(actor)}</strong> · ${escHtml(summary)}`;
+          } else {
+            lastSummaryEl.textContent = summary || actor || 'Updated';
+          }
+          lastSummaryEl.title = `${actor ? actor + ' · ' : ''}${summary}`;
+        }
+      }
+
+      function renderFeed() {
+        if (!feedEl) return;
+        const showUnchanged = Boolean(showUnchangedCb?.checked);
+        const q = (searchEl?.value || '').trim().toLowerCase();
+
+        const filtered = cachedEntries.filter((e) => {
+          if (!showUnchanged && e.isUnchanged) return false;
+          if (activeSource && e.sourceBucket !== activeSource) return false;
+          if (q && !formatEntrySearchText(e).includes(q)) return false;
           return true;
         });
 
+        if (metaEl) {
+          const hiddenUnchanged = showUnchanged ? 0 : (cachedSummaryMeta.unchangedCount || 0);
+          metaEl.textContent = hiddenUnchanged > 0
+            ? `${filtered.length} shown · ${hiddenUnchanged} unchanged hidden`
+            : `${filtered.length} entry(ies)`;
+        }
+
         if (!filtered.length) {
-          feedEl.innerHTML = '<div style="color:var(--troop-muted);font-size:0.86rem;padding:1rem 0;">No audit history entries match this filter yet.</div>';
+          if (!showUnchanged && (cachedSummaryMeta.unchangedCount || 0) > 0 && !q && !activeSource) {
+            feedEl.innerHTML = '<div style="color:var(--troop-muted);font-size:0.83rem;padding:0.75rem 0;">No changes recorded yet since baseline capture. Check <strong>Show unchanged snapshots &amp; baseline</strong> above to inspect captured states.</div>';
+          } else {
+            feedEl.innerHTML = '<div style="color:var(--troop-muted);font-size:0.83rem;padding:0.75rem 0;">No audit history entries match this filter.</div>';
+          }
           return;
         }
 
         feedEl.innerHTML = filtered.map((e) => {
           const isSnap = e.entryType === 'state_snapshot';
+          const isExtTwh = isSnap && !e.isUnchanged && !e.isBaseline;
           const hasConflicts = Array.isArray(e.conflicts) && e.conflicts.length > 0;
-          const cls = ['troop-audit-item', isSnap ? 'snapshot' : '', hasConflicts ? 'conflict' : ''].filter(Boolean).join(' ');
-          const who = isSnap
-            ? `📸 TWH Snapshot (${escHtml(e.reason || 'sync')})`
-            : `${hasConflicts ? '⚠️ ' : '✏️ '}${escHtml(e.actor?.name || e.actor?.userId || 'Coordinator')} (${escHtml(e.source || e.actor?.role || 'app')})`;
+          const cls = [
+            'troop-audit-item',
+            isSnap ? 'snapshot' : '',
+            isExtTwh ? 'twh-change' : '',
+            hasConflicts ? 'conflict' : '',
+          ].filter(Boolean).join(' ');
+
+          const badgeCls = badgeClassForEntry(e);
+          const whoText = e.actorLabel || (isSnap ? 'Changed on TroopWebHost' : (e.actor?.displayName || e.actor?.name || 'Coordinator'));
+          const whereText = badgeLabelForEntry(e, false);
+          const whereTitle = badgeTitleForEntry(e);
 
           let bodyHtml = '';
           if (isSnap) {
-            bodyHtml = `<div>Captured baseline state for <strong>${e.driverCount ?? 0}</strong> driver(s).</div>`;
+            bodyHtml = `<div><strong>${escHtml(e.summary || 'TroopWebHost state snapshot')}</strong></div>`;
+            const details = Array.isArray(e.diff?.details) ? e.diff.details : [];
+            if (details.length > 0) {
+              bodyHtml += `<ul class="troop-audit-detail-list">${details.map((d) => {
+                let rowCls = 'is-info';
+                let prefix = '•';
+                if (d.kind === 'added') { rowCls = 'is-added'; prefix = '+'; }
+                else if (d.kind === 'removed') { rowCls = 'is-removed'; prefix = '−'; }
+                else if (d.kind === 'updated') { rowCls = 'is-updated'; prefix = '•'; }
+
+                let extraHtml = '';
+                if (d.kind === 'added' && d.comment) {
+                  extraHtml = `<div class="troop-audit-subcomment">Comment: "${escHtml(d.comment)}"</div>`;
+                } else if (d.kind === 'updated' && Array.isArray(d.changes)) {
+                  const subLines = d.changes.map(formatChangeDiffLines).filter(Boolean);
+                  if (subLines.length) {
+                    extraHtml = `<div class="troop-audit-subcomment">${escHtml(subLines.join(' | '))}</div>`;
+                  }
+                } else if (d.kind === 'removed' && d.before?.drivingToFrom) {
+                  extraHtml = `<div class="troop-audit-subcomment">Was: ${escHtml(d.before.drivingToFrom)}, ${escHtml(String(d.before.passengerSeats ?? 0))} passenger seat(s)</div>`;
+                }
+                return `<li class="troop-audit-detail-row ${rowCls}">${prefix} ${escHtml(d.text || d.displayName || d.driverName || '')}${extraHtml}</li>`;
+              }).join('')}</ul>`;
+            }
+          } else if (
+            e.entryType === 'attendance'
+            || e.entryType === 'logistics'
+            || e.entryType === 'scout_travel'
+            || e.entryType === 'seat_request'
+          ) {
+            bodyHtml = `<div>${escHtml(e.summary || 'Updated event settings')}</div>`;
           } else {
             const drv = e.driver?.displayName || e.driver?.name || 'Driver';
-            const changes = Array.isArray(e.changes) ? e.changes : [];
-            const diffLines = changes.map((c) => `${c.field}: "${c.before ?? ''}" → "${c.after ?? ''}"`);
-            bodyHtml = `<div>Updated <strong>${escHtml(drv)}</strong></div>`;
+            const changes = (Array.isArray(e.normalizedChanges) && e.normalizedChanges.length > 0)
+              ? e.normalizedChanges
+              : (Array.isArray(e.changes) ? e.changes : []);
+            const diffLines = changes.map(formatChangeDiffLines).filter(Boolean);
+            bodyHtml = `<div>Updated <strong>${escHtml(drv)}</strong>${e.isNoOp ? ' <span class="troop-audit-badge is-muted">No net change</span>' : ''}</div>`;
             if (diffLines.length) {
               bodyHtml += `<div class="troop-audit-diff">${escHtml(diffLines.join('\n'))}</div>`;
             }
             if (hasConflicts) {
-              bodyHtml += `<div style="margin-top:0.35rem;font-size:0.8rem;color:#92400e;"><strong>Conflicts:</strong> ${e.conflicts.map((c) => `${escHtml(c.riderName)} (${escHtml(c.leg)} from ${escHtml(c.previousDriver)})`).join(', ')}</div>`;
+              bodyHtml += `<div style="margin-top:0.35rem;font-size:0.78rem;color:#92400e;"><strong>Conflicts:</strong> ${e.conflicts.map((c) => `${escHtml(c.riderName)} (${escHtml(c.leg)} from ${escHtml(c.previousDriver)})`).join(', ')}</div>`;
             }
           }
 
           return `
             <div class="${cls}">
               <div class="troop-audit-meta">
-                <strong>${who}</strong>
-                <span>${escHtml(fmtTime(e.timestamp))}</span>
+                <span><strong>${hasConflicts ? '⚠️ ' : ''}${escHtml(whoText)}</strong> <span class="troop-audit-badge ${badgeCls}" title="${escHtml(whereTitle)}">${escHtml(whereText)}</span></span>
+                <span title="${escHtml(fmtFullTime(e.timestamp))}">${escHtml(fmtTime(e.timestamp))}</span>
               </div>
               ${bodyHtml}
             </div>
@@ -7183,45 +7485,113 @@
         }).join('');
       }
 
-      async function loadHistory() {
-        const evId = new URLSearchParams(window.location.search).get('id');
-        if (!evId) return;
-        feedEl.innerHTML = '<div style="color:var(--troop-muted);font-size:0.86rem;">Loading audit history…</div>';
-        try {
-          const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(evId)}/audit?limit=200`);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          cachedEntries = (data.entries || []).slice().reverse();
-          metaEl.textContent = `${cachedEntries.length} entry(ies) · ${data.auditFile || ''}`;
-          renderFeed();
-        } catch (err) {
-          feedEl.innerHTML = `<div class="troop-banner danger">Failed to load audit history: ${escHtml(err.message || err)}</div>`;
+      function syncBoxState() {
+        if (!floatEl) return;
+        floatEl.classList.toggle('expanded', isExpanded);
+        if (expandBtn) {
+          expandBtn.setAttribute('aria-expanded', String(isExpanded));
+          expandBtn.textContent = isExpanded ? '▴' : '▾';
+          const lbl = isExpanded ? 'Collapse change history' : 'Expand change history';
+          expandBtn.setAttribute('aria-label', lbl);
+          expandBtn.title = lbl;
         }
       }
 
-      function closeDrawer() {
-        if (backdrop) backdrop.classList.remove('open');
+      function setExpanded(nextExpanded) {
+        isExpanded = Boolean(nextExpanded);
+        syncBoxState();
       }
 
-      window.openCoordinatorHistoryDrawer = function () {
-        if (backdrop) backdrop.classList.add('open');
-        loadHistory();
+      async function loadHistory({ silent = false } = {}) {
+        const evId = new URLSearchParams(window.location.search).get('id');
+        if (!evId || isLoading) return;
+        isLoading = true;
+        if (!silent && feedEl && !cachedEntries.length) {
+          feedEl.innerHTML = '<div style="color:var(--troop-muted);font-size:0.84rem;">Loading audit history…</div>';
+        }
+        try {
+          const fetcher = (window.TroopAuth && window.TroopAuth.apiFetch)
+            ? window.TroopAuth.apiFetch
+            : fetch;
+          const res = await fetcher(`/api/events/${encodeURIComponent(evId)}/audit?limit=500`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          cachedEntries = (data.entries || []).slice().reverse();
+          cachedSummaryMeta = {
+            totalCount: data.totalCount ?? cachedEntries.length,
+            effectiveChangeCount: data.effectiveChangeCount ?? cachedEntries.filter((x) => !x.isUnchanged).length,
+            unchangedCount: data.unchangedCount ?? cachedEntries.filter((x) => x.isUnchanged).length,
+            lastEdit: data.lastEdit || null,
+          };
+          renderTopSummaryBar();
+          renderFeed();
+        } catch (err) {
+          if (!silent && feedEl) {
+            feedEl.innerHTML = `<div class="troop-banner danger">Failed to load audit history: ${escHtml(err.message || err)}</div>`;
+          }
+          if (!cachedEntries.length && lastSummaryEl) {
+            lastSummaryEl.textContent = 'History unavailable right now.';
+            if (lastWhereEl) {
+              lastWhereEl.className = 'troop-audit-badge is-muted';
+              lastWhereEl.textContent = 'Offline';
+            }
+          }
+        } finally {
+          isLoading = false;
+        }
+      }
+
+      window.refreshCoordinatorHistory = function (opts = {}) {
+        return loadHistory(opts);
       };
 
-      document.getElementById('closeCoordHistoryBtn')?.addEventListener('click', closeDrawer);
-      document.getElementById('doneCoordHistoryBtn')?.addEventListener('click', closeDrawer);
-      document.getElementById('refreshCoordHistoryBtn')?.addEventListener('click', loadHistory);
-      backdrop?.addEventListener('click', (e) => { if (e.target === backdrop) closeDrawer(); });
-      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+      window.toggleCoordinatorHistoryBox = function () {
+        if (!isExpanded) {
+          setExpanded(true);
+          loadHistory({ silent: cachedEntries.length > 0 });
+        } else {
+          setExpanded(false);
+        }
+      };
+
+      // Keep legacy global alias in case any deep link or helper invokes it
+      window.openCoordinatorHistoryDrawer = function () {
+        setExpanded(true);
+        loadHistory({ silent: cachedEntries.length > 0 });
+      };
+
+      expandBtn?.addEventListener('click', () => {
+        const next = !isExpanded;
+        setExpanded(next);
+        if (next && !cachedEntries.length) {
+          loadHistory();
+        }
+      });
+
+      document.getElementById('refreshCoordHistoryBtn')?.addEventListener('click', () => loadHistory());
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isExpanded) {
+          setExpanded(false);
+        }
+      });
+
       searchEl?.addEventListener('input', renderFeed);
-      document.querySelectorAll('#historyTypeSeg .troop-seg-btn').forEach((btn) => {
+      showUnchangedCb?.addEventListener('change', renderFeed);
+      document.querySelectorAll('#historySourceSeg .troop-seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
-          document.querySelectorAll('#historyTypeSeg .troop-seg-btn').forEach((b) => b.classList.remove('active'));
+          document.querySelectorAll('#historySourceSeg .troop-seg-btn').forEach((b) => b.classList.remove('active'));
           btn.classList.add('active');
-          activeType = btn.getAttribute('data-type') || '';
+          activeSource = btn.getAttribute('data-source') || '';
           renderFeed();
         });
       });
+
+      syncBoxState();
+      if (window.TroopAuth && window.TroopAuth.ready && typeof window.TroopAuth.ready.then === 'function') {
+        window.TroopAuth.ready.then(() => {
+          if (!cachedEntries.length) loadHistory({ silent: true });
+        }).catch(() => {});
+      }
     })();
   </script>
 </body>

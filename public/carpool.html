@@ -1364,17 +1364,48 @@
         .replace(/'/g, '&#39;');
     }
 
-    async function loadCarpool(forceRefresh = false) {
+    function computeCarpoolViewSignature(data) {
+      if (!data) return '';
+      const driversSig = (data.drivers || [])
+        .map(d => `${d.name}:${d.seats}:${d.drivingToFrom}:${d.comment}`)
+        .join('|');
+      const famSig = (data.mySummary?.myFamily || [])
+        .map(m => `${m.twhMemberId || m.memberId || m.name}:${m.attending}:${m.travelPlan?.toPlan || ''}:${m.travelPlan?.fromPlan || ''}:${(m.pendingSeatRequests || []).length}`)
+        .join('|');
+      const logisticsSig = data.logistics
+        ? `${data.logistics.needsRideCount}:${data.logistics.openSeatsTo}:${data.logistics.openSeatsFrom}`
+        : '';
+      return `${driversSig}##${famSig}##${logisticsSig}`;
+    }
+
+    let hasUnsavedFamilyAttendanceDraft = false;
+    let carpoolAutoRefresh = null;
+
+    function persistLocalCarpoolCache(savedAtMs = Date.now()) {
+      if (!eventId || !currentData) return;
+      try {
+        localStorage.setItem(`twh_event_carpool_${eventId}`, JSON.stringify({
+          savedAt: savedAtMs,
+          data: currentData,
+          meta: currentData.meta || null,
+        }));
+      } catch (e) {
+        console.warn('LocalStorage carpool cache save error:', e);
+      }
+    }
+
+    async function loadCarpool(forceRefresh = false, opts = {}) {
+      const isSilent = Boolean(opts && opts.silent);
       if (!eventId) {
         document.getElementById('loadingView').style.display = 'none';
         document.getElementById('errorView').style.display = 'block';
         document.getElementById('errorMsg').textContent = 'No event ID specified in URL. Usage: /carpool.html?id=1957';
-        return;
+        return { updated: false };
       }
 
       const storageKey = `twh_event_carpool_${eventId}`;
       let renderedFromCache = false;
-      let cachedDriversSignature = '';
+      let cachedDriversSignature = computeCarpoolViewSignature(currentData);
 
       // Detect if user performed a browser reload (F5 / Cmd+R / reload button)
       let isBrowserReload = false;
@@ -1385,10 +1416,10 @@
         }
       } catch (e) {}
 
-      const shouldForceRefresh = forceRefresh || isBrowserReload;
+      const shouldForceRefresh = forceRefresh || (!isSilent && isBrowserReload);
 
-      // 1. Instant Render from LocalStorage if available
-      if (!shouldForceRefresh) {
+      // 1. Instant Render from LocalStorage if available (first non-silent load only)
+      if (!shouldForceRefresh && !isSilent && !(currentData && currentData.drivers)) {
         try {
           const cachedJson = localStorage.getItem(storageKey);
           if (cachedJson) {
@@ -1396,9 +1427,7 @@
             const hasModernRiders = (cached?.data?.drivers || []).some(d => d.claimedRidersTo || d.claimedRidersFrom || !d.comment);
             if (cached && cached.data && hasModernRiders) {
               currentData = cached.data;
-              cachedDriversSignature = (currentData.drivers || [])
-                .map(d => `${d.name}:${d.seats}:${d.drivingToFrom}:${d.comment}`)
-                .join('|');
+              cachedDriversSignature = computeCarpoolViewSignature(currentData);
               renderPage(currentData, cached.meta || currentData.meta || null, cached.savedAt);
               document.getElementById('loadingView').style.display = 'none';
               document.getElementById('errorView').style.display = 'none';
@@ -1418,7 +1447,7 @@
         document.getElementById('loadingView').style.display = 'block';
         document.getElementById('errorView').style.display = 'none';
         document.getElementById('carpoolContent').style.display = 'none';
-      } else {
+      } else if (!isSilent) {
         showRefreshToast('Checking TroopWebHost for latest updates...', '🔄', true);
       }
 
@@ -1428,7 +1457,7 @@
         refreshBtn.textContent = '🔄 Refreshing...';
       }
 
-      if (window.TroopAuth && window.TroopAuth.setSyncState) {
+      if (!isSilent && window.TroopAuth && window.TroopAuth.setSyncState) {
         window.TroopAuth.setSyncState('syncing', 'Syncing carpool…');
       }
 
@@ -1440,45 +1469,41 @@
         if (!res.ok) {
           throw new Error(`Server returned HTTP ${res.status}`);
         }
-        currentData = await res.json();
-        const eventMeta = currentData.meta || null;
+        const nextData = await res.json();
+        const eventMeta = nextData.meta || null;
         const now = Date.now();
-        renderPage(currentData, eventMeta, now);
+        const freshSignature = computeCarpoolViewSignature(nextData);
+        const didChange = Boolean(!hasExistingRender || (cachedDriversSignature && freshSignature !== cachedDriversSignature));
+        currentData = nextData;
 
-        // Check if data updated compared to what was cached
-        const freshSignature = (currentData.drivers || [])
-          .map(d => `${d.name}:${d.seats}:${d.drivingToFrom}:${d.comment}`)
-          .join('|');
-
-        const didChange = Boolean(renderedFromCache && cachedDriversSignature && freshSignature !== cachedDriversSignature);
-        if (window.TroopAuth && window.TroopAuth.setSyncState) {
-          window.TroopAuth.setSyncState(didChange ? 'updated' : 'fresh', didChange ? 'Updated' : 'Up to date', 3500);
+        if (!isSilent || didChange) {
+          renderPage(currentData, eventMeta, now);
         }
 
-        if (didChange) {
-          showRefreshToast('Updated with latest sign-ups from TroopWebHost', '✨', false, 4000);
-        } else if (renderedFromCache) {
-          showRefreshToast('Up to date with TroopWebHost', '✅', false, 3000);
-        } else {
-          hideRefreshToast();
+        if (!isSilent) {
+          if (window.TroopAuth && window.TroopAuth.setSyncState) {
+            window.TroopAuth.setSyncState(didChange ? 'updated' : 'fresh', didChange ? 'Updated' : 'Up to date', 3500);
+          }
+
+          if (didChange && renderedFromCache) {
+            showRefreshToast('Updated with latest sign-ups from TroopWebHost', '✨', false, 4000);
+          } else if (renderedFromCache) {
+            showRefreshToast('Up to date with TroopWebHost', '✅', false, 3000);
+          } else {
+            hideRefreshToast();
+          }
+          carpoolAutoRefresh?.markFresh();
         }
 
         // Save to localStorage for instant subsequent loads
-        try {
-          localStorage.setItem(storageKey, JSON.stringify({
-            savedAt: now,
-            data: currentData,
-            meta: eventMeta,
-          }));
-        } catch (e) {
-          console.warn('LocalStorage carpool cache save error:', e);
-        }
+        persistLocalCarpoolCache(now);
 
         document.getElementById('loadingView').style.display = 'none';
         document.getElementById('errorView').style.display = 'none';
         document.getElementById('carpoolContent').style.display = 'block';
+        return { updated: Boolean(hasExistingRender && cachedDriversSignature && freshSignature !== cachedDriversSignature) };
       } catch (err) {
-        if (window.TroopAuth && window.TroopAuth.setSyncState) {
+        if (!isSilent && window.TroopAuth && window.TroopAuth.setSyncState) {
           window.TroopAuth.setSyncState('error', hasExistingRender ? 'Cached' : 'Sync failed');
         }
         if (!hasExistingRender) {
@@ -1486,10 +1511,11 @@
           document.getElementById('errorView').style.display = 'block';
           document.getElementById('errorMsg').textContent = err.message || 'Failed to fetch carpool details.';
           hideRefreshToast();
-        } else {
+        } else if (!isSilent) {
           console.warn('Background carpool refresh failed:', err);
           showRefreshToast('Could not reach TroopWebHost (showing cached data)', '⚠️', false, 4000);
         }
+        return { updated: false };
       } finally {
         if (refreshBtn) {
           refreshBtn.disabled = false;
@@ -1498,16 +1524,11 @@
       }
     }
 
-    let lastBlurTime = 0;
-    let lastFocusCheckTime = 0;
-    window.addEventListener('blur', () => { lastBlurTime = Date.now(); });
-    window.addEventListener('focus', () => {
-      const now = Date.now();
-      if (now - lastBlurTime >= 15000 && now - lastFocusCheckTime >= 15000) {
-        lastFocusCheckTime = now;
-        loadCarpool(false);
-      }
-    });
+    carpoolAutoRefresh = window.TroopAuth?.registerAutoRefresh?.({
+      label: 'Checking carpool…',
+      refresh: () => loadCarpool(false, { silent: true }),
+      isBusy: () => hasUnsavedFamilyAttendanceDraft || Boolean(document.getElementById('scoutTravelModalBackdrop')?.classList.contains('open')),
+    }) || null;
 
     function toDisplayName(fullName) {
       if (!fullName) return '';
@@ -1618,19 +1639,23 @@
       document.getElementById('statUnassignedScouts').textContent = stats.unassignedScoutsCount || 0;
       document.getElementById('statOpenSeats').textContent = stats.totalOpenSeats || 0;
 
+      const ownRideNote = (stats.ownRideScoutsCount || 0) > 0
+        ? ` · ${stats.ownRideScoutsCount} own ride`
+        : '';
+
       if (balance > 0) {
         banner.className = 'capacity-banner surplus';
         heading.textContent = `✅ Ride Capacity Sufficient (+${balance} extra seats)`;
-        desc.textContent = `${stats.totalDrivers} drivers offering ${stats.totalSeatsOffered} seats for ${stats.totalAttendingScouts} scouts (${stats.assignedScoutsCount} assigned in driver notes, ${stats.unassignedScoutsCount} unassigned).`;
+        desc.textContent = `${stats.totalDrivers} drivers offering ${stats.totalSeatsOffered} seats for ${stats.totalAttendingScouts} scouts (${stats.assignedScoutsCount} assigned in driver notes, ${stats.unassignedScoutsCount} unassigned${ownRideNote}).`;
       } else if (balance === 0) {
         banner.className = 'capacity-banner even';
         heading.textContent = `⚖️ Exact Ride Capacity (0 seats to spare)`;
-        desc.textContent = `${stats.totalSeatsOffered} seats offered exactly match the ${stats.totalAttendingScouts} attending scouts and adult passengers.`;
+        desc.textContent = `${stats.totalSeatsOffered} seats offered match the scouts needing carpool seats and adult passengers${ownRideNote}.`;
       } else {
         banner.className = 'capacity-banner deficit';
         const needed = Math.abs(balance);
         heading.textContent = `⚠️ Action Required: Need ${needed} More Seat${needed > 1 ? 's' : ''} for Scouts!`;
-        desc.textContent = `Only ${stats.totalSeatsOffered} seats offered for ${stats.totalAttendingScouts} scouts and ${stats.adultRidersCount} adult riders. ${stats.unassignedScoutsCount} scouts still need a ride.`;
+        desc.textContent = `Only ${stats.totalSeatsOffered} seats offered for scouts needing carpool (${stats.adultRidersCount} adult riders). ${stats.unassignedScoutsCount} scouts still need a ride${ownRideNote}.`;
       }
 
       // Driver Clarifications & Attendance Warnings Banner
@@ -1955,10 +1980,13 @@
     function getScoutRideMeta(s) {
       let hasTo = false;
       let hasFrom = false;
+      let ownTo = false;
+      let ownFrom = false;
       let rideToText = '';
       let rideFromText = '';
       let isToAmbiguous = false;
       let isFromAmbiguous = false;
+      const tp = s.travelPlan || {};
 
       // TO Ride
       if (s.assignedDriverTo) {
@@ -1967,6 +1995,10 @@
       } else if (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'To')) {
         hasTo = true;
         rideToText = `With ${s.assignedDriver}`;
+      } else if (tp.ownRideTo) {
+        hasTo = true;
+        ownTo = true;
+        rideToText = 'Own Ride';
       } else if (s.rideStatus === 'ambiguous') {
         rideToText = 'Ambiguous Note';
         isToAmbiguous = true;
@@ -1981,6 +2013,10 @@
       } else if (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'From')) {
         hasFrom = true;
         rideFromText = `With ${s.assignedDriver}`;
+      } else if (tp.ownRideFrom) {
+        hasFrom = true;
+        ownFrom = true;
+        rideFromText = 'Own Ride';
       } else if (s.rideStatus === 'ambiguous') {
         rideFromText = 'Ambiguous Note';
         isFromAmbiguous = true;
@@ -1989,7 +2025,7 @@
       }
 
       const needsRide = !hasTo || !hasFrom;
-      return { hasTo, hasFrom, rideToText, rideFromText, isToAmbiguous, isFromAmbiguous, needsRide };
+      return { hasTo, hasFrom, ownTo, ownFrom, rideToText, rideFromText, isToAmbiguous, isFromAmbiguous, needsRide };
     }
 
     function getScoutWaitlistScore(s) {
@@ -2228,12 +2264,20 @@
           tr.style.backgroundColor = '#fffbeb';
         }
 
+        const pendingReqs = Array.isArray(s.pendingSeatRequests) ? s.pendingSeatRequests : [];
+        const pendingTo = pendingReqs.find((r) => (r.remainingLegs || r.legs || []).includes('TO'));
+        const pendingFrom = pendingReqs.find((r) => (r.remainingLegs || r.legs || []).includes('FROM'));
+
         // TO Ride badge
         let rideToBadge;
         if (s.assignedDriverTo) {
           rideToBadge = `<span class="badge badge-success">🚗 With ${escapeHtml(s.assignedDriverTo)}</span>`;
         } else if (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'To')) {
           rideToBadge = `<span class="badge badge-success">🚗 With ${escapeHtml(s.assignedDriver)}</span>`;
+        } else if (meta.ownTo) {
+          rideToBadge = '<span class="badge badge-info">🚗 Own Ride</span>';
+        } else if (pendingTo) {
+          rideToBadge = `<span class="badge badge-warning">⏳ Req: ${escapeHtml(toDisplayName(pendingTo.driverName))}</span>`;
         } else if (s.rideStatus === 'ambiguous') {
           rideToBadge = `<span class="badge badge-warning" title="${escapeHtml(s.rideNote || '')}">⚠️ Ambiguous Note</span>`;
         } else {
@@ -2246,6 +2290,10 @@
           rideFromBadge = `<span class="badge badge-success">🚙 With ${escapeHtml(s.assignedDriverFrom)}</span>`;
         } else if (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'From')) {
           rideFromBadge = `<span class="badge badge-success">🚙 With ${escapeHtml(s.assignedDriver)}</span>`;
+        } else if (meta.ownFrom) {
+          rideFromBadge = '<span class="badge badge-info">🚗 Own Ride</span>';
+        } else if (pendingFrom) {
+          rideFromBadge = `<span class="badge badge-warning">⏳ Req: ${escapeHtml(toDisplayName(pendingFrom.driverName))}</span>`;
         } else if (s.rideStatus === 'ambiguous') {
           rideFromBadge = `<span class="badge badge-warning" title="${escapeHtml(s.rideNote || '')}">⚠️ Ambiguous Note</span>`;
         } else {
@@ -3365,14 +3413,45 @@
       }
 
       if (familyList.length > 0) {
+        const formatTravelChip = (m, mId) => {
+          if (m.isAdult || m.attending !== 'Y' || !mId) return '';
+          const assignedTo = m.assignedDriverTo || '';
+          const assignedFrom = m.assignedDriverFrom || '';
+          const pending = Array.isArray(m.pendingSeatRequests) ? m.pendingSeatRequests : [];
+          const tp = m.travelPlan || {};
+          if (assignedTo && assignedFrom) {
+            const sameDrv = assignedTo === assignedFrom ? assignedTo : `${assignedTo} / ${assignedFrom}`;
+            return `<button type="button" class="troop-travel-chip is-assigned" data-travel-scout-id="${escapeHtml(mId)}">✓ w/ ${escapeHtml(sameDrv)}</button>`;
+          }
+          if (pending.length > 0) {
+            const dName = toDisplayName(pending[0].driverName || '').split(' ')[0] || 'Driver';
+            return `<button type="button" class="troop-travel-chip is-pending" data-travel-scout-id="${escapeHtml(mId)}">⏳ Requested (${escapeHtml(dName)})</button>`;
+          }
+          if (tp.answered) {
+            if (tp.ownRideBoth) {
+              return `<button type="button" class="troop-travel-chip is-own" data-travel-scout-id="${escapeHtml(mId)}">🚗 Own ride</button>`;
+            }
+            if (tp.ownRideTo && !assignedFrom) {
+              return `<button type="button" class="troop-travel-chip is-needs" data-travel-scout-id="${escapeHtml(mId)}">🚗 TO · 🙋 FROM</button>`;
+            }
+            if (tp.ownRideFrom && !assignedTo) {
+              return `<button type="button" class="troop-travel-chip is-needs" data-travel-scout-id="${escapeHtml(mId)}">🙋 TO · 🚗 FROM</button>`;
+            }
+            return `<button type="button" class="troop-travel-chip is-needs" data-travel-scout-id="${escapeHtml(mId)}">🙋 Needs ride</button>`;
+          }
+          return `<button type="button" class="troop-travel-chip is-prompt" data-travel-scout-id="${escapeHtml(mId)}">Travel plan? ▾</button>`;
+        };
+
         const famRowsHtml = familyList.map((m, idx) => {
           const curAtt = ['Y', 'N', '?'].includes(m.attending) ? m.attending : '?';
           const mId = String(m.twhMemberId || m.memberId || '').trim();
+          const travelChipHtml = formatTravelChip(m, mId);
           return `
             <div class="troop-family-att-row" data-fam-idx="${idx}">
               <div class="troop-family-att-member">
                 <span>${escapeHtml(m.displayName || m.name)}</span>
                 <span class="troop-family-att-role">${escapeHtml(m.role || (m.isAdult ? 'Adult' : 'Scout'))}</span>
+                ${travelChipHtml}
               </div>
               <div class="troop-att-seg" role="group" aria-label="Attendance for ${escapeHtml(m.displayName || m.name)}">
                 <button type="button" class="troop-att-btn ${curAtt === 'Y' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="Y" aria-pressed="${curAtt === 'Y'}" ${!mId ? 'disabled' : ''}>Yes</button>
@@ -3447,6 +3526,7 @@
       wireResourceStrips(mobileContainer);
 
       // Interactive draft state for household family attendance
+      hasUnsavedFamilyAttendanceDraft = false;
       if (familyList.length > 0) {
         const savedAtt = new Map();
         const draftAtt = new Map();
@@ -3465,6 +3545,7 @@
           for (const [mId, val] of draftAtt.entries()) {
             if (savedAtt.get(mId) !== val) dirtyCount += 1;
           }
+          hasUnsavedFamilyAttendanceDraft = dirtyCount > 0;
           if (saveBtn) {
             saveBtn.disabled = dirtyCount === 0;
             saveBtn.textContent = dirtyCount > 0 ? `💾 Save Attendance (${dirtyCount})` : '💾 Save Attendance';
@@ -3493,11 +3574,25 @@
           });
         });
 
+        mobileContainer.querySelectorAll('[data-travel-scout-id]').forEach((chip) => {
+          chip.addEventListener('click', () => {
+            const sId = chip.getAttribute('data-travel-scout-id');
+            if (sId && typeof window.openScoutTravelModal === 'function') {
+              window.openScoutTravelModal(sId);
+            }
+          });
+        });
+
         saveBtn?.addEventListener('click', async () => {
           const updates = [];
+          const newlyAttendingIds = new Set();
+          let needsCsvRefresh = false;
           for (const [memberId, attending] of draftAtt.entries()) {
-            if (savedAtt.get(memberId) !== attending) {
+            const prevAtt = savedAtt.get(memberId);
+            if (prevAtt !== attending) {
               updates.push({ memberId, attending });
+              if (attending === 'Y') newlyAttendingIds.add(memberId);
+              if (prevAtt === 'Y' || attending === 'Y') needsCsvRefresh = true;
             }
           }
           if (updates.length === 0) return;
@@ -3520,11 +3615,40 @@
             });
             const json = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(json.error || 'Could not update family attendance.');
+            if (currentData) {
+              if (!currentData.sidecar || typeof currentData.sidecar !== 'object') currentData.sidecar = {};
+              if (!currentData.sidecar.familyAttendance || typeof currentData.sidecar.familyAttendance !== 'object') {
+                currentData.sidecar.familyAttendance = {};
+              }
+              const updMap = new Map(updates.map((u) => [String(u.memberId), u.attending]));
+              for (const u of updates) {
+                currentData.sidecar.familyAttendance[String(u.memberId)] = u.attending;
+              }
+              if (Array.isArray(currentData.mySummary?.myFamily)) {
+                currentData.mySummary.myFamily = currentData.mySummary.myFamily.map((m) => {
+                  const id = String(m.twhMemberId || m.memberId || '').trim();
+                  return updMap.has(id) ? { ...m, attending: updMap.get(id) } : m;
+                });
+              }
+              persistLocalCarpoolCache(Date.now());
+            }
             if (statusEl) {
               statusEl.style.color = '#15803d';
               statusEl.textContent = 'Saved ✓';
             }
-            await loadCarpool(true);
+            await loadCarpool(needsCsvRefresh);
+            const famAfter = currentData?.mySummary?.myFamily || [];
+            const scoutToPrompt = famAfter.find((m) => {
+              const id = String(m.twhMemberId || m.memberId || '').trim();
+              if (!id || m.isAdult || m.attending !== 'Y') return false;
+              if (!newlyAttendingIds.has(id)) return false;
+              if (m.assignedDriverTo || m.assignedDriverFrom) return false;
+              return !m.travelPlan?.answered;
+            });
+            if (scoutToPrompt && typeof window.openScoutTravelModal === 'function') {
+              const promptId = String(scoutToPrompt.twhMemberId || scoutToPrompt.memberId || '').trim();
+              if (promptId) window.openScoutTravelModal(promptId);
+            }
           } catch (err) {
             if (statusEl) {
               statusEl.style.color = '#b91c1c';
@@ -3535,6 +3659,21 @@
             saveBtn.textContent = `💾 Save Attendance (${updates.length})`;
           }
         });
+
+        // Handle deep-link ?travelFor=<scoutMemberId> from Home action notifications
+        if (!window.__handledTravelForParam) {
+          const urlParams = new URLSearchParams(window.location.search);
+          const targetTravelId = String(urlParams.get('travelFor') || '').trim();
+          if (targetTravelId && typeof window.openScoutTravelModal === 'function') {
+            window.__handledTravelForParam = true;
+            try {
+              urlParams.delete('travelFor');
+              const qs = urlParams.toString();
+              window.history.replaceState({}, '', `${window.location.pathname}${qs ? '?' + qs : ''}`);
+            } catch {}
+            window.openScoutTravelModal(targetTravelId);
+          }
+        }
       }
 
       const inlineEl = document.getElementById('mobileAllCarsInline');
@@ -3554,8 +3693,8 @@
 
     // Auto-load on page ready
     initCarpoolViewMode();
-    if (window.TroopAuth && typeof window.TroopAuth.ready === 'function') {
-      window.TroopAuth.ready().then(() => {
+    if (window.TroopAuth?.ready && typeof window.TroopAuth.ready.then === 'function') {
+      window.TroopAuth.ready.then(() => {
         if (currentData) {
           const footerBrand = document.getElementById('carpoolBrandFooter');
           const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
@@ -3580,6 +3719,557 @@
     </div>
     <div class="person-popover-body" id="popoverBody"></div>
   </div>
+
+  <!-- Scout Travel Plan 2-Step Wizard Modal (Non-Driving Parents & Open-Seat Requests) -->
+  <div class="troop-modal-backdrop no-print" id="scoutTravelModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="scoutTravelModalTitle">
+    <div class="troop-modal" style="max-width:560px;">
+      <div class="troop-modal-header">
+        <div>
+          <h3 class="troop-modal-title" id="scoutTravelModalTitle">🎒 Scout Travel Plan</h3>
+          <div id="scoutTravelModalSubtitle" style="font-size:0.78rem;color:var(--troop-muted);margin-top:0.15rem;"></div>
+        </div>
+        <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="closeScoutTravelModalBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="troop-modal-body" id="scoutTravelModalBody">
+        <div id="travelWizardStep1">
+          <div class="troop-choice-stack" role="radiogroup" aria-label="Travel choice">
+            <div class="troop-choice-card selected" role="radio" tabindex="0" aria-checked="true" data-travel-choice="own">
+              <div class="troop-choice-icon" aria-hidden="true">🚗</div>
+              <div>
+                <div style="font-weight:800;font-size:0.93rem;">I will handle transportation</div>
+                <div style="font-size:0.79rem;color:var(--troop-muted);margin-top:0.12rem;">Parent or family arrangement — no carpool seat needed.</div>
+              </div>
+              <span class="troop-choice-radio-dot" aria-hidden="true"></span>
+            </div>
+
+            <div class="troop-choice-card" role="radio" tabindex="0" aria-checked="false" data-travel-choice="driver">
+              <div class="troop-choice-icon" aria-hidden="true">🚘</div>
+              <div>
+                <div style="font-weight:800;font-size:0.93rem;">I can help carpool</div>
+                <div style="font-size:0.79rem;color:var(--troop-muted);margin-top:0.12rem;">Open the Driver Wizard to offer extra seats in your car.</div>
+              </div>
+              <span class="troop-choice-radio-dot" aria-hidden="true"></span>
+            </div>
+
+            <div class="troop-choice-card" role="radio" tabindex="0" aria-checked="false" data-travel-choice="needs" style="flex-direction:column;align-items:stretch;gap:0;">
+              <div style="display:flex;align-items:center;gap:0.85rem;width:100%;">
+                <div class="troop-choice-icon" aria-hidden="true">🙋</div>
+                <div>
+                  <div style="font-weight:800;font-size:0.93rem;">They need a ride</div>
+                  <div style="font-size:0.79rem;color:var(--troop-muted);margin-top:0.12rem;">Browse open driver seats or join the carpool waitlist.</div>
+                </div>
+                <span class="troop-choice-radio-dot" aria-hidden="true"></span>
+              </div>
+              <div id="travelNeedsLegsSub" class="troop-travel-leg-sub" style="display:none;">
+                <div class="troop-seg-group" id="travelLegChoiceSeg">
+                  <button type="button" class="troop-seg-btn active" data-need-legs="both">Both ways</button>
+                  <button type="button" class="troop-seg-btn" data-need-legs="to">TO only</button>
+                  <button type="button" class="troop-seg-btn" data-need-legs="from">FROM only</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="travelWizardStep2" style="display:none;">
+          <div id="scoutTravelPendingBox" style="display:none;margin-bottom:0.85rem;"></div>
+
+          <div style="margin-bottom:0.85rem;">
+            <div class="troop-label" id="openDriversHeading" style="margin-bottom:0.4rem;">Drivers With Open Seats</div>
+            <div id="openSeatDriversList" class="troop-open-driver-list"></div>
+          </div>
+
+          <div class="troop-field" style="margin-bottom:0;">
+            <label class="troop-label" for="scoutTravelNoteInput">Optional pickup / schedule note</label>
+            <input type="text" id="scoutTravelNoteInput" class="troop-input" maxlength="200" placeholder="e.g., Late arrival ~6:30 PM; needs booster seat">
+          </div>
+        </div>
+
+        <div id="scoutTravelModalStatus" style="margin-top:0.65rem;font-size:0.82rem;" aria-live="polite"></div>
+      </div>
+      <div class="troop-modal-footer">
+        <button type="button" class="troop-btn troop-btn-secondary" id="scoutTravelLeftBtn">Cancel</button>
+        <button type="button" class="troop-btn troop-btn-primary" id="saveScoutTravelModalBtn">💾 Save &amp; Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const backdrop = document.getElementById('scoutTravelModalBackdrop');
+      const titleEl = document.getElementById('scoutTravelModalTitle');
+      const subtitleEl = document.getElementById('scoutTravelModalSubtitle');
+      const step1El = document.getElementById('travelWizardStep1');
+      const step2El = document.getElementById('travelWizardStep2');
+      const legsSubEl = document.getElementById('travelNeedsLegsSub');
+      const noteInput = document.getElementById('scoutTravelNoteInput');
+      const pendingBox = document.getElementById('scoutTravelPendingBox');
+      const driversListEl = document.getElementById('openSeatDriversList');
+      const driversHeadingEl = document.getElementById('openDriversHeading');
+      const statusEl = document.getElementById('scoutTravelModalStatus');
+      const leftBtn = document.getElementById('scoutTravelLeftBtn');
+      const saveBtn = document.getElementById('saveScoutTravelModalBtn');
+
+      let activeScout = null;
+      let activeScoutId = '';
+      let wizardStep = 1;
+      let choiceMode = 'own'; // 'own' | 'driver' | 'needs'
+      let needLegsMode = 'both'; // 'both' | 'to' | 'from'
+      let draftTo = 'own_ride';
+      let draftFrom = 'own_ride';
+      let activeRequestDriverId = '';
+
+      const escHtml = (s) => (window.TroopUtils && window.TroopUtils.escapeHtml)
+        ? window.TroopUtils.escapeHtml(s)
+        : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+      function applyChoiceToDraft() {
+        if (choiceMode === 'needs') {
+          draftTo = needLegsMode === 'from' ? 'own_ride' : 'needs_ride';
+          draftFrom = needLegsMode === 'to' ? 'own_ride' : 'needs_ride';
+        } else {
+          draftTo = 'own_ride';
+          draftFrom = 'own_ride';
+        }
+      }
+
+      function computeDriverOpenSeats(d) {
+        const basePassenger = d.seats > 0 ? Math.max(0, d.seats - 1) : 0;
+        const dir = String(d.drivingToFrom || 'Both').toLowerCase();
+        const drivesTo = dir === 'both' || dir === 'to and from' || dir === 'to' || dir === 'to only' || !d.drivingToFrom;
+        const drivesFrom = dir === 'both' || dir === 'to and from' || dir === 'from' || dir === 'from only';
+        const capTo = drivesTo ? (d.toSeats !== undefined && d.toSeats !== null ? Number(d.toSeats) : basePassenger) : 0;
+        const capFrom = drivesFrom ? (d.fromSeats !== undefined && d.fromSeats !== null ? Number(d.fromSeats) : basePassenger) : 0;
+        const usedTo = Array.isArray(d.claimedRidersTo)
+          ? d.claimedRidersTo.length
+          : ((d.claimedScoutsTo || []).length + (d.claimedAdultsTo || []).length);
+        const usedFrom = Array.isArray(d.claimedRidersFrom)
+          ? d.claimedRidersFrom.length
+          : ((d.claimedScoutsFrom || []).length + (d.claimedAdultsFrom || []).length);
+        return {
+          drivesTo,
+          drivesFrom,
+          openTo: Math.max(0, capTo - usedTo),
+          openFrom: Math.max(0, capFrom - usedFrom),
+        };
+      }
+
+      function syncWizardUi() {
+        applyChoiceToDraft();
+        if (step1El) step1El.style.display = wizardStep === 1 ? 'block' : 'none';
+        if (step2El) step2El.style.display = wizardStep === 2 ? 'block' : 'none';
+
+        document.querySelectorAll('[data-travel-choice]').forEach((card) => {
+          const active = card.getAttribute('data-travel-choice') === choiceMode;
+          card.classList.toggle('selected', active);
+          card.setAttribute('aria-checked', active ? 'true' : 'false');
+        });
+        if (legsSubEl) legsSubEl.style.display = choiceMode === 'needs' ? 'flex' : 'none';
+
+        document.querySelectorAll('#travelLegChoiceSeg .troop-seg-btn').forEach((btn) => {
+          btn.classList.toggle('active', btn.getAttribute('data-need-legs') === needLegsMode);
+        });
+
+        if (subtitleEl) {
+          const evTitle = currentData?.meta?.title || `Event #${eventId}`;
+          const evStart = currentData?.meta?.start || '';
+          const legsSummary = needLegsMode === 'to' ? 'Outbound TO only' : (needLegsMode === 'from' ? 'Return FROM only' : 'Both ways');
+          subtitleEl.textContent = wizardStep === 2
+            ? [evTitle, `Needs ride (${legsSummary})`, 'Step 2 of 2'].filter(Boolean).join(' · ')
+            : [evTitle, evStart].filter(Boolean).join(' · ');
+        }
+
+        if (leftBtn) leftBtn.textContent = wizardStep === 2 ? '← Back' : 'Cancel';
+        if (saveBtn) {
+          if (wizardStep === 2) {
+            saveBtn.textContent = '💾 Join Waitlist & Save';
+          } else if (choiceMode === 'driver') {
+            saveBtn.textContent = 'Continue to My Car →';
+          } else if (choiceMode === 'needs') {
+            saveBtn.textContent = 'Next →';
+          } else {
+            saveBtn.textContent = '💾 Save & Done';
+          }
+        }
+      }
+
+      function patchLocalScoutTravelCache(scoutId, savedTravelPlan) {
+        if (!currentData) return;
+        if (!currentData.sidecar || typeof currentData.sidecar !== 'object') currentData.sidecar = {};
+        if (!currentData.sidecar.scoutTravel || typeof currentData.sidecar.scoutTravel !== 'object') {
+          currentData.sidecar.scoutTravel = {};
+        }
+        currentData.sidecar.scoutTravel[String(scoutId)] = savedTravelPlan;
+        if (Array.isArray(currentData.mySummary?.myFamily)) {
+          currentData.mySummary.myFamily = currentData.mySummary.myFamily.map((m) => {
+            const id = String(m.twhMemberId || m.memberId || '').trim();
+            return id === String(scoutId) ? { ...m, travelPlan: { ...savedTravelPlan, answered: true } } : m;
+          });
+        }
+        persistLocalCarpoolCache(Date.now());
+      }
+
+      function renderPendingRequestsBox() {
+        if (!pendingBox || !activeScout) return;
+        const pending = Array.isArray(activeScout.pendingSeatRequests) ? activeScout.pendingSeatRequests : [];
+        if (!pending.length) {
+          pendingBox.style.display = 'none';
+          pendingBox.innerHTML = '';
+          return;
+        }
+        pendingBox.style.display = 'block';
+        pendingBox.innerHTML = pending.map((r) => {
+          const drvName = toDisplayName(r.driverName) || 'Driver';
+          const legsTxt = (r.remainingLegs || r.legs || []).join(' & ');
+          return `
+            <div class="troop-seat-req-banner" style="margin-bottom:0.45rem;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
+                <span>⏳ Pending seat request with <strong>${escHtml(drvName)}</strong> (${escHtml(legsTxt)})</span>
+                <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" data-cancel-seat-req="${escHtml(r.id)}">Cancel Request</button>
+              </div>
+              ${r.note ? `<div style="font-size:0.78rem;color:var(--troop-muted);">Note: "${escHtml(r.note)}"</div>` : ''}
+            </div>
+          `;
+        }).join('');
+
+        pendingBox.querySelectorAll('[data-cancel-seat-req]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const reqId = btn.getAttribute('data-cancel-seat-req');
+            if (!reqId) return;
+            btn.disabled = true;
+            btn.textContent = 'Cancelling…';
+            try {
+              const fetchFn = window.TroopAuth?.apiFetch || fetch;
+              const res = await fetchFn(`/api/events/${encodeURIComponent(eventId)}/seat-requests/${encodeURIComponent(reqId)}/resolve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action: 'cancel' }),
+              });
+              const json = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(json.error || 'Could not cancel request.');
+              await loadCarpool(false);
+              const refreshed = (currentData?.mySummary?.myFamily || []).find((m) => String(m.twhMemberId || m.memberId || '') === activeScoutId);
+              if (refreshed) {
+                activeScout = refreshed;
+                renderPendingRequestsBox();
+                renderOpenDrivers();
+              }
+              if (statusEl) {
+                statusEl.style.color = '#15803d';
+                statusEl.textContent = 'Seat request cancelled.';
+              }
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = 'Cancel Request';
+              if (statusEl) {
+                statusEl.style.color = '#b91c1c';
+                statusEl.textContent = err.message || 'Unable to cancel request.';
+              }
+            }
+          });
+        });
+      }
+
+      function renderOpenDrivers() {
+        if (!driversListEl) return;
+        const allDrivers = Array.isArray(currentData?.drivers) ? currentData.drivers : [];
+        const needTo = draftTo === 'needs_ride';
+        const needFrom = draftFrom === 'needs_ride';
+        const openDrivers = allDrivers
+          .filter((d) => d.attending === 'Y')
+          .map((d) => ({ d, open: computeDriverOpenSeats(d) }))
+          .filter(({ open }) => (needTo && open.openTo > 0) || (needFrom && open.openFrom > 0));
+
+        if (driversHeadingEl) {
+          driversHeadingEl.textContent = `Drivers With Open Seats (${openDrivers.length})`;
+        }
+
+        if (!openDrivers.length) {
+          driversListEl.innerHTML = '<div style="font-size:0.83rem;color:var(--troop-muted);padding:0.45rem 0;">No drivers currently have open seats matching your needed leg(s). Click "Join Waitlist &amp; Save" below so the carpool coordinator knows they need a ride.</div>';
+          return;
+        }
+
+        driversListEl.innerHTML = openDrivers.map(({ d, open }) => {
+          const drvId = String(d.twhMemberId || d.memberId || d.name || '').trim();
+          const dispName = toDisplayName(d.name) || d.name;
+          const dirLabel = open.drivesTo && open.drivesFrom
+            ? 'Both legs'
+            : (open.drivesTo ? 'TO only' : 'FROM only');
+          const openParts = [];
+          if (open.openTo > 0) openParts.push(`TO: ${open.openTo}`);
+          if (open.openFrom > 0) openParts.push(`FROM: ${open.openFrom}`);
+          const seatsPill = open.openTo > 0 && open.openFrom > 0 && open.openTo === open.openFrom
+            ? `${open.openTo} open (TO & FROM)`
+            : `${openParts.join(', ')} open`;
+
+          const depBits = [];
+          if (d.departureToPlace || d.departureToTime) {
+            depBits.push([d.departureToPlace, d.departureToTime].filter(Boolean).join(' @ '));
+          }
+          if (d.shortNote) depBits.push(`"${d.shortNote}"`);
+          else if (d.registeredVehicle) depBits.push(d.registeredVehicle);
+
+          const rawPhone = String(d.phone || '').split(' / ')[0].trim();
+          const telDigits = rawPhone.replace(/[^\d+]/g, '');
+          const cleanEmail = String(d.email || '').trim();
+          const contactButtons = [];
+          if (telDigits) {
+            contactButtons.push(`<a href="sms:${escHtml(telDigits)}" class="troop-btn troop-btn-secondary troop-btn-xs">💬 Text</a>`);
+            contactButtons.push(`<a href="tel:${escHtml(telDigits)}" class="troop-btn troop-btn-secondary troop-btn-xs">📞 Call</a>`);
+          }
+          if (cleanEmail) {
+            contactButtons.push(`<a href="mailto:${escHtml(cleanEmail)}" class="troop-btn troop-btn-secondary troop-btn-xs">✉️ Email</a>`);
+          }
+
+          const isRequestOpen = activeRequestDriverId === drvId;
+          const defaultToChecked = open.openTo > 0 && needTo;
+          const defaultFromChecked = open.openFrom > 0 && needFrom;
+
+          return `
+            <div class="troop-open-driver-card">
+              <div class="troop-open-driver-head">
+                <span>${escHtml(dispName)} · ${escHtml(dirLabel)}</span>
+                <span class="troop-open-driver-seats">${escHtml(seatsPill)}</span>
+              </div>
+              ${depBits.length ? `<div class="troop-open-driver-meta">${escHtml(depBits.join(' · '))}</div>` : ''}
+              <div class="troop-open-driver-actions">
+                <div class="troop-open-driver-contacts">
+                  ${contactButtons.length ? contactButtons.join('') : '<span style="font-size:0.75rem;color:var(--troop-muted);">No contact details on file</span>'}
+                </div>
+                <div class="troop-open-driver-req-wrap">
+                  <button type="button" class="troop-btn ${isRequestOpen ? 'troop-btn-secondary' : 'troop-btn-primary'} troop-btn-xs" data-open-req-driver="${escHtml(drvId)}">${isRequestOpen ? 'Close' : '🙋 Request Seat'}</button>
+                </div>
+              </div>
+              ${isRequestOpen ? `
+                <div class="troop-seat-req-inline">
+                  <div class="troop-seat-req-legs">
+                    <label>
+                      <input type="checkbox" id="reqLegToCb" ${defaultToChecked ? 'checked' : ''} ${open.openTo <= 0 ? 'disabled' : ''}>
+                      <span>Outbound TO ${open.openTo <= 0 ? '(full)' : ''}</span>
+                    </label>
+                    <label>
+                      <input type="checkbox" id="reqLegFromCb" ${defaultFromChecked ? 'checked' : ''} ${open.openFrom <= 0 ? 'disabled' : ''}>
+                      <span>Return FROM ${open.openFrom <= 0 ? '(full)' : ''}</span>
+                    </label>
+                  </div>
+                  <input type="text" id="reqSeatNoteInput" class="troop-input" maxlength="200" placeholder="Optional note for ${escHtml(dispName)} (e.g., needs booster, pickup point)" value="${escHtml(noteInput?.value || '')}">
+                  <div style="display:flex;justify-content:flex-end;gap:0.4rem;flex-wrap:wrap;">
+                    <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" id="cancelInlineReqBtn">Cancel</button>
+                    <button type="button" class="troop-btn troop-btn-primary troop-btn-xs" id="submitInlineReqBtn" data-submit-driver="${escHtml(drvId)}">✉️ Send Request</button>
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('');
+
+        driversListEl.querySelectorAll('[data-open-req-driver]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const drvId = btn.getAttribute('data-open-req-driver') || '';
+            activeRequestDriverId = activeRequestDriverId === drvId ? '' : drvId;
+            renderOpenDrivers();
+          });
+        });
+
+        document.getElementById('cancelInlineReqBtn')?.addEventListener('click', () => {
+          activeRequestDriverId = '';
+          renderOpenDrivers();
+        });
+
+        document.getElementById('submitInlineReqBtn')?.addEventListener('click', async (e) => {
+          const btn = e.currentTarget;
+          const driverId = btn.getAttribute('data-submit-driver');
+          const legs = [];
+          if (document.getElementById('reqLegToCb')?.checked) legs.push('TO');
+          if (document.getElementById('reqLegFromCb')?.checked) legs.push('FROM');
+          if (!legs.length) {
+            if (statusEl) {
+              statusEl.style.color = '#b91c1c';
+              statusEl.textContent = 'Select Outbound TO and/or Return FROM before sending a seat request.';
+            }
+            return;
+          }
+          const reqNote = String(document.getElementById('reqSeatNoteInput')?.value || '').trim();
+          btn.disabled = true;
+          btn.textContent = 'Sending…';
+          try {
+            const fetchFn = window.TroopAuth?.apiFetch || fetch;
+            const res = await fetchFn(`/api/events/${encodeURIComponent(eventId)}/seat-requests`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                scoutMemberId: activeScoutId,
+                driverId,
+                legs,
+                note: reqNote,
+              }),
+            });
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(json.error || 'Could not send seat request.');
+            activeRequestDriverId = '';
+            closeTravelModal();
+            await loadCarpool(false);
+            showRefreshToast('✓ Seat request sent to driver', '✉️', false, 4000);
+          } catch (err) {
+            btn.disabled = false;
+            btn.textContent = '✉️ Send Request';
+            if (statusEl) {
+              statusEl.style.color = '#b91c1c';
+              statusEl.textContent = err.message || 'Unable to send seat request.';
+            }
+          }
+        });
+      }
+
+      function closeTravelModal() {
+        backdrop?.classList.remove('open');
+        activeRequestDriverId = '';
+      }
+
+      window.openScoutTravelModal = function (scoutMemberId) {
+        const fam = currentData?.mySummary?.myFamily || [];
+        const match = fam.find((m) => String(m.twhMemberId || m.memberId || '') === String(scoutMemberId));
+        if (!match) return;
+        activeScout = match;
+        activeScoutId = String(match.twhMemberId || match.memberId || '');
+        const tp = match.travelPlan || {};
+        wizardStep = 1;
+        activeRequestDriverId = '';
+
+        const hadNeedsTo = tp.answered && tp.toPlan === 'needs_ride';
+        const hadNeedsFrom = tp.answered && tp.fromPlan === 'needs_ride';
+        if (hadNeedsTo && hadNeedsFrom) {
+          choiceMode = 'needs';
+          needLegsMode = 'both';
+        } else if (hadNeedsTo) {
+          choiceMode = 'needs';
+          needLegsMode = 'to';
+        } else if (hadNeedsFrom) {
+          choiceMode = 'needs';
+          needLegsMode = 'from';
+        } else {
+          choiceMode = 'own';
+          needLegsMode = 'both';
+        }
+
+        if (titleEl) titleEl.textContent = `🎒 How is ${match.displayName || match.name} traveling?`;
+        if (noteInput) noteInput.value = tp.note || '';
+        if (statusEl) statusEl.textContent = '';
+
+        syncWizardUi();
+        backdrop?.classList.add('open');
+      };
+
+      document.getElementById('closeScoutTravelModalBtn')?.addEventListener('click', closeTravelModal);
+      backdrop?.addEventListener('click', (e) => {
+        if (e.target === backdrop) closeTravelModal();
+      });
+
+      leftBtn?.addEventListener('click', () => {
+        if (wizardStep === 2) {
+          wizardStep = 1;
+          activeRequestDriverId = '';
+          if (statusEl) statusEl.textContent = '';
+          syncWizardUi();
+          return;
+        }
+        closeTravelModal();
+      });
+
+      document.querySelectorAll('[data-travel-choice]').forEach((card) => {
+        const selectCard = () => {
+          const nextMode = card.getAttribute('data-travel-choice') || 'own';
+          choiceMode = nextMode;
+          if (statusEl) statusEl.textContent = '';
+          syncWizardUi();
+        };
+        card.addEventListener('click', (e) => {
+          if (e.target.closest('[data-need-legs]')) return;
+          selectCard();
+        });
+        card.addEventListener('keydown', (e) => {
+          if (e.key === ' ' || e.key === 'Enter') {
+            e.preventDefault();
+            selectCard();
+          }
+        });
+      });
+
+      document.querySelectorAll('#travelLegChoiceSeg .troop-seg-btn').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          choiceMode = 'needs';
+          needLegsMode = btn.getAttribute('data-need-legs') || 'both';
+          if (statusEl) statusEl.textContent = '';
+          syncWizardUi();
+        });
+      });
+
+      saveBtn?.addEventListener('click', async () => {
+        if (!activeScoutId) return;
+
+        if (wizardStep === 1) {
+          if (choiceMode === 'driver') {
+            window.location.href = `/driver.html?id=${encodeURIComponent(eventId)}`;
+            return;
+          }
+          if (choiceMode === 'needs') {
+            wizardStep = 2;
+            activeRequestDriverId = '';
+            if (statusEl) statusEl.textContent = '';
+            syncWizardUi();
+            renderPendingRequestsBox();
+            renderOpenDrivers();
+            return;
+          }
+        }
+
+        const noteToSave = choiceMode === 'own' ? '' : String(noteInput?.value || '').trim();
+        saveBtn.disabled = true;
+        saveBtn.textContent = 'Saving…';
+        if (statusEl) {
+          statusEl.style.color = 'var(--troop-muted)';
+          statusEl.textContent = 'Saving travel plan…';
+        }
+        try {
+          const fetchFn = window.TroopAuth?.apiFetch || fetch;
+          const res = await fetchFn(`/api/events/${encodeURIComponent(eventId)}/scout-travel`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              memberId: activeScoutId,
+              toPlan: draftTo,
+              fromPlan: draftFrom,
+              note: noteToSave,
+            }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json.error || 'Could not save travel plan.');
+          patchLocalScoutTravelCache(activeScoutId, json.travelPlan || {
+            toPlan: draftTo,
+            fromPlan: draftFrom,
+            note: noteToSave,
+          });
+          closeTravelModal();
+          await loadCarpool(false);
+          showRefreshToast(
+            choiceMode === 'needs' ? '✓ Added to carpool waitlist' : '✓ Scout travel plan saved',
+            '🚗',
+            false,
+            3500
+          );
+        } catch (err) {
+          if (statusEl) {
+            statusEl.style.color = '#b91c1c';
+            statusEl.textContent = err.message || 'Unable to save travel plan.';
+          }
+        } finally {
+          saveBtn.disabled = false;
+          syncWizardUi();
+        }
+      });
+    })();
+  </script>
 </body>
 </html>
 

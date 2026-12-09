@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: troop-api
-  version: 0.3.2-alpha
+  version: 0.3.3-alpha
   description: |
     Alpha API for troop data integration, TroopWebHost roster exports, upcoming events, self-service driver updates, admin configuration, and carpool intelligence.
     Enforces a 4-capability (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) authentication architecture:
@@ -721,6 +721,14 @@ paths:
                 baselineComment:
                   type: string
                   example: 'previous comment in TWH'
+                baselineSeats:
+                  type: integer
+                  description: Previous passenger seats before edit (for normalized audit diff baselines)
+                  example: 3
+                baselineDrivingToFrom:
+                  type: string
+                  description: Previous driving direction before edit (Both, To, From)
+                  example: Both
                 force:
                   type: boolean
                   example: false
@@ -1280,6 +1288,179 @@ paths:
         '500':
           description: Failed to update TroopWebHost attendance
 
+  /api/events/{id}/scout-travel:
+    post:
+      operationId: saveScoutTravelPlan
+      summary: Save per-leg scout travel plan (Own ride vs Needs carpool)
+      description: Persists a household scout's outbound (`TO`) and return (`FROM`) travel intent (`own_ride` or `needs_ride`) plus optional note into `events/event-<id>-state.json`. Scouts marked `own_ride` are excluded from coordinator waitlist shortfalls.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memberId]
+              properties:
+                memberId:
+                  type: string
+                  description: Canonical scout member identifier (e.g., `scout:589`).
+                plan:
+                  type: string
+                  enum: [own_ride, needs_ride]
+                  description: Optional shared value applied to both legs when `toPlan`/`fromPlan` are omitted.
+                toPlan:
+                  type: string
+                  enum: [own_ride, needs_ride]
+                fromPlan:
+                  type: string
+                  enum: [own_ride, needs_ride]
+                note:
+                  type: string
+                  maxLength: 240
+      responses:
+        '200':
+          description: Scout travel plan saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  eventId:
+                    type: string
+                  travelPlan:
+                    type: object
+        '400':
+          description: Invalid event ID, memberId, or travel plan value
+        '401':
+          description: Authentication required
+        '403':
+          description: Target scout is outside caller's household
+        '404':
+          description: Scout not found
+
+  /api/events/{id}/seat-requests:
+    post:
+      operationId: createCarpoolSeatRequest
+      summary: Submit or update a parent's open-seat carpool request to a driver
+      description: Saves a pending seat request for the target driver and sends a best-effort email notification with Coordinator `Reply-To`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scoutMemberId, driverId]
+              properties:
+                scoutMemberId:
+                  type: string
+                  description: Canonical scout member ID (`scout:589`).
+                driverId:
+                  type: string
+                  description: Target driver canonical ID (`adult:592`).
+                legs:
+                  type: array
+                  items:
+                    type: string
+                    enum: [TO, FROM]
+                note:
+                  type: string
+                  maxLength: 240
+      responses:
+        '200':
+          description: Pending seat request created or updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  eventId:
+                    type: string
+                  request:
+                    type: object
+        '400':
+          description: Invalid request parameters
+        '401':
+          description: Authentication required
+        '403':
+          description: Target scout is outside caller's household
+        '404':
+          description: Scout or driver not found
+
+  /api/events/{id}/seat-requests/{reqId}/resolve:
+    post:
+      operationId: resolveCarpoolSeatRequest
+      summary: Accept, decline, or cancel a pending carpool seat request
+      description: Drivers or coordinators may `accept` (assigning scout to driver's sidecar and TWH comment) or `decline`; requesting parents or coordinators may `cancel`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+        - name: reqId
+          in: path
+          required: true
+          description: Seat request identifier (`req_...`)
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [accept, decline, cancel]
+                responseNote:
+                  type: string
+                  maxLength: 240
+      responses:
+        '200':
+          description: Seat request updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  eventId:
+                    type: string
+                  request:
+                    type: object
+        '400':
+          description: Invalid action or TWH 100-character comment limit exceeded
+        '401':
+          description: Authentication required
+        '403':
+          description: Caller is not authorized for the requested action
+        '404':
+          description: Seat request not found
+        '409':
+          description: Seat request already resolved
+
   /api/events/{id}/carpool-setting:
     post:
       operationId: setEventCarpoolOverride
@@ -1333,22 +1514,71 @@ paths:
         - name: entryType
           in: query
           required: false
-          description: Optional audit entryType filter
+          description: Optional audit entryType filter (`change`, `state_snapshot`, `attendance`, `logistics`)
+          schema:
+            type: string
+        - name: driverName
+          in: query
+          required: false
+          description: Optional driver name filter (matches across formatted and canonical names)
+          schema:
+            type: string
+        - name: actorUserId
+          in: query
+          required: false
+          description: Optional actor userId filter
           schema:
             type: string
         - name: limit
           in: query
           required: false
-          description: Maximum number of recent entries to return
+          description: Maximum number of recent enriched entries to return
           schema:
             type: integer
       responses:
         '200':
-          description: Audit log entries
+          description: Normalized, diff-enriched audit log timeline
           content:
             application/json:
               schema:
                 type: object
+                properties:
+                  eventId:
+                    type: string
+                  auditFile:
+                    type: string
+                  count:
+                    type: integer
+                  totalCount:
+                    type: integer
+                  effectiveChangeCount:
+                    type: integer
+                  unchangedCount:
+                    type: integer
+                  lastEdit:
+                    type: object
+                    nullable: true
+                    properties:
+                      timestamp:
+                        type: string
+                        nullable: true
+                      summary:
+                        type: string
+                      actorLabel:
+                        type: string
+                      where:
+                        type: string
+                      sourceBucket:
+                        type: string
+                      entryType:
+                        type: string
+                      effectiveReason:
+                        type: string
+                        nullable: true
+                  entries:
+                    type: array
+                    items:
+                      type: object
         '400':
           description: Invalid event ID
         '401':
