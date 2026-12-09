@@ -32,7 +32,7 @@ The core vision established during early brainstorming:
       - Tools & Settings: `https://app.troop402.org/admin.html`
       - FAQs: `https://app.troop402.org/faq.html`
       - Living Style Guide: `https://app.troop402.org/style-guide.html`
-- **Alpha Framing:** The project is in active alpha development (`0.3.3-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
+- **Alpha Framing:** The project is in active alpha development (`0.3.4-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
 
 ---
 
@@ -103,7 +103,7 @@ To prevent architectural drift and regressions across sessions, the repository m
 
 ## 5. Current State & Roadmap
 
-### Current Status: `0.3.3-alpha` (`main` — release `v0.3.3-alpha`)
+### Current Status: `0.3.4-alpha` (`main` — release `v0.3.4-alpha`)
 * **4-Capability Global Auth & Persistent Cookie Sessions**:
   - Users log in at `/login` using **TroopWebHost credentials** (`POST /api/auth/login/twh`), **Phone + Family Selector** (`POST /api/auth/login/phone/start` + `/select`), **6-digit Email OTP**, or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`).
   - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are resolved dynamically from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster). Programmatic `x-troop-key` headers remain supported for read-only viewer endpoints (`COORDINATOR_PASSWORD` has been retired).
