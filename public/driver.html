@@ -130,6 +130,8 @@
         <h1 class="drv-step-title">Are you driving for this trip?</h1>
         <p class="drv-step-sub" id="step1StatusText">Signed in as —</p>
 
+        <div id="pendingSeatRequestsBox" style="display:none;margin-bottom:0.85rem;"></div>
+
         <div id="currentSignupBanner" class="troop-banner info" style="display:none;margin-bottom:0.85rem;"></div>
 
         <div class="troop-choice-grid" id="planChoices">
@@ -1226,7 +1228,13 @@
       function renderAllCarsDrawer() {
         const drivers = carpoolData?.drivers || [];
         const scouts = carpoolData?.scouts || [];
-        const needsRide = scouts.filter((s) => s.attending !== 'N' && (s.rideStatus === 'unassigned' || !s.assignedDriverTo || !s.assignedDriverFrom));
+        const needsRide = scouts.filter((s) => {
+          if (s.attending === 'N') return false;
+          const tp = s.travelPlan || {};
+          const needTo = !s.assignedDriverTo && !tp.ownRideTo;
+          const needFrom = !s.assignedDriverFrom && !tp.ownRideFrom;
+          return needTo || needFrom;
+        });
         const openDrivers = drivers.filter((d) => {
           const seats = getDriverPassengerSeats(d);
           const oTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - getDriverLegRiders(d, 'TO').length);
@@ -1248,7 +1256,10 @@
             ? '<div class="troop-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
             : `<div style="font-size:0.8rem;color:var(--troop-muted);margin-bottom:0.6rem;">Tap any scout for parent contact info:</div>
                <div class="troop-rider-pills">${needsRide.map((s) => {
-                 const tag = (!s.assignedDriverTo && !s.assignedDriverFrom) ? '' : (!s.assignedDriverTo ? ' (TO)' : ' (FROM)');
+                 const tp = s.travelPlan || {};
+                 const needTo = !s.assignedDriverTo && !tp.ownRideTo;
+                 const needFrom = !s.assignedDriverFrom && !tp.ownRideFrom;
+                 const tag = (needTo && needFrom) ? '' : (needTo ? ' (TO)' : ' (FROM)');
                  return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name))}${esc(tag)}</button>`;
                }).join('')}</div>`;
         } else {
@@ -1433,6 +1444,35 @@
               },
             };
             localStorage.setItem(sumCacheKey, JSON.stringify(existing));
+          } catch {}
+
+          // Clear stale per-event carpool cache & remove resolved travel_plan alerts from cached Home data
+          try {
+            localStorage.removeItem(`twh_event_carpool_${eventId}`);
+            const rawHomeCache = localStorage.getItem('troop_home_cache');
+            if (rawHomeCache) {
+              const homeObj = JSON.parse(rawHomeCache);
+              if (homeObj && Array.isArray(homeObj.notifications)) {
+                const claimedIds = new Set([...toRiderIds, ...fromRiderIds].map((id) => String(id).toLowerCase()));
+                const normRiderName = (s) => {
+                  const clean = String(s || '').trim();
+                  if (!clean) return '';
+                  if (clean.includes(',')) {
+                    const [last, first] = clean.split(',').map((p) => p.trim());
+                    return `${first} ${last}`.toLowerCase().replace(/[^a-z0-9]/g, '');
+                  }
+                  return clean.toLowerCase().replace(/[^a-z0-9]/g, '');
+                };
+                const claimedNames = new Set([...effToRiders, ...effFromRiders].map(normRiderName).filter(Boolean));
+                homeObj.notifications = homeObj.notifications.filter((n) => {
+                  if (n?.type !== 'travel_plan' || String(n.eventId) !== String(eventId)) return true;
+                  const sId = String(n.scoutMemberId || '').toLowerCase();
+                  const sNm = normRiderName(n.scoutName || '');
+                  return !(claimedIds.has(sId) || (sNm && claimedNames.has(sNm)));
+                });
+                localStorage.setItem('troop_home_cache', JSON.stringify(homeObj));
+              }
+            }
           } catch {}
 
           didRedirect = true;
@@ -1644,6 +1684,7 @@
           document.querySelectorAll('#planChoices .troop-choice-card').forEach((c) => c.classList.toggle('selected', c.getAttribute('data-plan') === wiz.plan));
           document.querySelectorAll('#attendingSeg .troop-seg-btn').forEach((b) => b.classList.toggle('active', b.getAttribute('data-att') === wiz.attending));
 
+          renderPendingSeatRequestsBox();
           loadingCard.style.display = 'none';
           wizardBody.style.display = 'block';
           bottomNav.style.display = 'block';
@@ -1653,6 +1694,73 @@
           errorBox.style.display = 'flex';
           errorBox.innerHTML = `<div><strong>Could not load carpool data:</strong> ${esc(err.message || err)}</div>`;
         }
+      }
+
+      function renderPendingSeatRequestsBox() {
+        const box = document.getElementById('pendingSeatRequestsBox');
+        if (!box) return;
+        const reqs = Array.isArray(carpoolData?.mySummary?.myPendingSeatRequests)
+          ? carpoolData.mySummary.myPendingSeatRequests
+          : [];
+        if (!reqs.length) {
+          box.style.display = 'none';
+          box.innerHTML = '';
+          return;
+        }
+        box.style.display = 'block';
+        box.innerHTML = reqs.map((r) => {
+          const parentName = r.requestedByName || 'A parent';
+          const scoutName = compactName(r.scoutName || '') || r.scoutName || 'Scout';
+          const legsTxt = (r.legs || []).join(' & ') || 'TO & FROM';
+          const contactBits = [];
+          if (r.requestedByPhone) contactBits.push(`📞 ${esc(r.requestedByPhone)}`);
+          if (r.requestedByEmail) contactBits.push(`✉️ ${esc(r.requestedByEmail)}`);
+          return `
+            <div class="troop-seat-req-banner" style="margin-bottom:0.5rem;">
+              <div><strong>🔔 Seat Request from ${esc(parentName)}</strong> — <strong>${esc(scoutName)}</strong> wants a ride (<strong>${esc(legsTxt)}</strong>)</div>
+              ${r.note ? `<div style="font-size:0.8rem;color:var(--troop-muted);">Note: "${esc(r.note)}"</div>` : ''}
+              ${contactBits.length ? `<div style="font-size:0.78rem;color:var(--troop-muted);">${contactBits.join(' • ')}</div>` : ''}
+              <div class="troop-seat-req-banner-actions">
+                <button type="button" class="troop-btn troop-btn-positive troop-btn-sm" data-resolve-req="${esc(r.id)}" data-resolve-act="accept">✓ Accept &amp; Add to My Car</button>
+                <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" data-resolve-req="${esc(r.id)}" data-resolve-act="decline">Decline</button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        box.querySelectorAll('[data-resolve-req]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const reqId = btn.getAttribute('data-resolve-req');
+            const action = btn.getAttribute('data-resolve-act');
+            if (!reqId || !action) return;
+            const siblings = box.querySelectorAll(`[data-resolve-req="${reqId}"]`);
+            siblings.forEach((b) => { b.disabled = true; });
+            btn.textContent = action === 'accept' ? 'Accepting…' : 'Declining…';
+            try {
+              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/seat-requests/${encodeURIComponent(reqId)}/resolve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ action }),
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.error || `Failed to ${action} request`);
+              if (window.TroopAuth?.showToast) {
+                window.TroopAuth.showToast(
+                  action === 'accept' ? '✓ Scout Added' : 'Request Declined',
+                  action === 'accept' ? 'Updated your carpool riders on TroopWebHost.' : 'The requesting parent was notified.',
+                  action === 'accept' ? 'success' : 'info',
+                );
+              }
+              await init();
+            } catch (err) {
+              siblings.forEach((b) => { b.disabled = false; });
+              btn.textContent = action === 'accept' ? '✓ Accept & Add to My Car' : 'Decline';
+              statusBanner.className = 'troop-banner danger';
+              statusBanner.style.display = 'flex';
+              statusBanner.innerHTML = `<div><strong>Unable to ${esc(action)} request:</strong> ${esc(err.message || err)}</div>`;
+            }
+          });
+        });
       }
 
       init();

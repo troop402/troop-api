@@ -555,6 +555,7 @@ const DEFAULT_APP_SETTINGS = {
   organizationName: '',
   appName: '',
   publicBaseUrl: '',
+  subdomainRedirects: '',
   annualMedFormDeadline: '',
   enableAutoReminderEmails: false,
   defaultGasCostPerMile: 0.35,
@@ -568,6 +569,7 @@ const DEFAULT_APP_SETTINGS = {
   adultTrainingCacheTtlMinutes: 120,
   eventFormWarmupTtlMinutes: 3,
   twhSessionTtlMinutes: 20,
+  clientAutoRefreshMinutes: 5,
   futureParticipationMenuItemId: 59976,
   twhTroopUrl: '',
   twhUsername: '',
@@ -602,6 +604,7 @@ const cache = {
 
   carpoolByEventId: new Map(), // in-memory carpool cache
   carpoolTtlMs: CARPOOL_CACHE_TTL_MS, // 0 = live queries; >0 = configurable TTL in ms
+  participationByEventId: new Map(), // parsed Form 3707 Y/N/? map cache by eventId
 
   adultTrainingMap: null,
   adultTrainingTimestamp: 0,
@@ -654,6 +657,158 @@ function normalizePublicBaseUrl(raw) {
   } catch {
     return '';
   }
+}
+
+function normalizeSubdomainRedirects(raw) {
+  return String(raw ?? '')
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .slice(0, 1000);
+}
+
+function normalizeHostValue(rawHost) {
+  const first = String(rawHost || '').split(',')[0].trim().toLowerCase();
+  if (!first || /[\s/\\@#?]/.test(first)) return { host: '', hostname: '' };
+  const portStripped = first.replace(/:(80|443)$/, '');
+  try {
+    const parsed = new URL(`https://${portStripped}`);
+    if (parsed.pathname !== '/' || parsed.search || parsed.hash || parsed.username || parsed.password) {
+      return { host: '', hostname: '' };
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    const port = parsed.port && parsed.port !== '80' && parsed.port !== '443' ? `:${parsed.port}` : '';
+    return { host: `${hostname}${port}`, hostname };
+  } catch {
+    return { host: '', hostname: '' };
+  }
+}
+
+function isLocalHostname(hostname) {
+  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return !clean
+    || clean === 'localhost'
+    || clean === '127.0.0.1'
+    || clean === '::1'
+    || clean === '0.0.0.0'
+    || clean.endsWith('.localhost')
+    || clean.endsWith('.local');
+}
+
+function parseSubdomainRedirectRules(raw, targetUrl = null) {
+  const rules = new Map();
+  const text = normalizeSubdomainRedirects(raw);
+  if (!text) return rules;
+
+  let parentDomain = '';
+  if (targetUrl && targetUrl.hostname) {
+    const parts = targetUrl.hostname.toLowerCase().split('.').filter(Boolean);
+    parentDomain = parts.length >= 3 ? parts.slice(1).join('.') : targetUrl.hostname.toLowerCase();
+  }
+  const targetNorm = targetUrl ? normalizeHostValue(targetUrl.host) : { host: '' };
+
+  for (const rawLine of text.split(/[\n,;]+/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = line.match(/^(.+?)\s*(?:=>|->|=)\s*(.+)$/);
+    if (!match) continue;
+
+    let hostPart = match[1].trim().toLowerCase();
+    const destPart = match[2].trim();
+    if (!hostPart || !destPart) continue;
+    if (!hostPart.includes('.') && parentDomain) {
+      hostPart = `${hostPart}.${parentDomain}`;
+    }
+
+    const hostNorm = normalizeHostValue(hostPart);
+    if (!hostNorm.host || (targetNorm.host && hostNorm.host === targetNorm.host)) continue;
+
+    const isRootRel = /^\/(?!\/)/.test(destPart);
+    let isAbsolute = false;
+    if (!isRootRel) {
+      try {
+        const parsedDest = new URL(destPart);
+        if (parsedDest.protocol !== 'http:' && parsedDest.protocol !== 'https:') continue;
+        isAbsolute = true;
+      } catch {
+        continue;
+      }
+    }
+
+    rules.set(hostNorm.host, { target: destPart, isAbsolute });
+  }
+  return rules;
+}
+
+function resolveCanonicalRedirect(req, settings = cachedAppSettings || DEFAULT_APP_SETTINGS, env = process.env) {
+  if (!isProductionRuntime(env)) return null;
+  if (String(env?.DISABLE_CANONICAL_REDIRECT || '').trim().toLowerCase() === 'true') return null;
+
+  const method = String(req?.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') return null;
+
+  const reqPath = String(req?.path || req?.originalUrl || req?.url || '/').split('?')[0];
+  if (reqPath === '/healthz' || reqPath === '/api/health') return null;
+
+  const targetBase = normalizePublicBaseUrl(settings?.publicBaseUrl || '');
+  if (!targetBase) return null;
+
+  let targetUrl;
+  try {
+    targetUrl = new URL(targetBase);
+  } catch {
+    return null;
+  }
+  const targetNorm = normalizeHostValue(targetUrl.host);
+  if (!targetNorm.host || isLocalHostname(targetNorm.hostname)) return null;
+
+  const rawIncomingHost = req?.headers?.['x-forwarded-host']
+    || req?.headers?.host
+    || (typeof req?.get === 'function' ? req.get('host') : '')
+    || '';
+  const incoming = normalizeHostValue(rawIncomingHost);
+  if (!incoming.host || isLocalHostname(incoming.hostname)) return null;
+
+  const rawOriginal = String(req?.originalUrl || req?.url || '/').trim() || '/';
+  let safeOriginal = rawOriginal.startsWith('/') ? rawOriginal.replace(/^\/+/, '/') : `/${rawOriginal}`;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(safeOriginal)) safeOriginal = '/';
+
+  let inUrl;
+  try {
+    inUrl = new URL(safeOriginal, 'https://placeholder.invalid');
+  } catch {
+    return null;
+  }
+
+  const fwdProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const rules = parseSubdomainRedirectRules(settings?.subdomainRedirects || '', targetUrl);
+  const rule = rules.get(incoming.host) || rules.get(incoming.hostname);
+
+  let candidateUrl = null;
+  if (rule && inUrl.pathname === '/') {
+    const destUrl = rule.isAbsolute ? new URL(rule.target) : new URL(rule.target, targetUrl.origin);
+    for (const [k, v] of inUrl.searchParams.entries()) {
+      if (!destUrl.searchParams.has(k)) destUrl.searchParams.append(k, v);
+    }
+    candidateUrl = destUrl;
+  } else if (incoming.host !== targetNorm.host) {
+    candidateUrl = new URL(`${inUrl.pathname}${inUrl.search}`, targetUrl.origin);
+  } else if (targetUrl.protocol === 'https:' && fwdProto === 'http') {
+    candidateUrl = new URL(`${inUrl.pathname}${inUrl.search}`, targetUrl.origin);
+  }
+
+  if (!candidateUrl) return null;
+
+  const destNorm = normalizeHostValue(candidateUrl.host);
+  const inProto = fwdProto || (req?.secure ? 'https' : (req?.protocol ? String(req.protocol).toLowerCase() : ''));
+  if (
+    destNorm.host === incoming.host
+    && (!inProto || candidateUrl.protocol === `${inProto}:`)
+    && `${candidateUrl.pathname}${candidateUrl.search}` === `${inUrl.pathname}${inUrl.search}`
+  ) {
+    return null;
+  }
+
+  return candidateUrl.toString();
 }
 
 function normalizeAnnualMedFormDeadline(raw) {
@@ -718,6 +873,7 @@ function normalizeAppSettings(raw = {}) {
     organizationName: String(src.organizationName ?? DEFAULT_APP_SETTINGS.organizationName).trim().slice(0, 80),
     appName: String(src.appName ?? DEFAULT_APP_SETTINGS.appName).trim().slice(0, 80),
     publicBaseUrl: normalizePublicBaseUrl(src.publicBaseUrl ?? DEFAULT_APP_SETTINGS.publicBaseUrl),
+    subdomainRedirects: normalizeSubdomainRedirects(src.subdomainRedirects ?? DEFAULT_APP_SETTINGS.subdomainRedirects),
     annualMedFormDeadline: normalizeAnnualMedFormDeadline(src.annualMedFormDeadline ?? DEFAULT_APP_SETTINGS.annualMedFormDeadline),
     enableAutoReminderEmails: Boolean(
       src.enableAutoReminderEmails === true || String(src.enableAutoReminderEmails).toLowerCase() === 'true',
@@ -741,6 +897,7 @@ function normalizeAppSettings(raw = {}) {
     adultTrainingCacheTtlMinutes: clampIntSetting(src.adultTrainingCacheTtlMinutes, DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes, 5, 1440),
     eventFormWarmupTtlMinutes: clampIntSetting(src.eventFormWarmupTtlMinutes, DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes, 1, 30),
     twhSessionTtlMinutes: clampIntSetting(src.twhSessionTtlMinutes, DEFAULT_APP_SETTINGS.twhSessionTtlMinutes, 5, 60),
+    clientAutoRefreshMinutes: clampIntSetting(src.clientAutoRefreshMinutes, DEFAULT_APP_SETTINGS.clientAutoRefreshMinutes, 0, 120),
     futureParticipationMenuItemId: clampIntSetting(src.futureParticipationMenuItemId, DEFAULT_APP_SETTINGS.futureParticipationMenuItemId, 1, 9999999),
     twhTroopUrl: String(src.twhTroopUrl ?? DEFAULT_APP_SETTINGS.twhTroopUrl).trim().slice(0, 300),
     twhUsername: String(src.twhUsername ?? DEFAULT_APP_SETTINGS.twhUsername).trim().slice(0, 120),
@@ -776,6 +933,7 @@ function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {})
     smtpPort: norm.smtpPort,
     smtpSecure: norm.smtpSecure,
     smtpUser: norm.smtpUser,
+    coordinatorNotifyEmails: norm.coordinatorNotifyEmails,
     resendApiKey: runtimeSecrets?.resendApiKey || '',
     smtpPass: runtimeSecrets?.smtpPass || '',
   });
@@ -1214,7 +1372,28 @@ async function saveAppSettings(patch = {}, actor = {}, { allowSetupComplete = fa
   return merged;
 }
 
+async function canonicalHostRedirectMiddleware(req, res, next) {
+  try {
+    if (!isProductionRuntime(process.env)) return next();
+    if (String(process.env.DISABLE_CANONICAL_REDIRECT || '').trim().toLowerCase() === 'true') return next();
+    const method = String(req.method || '').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') return next();
+    const p = req.path || '/';
+    if (p === '/healthz' || p === '/api/health') return next();
+
+    const settings = cachedAppSettings || await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const redirectUrl = resolveCanonicalRedirect(req, settings, process.env);
+    if (redirectUrl) {
+      return res.redirect(302, redirectUrl);
+    }
+    return next();
+  } catch {
+    return next();
+  }
+}
+
 app.use(express.json());
+app.use(canonicalHostRedirectMiddleware);
 app.use(globalPageAuthMiddleware);
 app.get('/setup', (_req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'setup.html'));
@@ -6939,6 +7118,15 @@ async function fetchEventCarpoolDetails({
       );
     }
 
+    const computedCapacity = applyScoutTravelAndComputeStats({
+      scouts,
+      drivers,
+      eventState,
+      rosterSummary,
+      totalSeatsOffered,
+      adultRidersCount,
+    });
+
     const logistics = normalizeEventLogistics(eventState?.logistics || {}, appSettings.defaultGasCostPerMile);
 
     const result = {
@@ -6950,13 +7138,14 @@ async function fetchEventCarpoolDetails({
         totalDrivers: drivers.filter((d) => d.seats > 0 && d.attending === 'Y').length,
         totalSeatsOffered,
         totalOpenSeats,
-        totalAttendingScouts,
-        assignedScoutsCount,
-        unassignedScoutsCount,
+        totalAttendingScouts: computedCapacity.totalAttendingScouts,
+        assignedScoutsCount: computedCapacity.assignedScoutsCount,
+        unassignedScoutsCount: computedCapacity.unassignedScoutsCount,
+        ownRideScoutsCount: computedCapacity.ownRideScoutsCount,
         totalAttendingAdults,
         adultRidersCount,
-        totalAttendees,
-        seatBalance,
+        totalAttendees: computedCapacity.totalAttendingScouts + totalAttendingAdults,
+        seatBalance: computedCapacity.seatBalance,
         nonCompliantDriversCount,
         clarificationsNeeded,
         duplicateRiderClaims,
@@ -6965,6 +7154,8 @@ async function fetchEventCarpoolDetails({
       drivers,
       adults,
       scouts,
+      scoutTravel: eventState?.scoutTravel || {},
+      seatRequests: normalizeSeatRequestsList(eventState?.seatRequests),
       roster: (rosterMembers || []).map((m) => ({
         memberId: m.memberId || null,
         twhMemberId: m.twhMemberId || null,
@@ -7627,6 +7818,9 @@ app.get('/api/auth/me', async (req, res) => {
   return res.json({
     authenticated: true,
     branding: getAppBranding(appSettings),
+    clientConfig: {
+      autoRefreshMinutes: appSettings.clientAutoRefreshMinutes,
+    },
     user: {
       userId: payload.userId || null,
       name: payload.name || (capabilities.canCoordinate ? 'Coordinator' : 'Member'),
@@ -8316,32 +8510,32 @@ function findDriverSidecar(eventState, identity) {
   return key && eventState?.drivers ? eventState.drivers[key] : null;
 }
 
-function findFamilyAttendanceKey(savedFamAtt, member) {
-  if (!savedFamAtt || typeof savedFamAtt !== 'object' || !member) return null;
+function findMemberMapKey(memberMap, member) {
+  if (!memberMap || typeof memberMap !== 'object' || !member) return null;
   const ref = normalizeMemberRef(member);
-  if (ref.twhMemberId && Object.prototype.hasOwnProperty.call(savedFamAtt, ref.twhMemberId)) {
+  if (ref.twhMemberId && Object.prototype.hasOwnProperty.call(memberMap, ref.twhMemberId)) {
     return ref.twhMemberId;
   }
-  if (ref.memberId && Object.prototype.hasOwnProperty.call(savedFamAtt, ref.memberId)) {
+  if (ref.memberId && Object.prototype.hasOwnProperty.call(memberMap, ref.memberId)) {
     return ref.memberId;
   }
   if (ref.userId) {
     const uidKey = `user:${ref.userId.toLowerCase()}`;
-    if (Object.prototype.hasOwnProperty.call(savedFamAtt, uidKey)) {
+    if (Object.prototype.hasOwnProperty.call(memberMap, uidKey)) {
       return uidKey;
     }
   }
-  for (const [k, entry] of Object.entries(savedFamAtt)) {
+  for (const [k, entry] of Object.entries(memberMap)) {
     if (!entry || typeof entry !== 'object') continue;
     if (ref.twhMemberId && (entry.twhMemberId === ref.twhMemberId || entry.memberId === ref.twhMemberId)) return k;
     if (ref.memberId && (entry.memberId === ref.memberId || entry.twhMemberId === ref.memberId)) return k;
   }
   if (!ref.name) return null;
   const legacyNormKey = normalizeFullName(ref.name);
-  if (legacyNormKey && Object.prototype.hasOwnProperty.call(savedFamAtt, legacyNormKey)) {
+  if (legacyNormKey && Object.prototype.hasOwnProperty.call(memberMap, legacyNormKey)) {
     return legacyNormKey;
   }
-  for (const [k, entry] of Object.entries(savedFamAtt)) {
+  for (const [k, entry] of Object.entries(memberMap)) {
     const candidateName = entry?.name || (!isCanonicalMemberIdString(k) ? k : '');
     if (candidateName && areExactSamePersonName(candidateName, ref.name)) {
       return k;
@@ -8350,9 +8544,175 @@ function findFamilyAttendanceKey(savedFamAtt, member) {
   return null;
 }
 
+function findFamilyAttendanceKey(savedFamAtt, member) {
+  return findMemberMapKey(savedFamAtt, member);
+}
+
 function findFamilyAttendanceEntry(savedFamAtt, member) {
-  const key = findFamilyAttendanceKey(savedFamAtt, member);
+  const key = findMemberMapKey(savedFamAtt, member);
   return key && savedFamAtt ? savedFamAtt[key] : null;
+}
+
+function findScoutTravelKey(scoutTravelMap, member) {
+  return findMemberMapKey(scoutTravelMap, member);
+}
+
+function findScoutTravelEntry(scoutTravelMap, member) {
+  const key = findMemberMapKey(scoutTravelMap, member);
+  return key && scoutTravelMap ? scoutTravelMap[key] : null;
+}
+
+function normalizeLegTravelPlan(v) {
+  const clean = String(v || '').trim().toLowerCase();
+  if (clean === 'own_ride' || clean === 'own') return 'own_ride';
+  if (clean === 'needs_ride' || clean === 'needs') return 'needs_ride';
+  return '';
+}
+
+function buildDefaultTravelPlanView(rawEntry = null) {
+  const toPlan = normalizeLegTravelPlan(rawEntry?.toPlan);
+  const fromPlan = normalizeLegTravelPlan(rawEntry?.fromPlan);
+  const answered = Boolean(rawEntry && (toPlan || fromPlan));
+  return {
+    answered,
+    toPlan: toPlan || 'needs_ride',
+    fromPlan: fromPlan || 'needs_ride',
+    ownRideTo: toPlan === 'own_ride',
+    ownRideFrom: fromPlan === 'own_ride',
+    ownRideBoth: toPlan === 'own_ride' && fromPlan === 'own_ride',
+    note: String(rawEntry?.note || '').trim(),
+    updatedAt: rawEntry?.updatedAt || null,
+  };
+}
+
+function normalizeSeatRequestsList(rawList) {
+  if (!Array.isArray(rawList)) return [];
+  return rawList
+    .filter((r) => r && typeof r === 'object' && r.id)
+    .map((r) => ({
+      id: String(r.id),
+      scoutMemberId: r.scoutMemberId || null,
+      scoutTwhMemberId: r.scoutTwhMemberId || null,
+      scoutName: String(r.scoutName || '').trim(),
+      requestedByUserId: r.requestedByUserId || null,
+      requestedByName: String(r.requestedByName || '').trim(),
+      requestedByPhone: String(r.requestedByPhone || '').trim(),
+      requestedByEmail: String(r.requestedByEmail || '').trim(),
+      driverKey: r.driverKey || null,
+      driverId: r.driverId || null,
+      driverTwhMemberId: r.driverTwhMemberId || null,
+      driverName: String(r.driverName || '').trim(),
+      legs: Array.isArray(r.legs)
+        ? r.legs.map((l) => String(l || '').trim().toUpperCase()).filter((l) => l === 'TO' || l === 'FROM')
+        : [],
+      note: String(r.note || '').trim(),
+      status: ['pending', 'accepted', 'declined', 'cancelled'].includes(r.status) ? r.status : 'pending',
+      createdAt: r.createdAt || null,
+      updatedAt: r.updatedAt || null,
+      resolvedAt: r.resolvedAt || null,
+      resolvedBy: r.resolvedBy || null,
+      responseNote: String(r.responseNote || '').trim(),
+    }));
+}
+
+function getPendingSeatRequestsForScout(seatRequests, scoutRef, assignedToDriver = '', assignedFromDriver = '') {
+  const list = normalizeSeatRequestsList(seatRequests);
+  return list
+    .filter((r) => r.status === 'pending' && matchesMemberIdentity({
+      memberId: r.scoutMemberId,
+      twhMemberId: r.scoutTwhMemberId,
+      name: r.scoutName,
+    }, scoutRef))
+    .map((r) => {
+      const remainingLegs = (r.legs || []).filter((leg) => (leg === 'TO' ? !assignedToDriver : !assignedFromDriver));
+      return { ...r, remainingLegs };
+    })
+    .filter((r) => r.remainingLegs.length > 0);
+}
+
+function getPendingSeatRequestsForDriver(seatRequests, driverRef) {
+  const list = normalizeSeatRequestsList(seatRequests);
+  return list.filter((r) => r.status === 'pending' && matchesMemberIdentity({
+    memberId: r.driverId || r.driverKey,
+    twhMemberId: r.driverTwhMemberId,
+    name: r.driverName,
+  }, driverRef));
+}
+
+function applyScoutTravelAndComputeStats({
+  scouts = [],
+  drivers = [],
+  eventState = null,
+  rosterSummary = null,
+  totalSeatsOffered = 0,
+  adultRidersCount = 0,
+} = {}) {
+  const scoutTravelMap = (eventState?.scoutTravel && typeof eventState.scoutTravel === 'object')
+    ? eventState.scoutTravel
+    : {};
+  const seatRequests = normalizeSeatRequestsList(eventState?.seatRequests);
+
+  let totalAttendingScouts = 0;
+  let assignedScoutsCount = 0;
+  let unassignedScoutsCount = 0;
+  let ownRideScoutsCount = 0;
+
+  for (const s of scouts) {
+    if (!s || typeof s !== 'object') continue;
+    const rosterRec = (!s.memberId || !s.twhMemberId) && rosterSummary
+      ? resolveRosterMemberByIdentity(rosterSummary, s)
+      : null;
+    if (rosterRec) {
+      s.memberId = s.memberId || rosterRec.memberId || null;
+      s.twhMemberId = s.twhMemberId || rosterRec.twhMemberId || null;
+    }
+    const rawTravel = findScoutTravelEntry(scoutTravelMap, s);
+    s.travelPlan = buildDefaultTravelPlanView(rawTravel);
+
+    const hasTo = Boolean(
+      s.assignedDriverTo
+      || (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'To')),
+    );
+    const hasFrom = Boolean(
+      s.assignedDriverFrom
+      || (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'From')),
+    );
+
+    s.pendingSeatRequests = getPendingSeatRequestsForScout(
+      seatRequests,
+      s,
+      hasTo ? (s.assignedDriverTo || s.assignedDriver || 'assigned') : '',
+      hasFrom ? (s.assignedDriverFrom || s.assignedDriver || 'assigned') : '',
+    );
+
+    if (s.attending === 'N') continue;
+    totalAttendingScouts += 1;
+
+    if (hasTo || hasFrom) {
+      assignedScoutsCount += 1;
+    }
+
+    const needsTo = !hasTo && !s.travelPlan.ownRideTo;
+    const needsFrom = !hasFrom && !s.travelPlan.ownRideFrom;
+    if (needsTo || needsFrom) {
+      unassignedScoutsCount += 1;
+    }
+    if (s.travelPlan.ownRideBoth && !hasTo && !hasFrom) {
+      ownRideScoutsCount += 1;
+    }
+  }
+
+  const scoutsNeedingCarpoolSeats = Math.max(0, totalAttendingScouts - ownRideScoutsCount);
+  const seatBalance = totalSeatsOffered - (scoutsNeedingCarpoolSeats + adultRidersCount);
+
+  return {
+    totalAttendingScouts,
+    assignedScoutsCount,
+    unassignedScoutsCount,
+    ownRideScoutsCount,
+    scoutsNeedingCarpoolSeats,
+    seatBalance,
+  };
 }
 
 app.get('/api/events', requireAppAuth, async (req, res) => {
@@ -8610,12 +8970,31 @@ app.get('/api/events/my-signups', requireUserAuth, async (req, res) => {
     const preliminarySummaries = {};
     for (const evId of matchedEventIds) {
       const sideInfo = sidecarSummaryById[evId] || null;
+      const myCar = sideInfo?.myCar || null;
+      const isDrivingEv = Boolean(sideInfo?.isDriving && myCar);
+      const rawScouts = scoutsByEvent.get(evId) || [];
+      const myScouts = rawScouts.map((sc) => {
+        if (!isDrivingEv) return sc;
+        const matchRider = (arr) => (Array.isArray(arr) ? arr : []).some((r) => (
+          r && (matchesMemberIdentity(sc, r) || (sc.name && r.name && areExactSamePersonName(sc.name, r.name)))
+        ));
+        const hasTo = matchRider(myCar.toRiders);
+        const hasFrom = matchRider(myCar.fromRiders);
+        if (!hasTo && !hasFrom) return sc;
+        const drvDisplay = toDisplayName(myName);
+        return {
+          ...sc,
+          rideStatus: (hasTo && hasFrom) ? 'both' : (hasTo ? 'to' : 'from'),
+          assignedDriverTo: hasTo ? drvDisplay : sc.assignedDriverTo,
+          assignedDriverFrom: hasFrom ? drvDisplay : sc.assignedDriverFrom,
+        };
+      });
       preliminarySummaries[evId] = {
         isSignedUp: true,
         isDriving: Boolean(sideInfo?.isDriving),
         preliminary: true,
-        myCar: sideInfo?.myCar || null,
-        myScouts: scoutsByEvent.get(evId) || [],
+        myCar,
+        myScouts,
       };
     }
 
@@ -8873,8 +9252,30 @@ function sanitizeCarpoolForViewer(carpool, user) {
     drivers: Array.isArray(carpool.drivers) ? carpool.drivers.map(sanitizeDriver) : [],
     adults: Array.isArray(carpool.adults) ? carpool.adults.map(sanitizeAdult) : [],
     scouts: Array.isArray(carpool.scouts) ? carpool.scouts.map(sanitizeScout) : [],
+    seatRequests: Array.isArray(carpool.seatRequests)
+      ? carpool.seatRequests.filter((r) => (
+        isFamilyPerson(r.scoutName)
+        || isFamilyPerson(r.driverName)
+        || (user?.userId && r.requestedByUserId === user.userId)
+      ))
+      : [],
     stats: carpool.stats ? { ...carpool.stats, nonCompliantDriversCount: 0 } : carpool.stats,
   };
+}
+
+function extractNumericTwhMemberId(ref) {
+  if (!ref) return '';
+  const candidates = typeof ref === 'string'
+    ? [ref]
+    : [ref.twhMemberId, ref.memberId];
+  for (const c of candidates) {
+    const raw = String(c || '').trim();
+    if (!raw) continue;
+    const m = raw.match(/^(?:adult|scout):(\d+)$/i);
+    if (m) return m[1];
+    if (/^\d+$/.test(raw)) return raw;
+  }
+  return '';
 }
 
 function indexTwhEventParticipationRows($, form) {
@@ -8882,15 +9283,34 @@ function indexTwhEventParticipationRows($, form) {
   const scope = (form && form.length) ? form : $.root();
   scope.find('input[name$="DATA73080"]').each((_, el) => {
     const $el = $(el);
-    const fieldName = $el.attr('name');
-    if (!fieldName) return;
+    const type = String($el.attr('type') || '').toLowerCase();
+    const fieldName = String($el.attr('name') || '').trim();
+    // Skip TWH EasyForm tracking hidden inputs ("OLDCB...DATA73080") — only index live "CB...DATA73080" controls
+    if (!fieldName || type === 'hidden') return;
+    const prefixMatch = fieldName.match(/^(CB\d+ROW\d+)DATA73080$/i);
+    if (!prefixMatch) return;
+    const prefix = prefixMatch[1];
+
     if (!byFieldName.has(fieldName)) {
       let rowName = '';
+      let twhNumericId = null;
+      const linkInp = scope.find(`input[name="LINK${prefix}"]`).first();
+      if (linkInp.length) {
+        const rawLink = String(linkInp.val() || '').trim();
+        if (rawLink) twhNumericId = rawLink;
+      }
       $el.parents('tr').each((__, tr) => {
         if (rowName) return;
         const $tr = $(tr);
         const t = $tr.text().replace(/\s+/g, ' ').trim();
         if (t.length > 2000) return;
+        if (!twhNumericId) {
+          const rowLinkInp = $tr.find(`input[name="LINK${prefix}"]`).first();
+          if (rowLinkInp.length) {
+            const rawLink = String(rowLinkInp.val() || '').trim();
+            if (rawLink) twhNumericId = rawLink;
+          }
+        }
         const nameLabel = $tr.find('span').filter((___, sp) => /^name$/i.test($(sp).text().trim())).first();
         if (nameLabel.length) {
           const nextEl = nameLabel.nextAll('div, span').first();
@@ -8899,7 +9319,7 @@ function indexTwhEventParticipationRows($, form) {
           rowName = rowName.replace(/\s+/g, ' ').trim();
         }
       });
-      byFieldName.set(fieldName, { fieldName, name: rowName, attending: '' });
+      byFieldName.set(fieldName, { fieldName, prefix, twhNumericId, name: rowName, attending: '' });
     }
     const entry = byFieldName.get(fieldName);
     if ($el.is(':checked') || $el.attr('checked') !== undefined) {
@@ -9036,16 +9456,21 @@ function applyFamilyAttendanceToEasyFormHtml(html, updates = []) {
 
   for (const upd of updates) {
     const reqName = String(upd?.memberName || '').trim();
+    const reqNumericId = extractNumericTwhMemberId(upd);
     const att = String(upd?.attending || '').trim().toUpperCase();
-    if (!reqName || !['Y', 'N', '?'].includes(att)) {
-      throw new Error(`Invalid attendance update for "${reqName || 'member'}".`);
+    if ((!reqName && !reqNumericId) || !['Y', 'N', '?'].includes(att)) {
+      throw new Error(`Invalid attendance update for "${reqName || reqNumericId || 'member'}".`);
     }
-    const matched = rows.find((r) => areExactSamePersonName(r.name, reqName));
+    const matched = (reqNumericId
+      ? rows.find((r) => r.twhNumericId && r.twhNumericId === reqNumericId)
+      : null)
+      || (reqName ? rows.find((r) => areExactSamePersonName(r.name, reqName)) : null);
     if (!matched) {
-      throw new Error(`Member "${reqName}" was not found in the TroopWebHost event sign-up table.`);
+      throw new Error(`Member "${reqName || reqNumericId}" was not found in the TroopWebHost event sign-up table.`);
     }
     overrideByField.set(matched.fieldName, att);
     updatedMembers.push({
+      twhNumericId: matched.twhNumericId || reqNumericId || null,
       memberName: matched.name,
       attending: att,
       fieldName: matched.fieldName,
@@ -9059,7 +9484,7 @@ function applyFamilyAttendanceToEasyFormHtml(html, updates = []) {
     if (!name || $el.is(':disabled')) return;
     const type = ($el.attr('type') || el.tagName).toLowerCase();
 
-    if (overrideByField.has(name)) {
+    if (overrideByField.has(name) && type !== 'hidden') {
       payload[name] = overrideByField.get(name);
       return;
     }
@@ -9094,12 +9519,21 @@ function buildEventMySummary({
   carpool = {},
   eventState = null,
   warmedHtml = null,
+  warmedFetchedAt = null,
+  participationMapOverride = null,
   user = {},
   rosterSummary = null,
   appSettings = DEFAULT_APP_SETTINGS,
 } = {}) {
   const family = resolveAuthorizedFamilyMembers(user, rosterSummary);
-  const participationMap = warmedHtml ? parseTwhEventFormParticipationMap(warmedHtml) : null;
+  let participationMap = warmedHtml ? parseTwhEventFormParticipationMap(warmedHtml) : null;
+  if (!participationMap && participationMapOverride) {
+    if (participationMapOverride instanceof Map) {
+      participationMap = participationMapOverride;
+    } else if (typeof participationMapOverride === 'object') {
+      participationMap = new Map(Object.entries(participationMapOverride));
+    }
+  }
   const drivers = Array.isArray(carpool?.drivers) ? carpool.drivers : [];
   const adults = Array.isArray(carpool?.adults) ? carpool.adults : [];
   const scouts = Array.isArray(carpool?.scouts) ? carpool.scouts : [];
@@ -9130,7 +9564,18 @@ function buildEventMySummary({
 
   const myFamily = family.map((m) => {
     let attending = '';
-    if (participationMap && m.name) {
+    const storedEntry = findFamilyAttendanceEntry(savedFamAtt, m);
+    const storedAtt = ['Y', 'N', '?'].includes(storedEntry?.attending) ? storedEntry.attending : '';
+    const storedMs = storedEntry?.updatedAt ? Date.parse(storedEntry.updatedAt) : NaN;
+    const isStoredNewerThanWarmup = Boolean(
+      storedAtt
+      && Number.isFinite(storedMs)
+      && (!Number.isFinite(warmedFetchedAt) || storedMs > warmedFetchedAt),
+    );
+
+    if (isStoredNewerThanWarmup) {
+      attending = storedAtt;
+    } else if (participationMap && m.name) {
       for (const v of getNameVariations(m.name)) {
         if (participationMap.has(v)) {
           attending = participationMap.get(v);
@@ -9148,8 +9593,7 @@ function buildEventMySummary({
       } else if (drvRow || adultRow || scoutRow) {
         attending = 'Y';
       } else {
-        const stored = findFamilyAttendanceEntry(savedFamAtt, m)?.attending;
-        attending = ['Y', 'N', '?'].includes(stored) ? stored : '?';
+        attending = storedAtt || '?';
       }
     }
 
@@ -9164,11 +9608,31 @@ function buildEventMySummary({
       assignedDriverFrom = rawFrom ? formatCompactDisplayName(rawFrom, nameMap) : '';
     }
 
+    const rawTravel = !m.isAdult ? findScoutTravelEntry(eventState?.scoutTravel, m) : null;
+    const travelPlan = !m.isAdult
+      ? (scoutRow?.travelPlan || buildDefaultTravelPlanView(rawTravel))
+      : null;
+    const pendingSeatRequests = !m.isAdult
+      ? getPendingSeatRequestsForScout(eventState?.seatRequests, m, assignedDriverTo, assignedDriverFrom)
+      : [];
+
     return {
       ...m,
       attending,
       assignedDriverTo,
       assignedDriverFrom,
+      ...(travelPlan ? { travelPlan, pendingSeatRequests } : {}),
+    };
+  });
+
+  const myPendingSeatRequests = getPendingSeatRequestsForDriver(eventState?.seatRequests, user).map((reqItem) => {
+    const reqRoster = reqItem.requestedByUserId && rosterSummary
+      ? resolveRosterMemberByIdentity(rosterSummary, { userId: reqItem.requestedByUserId })
+      : null;
+    return {
+      ...reqItem,
+      requestedByPhone: reqItem.requestedByPhone || cleanAndDedupePhones(reqRoster?.cellPhone || reqRoster?.phone || reqRoster?.homePhone || ''),
+      requestedByEmail: reqItem.requestedByEmail || reqRoster?.email || '',
     };
   });
 
@@ -9177,6 +9641,7 @@ function buildEventMySummary({
     isDriving,
     myCar,
     myFamily,
+    myPendingSeatRequests,
   };
 }
 
@@ -9206,7 +9671,8 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
       storage.getEventState(eventId).catch(() => null),
       getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
     ]);
-    const carpool = await fetchEventCarpoolDetails({
+    const evKey = String(eventId);
+    const cachedCarpool = await fetchEventCarpoolDetails({
       eventId,
       forceRefresh,
       skipTraining,
@@ -9214,18 +9680,62 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
       prefetchedEventState: eventState,
       prefetchedAppSettings: appSettings,
     });
-    const setting = settings[String(eventId)] || null;
-    const cachedEv = (Array.isArray(cache.events) ? cache.events : []).find((e) => String(e.id) === String(eventId));
+    // Always re-apply fresh JSON sidecar (logistics, scoutTravel, seatRequests) onto cached TWH CSVs
+    const carpoolScouts = Array.isArray(cachedCarpool.scouts) ? cachedCarpool.scouts.map((s) => ({ ...s })) : [];
+    const totalSeatsOffered = (cachedCarpool.drivers || [])
+      .filter((d) => d.attending === 'Y' && Number(d.seats) > 0)
+      .reduce((sum, d) => sum + Math.max(0, Number(d.seats) - 1), 0);
+    const freshCap = applyScoutTravelAndComputeStats({
+      scouts: carpoolScouts,
+      drivers: cachedCarpool.drivers || [],
+      eventState,
+      rosterSummary: cache.rosterSummary,
+      totalSeatsOffered,
+      adultRidersCount: cachedCarpool.stats?.adultRidersCount || 0,
+    });
+    const freshLogistics = normalizeEventLogistics(eventState?.logistics || {}, appSettings.defaultGasCostPerMile);
+    const carpool = {
+      ...cachedCarpool,
+      logistics: freshLogistics,
+      scouts: carpoolScouts,
+      scoutTravel: eventState?.scoutTravel || {},
+      seatRequests: normalizeSeatRequestsList(eventState?.seatRequests),
+      stats: {
+        ...(cachedCarpool.stats || {}),
+        totalAttendingScouts: freshCap.totalAttendingScouts,
+        assignedScoutsCount: freshCap.assignedScoutsCount,
+        unassignedScoutsCount: freshCap.unassignedScoutsCount,
+        ownRideScoutsCount: freshCap.ownRideScoutsCount,
+        totalAttendees: freshCap.totalAttendingScouts + (cachedCarpool.stats?.totalAttendingAdults || 0),
+        seatBalance: freshCap.seatBalance,
+      },
+    };
+    const setting = settings[evKey] || null;
+    const cachedEv = (Array.isArray(cache.events) ? cache.events : []).find((e) => String(e.id) === evKey);
     const isCarpoolHeuristic = cachedEv
       ? Boolean(cachedEv.isCarpoolCandidate)
       : (carpool.meta && typeof carpool.meta.isCarpoolCandidate === 'boolean' ? carpool.meta.isCarpoolCandidate : true);
     const carpoolOverride = typeof setting?.carpoolEnabled === 'boolean' ? setting.carpoolEnabled : null;
     const isCarpoolCandidate = carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic;
-    const warmedEntry = cachedEventForms.get(String(eventId));
+    const warmedEntry = cachedEventForms.get(evKey);
+    let fallbackPart = cache.participationByEventId.get(evKey) || null;
+    if (!warmedEntry && !fallbackPart && !isTestEnvironment && storage.mode !== 'memory') {
+      const diskPart = await storage.getCache(`event-participation-${evKey}`).catch(() => null);
+      if (diskPart && diskPart.map && typeof diskPart.map === 'object') {
+        fallbackPart = diskPart;
+        cache.participationByEventId.set(evKey, diskPart);
+      }
+    }
+    if (!warmedEntry && !isTestEnvironment) {
+      getWarmedEventForm(evKey, false).catch(() => {});
+    }
+    const effectiveFetchedAt = warmedEntry?.fetchedAt ?? (fallbackPart?.fetchedAt ?? null);
     const mySummary = buildEventMySummary({
       carpool,
       eventState,
       warmedHtml: warmedEntry?.html || null,
+      warmedFetchedAt: effectiveFetchedAt,
+      participationMapOverride: !warmedEntry ? fallbackPart?.map || null : null,
       user: req.user,
       rosterSummary: cache.rosterSummary,
       appSettings,
@@ -9502,6 +10012,20 @@ async function getWarmedEventForm(eventId, forceFresh = false) {
       };
 
       cachedEventForms.set(normId, warmed);
+      try {
+        const partMap = parseTwhEventFormParticipationMap(warmed.html);
+        const partBundle = {
+          eventId: normId,
+          fetchedAt: warmed.fetchedAt,
+          map: Object.fromEntries(partMap.entries()),
+        };
+        cache.participationByEventId.set(normId, partBundle);
+        if (!isTestEnvironment && storage.mode !== 'memory') {
+          storage.setCache(`event-participation-${normId}`, partBundle).catch(() => {});
+        }
+      } catch {
+        // Non-blocking participation cache update
+      }
       console.log(`[TWH Warmup] Event ${eventId} form pre-warmed in ${warmed.durationMs}ms`);
       return warmed;
     } finally {
@@ -9790,6 +10314,503 @@ async function updateFamilyAttendanceInTWH({ eventId, updates = [], force = fals
 }
 
 /**
+ * Normalize driver name into a canonical lookup key across "Last, First" and "First Last" formats.
+ */
+function normalizeAuditDriverKey(name) {
+  const disp = toDisplayName(String(name || '').trim());
+  return normalizeFullName(disp || name);
+}
+
+/**
+ * Normalize TroopWebHost and in-app driving direction aliases onto a single vocabulary.
+ */
+function normalizeAuditDrivingDirection(val) {
+  const s = String(val || '').trim().toLowerCase();
+  if (!s) return '';
+  if (s === 'both' || s === 'to and from' || s === 'to/from' || s === 'round trip' || s === 'roundtrip') return 'Both';
+  if (s === 'to' || s === 'to only' || s === 'outbound') return 'To Only';
+  if (s === 'from' || s === 'from only' || s === 'return') return 'From Only';
+  if (s === 'not driving' || s === 'none' || s === 'no' || s === 'not') return 'Not Driving';
+  return String(val || '').trim();
+}
+
+/**
+ * Convert TroopWebHost total seatbelts (includes driver seat) to passenger seats.
+ */
+function normalizeTwhTotalSeatsToPassengerSeats(rawSeats, drivingToFrom = '') {
+  if (rawSeats === null || rawSeats === undefined || rawSeats === '') return null;
+  const n = Number(rawSeats);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  if (normalizeAuditDrivingDirection(drivingToFrom) === 'Not Driving') return 0;
+  return Math.max(0, Math.round(n) - 1);
+}
+
+function normalizeAuditComment(comment) {
+  return String(comment || '').trim().replace(/\s+/g, ' ');
+}
+
+function formatAuditSeatText(passengerSeats) {
+  const n = Number(passengerSeats);
+  if (!Number.isFinite(n) || n <= 0) return '0 passenger seats';
+  return `${n} passenger seat${n === 1 ? '' : 's'}`;
+}
+
+function normalizeSnapshotDriversMap(driversObj = {}) {
+  const map = new Map();
+  for (const [driverName, rawState] of Object.entries(driversObj || {})) {
+    const cleanName = String(driverName || '').trim();
+    if (!cleanName || !rawState || typeof rawState !== 'object') continue;
+    const key = normalizeAuditDriverKey(cleanName);
+    const drivingToFrom = normalizeAuditDrivingDirection(rawState.drivingToFrom);
+    const passengerSeats = normalizeTwhTotalSeatsToPassengerSeats(rawState.seats, drivingToFrom);
+    const attending = String(rawState.attending || '').trim().toUpperCase();
+    const comment = String(rawState.comment || '').trim();
+    map.set(key, {
+      key,
+      driverName: cleanName,
+      displayName: toDisplayName(cleanName) || cleanName,
+      comment,
+      commentNorm: normalizeAuditComment(comment),
+      passengerSeats,
+      drivingToFrom,
+      attending,
+    });
+  }
+  return map;
+}
+
+/**
+ * Diff two normalized driver state Maps (effective prior state vs latest TWH snapshot).
+ * Eliminates phantom seat (+1 driver seatbelt) and direction ('Both' vs 'To and From') noise.
+ */
+function diffNormalizedDriverStates(prevMap = new Map(), nextMap = new Map()) {
+  const added = [];
+  const removed = [];
+  const updated = [];
+  const details = [];
+
+  for (const [key, next] of nextMap.entries()) {
+    const prev = prevMap.get(key);
+    if (!prev) {
+      const capParts = [];
+      if (next.drivingToFrom) capParts.push(next.drivingToFrom);
+      if (next.passengerSeats !== null) capParts.push(formatAuditSeatText(next.passengerSeats));
+      if (next.attending === 'N') capParts.push('Not Attending');
+      const capLabel = capParts.length ? ` (${capParts.join(', ')})` : '';
+      const text = `Added driver ${next.displayName}${capLabel}`;
+      const item = {
+        kind: 'added',
+        driverKey: key,
+        driverName: next.driverName,
+        displayName: next.displayName,
+        drivingToFrom: next.drivingToFrom,
+        passengerSeats: next.passengerSeats,
+        comment: next.comment,
+        attending: next.attending,
+        text,
+      };
+      added.push(item);
+      details.push(item);
+      continue;
+    }
+
+    const fieldChanges = [];
+    if (prev.attending && next.attending && prev.attending !== next.attending) {
+      fieldChanges.push({
+        field: 'attending',
+        from: prev.attending,
+        to: next.attending,
+      });
+    }
+    if (prev.drivingToFrom !== next.drivingToFrom && (prev.drivingToFrom || next.drivingToFrom)) {
+      fieldChanges.push({
+        field: 'drivingToFrom',
+        from: prev.drivingToFrom || 'None',
+        to: next.drivingToFrom || 'None',
+      });
+    }
+    if (
+      prev.passengerSeats !== null &&
+      next.passengerSeats !== null &&
+      prev.passengerSeats !== next.passengerSeats
+    ) {
+      fieldChanges.push({
+        field: 'seats',
+        from: prev.passengerSeats,
+        to: next.passengerSeats,
+      });
+    }
+    if (prev.commentNorm !== next.commentNorm) {
+      fieldChanges.push({
+        field: 'comment',
+        from: prev.comment,
+        to: next.comment,
+      });
+    }
+
+    if (fieldChanges.length > 0) {
+      const descParts = fieldChanges.map((fc) => {
+        if (fc.field === 'seats') return `seats (${fc.from} → ${fc.to})`;
+        if (fc.field === 'drivingToFrom') return `driving (${fc.from} → ${fc.to})`;
+        if (fc.field === 'attending') return `attending (${fc.from} → ${fc.to})`;
+        if (fc.field === 'comment') return 'driver comment';
+        return fc.field;
+      });
+      const text = `Updated ${descParts.join(', ')} for ${next.displayName}`;
+      const item = {
+        kind: 'updated',
+        driverKey: key,
+        driverName: next.driverName,
+        displayName: next.displayName,
+        changes: fieldChanges,
+        text,
+      };
+      updated.push(item);
+      details.push(item);
+    }
+  }
+
+  for (const [key, prev] of prevMap.entries()) {
+    if (nextMap.has(key)) continue;
+    // Skip drivers whose prior app state already explicitly marked them Not Driving with 0 seats & no comment
+    if (prev.drivingToFrom === 'Not Driving' && !(prev.passengerSeats > 0) && !prev.comment) {
+      continue;
+    }
+    const text = `Removed driver ${prev.displayName}`;
+    const item = {
+      kind: 'removed',
+      driverKey: key,
+      driverName: prev.driverName,
+      displayName: prev.displayName,
+      before: {
+        drivingToFrom: prev.drivingToFrom,
+        passengerSeats: prev.passengerSeats,
+        comment: prev.comment,
+      },
+      text,
+    };
+    removed.push(item);
+    details.push(item);
+  }
+
+  const hasChanges = details.length > 0;
+  let summary = '';
+  if (hasChanges) {
+    if (details.length <= 2) {
+      summary = details.map((d) => d.text).join('; ');
+    } else {
+      const counts = [];
+      if (added.length) counts.push(`${added.length} added`);
+      if (updated.length) counts.push(`${updated.length} updated`);
+      if (removed.length) counts.push(`${removed.length} removed`);
+      summary = `${counts.join(', ')} on TroopWebHost`;
+    }
+  } else {
+    summary = `Verified TroopWebHost state (${nextMap.size} driver${nextMap.size === 1 ? '' : 's'}, no net changes)`;
+  }
+
+  return {
+    hasChanges,
+    totalDrivers: nextMap.size,
+    added,
+    removed,
+    updated,
+    details,
+    summary,
+  };
+}
+
+function formatNormalizedFieldDiffSummary(changes = []) {
+  return changes.map((c) => {
+    if (c.field === 'comment') return c.action === 'cleared' ? 'cleared driver comment' : 'updated driver comment';
+    if (c.field === 'seats') return `changed seats (${c.from ?? '?'} → ${c.to})`;
+    if (c.field === 'drivingToFrom') return `changed driving (${c.from || '?'} → ${c.to})`;
+    if (c.field === 'attending') return `changed attending (${c.from || '?'} → ${c.to})`;
+    return `updated ${c.field}`;
+  });
+}
+
+/**
+ * Normalize and enrich raw JSONL event audit entries chronologically.
+ * - Reconstructs effective normalized driver state (passenger seats + normalized directions).
+ * - Replaces legacy missing baselines ("before: null") with effective state where known.
+ * - Classifies TWH state_snapshot entries as baseline, app_sync (unchanged), or external_twh_change with field diffs.
+ */
+function enrichEventAuditTimeline(rawEntries = []) {
+  const effectiveDrivers = new Map();
+  let hasBaselineSnapshot = false;
+  const enriched = [];
+
+  for (const rawEntry of Array.isArray(rawEntries) ? rawEntries : []) {
+    if (!rawEntry || typeof rawEntry !== 'object') continue;
+
+    if (rawEntry.entryType === 'state_snapshot') {
+      const snapDrivers = normalizeSnapshotDriversMap(rawEntry.drivers || {});
+
+      if (!hasBaselineSnapshot) {
+        hasBaselineSnapshot = true;
+        for (const [key, st] of snapDrivers.entries()) {
+          effectiveDrivers.set(key, st);
+        }
+        const driverList = Array.from(snapDrivers.values()).map((st) => ({
+          kind: 'baseline',
+          driverKey: st.key,
+          driverName: st.driverName,
+          displayName: st.displayName,
+          drivingToFrom: st.drivingToFrom,
+          passengerSeats: st.passengerSeats,
+          comment: st.comment,
+          attending: st.attending,
+          text: `${st.displayName}: ${st.drivingToFrom || 'Driver'}, ${formatAuditSeatText(st.passengerSeats)}`,
+        }));
+        enriched.push({
+          ...rawEntry,
+          sourceBucket: 'troopwebhost',
+          where: 'TroopWebHost',
+          sourceLabel: 'TroopWebHost',
+          actorLabel: 'TroopWebHost Baseline',
+          effectiveReason: rawEntry.reason || 'baseline',
+          isBaseline: true,
+          isUnchanged: true,
+          summary: `Captured initial TroopWebHost baseline (${snapDrivers.size} driver${snapDrivers.size === 1 ? '' : 's'})`,
+          diff: {
+            hasChanges: false,
+            totalDrivers: snapDrivers.size,
+            added: [],
+            removed: [],
+            updated: [],
+            details: driverList,
+            summary: `Baseline snapshot (${snapDrivers.size} driver${snapDrivers.size === 1 ? '' : 's'})`,
+          },
+        });
+        continue;
+      }
+
+      const diff = diffNormalizedDriverStates(effectiveDrivers, snapDrivers);
+      // TWH snapshot becomes the ground truth baseline for subsequent events
+      effectiveDrivers.clear();
+      for (const [key, st] of snapDrivers.entries()) {
+        effectiveDrivers.set(key, st);
+      }
+
+      const isExternal = diff.hasChanges;
+      const effectiveReason = isExternal
+        ? 'external_twh_change'
+        : (rawEntry.reason === 'manual_checkpoint' ? 'manual_checkpoint' : 'app_sync');
+
+      enriched.push({
+        ...rawEntry,
+        sourceBucket: 'troopwebhost',
+        where: 'TroopWebHost',
+        sourceLabel: 'TroopWebHost',
+        actorLabel: isExternal ? 'Changed on TroopWebHost' : 'TroopWebHost Sync',
+        effectiveReason,
+        isBaseline: false,
+        isUnchanged: !isExternal,
+        summary: diff.summary,
+        diff,
+      });
+      continue;
+    }
+
+    if (rawEntry.entryType === 'change') {
+      const driverName = rawEntry.driver?.name || '';
+      const driverDisplay = rawEntry.driver?.displayName || toDisplayName(driverName) || 'Driver';
+      const drvKey = normalizeAuditDriverKey(driverName || driverDisplay);
+      const prev = drvKey ? effectiveDrivers.get(drvKey) || null : null;
+
+      const beforeSnap = rawEntry.snapshot?.before || {};
+      const afterSnap = rawEntry.snapshot?.after || {};
+      const rawChanges = Array.isArray(rawEntry.changes) ? rawEntry.changes : [];
+      const seenFields = new Set();
+      const normalizedChanges = [];
+
+      for (const c of rawChanges) {
+        if (!c || !c.field || seenFields.has(c.field)) continue;
+        seenFields.add(c.field);
+
+        if (c.field === 'comment') {
+          const rawFrom = c.from !== undefined && c.from !== null
+            ? String(c.from)
+            : (beforeSnap.comment !== undefined && beforeSnap.comment !== null
+              ? String(beforeSnap.comment)
+              : (prev ? prev.comment : null));
+          const toVal = String(c.to ?? c.after ?? afterSnap.comment ?? '').trim();
+          const fromVal = rawFrom !== null ? rawFrom.trim() : null;
+          if (fromVal !== null && normalizeAuditComment(fromVal) === normalizeAuditComment(toVal)) {
+            continue;
+          }
+          normalizedChanges.push({
+            field: 'comment',
+            action: fromVal ? (toVal ? 'updated' : 'cleared') : 'set',
+            from: fromVal,
+            to: toVal,
+          });
+        } else if (c.field === 'seats') {
+          const rawTo = c.to ?? c.after ?? afterSnap.seats;
+          const toNum = rawTo !== undefined && rawTo !== null && rawTo !== '' ? Number(rawTo) : null;
+          const rawFrom = c.from ?? c.before ?? beforeSnap.seats;
+          const fromNum = rawFrom !== undefined && rawFrom !== null && rawFrom !== ''
+            ? Number(rawFrom)
+            : (prev && prev.passengerSeats !== null ? prev.passengerSeats : null);
+          if (
+            fromNum !== null &&
+            toNum !== null &&
+            Number.isFinite(fromNum) &&
+            Number.isFinite(toNum) &&
+            fromNum === toNum
+          ) {
+            continue;
+          }
+          normalizedChanges.push({
+            field: 'seats',
+            action: 'updated',
+            from: Number.isFinite(fromNum) ? fromNum : null,
+            to: Number.isFinite(toNum) ? toNum : toNum,
+          });
+        } else if (c.field === 'drivingToFrom') {
+          const toDir = normalizeAuditDrivingDirection(c.to ?? c.after ?? afterSnap.drivingToFrom ?? '');
+          const rawFrom = c.from ?? c.before ?? beforeSnap.drivingToFrom ?? null;
+          const fromDir = rawFrom !== null && rawFrom !== undefined && String(rawFrom).trim() !== ''
+            ? normalizeAuditDrivingDirection(rawFrom)
+            : (prev && prev.drivingToFrom ? prev.drivingToFrom : null);
+          if (fromDir && toDir && fromDir === toDir) {
+            continue;
+          }
+          normalizedChanges.push({
+            field: 'drivingToFrom',
+            action: 'updated',
+            from: fromDir,
+            to: toDir,
+          });
+        } else if (c.field === 'attending') {
+          const toAtt = String(c.to ?? c.after ?? afterSnap.attending ?? '').trim().toUpperCase();
+          const rawFrom = c.from ?? c.before ?? beforeSnap.attending ?? null;
+          const fromAtt = rawFrom !== null && rawFrom !== undefined && String(rawFrom).trim() !== ''
+            ? String(rawFrom).trim().toUpperCase()
+            : (prev && prev.attending ? prev.attending : null);
+          if (fromAtt && toAtt && fromAtt === toAtt) {
+            continue;
+          }
+          normalizedChanges.push({
+            field: 'attending',
+            action: 'updated',
+            from: fromAtt,
+            to: toAtt,
+          });
+        }
+      }
+
+      if (drvKey && (normalizedChanges.length > 0 || !prev)) {
+        const nextComment = afterSnap.comment !== undefined && afterSnap.comment !== null
+          ? String(afterSnap.comment).trim()
+          : (prev ? prev.comment : '');
+        const nextSeats = afterSnap.seats !== undefined && afterSnap.seats !== null && Number.isFinite(Number(afterSnap.seats))
+          ? Number(afterSnap.seats)
+          : (prev ? prev.passengerSeats : null);
+        const nextDriving = afterSnap.drivingToFrom
+          ? normalizeAuditDrivingDirection(afterSnap.drivingToFrom)
+          : (prev ? prev.drivingToFrom : '');
+        const nextAttending = afterSnap.attending
+          ? String(afterSnap.attending).trim().toUpperCase()
+          : (prev ? prev.attending : '');
+
+        if (nextComment || nextSeats !== null || nextDriving || nextAttending) {
+          effectiveDrivers.set(drvKey, {
+            key: drvKey,
+            driverName: prev?.driverName || driverName || driverDisplay,
+            displayName: driverDisplay,
+            comment: nextComment,
+            commentNorm: normalizeAuditComment(nextComment),
+            passengerSeats: nextSeats,
+            drivingToFrom: nextDriving,
+            attending: nextAttending,
+          });
+        }
+      }
+
+      const actorDisplay =
+        rawEntry.actor?.displayName ||
+        (rawEntry.actor?.name ? toDisplayName(rawEntry.actor.name) : '') ||
+        rawEntry.actor?.userId ||
+        'Coordinator';
+      const rawSrc = rawEntry.actor?.source || rawEntry.source || 'coordinator';
+      const isDriverPortal = rawSrc === 'driver_self_service';
+      const where = isDriverPortal ? 'App · Driver Portal' : 'App · Coordinator';
+      const isNoOp = rawChanges.length > 0 && normalizedChanges.length === 0;
+      const parts = formatNormalizedFieldDiffSummary(normalizedChanges);
+      const summary = parts.length > 0
+        ? `${actorDisplay} ${parts.join(', ')} for ${driverDisplay}`
+        : `${actorDisplay} saved ${driverDisplay} (no changes)`;
+
+      enriched.push({
+        ...rawEntry,
+        sourceBucket: 'app',
+        where,
+        sourceLabel: isDriverPortal ? 'Driver Portal' : 'Coordinator App',
+        actorLabel: actorDisplay,
+        isBaseline: false,
+        isNoOp,
+        isUnchanged: isNoOp,
+        normalizedChanges,
+        summary,
+      });
+      continue;
+    }
+
+    if (
+      rawEntry.entryType === 'attendance'
+      || rawEntry.entryType === 'logistics'
+      || rawEntry.entryType === 'scout_travel'
+      || rawEntry.entryType === 'seat_request'
+    ) {
+      const actorDisplay =
+        rawEntry.actor?.displayName ||
+        (rawEntry.actor?.name ? toDisplayName(rawEntry.actor.name) : '') ||
+        rawEntry.actor?.userId ||
+        (rawEntry.entryType === 'logistics' ? 'Coordinator' : 'Member');
+      let where = 'App · Carpool Page';
+      let sourceLabel = 'Attendance';
+      if (rawEntry.entryType === 'logistics') {
+        where = 'App · Coordinator';
+        sourceLabel = 'Logistics';
+      } else if (rawEntry.entryType === 'scout_travel') {
+        where = 'App · Carpool Page';
+        sourceLabel = 'Travel Plan';
+      } else if (rawEntry.entryType === 'seat_request') {
+        where = (rawEntry.action === 'created' || rawEntry.action === 'cancelled')
+          ? 'App · Carpool Page'
+          : 'App · Driver Portal';
+        sourceLabel = 'Seat Request';
+      }
+      enriched.push({
+        ...rawEntry,
+        sourceBucket: 'app',
+        where,
+        sourceLabel,
+        actorLabel: actorDisplay,
+        isBaseline: false,
+        isUnchanged: false,
+      });
+      continue;
+    }
+
+    const fallbackActor = rawEntry.actor?.displayName || rawEntry.actor?.name || rawEntry.actor?.userId || 'System';
+    enriched.push({
+      ...rawEntry,
+      sourceBucket: 'app',
+      where: 'App',
+      sourceLabel: 'App',
+      actorLabel: fallbackActor,
+      isBaseline: false,
+      isUnchanged: false,
+    });
+  }
+
+  return enriched;
+}
+
+/**
  * Build a structured timestamped "change" audit entry cleanly separating
  * discrete field-level changes (for UI activity feeds & notifications)
  * from full raw before/after snapshots (for forensic history / rollback).
@@ -9797,6 +10818,7 @@ async function updateFamilyAttendanceInTWH({ eventId, updates = [], force = fals
 function buildDriverAuditChangeEntry({
   eventId,
   actor = {},
+  driverId = null,
   driverName,
   before = {},
   after = {},
@@ -9809,6 +10831,7 @@ function buildDriverAuditChangeEntry({
     source,
   };
   const driverObj = {
+    ...(driverId ? { driverId } : {}),
     name: driverName,
     displayName: toDisplayName(driverName),
   };
@@ -9816,7 +10839,7 @@ function buildDriverAuditChangeEntry({
   const changes = [];
   const beforeComment = before.comment !== undefined ? String(before.comment ?? '') : null;
   const afterComment = after.comment !== undefined ? String(after.comment ?? '') : null;
-  if (afterComment !== null && beforeComment !== afterComment) {
+  if (afterComment !== null && normalizeAuditComment(beforeComment ?? '') !== normalizeAuditComment(afterComment)) {
     changes.push({
       field: 'comment',
       action: beforeComment ? (afterComment ? 'updated' : 'cleared') : 'set',
@@ -9825,40 +10848,48 @@ function buildDriverAuditChangeEntry({
     });
   }
 
-  if (after.seats !== undefined && before.seats !== after.seats) {
+  const beforeSeats = before.seats !== undefined && before.seats !== null && before.seats !== '' ? Number(before.seats) : null;
+  const afterSeats = after.seats !== undefined && after.seats !== null && after.seats !== '' ? Number(after.seats) : null;
+  if (afterSeats !== null && Number.isFinite(afterSeats) && beforeSeats !== afterSeats) {
     changes.push({
       field: 'seats',
       action: 'updated',
-      from: before.seats ?? null,
-      to: after.seats,
+      from: Number.isFinite(beforeSeats) ? beforeSeats : null,
+      to: afterSeats,
     });
   }
 
-  if (after.drivingToFrom !== undefined && before.drivingToFrom !== after.drivingToFrom) {
+  const beforeDir = before.drivingToFrom !== undefined && before.drivingToFrom !== null && String(before.drivingToFrom).trim() !== ''
+    ? normalizeAuditDrivingDirection(before.drivingToFrom)
+    : null;
+  const afterDir = after.drivingToFrom !== undefined && after.drivingToFrom !== null && String(after.drivingToFrom).trim() !== ''
+    ? normalizeAuditDrivingDirection(after.drivingToFrom)
+    : null;
+  if (afterDir !== null && beforeDir !== afterDir) {
     changes.push({
       field: 'drivingToFrom',
       action: 'updated',
-      from: before.drivingToFrom ?? null,
-      to: after.drivingToFrom,
+      from: beforeDir,
+      to: afterDir,
     });
   }
 
-  if (after.attending !== undefined && before.attending !== after.attending) {
+  const beforeAtt = before.attending !== undefined && before.attending !== null && String(before.attending).trim() !== ''
+    ? String(before.attending).trim().toUpperCase()
+    : null;
+  const afterAtt = after.attending !== undefined && after.attending !== null && String(after.attending).trim() !== ''
+    ? String(after.attending).trim().toUpperCase()
+    : null;
+  if (afterAtt !== null && beforeAtt !== afterAtt) {
     changes.push({
       field: 'attending',
       action: 'updated',
-      from: before.attending ?? null,
-      to: after.attending,
+      from: beforeAtt,
+      to: afterAtt,
     });
   }
 
-  const summaryParts = changes.map((c) => {
-    if (c.field === 'comment') return `updated driver comment`;
-    if (c.field === 'seats') return `changed seats (${c.from ?? '?'} -> ${c.to})`;
-    if (c.field === 'drivingToFrom') return `changed driving (${c.from || '?'} -> ${c.to})`;
-    if (c.field === 'attending') return `changed attending (${c.from || '?'} -> ${c.to})`;
-    return `updated ${c.field}`;
-  });
+  const summaryParts = formatNormalizedFieldDiffSummary(changes);
 
   const summary = summaryParts.length > 0
     ? `${actorObj.displayName} ${summaryParts.join(', ')} for ${driverObj.displayName}`
@@ -9875,15 +10906,15 @@ function buildDriverAuditChangeEntry({
     snapshot: {
       before: {
         comment: beforeComment,
-        seats: before.seats ?? null,
-        drivingToFrom: before.drivingToFrom ?? null,
-        attending: before.attending ?? null,
+        seats: beforeSeats,
+        drivingToFrom: beforeDir,
+        attending: beforeAtt,
       },
       after: {
         comment: afterComment,
-        seats: after.seats ?? null,
-        drivingToFrom: after.drivingToFrom ?? null,
-        attending: after.attending ?? null,
+        seats: afterSeats,
+        drivingToFrom: afterDir,
+        attending: afterAtt,
       },
     },
   };
@@ -9916,20 +10947,41 @@ async function maybeRecordEventStateSnapshot(eventId, drivers, reason = null, ta
   const signature = crypto.createHash('sha256').update(sigParts.join('\n')).digest('hex').slice(0, 16);
 
   const evKey = String(eventId);
+  const allExisting = await targetStorage.getAuditEntries(evKey);
+  const existingSnaps = allExisting.filter((e) => e.entryType === 'state_snapshot' && e.stateSignature);
   let prevSig = lastEventSnapshotSig.get(evKey) || null;
-  if (!prevSig) {
-    const existing = await targetStorage.getAuditEntries(evKey, { entryType: 'state_snapshot', limit: 1 });
-    if (existing.length > 0 && existing[0].stateSignature) {
-      prevSig = existing[0].stateSignature;
-      lastEventSnapshotSig.set(evKey, prevSig);
-    }
+  if (!prevSig && existingSnaps.length > 0) {
+    prevSig = existingSnaps[existingSnaps.length - 1].stateSignature;
+    lastEventSnapshotSig.set(evKey, prevSig);
   }
 
   if (prevSig === signature && reason !== 'manual_checkpoint') {
     return null;
   }
 
-  const effectiveReason = reason || (prevSig ? 'external_twh_change' : 'baseline');
+  let diff = null;
+  let summary = null;
+  let effectiveReason = reason || (prevSig ? 'external_twh_change' : 'baseline');
+
+  if (prevSig || existingSnaps.length > 0) {
+    const candidate = {
+      entryType: 'state_snapshot',
+      reason: reason || null,
+      stateSignature: signature,
+      driverCount: Object.keys(driversMap).length,
+      drivers: driversMap,
+    };
+    const enriched = enrichEventAuditTimeline([...allExisting, candidate]);
+    const latest = enriched[enriched.length - 1];
+    if (latest && latest.entryType === 'state_snapshot') {
+      diff = latest.diff || null;
+      summary = latest.summary || null;
+      if (!reason) {
+        effectiveReason = latest.diff?.hasChanges ? 'external_twh_change' : 'app_sync';
+      }
+    }
+  }
+
   lastEventSnapshotSig.set(evKey, signature);
 
   const res = await targetStorage.appendAuditEntry(evKey, {
@@ -9937,6 +10989,8 @@ async function maybeRecordEventStateSnapshot(eventId, drivers, reason = null, ta
     reason: effectiveReason,
     stateSignature: signature,
     driverCount: Object.keys(driversMap).length,
+    ...(summary ? { summary } : {}),
+    ...(diff ? { diff } : {}),
     drivers: driversMap,
   });
   return res.entry;
@@ -9956,6 +11010,8 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
     drivingToFrom,
     isDriver,
     baselineComment,
+    baselineSeats,
+    baselineDrivingToFrom,
     force,
   } = req.body || {};
 
@@ -10003,12 +11059,32 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
       return res.status(409).json(result);
     }
 
+    // Derive baseline seats/direction from request or cached carpool state so diffs avoid "? -> N"
+    const cachedDrivers = cache.carpoolByEventId.get(String(eventId))?.data?.drivers || [];
+    const targetDrvName = result.driverName || driverName;
+    const targetDrvKey = normalizeAuditDriverKey(targetDrvName);
+    const cachedDrv = cachedDrivers.find((d) =>
+      (requestedDriverId && (d.twhMemberId === requestedDriverId || d.memberId === requestedDriverId)) ||
+      (targetDrvKey && normalizeAuditDriverKey(d.name) === targetDrvKey),
+    ) || null;
+    const beforeSeats = baselineSeats !== undefined && baselineSeats !== null && baselineSeats !== ''
+      ? Number(baselineSeats)
+      : (cachedDrv ? normalizeTwhTotalSeatsToPassengerSeats(cachedDrv.seats, cachedDrv.drivingToFrom) : undefined);
+    const beforeDrivingToFrom = baselineDrivingToFrom !== undefined && baselineDrivingToFrom !== null && String(baselineDrivingToFrom).trim() !== ''
+      ? baselineDrivingToFrom
+      : (cachedDrv ? cachedDrv.drivingToFrom : undefined);
+
     // Record structured audit entry (best-effort, non-blocking to response)
     const auditEntry = buildDriverAuditChangeEntry({
       eventId,
       actor: req.user || req.coordinator || {},
-      driverName: result.driverName || driverName,
-      before: { comment: baselineComment },
+      driverId: requestedDriverId || cachedDrv?.twhMemberId || cachedDrv?.memberId || null,
+      driverName: targetDrvName,
+      before: {
+        comment: baselineComment !== undefined ? baselineComment : cachedDrv?.comment,
+        seats: beforeSeats,
+        drivingToFrom: beforeDrivingToFrom,
+      },
       after: {
         comment: updatedComment,
         seats: passengerSeats !== undefined ? passengerSeats : undefined,
@@ -10448,14 +11524,30 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
     }
 
     // Append structured, actor-attributed change entry to audit/audit-event-<id>.jsonl
+    const selfDrvKey = normalizeAuditDriverKey(canonicalDriverName);
+    const prevCarpoolDriver = !prevDriverSidecar
+      ? existingDrivers.find((d) =>
+        (selfTwhId && d.twhMemberId === selfTwhId) ||
+        (selfDriverId && (d.memberId === selfDriverId || d.twhMemberId === selfDriverId)) ||
+        (selfDrvKey && normalizeAuditDriverKey(d.name) === selfDrvKey),
+      ) || null
+      : null;
+
     const auditEntry = buildDriverAuditChangeEntry({
       eventId,
       actor: user,
+      driverId: canonicalDriverKey,
       driverName: canonicalDriverName,
       before: {
-        comment: baselineComment !== undefined ? baselineComment : (prevDriverSidecar?.twhComment || ''),
-        seats: prevDriverSidecar?.passengerSeats,
-        drivingToFrom: prevDriverSidecar?.drivingToFrom,
+        comment: baselineComment !== undefined
+          ? baselineComment
+          : (prevDriverSidecar?.twhComment ?? prevCarpoolDriver?.comment ?? ''),
+        seats: prevDriverSidecar
+          ? prevDriverSidecar.passengerSeats
+          : (prevCarpoolDriver ? normalizeTwhTotalSeatsToPassengerSeats(prevCarpoolDriver.seats, prevCarpoolDriver.drivingToFrom) : undefined),
+        drivingToFrom: prevDriverSidecar
+          ? prevDriverSidecar.drivingToFrom
+          : prevCarpoolDriver?.drivingToFrom,
       },
       after: {
         comment: updatedComment,
@@ -10565,7 +11657,32 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
       updatedAt: nowIso,
       familyAttendance: nextFamilyAtt,
     });
-    cache.carpoolByEventId.delete(String(eventId));
+    // Patch cached Form 3707 participation map & avoid invalidating Y-only CSV cache unless someone became Y or was already in CSV
+    const evKey = String(eventId);
+    const cachedPart = cache.participationByEventId.get(evKey);
+    if (cachedPart && cachedPart.map && typeof cachedPart.map === 'object') {
+      cachedPart.fetchedAt = Date.now();
+      for (const u of canonicalUpdates) {
+        for (const v of getNameVariations(u.memberName)) {
+          cachedPart.map[v] = u.attending;
+        }
+      }
+      if (!isTestEnvironment && storage.mode !== 'memory') {
+        storage.setCache(`event-participation-${evKey}`, cachedPart).catch(() => {});
+      }
+    }
+    const existingCachedCarpool = cache.carpoolByEventId.get(evKey)?.data || null;
+    const touchesCsvRows = Boolean(
+      existingCachedCarpool
+      && canonicalUpdates.some((u) => (
+        u.attending === 'Y'
+        || [...(existingCachedCarpool.drivers || []), ...(existingCachedCarpool.adults || []), ...(existingCachedCarpool.scouts || [])]
+          .some((row) => matchesMemberIdentity(row, { memberId: u.memberId, twhMemberId: u.twhMemberId, name: u.memberName }))
+      )),
+    );
+    if (touchesCsvRows) {
+      cache.carpoolByEventId.delete(evKey);
+    }
 
     const user = req.user || {};
     const actorDisplay = user.displayName || user.name || 'Member';
@@ -10592,6 +11709,677 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
     });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to update family attendance.' });
+  }
+});
+
+// Save a scout's travel plan ("own_ride" vs "needs_ride" per leg) in event state JSON
+app.post('/api/events/:id/scout-travel', requireUserAuth, async (req, res) => {
+  const eventId = req.params.id;
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+
+  const reqMemberId = String(req.body?.memberId || '').trim();
+  const rawDefaultPlan = normalizeLegTravelPlan(req.body?.plan);
+  const toPlan = normalizeLegTravelPlan(req.body?.toPlan) || rawDefaultPlan;
+  const fromPlan = normalizeLegTravelPlan(req.body?.fromPlan) || rawDefaultPlan;
+  const note = String(req.body?.note || '').trim().slice(0, 240);
+
+  if (!reqMemberId) {
+    return res.status(400).json({ error: 'memberId is required.' });
+  }
+  if (!toPlan || !fromPlan) {
+    return res.status(400).json({ error: 'Valid toPlan and fromPlan ("own_ride" or "needs_ride") are required.' });
+  }
+
+  try {
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const user = req.user || {};
+    const isCoord = Boolean(user.capabilities?.canCoordinate || user.capabilities?.canAdmin);
+    let authorizedMember = null;
+    if (isCoord) {
+      authorizedMember = resolveRosterMemberByIdentity(cache.rosterSummary, reqMemberId);
+    } else {
+      const family = resolveAuthorizedFamilyMembers(user, cache.rosterSummary);
+      const reqIdLower = reqMemberId.toLowerCase();
+      authorizedMember = family.find((m) => (
+        (m.twhMemberId && reqIdLower === m.twhMemberId.toLowerCase())
+        || (m.memberId && (reqMemberId === m.memberId || (isCanonicalMemberIdString(m.memberId) && reqIdLower === m.memberId.toLowerCase())))
+        || (m.userId && reqIdLower === `user:${m.userId.toLowerCase()}`)
+      ));
+      if (!authorizedMember) {
+        return res.status(403).json({
+          error: `Forbidden: Member "${reqMemberId}" is not part of your authorized household.`,
+        });
+      }
+    }
+    if (!authorizedMember) {
+      return res.status(404).json({ error: `Scout "${reqMemberId}" was not found.` });
+    }
+    if (authorizedMember.isAdult) {
+      return res.status(400).json({ error: 'Scout travel plans apply only to scouts.' });
+    }
+
+    const canonicalId = authorizedMember.twhMemberId || authorizedMember.memberId || buildCanonicalMemberId(authorizedMember) || reqMemberId;
+    const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
+    const nextScoutTravel = { ...(prevState.scoutTravel || {}) };
+    const oldKey = findScoutTravelKey(nextScoutTravel, {
+      memberId: canonicalId,
+      twhMemberId: authorizedMember.twhMemberId,
+      name: authorizedMember.name,
+    });
+    if (oldKey && oldKey !== canonicalId) {
+      delete nextScoutTravel[oldKey];
+    }
+    const legacyNameKey = normalizeFullName(authorizedMember.name);
+    if (legacyNameKey && legacyNameKey !== canonicalId) {
+      delete nextScoutTravel[legacyNameKey];
+    }
+
+    const nowIso = new Date().toISOString();
+    const actorDisplay = user.displayName || user.name || 'Member';
+    const entry = {
+      memberId: canonicalId,
+      twhMemberId: authorizedMember.twhMemberId || null,
+      name: authorizedMember.name,
+      toPlan,
+      fromPlan,
+      note,
+      updatedAt: nowIso,
+      updatedBy: {
+        userId: user.userId || null,
+        name: actorDisplay,
+      },
+    };
+    nextScoutTravel[canonicalId] = entry;
+
+    await storage.saveEventState(eventId, {
+      ...prevState,
+      eventId: String(eventId),
+      updatedAt: nowIso,
+      scoutTravel: nextScoutTravel,
+    });
+
+    const scoutDisplay = authorizedMember.displayName || toDisplayName(authorizedMember.name) || 'Scout';
+    const planDesc = toPlan === fromPlan
+      ? (toPlan === 'own_ride' ? 'Own ride (both ways)' : 'Needs carpool (both ways)')
+      : `TO: ${toPlan === 'own_ride' ? 'Own ride' : 'Needs ride'}, FROM: ${fromPlan === 'own_ride' ? 'Own ride' : 'Needs ride'}`;
+    await storage.appendAuditEntry(eventId, {
+      eventId: String(eventId),
+      entryType: 'scout_travel',
+      action: 'scout_travel_update',
+      timestamp: nowIso,
+      actor: {
+        userId: user.userId || null,
+        displayName: actorDisplay,
+        authMethod: user.authMethod || 'session',
+      },
+      scout: {
+        memberId: canonicalId,
+        name: authorizedMember.name,
+        displayName: scoutDisplay,
+      },
+      toPlan,
+      fromPlan,
+      note,
+      summary: `${actorDisplay} set travel plan for ${scoutDisplay}: ${planDesc}`,
+    }).catch(() => {});
+
+    return res.status(200).json({
+      ok: true,
+      eventId: String(eventId),
+      travelPlan: buildDefaultTravelPlanView(entry),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to save scout travel plan.' });
+  }
+});
+
+// Create or update a parent's seat request for an open-seat driver
+app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
+  const eventId = req.params.id;
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+
+  const reqScoutId = String(req.body?.scoutMemberId || req.body?.memberId || '').trim();
+  const reqDriverId = String(req.body?.driverId || '').trim();
+  const legs = Array.from(new Set(
+    (Array.isArray(req.body?.legs) ? req.body.legs : ['TO', 'FROM'])
+      .map((l) => String(l || '').trim().toUpperCase())
+      .filter((l) => l === 'TO' || l === 'FROM'),
+  ));
+  const note = String(req.body?.note || '').trim().slice(0, 240);
+
+  if (!reqScoutId || !reqDriverId || legs.length === 0) {
+    return res.status(400).json({ error: 'scoutMemberId, driverId, and at least one leg ("TO" or "FROM") are required.' });
+  }
+
+  try {
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const user = req.user || {};
+    const isCoord = Boolean(user.capabilities?.canCoordinate || user.capabilities?.canAdmin);
+
+    let scoutMember = null;
+    if (isCoord) {
+      scoutMember = resolveRosterMemberByIdentity(cache.rosterSummary, reqScoutId);
+    } else {
+      const family = resolveAuthorizedFamilyMembers(user, cache.rosterSummary);
+      const reqIdLower = reqScoutId.toLowerCase();
+      scoutMember = family.find((m) => (
+        (m.twhMemberId && reqIdLower === m.twhMemberId.toLowerCase())
+        || (m.memberId && (reqScoutId === m.memberId || (isCanonicalMemberIdString(m.memberId) && reqIdLower === m.memberId.toLowerCase())))
+        || (m.userId && reqIdLower === `user:${m.userId.toLowerCase()}`)
+      ));
+      if (!scoutMember) {
+        return res.status(403).json({
+          error: `Forbidden: Member "${reqScoutId}" is not part of your authorized household.`,
+        });
+      }
+    }
+    if (!scoutMember) {
+      return res.status(404).json({ error: `Scout "${reqScoutId}" was not found.` });
+    }
+
+    const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
+    const cachedCarpool = cache.carpoolByEventId.get(String(eventId))?.data || null;
+    const cachedDriver = (cachedCarpool?.drivers || []).find((d) => matchesMemberIdentity(d, reqDriverId)) || null;
+    const driverRoster = resolveRosterMemberByIdentity(cache.rosterSummary, cachedDriver || reqDriverId);
+    const sidecarDriverKey = findDriverSidecarKey(prevState, cachedDriver || driverRoster || reqDriverId);
+    const sidecarDriver = sidecarDriverKey ? prevState.drivers?.[sidecarDriverKey] : null;
+
+    if (!driverRoster && !cachedDriver && !sidecarDriver) {
+      return res.status(404).json({ error: `Driver "${reqDriverId}" was not found.` });
+    }
+
+    const driverCanonicalKey =
+      driverRoster?.twhMemberId
+      || cachedDriver?.twhMemberId
+      || sidecarDriver?.twhMemberId
+      || driverRoster?.memberId
+      || cachedDriver?.memberId
+      || sidecarDriverKey
+      || reqDriverId;
+    const driverName = driverRoster?.name || cachedDriver?.name || sidecarDriver?.driverName || reqDriverId;
+    const driverDisplay = driverRoster?.displayName || toDisplayName(driverName);
+
+    const scoutCanonicalId = scoutMember.twhMemberId || scoutMember.memberId || buildCanonicalMemberId(scoutMember) || reqScoutId;
+    const scoutDisplay = scoutMember.displayName || toDisplayName(scoutMember.name);
+    const actorRoster = resolveRosterMemberByIdentity(cache.rosterSummary, user) || user;
+    const actorDisplay = user.displayName || toDisplayName(user.name) || 'Parent';
+    const actorPhone = cleanAndDedupePhones(actorRoster?.cellPhone || actorRoster?.phone || actorRoster?.homePhone || '').split(' / ')[0].trim();
+    const actorEmail = String(user.verifiedEmail || actorRoster?.email || '').trim();
+
+    const nowIso = new Date().toISOString();
+    const requests = normalizeSeatRequestsList(prevState.seatRequests);
+    let existing = requests.find((r) => (
+      r.status === 'pending'
+      && matchesMemberIdentity({ memberId: r.scoutMemberId, twhMemberId: r.scoutTwhMemberId, name: r.scoutName }, {
+        memberId: scoutCanonicalId,
+        twhMemberId: scoutMember.twhMemberId,
+        name: scoutMember.name,
+      })
+      && matchesMemberIdentity({ memberId: r.driverId || r.driverKey, twhMemberId: r.driverTwhMemberId, name: r.driverName }, {
+        memberId: driverCanonicalKey,
+        twhMemberId: driverRoster?.twhMemberId || cachedDriver?.twhMemberId,
+        name: driverName,
+      })
+    ));
+
+    if (existing) {
+      existing.legs = legs;
+      existing.note = note;
+      existing.updatedAt = nowIso;
+    } else {
+      existing = {
+        id: `req_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        scoutMemberId: scoutCanonicalId,
+        scoutTwhMemberId: scoutMember.twhMemberId || null,
+        scoutName: scoutMember.name,
+        requestedByUserId: user.userId || null,
+        requestedByName: actorDisplay,
+        requestedByPhone: actorPhone,
+        requestedByEmail: actorEmail,
+        driverKey: driverCanonicalKey,
+        driverId: driverRoster?.memberId || cachedDriver?.memberId || driverCanonicalKey,
+        driverTwhMemberId: driverRoster?.twhMemberId || cachedDriver?.twhMemberId || null,
+        driverName,
+        legs,
+        note,
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        resolvedAt: null,
+        resolvedBy: null,
+        responseNote: '',
+      };
+      requests.push(existing);
+    }
+
+    const nextScoutTravel = { ...(prevState.scoutTravel || {}) };
+    if (!findScoutTravelEntry(nextScoutTravel, { memberId: scoutCanonicalId, twhMemberId: scoutMember.twhMemberId, name: scoutMember.name })) {
+      nextScoutTravel[scoutCanonicalId] = {
+        memberId: scoutCanonicalId,
+        twhMemberId: scoutMember.twhMemberId || null,
+        name: scoutMember.name,
+        toPlan: 'needs_ride',
+        fromPlan: 'needs_ride',
+        note: '',
+        updatedAt: nowIso,
+        updatedBy: { userId: user.userId || null, name: actorDisplay },
+      };
+    }
+
+    await storage.saveEventState(eventId, {
+      ...prevState,
+      eventId: String(eventId),
+      updatedAt: nowIso,
+      scoutTravel: nextScoutTravel,
+      seatRequests: requests,
+    });
+
+    const legsLabel = legs.join(' & ');
+    await storage.appendAuditEntry(eventId, {
+      eventId: String(eventId),
+      entryType: 'seat_request',
+      action: 'created',
+      timestamp: nowIso,
+      actor: {
+        userId: user.userId || null,
+        displayName: actorDisplay,
+      },
+      scout: {
+        memberId: scoutCanonicalId,
+        name: scoutMember.name,
+        displayName: scoutDisplay,
+      },
+      driver: {
+        driverId: driverCanonicalKey,
+        name: driverName,
+        displayName: driverDisplay,
+      },
+      legs,
+      note,
+      summary: `${actorDisplay} requested seat for ${scoutDisplay} (${legsLabel}) with ${driverDisplay}`,
+    }).catch(() => {});
+
+    // Best-effort email to the driver (inherits coordinator Reply-To automatically)
+    let notification = null;
+    const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const branding = getAppBranding(appSettings);
+    const evTitle = cachedCarpool?.meta?.title
+      || (Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId))?.title : '')
+      || `Event #${eventId}`;
+    const driverEmails = Array.from(new Set(
+      [driverRoster?.email, driverRoster?.email2, cachedDriver?.email]
+        .map((e) => String(e || '').trim())
+        .filter((e) => e.includes('@')),
+    ));
+    if (driverEmails.length > 0) {
+      const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
+      const driverPortalUrl = `${appBaseUrl}/driver.html?id=${encodeURIComponent(eventId)}`;
+      const carpoolUrl = `${appBaseUrl}/carpool.html?id=${encodeURIComponent(eventId)}`;
+      const contactLine = [actorPhone ? `Phone: ${actorPhone}` : '', actorEmail ? `Email: ${actorEmail}` : ''].filter(Boolean).join(' • ');
+      const textLines = [
+        `Hi ${driverDisplay},`,
+        '',
+        `${actorDisplay} requested a carpool seat for ${scoutDisplay} on ${evTitle} (${legsLabel}).`,
+        ...(note ? [`Note: ${note}`] : []),
+        ...(contactLine ? [`Parent contact: ${contactLine}`] : []),
+        '',
+        `Accept or decline in one tap: ${driverPortalUrl}`,
+        `Or view the full Event Carpool page: ${carpoolUrl}`,
+      ];
+      const html = `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
+          <h2 style="margin:0 0 10px;font-size:1.05rem;">🙋 Carpool Seat Request — ${escapeHtml(evTitle)}</h2>
+          <p><strong>${escapeHtml(actorDisplay)}</strong> requested a seat for <strong>${escapeHtml(scoutDisplay)}</strong> (<strong>${escapeHtml(legsLabel)}</strong>).</p>
+          ${note ? `<p style="background:#f8fafc;border-left:3px solid #2563eb;padding:8px 10px;"><strong>Note:</strong> ${escapeHtml(note)}</p>` : ''}
+          ${contactLine ? `<p style="font-size:0.9rem;color:#475569;">${escapeHtml(contactLine)}</p>` : ''}
+          <p style="margin-top:14px;">
+            <a href="${escapeHtml(driverPortalUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:9px 14px;border-radius:8px;font-weight:700;">Review &amp; Accept in My Car &rarr;</a>
+          </p>
+        </div>
+      `.trim();
+      notification = await notifier.sendEmail({
+        to: driverEmails,
+        subject: `[${branding.displayName}] Seat Request: ${scoutDisplay} (${legsLabel}) — ${evTitle}`,
+        text: textLines.join('\n'),
+        html,
+        threadKey: `event-${eventId}`,
+        threadTopic: `${branding.displayName} — ${evTitle}`,
+      }).catch(() => null);
+    }
+
+    return res.status(200).json({
+      ok: true,
+      eventId: String(eventId),
+      request: existing,
+      notification,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to submit seat request.' });
+  }
+});
+
+// Resolve (accept, decline, or cancel) a pending carpool seat request
+app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async (req, res) => {
+  const eventId = req.params.id;
+  const reqId = String(req.params.reqId || '').trim();
+  const action = String(req.body?.action || '').trim().toLowerCase();
+  const responseNote = String(req.body?.responseNote || '').trim().slice(0, 240);
+
+  if (!eventId || !/^\d+$/.test(eventId) || !reqId) {
+    return res.status(400).json({ error: 'Valid numeric event ID and request ID are required.' });
+  }
+  if (!['accept', 'decline', 'cancel'].includes(action)) {
+    return res.status(400).json({ error: 'action must be "accept", "decline", or "cancel".' });
+  }
+
+  try {
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const user = req.user || {};
+    const isCoord = Boolean(user.capabilities?.canCoordinate || user.capabilities?.canAdmin);
+
+    const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
+    const requests = normalizeSeatRequestsList(prevState.seatRequests);
+    const reqIndex = requests.findIndex((r) => r.id === reqId);
+    if (reqIndex === -1) {
+      return res.status(404).json({ error: 'Seat request not found.' });
+    }
+    const reqObj = requests[reqIndex];
+    if (reqObj.status !== 'pending') {
+      return res.status(409).json({ error: `Seat request was already ${reqObj.status}.`, request: reqObj });
+    }
+
+    const family = resolveAuthorizedFamilyMembers(user, cache.rosterSummary);
+    const isRequesterFamily = Boolean(
+      (user.userId && reqObj.requestedByUserId && user.userId === reqObj.requestedByUserId)
+      || family.some((m) => matchesMemberIdentity(m, {
+        memberId: reqObj.scoutMemberId,
+        twhMemberId: reqObj.scoutTwhMemberId,
+        name: reqObj.scoutName,
+      })),
+    );
+    const isDriverOwner = matchesMemberIdentity(user, {
+      memberId: reqObj.driverId || reqObj.driverKey,
+      twhMemberId: reqObj.driverTwhMemberId,
+      name: reqObj.driverName,
+    });
+
+    if (action === 'cancel' && !isRequesterFamily && !isCoord) {
+      return res.status(403).json({ error: 'Forbidden: Only the requesting household or a coordinator may cancel this request.' });
+    }
+    if ((action === 'accept' || action === 'decline') && !isDriverOwner && !isCoord) {
+      return res.status(403).json({ error: 'Forbidden: Only the target driver or a coordinator may accept or decline this request.' });
+    }
+
+    const nowIso = new Date().toISOString();
+    const actorDisplay = user.displayName || toDisplayName(user.name) || 'Member';
+    const scoutDisplay = toDisplayName(reqObj.scoutName) || 'Scout';
+    const driverDisplay = toDisplayName(reqObj.driverName) || 'Driver';
+    const legsLabel = (reqObj.legs || []).join(' & ');
+
+    let twhResult = null;
+    const driversSidecar = { ...(prevState.drivers || {}) };
+
+    if (action === 'accept') {
+      let carpool = cache.carpoolByEventId.get(String(eventId))?.data || null;
+      if (!carpool) {
+        try {
+          carpool = await fetchEventCarpoolDetails({ eventId, forceRefresh: false });
+        } catch {
+          carpool = null;
+        }
+      }
+      const targetDriverRef = {
+        memberId: reqObj.driverId || reqObj.driverKey,
+        twhMemberId: reqObj.driverTwhMemberId,
+        name: reqObj.driverName,
+      };
+      const existingSidecarKey = findDriverSidecarKey(prevState, targetDriverRef);
+      const prevDrvSidecar = existingSidecarKey ? driversSidecar[existingSidecarKey] : null;
+      const carpoolDrv = (carpool?.drivers || []).find((d) => matchesMemberIdentity(d, targetDriverRef)) || null;
+      const driverRoster = resolveRosterMemberByIdentity(cache.rosterSummary, targetDriverRef);
+
+      const canonicalDriverName = prevDrvSidecar?.driverName || carpoolDrv?.name || driverRoster?.name || reqObj.driverName;
+      const canonicalDriverKey =
+        driverRoster?.twhMemberId
+        || carpoolDrv?.twhMemberId
+        || prevDrvSidecar?.twhMemberId
+        || driverRoster?.memberId
+        || carpoolDrv?.memberId
+        || existingSidecarKey
+        || normalizeFullName(canonicalDriverName);
+
+      const collectExistingRiders = (sideIds, sideNames, claimedItems) => {
+        const list = [];
+        const seen = new Set();
+        const addR = (ref) => {
+          const rec = resolveRosterMemberByIdentity(cache.rosterSummary, ref);
+          const nm = rec?.name || (typeof ref === 'string' && !isCanonicalMemberIdString(ref) ? ref : ref?.name) || '';
+          const id = rec?.twhMemberId || rec?.memberId || (typeof ref === 'object' ? (ref.twhMemberId || ref.memberId) : (isCanonicalMemberIdString(ref) ? ref : null));
+          const key = id || normalizeFullName(nm);
+          if (!key || seen.has(key) || !nm) return;
+          seen.add(key);
+          list.push({ id: id || null, name: nm });
+        };
+        if (Array.isArray(sideIds) && sideIds.length) sideIds.forEach(addR);
+        if (Array.isArray(sideNames) && sideNames.length) sideNames.forEach((n) => addR({ name: n }));
+        if (!sideIds?.length && !sideNames?.length && Array.isArray(claimedItems)) {
+          claimedItems.forEach((c) => addR(typeof c === 'string' ? { name: c } : { memberId: c?.memberId, twhMemberId: c?.twhMemberId, name: c?.originalName || c?.name || '' }));
+        }
+        return list;
+      };
+
+      const toList = collectExistingRiders(prevDrvSidecar?.toRiderIds, prevDrvSidecar?.toRiders, carpoolDrv?.claimedRidersTo || carpoolDrv?.claimedScoutsTo);
+      const fromList = collectExistingRiders(prevDrvSidecar?.fromRiderIds, prevDrvSidecar?.fromRiders, carpoolDrv?.claimedRidersFrom || carpoolDrv?.claimedScoutsFrom);
+      const scoutRoster = resolveRosterMemberByIdentity(cache.rosterSummary, {
+        memberId: reqObj.scoutMemberId,
+        twhMemberId: reqObj.scoutTwhMemberId,
+        name: reqObj.scoutName,
+      });
+      const scoutRefToAdd = {
+        id: scoutRoster?.twhMemberId || scoutRoster?.memberId || reqObj.scoutTwhMemberId || reqObj.scoutMemberId || null,
+        name: scoutRoster?.name || reqObj.scoutName,
+      };
+      const addIfMissing = (arr) => {
+        const already = arr.some((item) => matchesMemberIdentity({ memberId: item.id, name: item.name }, {
+          memberId: scoutRefToAdd.id,
+          twhMemberId: reqObj.scoutTwhMemberId,
+          name: scoutRefToAdd.name,
+        }));
+        if (!already && scoutRefToAdd.name) arr.push(scoutRefToAdd);
+      };
+      if (reqObj.legs.includes('TO')) addIfMissing(toList);
+      if (reqObj.legs.includes('FROM')) addIfMissing(fromList);
+
+      const fallbackPassengerSeats = prevDrvSidecar?.passengerSeats !== undefined
+        ? Number(prevDrvSidecar.passengerSeats) || 0
+        : (carpoolDrv?.seats > 0 ? Math.max(0, Number(carpoolDrv.seats) - 1) : 0);
+      let nextToSeats = prevDrvSidecar?.toSeats !== undefined ? Number(prevDrvSidecar.toSeats) || 0 : fallbackPassengerSeats;
+      let nextFromSeats = prevDrvSidecar?.fromSeats !== undefined ? Number(prevDrvSidecar.fromSeats) || 0 : fallbackPassengerSeats;
+      if (reqObj.legs.includes('TO') && nextToSeats < toList.length) nextToSeats = toList.length;
+      if (reqObj.legs.includes('FROM') && nextFromSeats < fromList.length) nextFromSeats = fromList.length;
+      const nextMaxSeats = Math.max(nextToSeats, nextFromSeats);
+
+      let nextDirection = prevDrvSidecar?.drivingToFrom || carpoolDrv?.drivingToFrom || 'To and From';
+      const normDir = normalizeAuditDrivingDirection(nextDirection);
+      if (normDir === 'To Only' && reqObj.legs.includes('FROM')) nextDirection = 'To and From';
+      else if (normDir === 'From Only' && reqObj.legs.includes('TO')) nextDirection = 'To and From';
+      else if (normDir === 'Not Driving' || !normDir) {
+        if (reqObj.legs.includes('TO') && reqObj.legs.includes('FROM')) nextDirection = 'To and From';
+        else if (reqObj.legs.includes('TO')) nextDirection = 'To Only';
+        else nextDirection = 'From Only';
+      }
+
+      const shortNote = String(prevDrvSidecar?.shortNote || '').trim();
+      const updatedComment = formatDriverSelfServiceComment({
+        toRiders: toList.map((r) => r.name),
+        fromRiders: fromList.map((r) => r.name),
+        toSeats: nextToSeats,
+        fromSeats: nextFromSeats,
+        drivingToFrom: nextDirection,
+        shortNote,
+      });
+
+      if (updatedComment.length > 100) {
+        return res.status(400).json({
+          error: `Adding ${scoutDisplay} would generate a ${updatedComment.length}-character comment (TroopWebHost max is 100). Open Manage My Car or Coordinator to shorten the note.`,
+        });
+      }
+
+      getTroopWebHostConfig();
+      twhResult = await updateEventDriverInTWH({
+        eventId,
+        driverName: canonicalDriverName,
+        updatedComment,
+        passengerSeats: nextMaxSeats,
+        drivingToFrom: toTwhDrivingDirection(nextDirection),
+        isDriver: true,
+        attending: 'Y',
+        baselineComment: prevDrvSidecar?.twhComment ?? carpoolDrv?.comment,
+        force: true,
+      });
+
+      if (existingSidecarKey && existingSidecarKey !== canonicalDriverKey) {
+        delete driversSidecar[existingSidecarKey];
+      }
+      driversSidecar[canonicalDriverKey] = {
+        ...(prevDrvSidecar || {}),
+        driverId: canonicalDriverKey,
+        twhMemberId: driverRoster?.twhMemberId || carpoolDrv?.twhMemberId || prevDrvSidecar?.twhMemberId || null,
+        userId: driverRoster?.userId || carpoolDrv?.userId || prevDrvSidecar?.userId || null,
+        driverName: canonicalDriverName,
+        attending: 'Y',
+        drivingToFrom: nextDirection,
+        passengerSeats: nextMaxSeats,
+        toSeats: nextToSeats,
+        fromSeats: nextFromSeats,
+        toRiderIds: toList.map((r) => r.id).filter(Boolean),
+        fromRiderIds: fromList.map((r) => r.id).filter(Boolean),
+        toRiders: toList.map((r) => r.name),
+        fromRiders: fromList.map((r) => r.name),
+        twhComment: updatedComment,
+        updatedAt: nowIso,
+        updatedBy: {
+          userId: user.userId || null,
+          memberId: canonicalDriverKey,
+          name: actorDisplay,
+          role: user.primaryRole?.label || 'Driver',
+        },
+      };
+
+      const changeAudit = buildDriverAuditChangeEntry({
+        eventId,
+        actor: user,
+        driverId: canonicalDriverKey,
+        driverName: canonicalDriverName,
+        before: {
+          comment: prevDrvSidecar?.twhComment ?? carpoolDrv?.comment ?? '',
+          seats: fallbackPassengerSeats,
+          drivingToFrom: prevDrvSidecar?.drivingToFrom ?? carpoolDrv?.drivingToFrom,
+        },
+        after: {
+          comment: updatedComment,
+          seats: nextMaxSeats,
+          drivingToFrom: nextDirection,
+        },
+        source: isDriverOwner ? 'driver_self_service' : 'coordinator',
+      });
+      storage.appendAuditEntry(eventId, changeAudit).catch(() => {});
+    }
+
+    requests[reqIndex] = {
+      ...reqObj,
+      status: action === 'cancel' ? 'cancelled' : (action === 'decline' ? 'declined' : 'accepted'),
+      resolvedAt: nowIso,
+      updatedAt: nowIso,
+      resolvedBy: { userId: user.userId || null, name: actorDisplay },
+      responseNote,
+    };
+
+    await storage.saveEventState(eventId, {
+      ...prevState,
+      eventId: String(eventId),
+      updatedAt: nowIso,
+      drivers: driversSidecar,
+      seatRequests: requests,
+    });
+    if (action === 'accept') {
+      cache.carpoolByEventId.delete(String(eventId));
+    }
+
+    await storage.appendAuditEntry(eventId, {
+      eventId: String(eventId),
+      entryType: 'seat_request',
+      action: action === 'cancel' ? 'cancelled' : (action === 'decline' ? 'declined' : 'accepted'),
+      timestamp: nowIso,
+      actor: {
+        userId: user.userId || null,
+        displayName: actorDisplay,
+      },
+      scout: {
+        memberId: reqObj.scoutMemberId,
+        name: reqObj.scoutName,
+        displayName: scoutDisplay,
+      },
+      driver: {
+        driverId: reqObj.driverKey,
+        name: reqObj.driverName,
+        displayName: driverDisplay,
+      },
+      legs: reqObj.legs,
+      responseNote,
+      summary: action === 'cancel'
+        ? `${actorDisplay} cancelled seat request for ${scoutDisplay} with ${driverDisplay}`
+        : `${actorDisplay} ${action === 'accept' ? 'accepted' : 'declined'} seat request for ${scoutDisplay} (${legsLabel})`,
+    }).catch(() => {});
+
+    // Best-effort status email to requester on accept or decline
+    if ((action === 'accept' || action === 'decline') && reqObj.requestedByEmail) {
+      const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+      const branding = getAppBranding(appSettings);
+      const evTitle = (Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId))?.title : '')
+        || `Event #${eventId}`;
+      const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
+      const carpoolUrl = `${appBaseUrl}/carpool.html?id=${encodeURIComponent(eventId)}`;
+      const verb = action === 'accept' ? 'accepted' : 'declined';
+      await notifier.sendEmail({
+        to: reqObj.requestedByEmail,
+        subject: `[${branding.displayName}] Seat Request ${action === 'accept' ? 'Accepted' : 'Update'}: ${scoutDisplay} — ${evTitle}`,
+        text: [
+          `${driverDisplay} ${verb} your carpool seat request for ${scoutDisplay} (${legsLabel}) on ${evTitle}.`,
+          ...(responseNote ? [`Note: ${responseNote}`] : []),
+          '',
+          `View Event Carpool: ${carpoolUrl}`,
+        ].join('\n'),
+        html: `
+          <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
+            <p><strong>${escapeHtml(driverDisplay)}</strong> ${verb} your carpool seat request for <strong>${escapeHtml(scoutDisplay)}</strong> (${escapeHtml(legsLabel)}) on <strong>${escapeHtml(evTitle)}</strong>.</p>
+            ${responseNote ? `<p><strong>Note:</strong> ${escapeHtml(responseNote)}</p>` : ''}
+            <p><a href="${escapeHtml(carpoolUrl)}">View Event Carpool &rarr;</a></p>
+          </div>
+        `.trim(),
+        threadKey: `event-${eventId}`,
+        threadTopic: `${branding.displayName} — ${evTitle}`,
+      }).catch(() => null);
+    }
+
+    return res.status(200).json({
+      ok: true,
+      eventId: String(eventId),
+      request: requests[reqIndex],
+      ...(twhResult ? { twh: twhResult } : {}),
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to resolve seat request.' });
   }
 });
 
@@ -11599,12 +13387,18 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     await Promise.all(
       carpoolEvents
         .filter((ev) => sidecarIds.has(String(ev.id)))
-        .slice(0, 20)
         .map(async (ev) => {
           const st = await storage.getEventState(ev.id).catch(() => null);
           if (st) stateByEventId.set(String(ev.id), st);
         }),
     );
+
+    let hasTwhConfig = false;
+    try {
+      getTroopWebHostConfig();
+      hasTwhConfig = true;
+    } catch {}
+    let coldHydrateCount = 0;
 
     const notifications = [];
     // Tier 1 (Sticky / Non-dismissable compliance & missing contact notifications)
@@ -11733,8 +13527,13 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       const mySidecar = findDriverSidecar(sidecarState, selfRoster);
       const myCachedDriver = cachedCarpool?.drivers?.find((d) => matchesMemberIdentity(d, selfRoster)) || null;
       const isDrivingEv = Boolean(
-        (mySidecar && !/^not\s*driving$/i.test(mySidecar.drivingToFrom || '') && Number(mySidecar.passengerSeats) > 0)
-        || (myCachedDriver && Number(myCachedDriver.seats) > 0 && myCachedDriver.attending === 'Y'),
+        mySidecar
+          ? (
+            !/^not\s*driving$/i.test(mySidecar.drivingToFrom || '')
+            && String(mySidecar.attending || '').toUpperCase() !== 'N'
+            && Number(mySidecar.passengerSeats) > 0
+          )
+          : (myCachedDriver && Number(myCachedDriver.seats) > 0 && myCachedDriver.attending === 'Y'),
       );
       if (isDrivingEv && !drivingFirstEvent) {
         drivingFirstEvent = { ...ev, isDriving: true, isSignedUp: true, logistics: evLogistics };
@@ -11742,6 +13541,36 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
 
       // Check scout assignments across cached carpool drivers + ID-keyed/legacy sidecar drivers
       const candidateDrivers = [];
+      const assignedScoutKeys = new Set();
+      const mergeRiderArrays = (baseArr, extraArr) => {
+        const out = [...(Array.isArray(baseArr) ? baseArr : [])];
+        for (const item of (Array.isArray(extraArr) ? extraArr : [])) {
+          if (!item) continue;
+          const dup = out.some((x) => (
+            matchesMemberIdentity(x, item)
+            || (x?.name && item?.name && areExactSamePersonName(x.name, item.name))
+          ));
+          if (!dup) out.push(item);
+        }
+        return out;
+      };
+      const normalizeCachedRiders = (driverObj, primaryKey, fallbackKey) => {
+        const rawCombined = [
+          ...(Array.isArray(driverObj?.[primaryKey]) ? driverObj[primaryKey] : []),
+          ...(Array.isArray(driverObj?.[fallbackKey]) ? driverObj[fallbackKey] : []),
+        ];
+        const converted = rawCombined
+          .filter((r) => !(typeof r === 'object' && r?.type && r.type !== 'scout'))
+          .map((r) => (typeof r === 'string'
+            ? { name: r }
+            : {
+              memberId: r?.memberId || null,
+              twhMemberId: r?.twhMemberId || null,
+              name: r?.originalName || r?.name || '',
+            }))
+          .filter((r) => Boolean(r.memberId || r.twhMemberId || r.name));
+        return mergeRiderArrays([], converted);
+      };
       if (Array.isArray(cachedCarpool?.drivers)) {
         for (const d of cachedCarpool.drivers) {
           candidateDrivers.push({
@@ -11750,18 +13579,16 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
             userId: d.userId || null,
             name: d.name,
             phone: cleanAndDedupePhones(d.cellPhone || d.phone || ''),
-            toRiders: (d.claimedScoutsTo || []).map((r) => (typeof r === 'string'
-              ? { name: r }
-              : { memberId: r?.memberId || null, twhMemberId: r?.twhMemberId || null, name: r?.originalName || r?.name || '' })),
-            fromRiders: (d.claimedScoutsFrom || []).map((r) => (typeof r === 'string'
-              ? { name: r }
-              : { memberId: r?.memberId || null, twhMemberId: r?.twhMemberId || null, name: r?.originalName || r?.name || '' })),
+            toRiders: normalizeCachedRiders(d, 'claimedRidersTo', 'claimedScoutsTo'),
+            fromRiders: normalizeCachedRiders(d, 'claimedRidersFrom', 'claimedScoutsFrom'),
           });
         }
       }
       if (sidecarState?.drivers && typeof sidecarState.drivers === 'object') {
         for (const [dKey, dSide] of Object.entries(sidecarState.drivers)) {
           if (!dSide || typeof dSide !== 'object') continue;
+          const isSideNotDriving = String(dSide.attending || '').toUpperCase() === 'N'
+            || /^not\s*driving$/i.test(String(dSide.drivingToFrom || '').trim());
           const sideDriverId = dSide.twhMemberId || dSide.driverId || (isCanonicalMemberIdString(dKey) ? dKey : '');
           const sideRosterDrv = sideDriverId ? resolveRosterMemberByIdentity(rosterSummary, sideDriverId) : null;
           const sideDriverName = dSide.driverName || sideRosterDrv?.name || (!isCanonicalMemberIdString(dKey) ? dKey : '');
@@ -11771,7 +13598,6 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
             userId: dSide.userId || dSide.updatedBy?.userId || sideRosterDrv?.userId || null,
             name: sideDriverName,
           };
-          if (candidateDrivers.some((x) => matchesMemberIdentity(x, sideDriverRef))) continue;
           const collectSideRiders = (idArr, nameArr) => {
             const out = [];
             const seenR = new Set();
@@ -11791,6 +13617,24 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
             }
             return out;
           };
+          const existingCand = candidateDrivers.find((x) => matchesMemberIdentity(x, sideDriverRef));
+          if (existingCand) {
+            if (isSideNotDriving) {
+              existingCand.toRiders = [];
+              existingCand.fromRiders = [];
+            } else {
+              existingCand.toRiders = mergeRiderArrays(
+                existingCand.toRiders,
+                collectSideRiders(dSide.toRiderIds, dSide.toRiders),
+              );
+              existingCand.fromRiders = mergeRiderArrays(
+                existingCand.fromRiders,
+                collectSideRiders(dSide.fromRiderIds, dSide.fromRiders),
+              );
+            }
+            continue;
+          }
+          if (isSideNotDriving) continue;
           candidateDrivers.push({
             memberId: sideDriverRef.memberId,
             twhMemberId: sideDriverRef.twhMemberId,
@@ -11838,9 +13682,12 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           if (!signedUpFirstEvent) {
             signedUpFirstEvent = { ...ev, isDriving: false, isSignedUp: true, logistics: evLogistics };
           }
-          if (isSelfDriver) continue;
           const scoutRec = familyRecords.find((f) => matchesMemberIdentity(f, riderRoster || rItem));
           const rIdKey = scoutRec?.twhMemberId || scoutRec?.memberId || riderRoster?.twhMemberId || riderRoster?.memberId || normalizeFullName(scoutRec?.name || resolvedRName);
+          for (const k of [rIdKey, scoutRec?.twhMemberId, scoutRec?.memberId, riderRoster?.twhMemberId, riderRoster?.memberId, rCanonKey, scoutRec?.name ? getCanonicalPersonKey(scoutRec.name) : '']) {
+            if (k) assignedScoutKeys.add(String(k).toLowerCase());
+          }
+          if (isSelfDriver) continue;
           const hasVenmo = Boolean(drvProf.venmoShareConsent && drvProf.venmoHandle);
           const notifKey = hasVenmo ? `venmo:${evId}:${drvIdKey}:${rIdKey}` : `ride:${evId}:${drvIdKey}:${rIdKey}`;
           const legacyDrvKey = normalizeFullName(resolvedDrvName);
@@ -11886,6 +13733,139 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
             detail: detailParts.length ? `${detailParts.join(' • ')}.` : '',
           });
         }
+      }
+
+      // Prompt non-driving / unanswered attending scouts to specify Own Ride vs Needs Carpool
+      const cachedForm = cachedEventForms.get(evId);
+      const cachedPartObj = !cachedForm ? cache.participationByEventId.get(evId) : null;
+      const cachedParticipation = cachedForm?.html
+        ? parseTwhEventFormParticipationMap(cachedForm.html)
+        : (cachedPartObj?.map ? new Map(Object.entries(cachedPartObj.map)) : null);
+      const formFetchedAt = cachedForm?.fetchedAt ?? (cachedPartObj?.fetchedAt ?? null);
+      let hydratedCarpoolForEv = cachedCarpool;
+      let hydrationAttemptedForEv = Boolean(cachedCarpool);
+      let didColdHydrate = false;
+      for (const scoutRec of familyRecords.filter((f) => !f.isAdult)) {
+        const sCanonical = scoutRec.twhMemberId || scoutRec.memberId || normalizeFullName(scoutRec.name);
+        const sCanonKey = getCanonicalPersonKey(scoutRec.name);
+        if (!sCanonical) continue;
+        if (
+          assignedScoutKeys.has(String(sCanonical).toLowerCase())
+          || (scoutRec.twhMemberId && assignedScoutKeys.has(String(scoutRec.twhMemberId).toLowerCase()))
+          || (scoutRec.memberId && assignedScoutKeys.has(String(scoutRec.memberId).toLowerCase()))
+          || (sCanonKey && assignedScoutKeys.has(String(sCanonKey).toLowerCase()))
+        ) {
+          continue;
+        }
+
+        const famAttEntry = findFamilyAttendanceEntry(sidecarState?.familyAttendance, scoutRec);
+        const famAttVal = ['Y', 'N', '?'].includes(famAttEntry?.attending) ? famAttEntry.attending : '';
+        const famAttMs = famAttEntry?.updatedAt ? Date.parse(famAttEntry.updatedAt) : NaN;
+        let formAttVal = '';
+        if (cachedParticipation && scoutRec.name) {
+          for (const v of getNameVariations(scoutRec.name)) {
+            if (cachedParticipation.has(v)) {
+              formAttVal = cachedParticipation.get(v);
+              break;
+            }
+          }
+        }
+        const scoutRow = (hydratedCarpoolForEv?.scouts || []).find((cs) => matchesMemberIdentity(cs, scoutRec)) || null;
+        let resolvedAtt = '';
+        if (famAttVal && Number.isFinite(famAttMs) && (!Number.isFinite(formFetchedAt) || famAttMs > formFetchedAt)) {
+          resolvedAtt = famAttVal;
+        } else if (formAttVal) {
+          resolvedAtt = formAttVal;
+        } else if (scoutRow) {
+          resolvedAtt = scoutRow.attending === 'N' ? 'N' : 'Y';
+        } else {
+          resolvedAtt = famAttVal || '?';
+        }
+        if (resolvedAtt !== 'Y') continue;
+
+        const existingTravel = findScoutTravelEntry(sidecarState?.scoutTravel, scoutRec);
+        if (existingTravel && (normalizeLegTravelPlan(existingTravel.toPlan) || normalizeLegTravelPlan(existingTravel.fromPlan))) {
+          continue;
+        }
+
+        if (!hydratedCarpoolForEv && !hydrationAttemptedForEv && hasTwhConfig && !isTestEnvironment && coldHydrateCount < 3) {
+          hydrationAttemptedForEv = true;
+          coldHydrateCount += 1;
+          hydratedCarpoolForEv = await fetchEventCarpoolDetails({
+            eventId: evId,
+            forceRefresh: false,
+            skipTraining: true,
+            includeDetails: false,
+            prefetchedEventState: sidecarState,
+            prefetchedAppSettings: appSettings,
+          }).catch(() => null);
+          didColdHydrate = Boolean(hydratedCarpoolForEv);
+        }
+        if (didColdHydrate && Array.isArray(hydratedCarpoolForEv?.drivers)) {
+          const matchedInHydrated = hydratedCarpoolForEv.drivers.some((hd) => {
+            const claimed = [
+              ...(hd.claimedRidersTo || []),
+              ...(hd.claimedScoutsTo || []),
+              ...(hd.claimedRidersFrom || []),
+              ...(hd.claimedScoutsFrom || []),
+            ].filter(Boolean);
+            return claimed.some((r) => {
+              const rObj = typeof r === 'string' ? { name: r } : r;
+              const rNm = rObj?.originalName || rObj?.name || '';
+              const rCk = getCanonicalPersonKey(rNm);
+              return matchesMemberIdentity(scoutRec, rObj) || (sCanonKey && rCk && sCanonKey === rCk);
+            });
+          });
+          if (matchedInHydrated) {
+            for (const k of [sCanonical, scoutRec.twhMemberId, scoutRec.memberId, sCanonKey]) {
+              if (k) assignedScoutKeys.add(String(k).toLowerCase());
+            }
+            continue;
+          }
+        } else if (isDrivingEv) {
+          // Avoid emitting speculative travel_plan alerts for a driving parent when TWH carpool hydration is unavailable
+          continue;
+        }
+
+        notifications.push({
+          id: `travel-plan:${evId}:${sCanonical}`,
+          tier: 2,
+          dismissable: false,
+          type: 'travel_plan',
+          severity: 'warning',
+          category: 'Travel Plan',
+          eventId: evId,
+          eventTitle: ev.title,
+          scoutMemberId: sCanonical,
+          scoutName: scoutRec.displayName,
+          title: `🎒 Travel plan needed for ${scoutRec.displayName} (${ev.title})`,
+          detail: `Let coordinators know if ${scoutRec.displayName} needs carpool or has their own ride.`,
+          actionLabel: 'Set travel plan',
+          actionHref: `/carpool.html?id=${encodeURIComponent(evId)}&travelFor=${encodeURIComponent(sCanonical)}`,
+        });
+      }
+
+      // Notify driver about pending seat requests awaiting confirmation
+      const pendingDriverReqs = getPendingSeatRequestsForDriver(sidecarState?.seatRequests, selfRoster);
+      for (const reqItem of pendingDriverReqs) {
+        const sDisp = toDisplayName(reqItem.scoutName) || 'Scout';
+        const rDisp = reqItem.requestedByName || 'Parent';
+        const legsText = (reqItem.legs || []).join(' & ') || 'TO & FROM';
+        notifications.push({
+          id: `seat-req:${evId}:${reqItem.id}`,
+          tier: 2,
+          dismissable: false,
+          type: 'seat_request',
+          severity: 'info',
+          category: 'Seat Request',
+          eventId: evId,
+          eventTitle: ev.title,
+          requestId: reqItem.id,
+          title: `🔔 Seat request for ${sDisp} (${ev.title})`,
+          detail: `${rDisp} requested ${legsText}${reqItem.note ? ` — "${reqItem.note}"` : ''}.`,
+          actionLabel: 'Review in My Car',
+          actionHref: `/driver.html?id=${encodeURIComponent(evId)}`,
+        });
       }
     }
 
@@ -12631,17 +14611,55 @@ app.get('/api/events/:id/audit', requireCoordinatorAuth, async (req, res) => {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
   }
   try {
-    const entries = await storage.getAuditEntries(eventId, {
-      entryType: req.query.entryType || undefined,
-      driverName: req.query.driverName || undefined,
-      actorUserId: req.query.actorUserId || undefined,
-      limit: req.query.limit ? parseInt(req.query.limit, 10) : undefined,
-    });
+    const rawEntries = await storage.getAuditEntries(eventId);
+    const fullTimeline = enrichEventAuditTimeline(rawEntries);
+    const effectiveEntries = fullTimeline.filter((e) => !e.isUnchanged);
+    const latestEffective = effectiveEntries.length > 0 ? effectiveEntries[effectiveEntries.length - 1] : null;
+    const lastEdit = latestEffective
+      ? {
+          timestamp: latestEffective.timestamp || null,
+          summary: latestEffective.summary || '',
+          actorLabel: latestEffective.actorLabel || '',
+          where: latestEffective.where || '',
+          sourceBucket: latestEffective.sourceBucket || 'app',
+          entryType: latestEffective.entryType || 'change',
+          effectiveReason: latestEffective.effectiveReason || null,
+        }
+      : null;
+
+    let filtered = fullTimeline;
+    if (req.query.entryType) {
+      const t = String(req.query.entryType).trim();
+      filtered = filtered.filter((e) => e.entryType === t);
+    }
+    if (req.query.driverName) {
+      const targetKey = normalizeAuditDriverKey(req.query.driverName);
+      filtered = filtered.filter((e) => {
+        if (e.driver?.name && normalizeAuditDriverKey(e.driver.name) === targetKey) return true;
+        if (Array.isArray(e.diff?.details) && e.diff.details.some((d) => d.driverKey === targetKey)) return true;
+        return false;
+      });
+    }
+    if (req.query.actorUserId) {
+      const uid = String(req.query.actorUserId).trim().toLowerCase();
+      filtered = filtered.filter((e) => String(e.actor?.userId || '').trim().toLowerCase() === uid);
+    }
+    if (req.query.limit) {
+      const lim = parseInt(req.query.limit, 10);
+      if (Number.isFinite(lim) && lim > 0 && filtered.length > lim) {
+        filtered = filtered.slice(-lim);
+      }
+    }
+
     return res.json({
       eventId,
       auditFile: storage.getAuditPath(eventId),
-      count: entries.length,
-      entries,
+      count: filtered.length,
+      totalCount: fullTimeline.length,
+      effectiveChangeCount: effectiveEntries.length,
+      unchangedCount: fullTimeline.length - effectiveEntries.length,
+      lastEdit,
+      entries: filtered,
     });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to read event audit log.' });
@@ -12743,6 +14761,10 @@ export {
   resolveUserCapabilities,
   buildDriverAuditChangeEntry,
   maybeRecordEventStateSnapshot,
+  enrichEventAuditTimeline,
+  diffNormalizedDriverStates,
+  normalizeAuditDrivingDirection,
+  normalizeTwhTotalSeatsToPassengerSeats,
   parseDriverComments,
   getRosterData,
   getAdultTrainingData,
@@ -12770,6 +14792,10 @@ export {
   saveAppSettings,
   resetAppSettingsCache,
   getAppBranding,
+  isProductionRuntime,
+  normalizeHostValue,
+  parseSubdomainRedirectRules,
+  resolveCanonicalRedirect,
   evaluateMemberCompliance,
   DEFAULT_FAQS,
   normalizeEventLogistics,
@@ -12779,6 +14805,11 @@ export {
   readMemberProfiles,
   getMemberProfileEntry,
   updateMemberProfileEntry,
+  applyScoutTravelAndComputeStats,
+  buildDefaultTravelPlanView,
+  findScoutTravelEntry,
+  getPendingSeatRequestsForScout,
+  getPendingSeatRequestsForDriver,
   getTwhMemberIdMap,
   buildCanonicalMemberId,
   attachTwhMemberIdsToRosterSummary,

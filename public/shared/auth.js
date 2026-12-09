@@ -5,6 +5,8 @@
 (function (global) {
   let currentUser = null;
   let currentBranding = { displayName: 'Troop Data', shortName: 'Troop Data', organizationName: '' };
+  let currentClientConfig = { autoRefreshMinutes: 5 };
+  let activeAutoRefreshCtrl = null;
   let readyPromise = null;
   let activeSyncCount = 0;
   let syncHideTimer = null;
@@ -84,7 +86,29 @@
     const { state, message } = lastSyncState;
 
     pill.setAttribute('data-state', state || 'idle');
-    pill.title = message || '';
+    const isClickable = Boolean(activeAutoRefreshCtrl);
+    pill.classList.toggle('clickable', isClickable);
+    if (isClickable) {
+      pill.setAttribute('role', 'button');
+      pill.setAttribute('tabindex', '0');
+      pill.title = message ? `${message} (Click to check for updates)` : 'Click to check for updates';
+      if (pill.getAttribute('data-refresh-bound') !== '1') {
+        pill.setAttribute('data-refresh-bound', '1');
+        pill.addEventListener('click', () => {
+          if (activeAutoRefreshCtrl) activeAutoRefreshCtrl.trigger();
+        });
+        pill.addEventListener('keydown', (e) => {
+          if ((e.key === 'Enter' || e.key === ' ') && activeAutoRefreshCtrl) {
+            e.preventDefault();
+            activeAutoRefreshCtrl.trigger();
+          }
+        });
+      }
+    } else {
+      pill.setAttribute('role', 'status');
+      pill.removeAttribute('tabindex');
+      pill.title = message || '';
+    }
 
     if (state === 'syncing') {
       if (iconEl) iconEl.textContent = '↻';
@@ -128,6 +152,9 @@
     try {
       const result = await asyncFn();
       activeSyncCount = Math.max(0, activeSyncCount - 1);
+      if (activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.markFresh === 'function') {
+        activeAutoRefreshCtrl.markFresh();
+      }
       if (activeSyncCount === 0) {
         const changed = result && typeof result === 'object' && result.updated === true;
         setSyncState(changed ? 'updated' : 'fresh', changed ? 'Updated' : 'Up to date', 3500);
@@ -375,6 +402,12 @@
       if (!res.ok) return null;
       const data = await res.json();
       currentUser = data.user || null;
+      if (data.clientConfig && typeof data.clientConfig === 'object') {
+        const rawMins = Number(data.clientConfig.autoRefreshMinutes);
+        if (Number.isFinite(rawMins)) {
+          currentClientConfig.autoRefreshMinutes = Math.min(120, Math.max(0, Math.round(rawMins)));
+        }
+      }
       if (data.branding && typeof data.branding === 'object') {
         currentBranding = data.branding;
         if (currentBranding.displayName && document.title) {
@@ -574,15 +607,116 @@
     });
   }
 
+  function registerAutoRefresh(options = {}) {
+    if (activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.cleanup === 'function') {
+      activeAutoRefreshCtrl.cleanup();
+      activeAutoRefreshCtrl = null;
+    }
+
+    const label = options.label || 'Checking…';
+    const refresh = options.refresh;
+    const isBusy = typeof options.isBusy === 'function' ? options.isBusy : null;
+    const intervalCheckMs = Math.max(15000, Number(options.intervalCheckMs) || 60000);
+
+    let lastFreshAt = Date.now();
+    let lastAttemptAt = 0;
+    let inFlight = false;
+
+    const isUserInteracting = () => {
+      try {
+        if (document.querySelector('.troop-modal-backdrop.open')) return true;
+        const el = document.activeElement;
+        if (el && el !== document.body) {
+          const tag = String(el.tagName || '').toUpperCase();
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable) {
+            return true;
+          }
+        }
+      } catch {}
+      return false;
+    };
+
+    const triggerRefresh = async ({ reason = 'auto', force = false } = {}) => {
+      if (inFlight || typeof refresh !== 'function') return false;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+      if (!force) {
+        const mins = Number(currentClientConfig?.autoRefreshMinutes ?? 5);
+        if (!Number.isFinite(mins) || mins <= 0) return false;
+        const now = Date.now();
+        if (now - lastFreshAt < mins * 60 * 1000) return false;
+        if (now - lastAttemptAt < 2500) return false;
+        if (isUserInteracting()) return false;
+      }
+      if (isBusy && isBusy()) return false;
+
+      inFlight = true;
+      lastAttemptAt = Date.now();
+      try {
+        const result = await trackSync(label, () => refresh({ reason, silent: !force }));
+        lastFreshAt = Date.now();
+        return result;
+      } catch (err) {
+        console.warn('[AutoRefresh] Background check failed:', err?.message || err);
+        return false;
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        triggerRefresh({ reason: 'visibility' });
+      }
+    };
+    const onPageShow = (e) => {
+      if (e.persisted) {
+        triggerRefresh({ reason: 'pageshow' });
+      }
+    };
+    const onFocus = () => {
+      triggerRefresh({ reason: 'focus' });
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('focus', onFocus);
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        triggerRefresh({ reason: 'interval' });
+      }
+    }, intervalCheckMs);
+
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('focus', onFocus);
+      clearInterval(intervalId);
+    };
+
+    activeAutoRefreshCtrl = {
+      markFresh: () => { lastFreshAt = Date.now(); },
+      trigger: () => triggerRefresh({ reason: 'manual', force: true }),
+      cleanup,
+    };
+    applySyncPillDOM();
+
+    return {
+      markFresh: activeAutoRefreshCtrl.markFresh,
+      trigger: activeAutoRefreshCtrl.trigger,
+    };
+  }
+
   global.TroopAuth = {
     ready,
     getUser: () => currentUser,
     getBranding: () => currentBranding,
+    getClientConfig: () => ({ ...currentClientConfig }),
     apiFetch,
     logout,
     redirectToLogin,
     setSyncState,
     trackSync,
+    registerAutoRefresh,
     initInfoTooltips,
   };
 

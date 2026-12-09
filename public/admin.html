@@ -494,10 +494,26 @@
 
               <div class="troop-field">
                 <div class="troop-label-row">
-                  <label class="troop-label" for="settingPublicBaseUrl">Public App URL (Links &amp; Emails)</label>
+                  <span class="troop-info-wrap">
+                    <label class="troop-label troop-info-label" for="settingPublicBaseUrl">Public App URL (Links &amp; Emails)</label>
+                    <button type="button" class="troop-info-btn" aria-label="More info about Public App URL" aria-expanded="false" aria-controls="tipPublicBaseUrl" aria-describedby="tipPublicBaseUrl">i</button>
+                    <div id="tipPublicBaseUrl" class="troop-tooltip" role="tooltip">Primary public URL used in email links and notifications. In production, visitors arriving via alternate domains or subdomains automatically 302 redirect here (local dev never redirects).</div>
+                  </span>
                   <span class="troop-default-hint">Optional HTTPS URL</span>
                 </div>
-                <input type="url" id="settingPublicBaseUrl" class="troop-input" maxlength="300" placeholder="https://your-troop-app.example.com">
+                <input type="url" id="settingPublicBaseUrl" class="troop-input" maxlength="300" placeholder="https://app.yourtroop.org">
+              </div>
+
+              <div class="troop-field">
+                <div class="troop-label-row">
+                  <span class="troop-info-wrap">
+                    <label class="troop-label troop-info-label" for="settingSubdomainRedirects">Subdomain Redirects (Optional, Prod Only)</label>
+                    <button type="button" class="troop-info-btn" aria-label="More info about Subdomain Redirects" aria-expanded="false" aria-controls="tipSubdomainRedirects" aria-describedby="tipSubdomainRedirects">i</button>
+                    <div id="tipSubdomainRedirects" class="troop-tooltip" role="tooltip">Leave blank to redirect all alternate domains and subdomains straight to your Public App URL (preserving paths). Or enter one host=/path rule per line (for example, carpool.yourtroop.org=/events.html or shorthand carpool=/events.html) to send a subdomain&apos;s root / to a specific page in production.</div>
+                  </span>
+                  <span class="troop-default-hint">Default: Blank (all alternate hosts → Public App URL)</span>
+                </div>
+                <textarea id="settingSubdomainRedirects" class="troop-input" rows="2" maxlength="1000" placeholder="carpool.yourtroop.org=/events.html"></textarea>
               </div>
 
               <div class="troop-field">
@@ -873,6 +889,18 @@
               <div class="troop-field">
                 <div class="troop-label-row">
                   <span class="troop-info-wrap">
+                    <label class="troop-label troop-info-label" for="settingClientAutoRefreshMinutes">Background Screen Auto-Refresh (Minutes)</label>
+                    <button type="button" class="troop-info-btn" aria-label="More info about Background Screen Auto-Refresh" aria-expanded="false" aria-controls="tipClientAutoRefreshMinutes" aria-describedby="tipClientAutoRefreshMinutes">i</button>
+                    <div id="tipClientAutoRefreshMinutes" class="troop-tooltip" role="tooltip">Automatically checks stale PWA and open screens for updates in the background after this many minutes when returning to or viewing Home, Events, Carpool, or Coordinator (0–120 min; set 0 for manual refresh only).</div>
+                  </span>
+                  <span class="troop-default-hint">Default: 5 min (0 = manual only)</span>
+                </div>
+                <input type="number" id="settingClientAutoRefreshMinutes" class="troop-input" min="0" max="120" value="5" required>
+              </div>
+
+              <div class="troop-field">
+                <div class="troop-label-row">
+                  <span class="troop-info-wrap">
                     <label class="troop-label troop-info-label" for="settingEventsCacheTtlMinutes">Events Calendar Refresh Interval (Minutes)</label>
                     <button type="button" class="troop-info-btn" aria-label="More info about Events Calendar Refresh Interval" aria-expanded="false" aria-controls="tipEventsCacheTtlMinutes" aria-describedby="tipEventsCacheTtlMinutes">i</button>
                     <div id="tipEventsCacheTtlMinutes" class="troop-tooltip" role="tooltip">How long the cached upcoming events list is reused before fetching again from TroopWebHost (5–1440 min).</div>
@@ -1091,6 +1119,7 @@
         setVal('settingOrganizationName', settings.organizationName || '');
         setVal('settingAppName', settings.appName || '');
         setVal('settingPublicBaseUrl', settings.publicBaseUrl || '');
+        setVal('settingSubdomainRedirects', settings.subdomainRedirects || '');
         setVal('settingAnnualMedFormDeadline', settings.annualMedFormDeadline || '');
         setVal('settingDefaultGasCostPerMile', settings.defaultGasCostPerMile ?? 0.35);
         const cb = document.getElementById('settingEnableAutoReminderEmails');
@@ -1550,6 +1579,7 @@
           smtpUser: { isSaved: Boolean(savedUser), displayed: dispUser },
         };
 
+        setVal('settingClientAutoRefreshMinutes', settings.clientAutoRefreshMinutes ?? 5);
         setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
         setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
         setVal('settingAdultTrainingCacheTtlMinutes', settings.adultTrainingCacheTtlMinutes ?? 120);
@@ -1658,6 +1688,7 @@
               organizationName: document.getElementById('settingOrganizationName').value.trim(),
               appName: document.getElementById('settingAppName').value.trim(),
               publicBaseUrl: document.getElementById('settingPublicBaseUrl').value.trim(),
+              subdomainRedirects: document.getElementById('settingSubdomainRedirects').value.trim(),
               annualMedFormDeadline: document.getElementById('settingAnnualMedFormDeadline').value.trim(),
               defaultGasCostPerMile: Number.isFinite(gasRateNum) ? gasRateNum : 0.35,
               enableAutoReminderEmails: Boolean(document.getElementById('settingEnableAutoReminderEmails')?.checked),
@@ -1668,6 +1699,7 @@
         if (sectionKey === 'advanced') {
           return {
             settings: {
+              clientAutoRefreshMinutes: Number(document.getElementById('settingClientAutoRefreshMinutes').value),
               eventsCacheTtlMinutes: Number(document.getElementById('settingEventsCacheTtlMinutes').value),
               rosterCacheTtlHours: Number(document.getElementById('settingRosterCacheTtlHours').value),
               adultTrainingCacheTtlMinutes: Number(document.getElementById('settingAdultTrainingCacheTtlMinutes').value),

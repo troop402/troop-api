@@ -23,16 +23,16 @@ The core vision established during early brainstorming:
       - Tools & Settings: `http://unraid:3080/admin.html`
       - FAQs: `http://unraid:3080/faq.html`
       - Living Style Guide: `http://unraid:3080/style-guide.html`
-    - **Live Google Cloud Run (Primary — outbound email enabled):**
-      - Home: `https://troop-api-1059716507952.us-west1.run.app/`
-      - Events: `https://troop-api-1059716507952.us-west1.run.app/events.html`
-      - My Car Wizard: `https://troop-api-1059716507952.us-west1.run.app/driver.html?id=:id`
-      - Coordinator: `https://troop-api-1059716507952.us-west1.run.app/coordinator.html?id=:id`
-      - Carpool View: `https://troop-api-1059716507952.us-west1.run.app/carpool.html?id=:id`
-      - Tools & Settings: `https://troop-api-1059716507952.us-west1.run.app/admin.html`
-      - FAQs: `https://troop-api-1059716507952.us-west1.run.app/faq.html`
-      - Living Style Guide: `https://troop-api-1059716507952.us-west1.run.app/style-guide.html`
-- **Alpha Framing:** The project is in active alpha development (`0.3.2-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
+    - **Live Google Cloud Run (Primary — outbound email enabled; `https://troop402.cloud.run` & `https://carpool.troop402.org` redirect here in production):**
+      - Home: `https://app.troop402.org/`
+      - Events: `https://app.troop402.org/events.html`
+      - My Car Wizard: `https://app.troop402.org/driver.html?id=:id`
+      - Coordinator: `https://app.troop402.org/coordinator.html?id=:id`
+      - Carpool View: `https://app.troop402.org/carpool.html?id=:id`
+      - Tools & Settings: `https://app.troop402.org/admin.html`
+      - FAQs: `https://app.troop402.org/faq.html`
+      - Living Style Guide: `https://app.troop402.org/style-guide.html`
+- **Alpha Framing:** The project is in active alpha development (`0.3.3-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
 
 ---
 
@@ -85,7 +85,7 @@ To prevent AI regressions while keeping CI fast and independent:
 * Solo development iterates directly on local `main` (no `dev/*` or `feat/*` branches by default unless requested); commits are pushed or PR'd only on explicit user instruction.
 * GitHub Actions (`.github/workflows/validate.yml`) runs on PRs and on pushes to `main`.
 * A GitHub branch ruleset protects `main`, requiring the `validate` check to pass before merging.
-* **Google Cloud Run** (`https://troop-api-1059716507952.us-west1.run.app`, `us-west1`) is the primary live deployment (where outbound SMTP/email works cleanly), built via Cloud Build from `Dockerfile` with `Min instances = 0` and `Max instances = 1` to stay in the Always Free tier while keeping in-memory OTP login codes on a single instance.
+* **Google Cloud Run** (`https://app.troop402.org` custom domain / `https://troop402.cloud.run` custom Cloud Run URL / `https://carpool.troop402.org` alias redirecting in prod, `us-west1`) is the primary live deployment (where outbound SMTP/email works cleanly), built via Cloud Build from `Dockerfile` with `Min instances = 0` and `Max instances = 1` to stay in the Always Free tier while keeping in-memory OTP login codes on a single instance.
 * Cloud Run pings `GET /healthz` to confirm the new container booted before routing live traffic.
 
 ---
@@ -97,13 +97,13 @@ To prevent architectural drift and regressions across sessions, the repository m
 * **`PROJECT_CONTEXT.md` (this file):** The historical memory of decisions, discoveries, architecture, and trade-offs.
 * **`PROJECT_CONTRACT.md`:** The plain-language, numbered contract specifying active behavioral promises and endpoint requirements.
 * **`openapi/openapi.yaml`:** Machine-readable API contract (OpenAPI 3.0), validated during CI via Redocly.
-* **Version Control Policy:** Milestone releases `v0.1.0-alpha` (pre-security baseline), `v0.2.0-alpha` (bidirectional website persistence and coordinator workflow), `v0.3.0-alpha` (4-capability auth, My Car wizard, Admin Console), `v0.3.1-alpha` (`.troop-*` white-label branding, Home Hub, FAQs, Compliance reminders, PR #40), and `v0.3.2-alpha` (ID-first member architecture, Form 127/110 `multipart/form-data` & `onLoad` gender rule fixes, atomic profile saves, alpha by-name API cleanup) are tagged on `main`. Solo development iterates directly on local `main` without creating `dev/*` or `feat/*` branches unless explicitly requested; the repository owner directs pushes, PRs, and version tags.
+* **Version Control Policy:** Milestone releases `v0.1.0-alpha` (pre-security baseline), `v0.2.0-alpha` (bidirectional website persistence and coordinator workflow), `v0.3.0-alpha` (4-capability auth, My Car wizard, Admin Console), `v0.3.1-alpha` (`.troop-*` white-label branding, Home Hub, FAQs, Compliance reminders, PR #40), `v0.3.2-alpha` (ID-first member architecture, Form 127/110 `multipart/form-data` & `onLoad` gender rule fixes, atomic profile saves, alpha by-name API cleanup), and `v0.3.3-alpha` (floating event audit history & normalized TWH snapshot diffing, non-driving parent 2-step travel wizard & open-seat requests, coordinator `Reply-To`, cache freshness & Home alert fixes, prod-only canonical/subdomain redirects, configurable PWA auto-refresh) are tagged on `main`. Solo development iterates directly on local `main` without creating `dev/*` or `feat/*` branches unless explicitly requested; the repository owner directs pushes, PRs, and version tags.
 
 ---
 
 ## 5. Current State & Roadmap
 
-### Current Status: `0.3.2-alpha` (`main` — PR for `v0.3.2-alpha`)
+### Current Status: `0.3.3-alpha` (`main` — release `v0.3.3-alpha`)
 * **4-Capability Global Auth & Persistent Cookie Sessions**:
   - Users log in at `/login` using **TroopWebHost credentials** (`POST /api/auth/login/twh`), **Phone + Family Selector** (`POST /api/auth/login/phone/start` + `/select`), **6-digit Email OTP**, or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`).
   - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are resolved dynamically from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster). Programmatic `x-troop-key` headers remain supported for read-only viewer endpoints (`COORDINATOR_PASSWORD` has been retired).
@@ -126,8 +126,8 @@ To prevent architectural drift and regressions across sessions, the repository m
   - Dispatches coordinator conflict emails, compliance/deadline reminder emails, and email login/setup codes via **Gmail / SMTP** (`nodemailer`) or **Resend HTTPS API**, gracefully falling back to in-app audit logs when unconfigured.
 * **Hosting & Environment**:
   - Target Troop: `https://www.troopwebhost.org/Troop402lafayette/` (Troop 402 Lafayette, CA).
-  - **Primary Live Deployment (Google Cloud Run, outbound email enabled):** `https://troop-api-1059716507952.us-west1.run.app`
-  - Test suite: **90/90** deterministic smoke & contract guardrail tests passing + Redocly OpenAPI lint + live TWH integration tests.
+  - **Primary Live Deployment (Google Cloud Run, outbound email enabled):** `https://app.troop402.org` (custom Cloud Run URL `https://troop402.cloud.run` and subdomain `https://carpool.troop402.org` redirect here in production)
+  - Test suite: **96/96** deterministic smoke & contract guardrail tests passing + Redocly OpenAPI lint + live TWH integration tests.
 
 
 ---

@@ -42,6 +42,20 @@ function parseEmailList(raw) {
     .filter((s) => s.includes('@'));
 }
 
+function dedupeEmailsPreserveOrder(list) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const email = String(item || '').trim();
+    if (!email || !email.includes('@')) continue;
+    const key = email.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(email);
+  }
+  return out;
+}
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
@@ -193,6 +207,11 @@ export function createNotifier(env = process.env, deps = {}) {
     ).trim();
 
     const coordinatorEmails = parseEmailList(env.NOTIFY_COORDINATOR_EMAILS || '');
+    const overrideCoordinatorEmails = parseEmailList(ov.coordinatorNotifyEmails || '');
+    const replyToEmails = dedupeEmailsPreserveOrder([
+      ...overrideCoordinatorEmails,
+      ...coordinatorEmails,
+    ]);
 
     return {
       appDisplayName,
@@ -207,6 +226,8 @@ export function createNotifier(env = process.env, deps = {}) {
       smtpPass,
       from,
       coordinatorEmails,
+      overrideCoordinatorEmails,
+      replyToEmails,
       envSecretIssues,
       envProvider,
       envEmailFrom,
@@ -231,10 +252,11 @@ export function createNotifier(env = process.env, deps = {}) {
 
   function getStatus(extraRecipients = []) {
     const cfg = resolveConfig();
-    const mergedRecipients = Array.from(new Set([
-      ...cfg.coordinatorEmails,
+    const mergedRecipients = dedupeEmailsPreserveOrder([
+      ...cfg.overrideCoordinatorEmails,
       ...normalizeEmailList(extraRecipients),
-    ]));
+      ...cfg.coordinatorEmails,
+    ]);
     return {
       provider: cfg.provider,
       emailEnabled: cfg.provider === 'resend' || cfg.provider === 'smtp',
@@ -243,6 +265,7 @@ export function createNotifier(env = process.env, deps = {}) {
         smtp: cfg.hasSmtp,
       },
       from: cfg.provider !== 'in-app' ? cfg.from : null,
+      replyTo: cfg.replyToEmails,
       smtpHost: cfg.provider === 'smtp' ? cfg.smtpHost : null,
       smtpPort: cfg.provider === 'smtp' ? cfg.smtpPort : null,
       smtpSecure: cfg.provider === 'smtp' ? cfg.smtpSecure : null,
@@ -254,6 +277,7 @@ export function createNotifier(env = process.env, deps = {}) {
       effective: {
         provider: cfg.provider,
         from: cfg.from,
+        replyTo: cfg.replyToEmails.join(', '),
         smtpHost: cfg.smtpHost,
         smtpPort: cfg.smtpPort,
         smtpSecure: cfg.smtpSecure ? 'true' : 'false',
@@ -275,9 +299,12 @@ export function createNotifier(env = process.env, deps = {}) {
     };
   }
 
-  async function sendEmail({ to, subject, text, html, threadKey, threadTopic }) {
+  async function sendEmail({ to, subject, text, html, threadKey, threadTopic, replyTo }) {
     const cfg = resolveConfig();
     const recipients = Array.isArray(to) ? to.filter((e) => e && e.includes('@')) : parseEmailList(to);
+    const effectiveReplyTo = replyTo !== undefined
+      ? dedupeEmailsPreserveOrder(normalizeEmailList(replyTo))
+      : cfg.replyToEmails;
     const thread = buildThreadHeaders({ threadKey, threadTopic, from: cfg.from });
 
     if (suppressLiveInTest) {
@@ -324,6 +351,7 @@ export function createNotifier(env = process.env, deps = {}) {
           body: JSON.stringify({
             from: cfg.from,
             to: recipients,
+            ...(effectiveReplyTo.length ? { reply_to: effectiveReplyTo } : {}),
             subject,
             text,
             html,
@@ -341,6 +369,7 @@ export function createNotifier(env = process.env, deps = {}) {
           delivered: true,
           messageId: data?.id || null,
           recipients,
+          replyTo: effectiveReplyTo,
         };
         return lastDelivery;
       }
@@ -362,6 +391,7 @@ export function createNotifier(env = process.env, deps = {}) {
       const info = await transporter.sendMail({
         from: cfg.from,
         to: recipients.join(', '),
+        ...(effectiveReplyTo.length ? { replyTo: effectiveReplyTo } : {}),
         subject,
         text,
         html,
@@ -378,6 +408,7 @@ export function createNotifier(env = process.env, deps = {}) {
         delivered: true,
         messageId: info?.messageId || null,
         recipients,
+        replyTo: effectiveReplyTo,
       };
       return lastDelivery;
     } catch (err) {

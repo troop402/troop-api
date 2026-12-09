@@ -339,6 +339,7 @@
 
       let currentUser = null;
       let homeData = null;
+      let homeAutoRefresh = null;
       let selectedProfileIdx = 0;
       let profileEditOpen = false;
       let profileEditorDirty = false;
@@ -449,13 +450,20 @@
               ? `<span class="troop-notif-row-desc">${n.detail ? ` — ${esc(n.detail)}` : ''}${inlineLink}</span>`
               : '';
           }
-          const actionsHtml = n.dismissable
-            ? `
+          let actionsHtml = '';
+          if (n.type === 'travel_plan' && n.eventId && n.scoutMemberId) {
+            actionsHtml = `
+              <div class="troop-notif-row-actions">
+                <button type="button" class="troop-notif-quick-btn" data-quick-own-ride-event="${esc(n.eventId)}" data-quick-own-ride-member="${esc(n.scoutMemberId)}" data-quick-own-ride-id="${esc(n.id)}" data-quick-own-ride-scout="${esc(n.scoutName || 'Scout')}">🚗 Own ride</button>
+              </div>
+            `;
+          } else if (n.dismissable) {
+            actionsHtml = `
               <div class="troop-notif-row-actions">
                 <button type="button" class="troop-notif-dismiss" data-dismiss-notif="${esc(n.id)}" data-dismiss-summary="${esc(n.title)}">Dismiss</button>
               </div>
-            `
-            : '';
+            `;
+          }
           return `
             <div class="troop-notif-row ${esc(n.severity || 'info')}">
               <div class="troop-notif-row-main">
@@ -465,6 +473,61 @@
             </div>
           `;
         }).join('');
+
+        stripEl.querySelectorAll('[data-quick-own-ride-event]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const evId = btn.getAttribute('data-quick-own-ride-event');
+            const mId = btn.getAttribute('data-quick-own-ride-member');
+            const notifId = btn.getAttribute('data-quick-own-ride-id');
+            const scoutName = btn.getAttribute('data-quick-own-ride-scout') || 'Scout';
+            if (!evId || !mId) return;
+            btn.disabled = true;
+            btn.textContent = 'Saving…';
+            try {
+              const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(evId)}/scout-travel`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ memberId: mId, toPlan: 'own_ride', fromPlan: 'own_ride' }),
+              });
+              const data = await res.json().catch(() => ({}));
+              if (!res.ok) throw new Error(data.error || 'Could not save travel plan');
+              homeData.notifications = (homeData.notifications || []).filter((x) => x.id !== notifId);
+              try { localStorage.setItem(CACHE_KEY, JSON.stringify(homeData)); } catch {}
+              try {
+                const evCacheKey = `twh_event_carpool_${evId}`;
+                const rawEv = localStorage.getItem(evCacheKey);
+                if (rawEv) {
+                  const parsedEv = JSON.parse(rawEv);
+                  const tpObj = data.travelPlan || {
+                    answered: true,
+                    toPlan: 'own_ride',
+                    fromPlan: 'own_ride',
+                    ownRideTo: true,
+                    ownRideFrom: true,
+                    ownRideBoth: true,
+                    note: '',
+                  };
+                  const matchId = (row) => String(row?.twhMemberId || row?.memberId || '').toLowerCase() === String(mId).toLowerCase();
+                  if (Array.isArray(parsedEv?.data?.mySummary?.myFamily)) {
+                    parsedEv.data.mySummary.myFamily.forEach((m) => { if (matchId(m)) m.travelPlan = { ...tpObj }; });
+                  }
+                  if (Array.isArray(parsedEv?.data?.scouts)) {
+                    parsedEv.data.scouts.forEach((s) => { if (matchId(s)) s.travelPlan = { ...tpObj }; });
+                  }
+                  parsedEv.savedAt = Date.now();
+                  localStorage.setItem(evCacheKey, JSON.stringify(parsedEv));
+                }
+              } catch {}
+              renderNotifications();
+              homeAutoRefresh?.markFresh();
+              showToast('✓ Travel Plan Saved', `${scoutName} marked as Own ride (both ways).`, 'success');
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = '🚗 Own ride';
+              showToast('Notice', err.message || 'Unable to save travel plan.', 'warning');
+            }
+          });
+        });
 
         stripEl.querySelectorAll('[data-dismiss-notif]').forEach((btn) => {
           btn.addEventListener('click', async () => {
@@ -955,15 +1018,19 @@
       }
 
       async function refreshHomeData() {
+        const hadPrev = Boolean(homeData && typeof homeData === 'object');
+        const prevStr = hadPrev ? JSON.stringify(homeData) : '';
         const res = await window.TroopAuth.apiFetch('/api/home');
         if (!res.ok) throw new Error('Failed to load Home overview');
         const data = await res.json();
-        const prevStr = JSON.stringify(homeData || {});
         const nextStr = JSON.stringify(data || {});
         homeData = data;
         try { localStorage.setItem(CACHE_KEY, nextStr); } catch {}
-        renderAll();
-        return { updated: prevStr !== nextStr };
+        const updated = !hadPrev || prevStr !== nextStr;
+        if (updated) {
+          renderAll();
+        }
+        return { updated };
       }
 
       async function init() {
@@ -979,6 +1046,11 @@
         } catch {}
 
         await window.TroopAuth.trackSync('Home…', refreshHomeData);
+        homeAutoRefresh = window.TroopAuth.registerAutoRefresh({
+          label: 'Checking Home…',
+          refresh: refreshHomeData,
+          isBusy: () => (profileEditOpen && profileEditorDirty) || Boolean(emailBackdrop?.classList.contains('open')),
+        });
       }
 
       init().catch((err) => {

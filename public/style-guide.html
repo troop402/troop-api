@@ -765,19 +765,46 @@
               <div>Updated seats (3 → 4) and TO/FROM riders.</div>
               <div class="troop-audit-diff">comment: "Sam" → "Sam, Riley"</div>
             </div>
+            <div class="troop-audit-item twh-change">
+              <div class="troop-audit-meta">
+                <span><strong>Changed on TroopWebHost</strong> <span class="troop-audit-badge is-twh" title="TroopWebHost">TWH</span></span>
+                <span>Today, 2:24 PM</span>
+              </div>
+              <div>Added driver <strong>Morgan Taylor</strong> (Both, 4 passenger seats)</div>
+              <ul class="troop-audit-detail-list">
+                <li class="troop-audit-detail-row is-added">+ Added Morgan Taylor (Both, 4 passenger seats)<div class="troop-audit-subcomment">Comment: "BOTH (4): none yet."</div></li>
+              </ul>
+            </div>
             <div class="troop-audit-item conflict">
               <div class="troop-audit-meta">
-                <strong>⚠️ Reassignment Conflict Flagged</strong>
+                <span><strong>⚠️ Reassignment Conflict Flagged</strong> <span class="troop-audit-badge is-app">App · Driver Portal</span></span>
                 <span>Today, 2:18 PM</span>
               </div>
               <div>Claimed <strong>Jordan Lee</strong> (previously riding TO with Alex R.). Coordinator notified.</div>
+            </div>
+          </div>
+
+          <div class="troop-label" style="margin:0.85rem 0 0.45rem;">Floating Coordinator History Bar (Upper-Right Hover Preview)</div>
+          <div class="troop-history-float" style="position:static;width:100%;max-width:460px;box-shadow:0 4px 14px rgba(15,23,42,0.08);">
+            <div class="troop-history-float-bar">
+              <div class="troop-history-bar-main">
+                <div class="troop-history-bar-kicker">
+                  <span>🕒 Last edit:</span>
+                  <span class="troop-history-bar-time">Today, 2:24 PM</span>
+                  <span class="troop-audit-badge is-twh" title="TroopWebHost">TWH</span>
+                </div>
+                <div class="troop-history-bar-summary"><strong>Changed on TroopWebHost</strong> · Added Morgan Taylor (Both, 4 passenger seats)</div>
+              </div>
+              <div class="troop-history-bar-actions">
+                <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs troop-history-expand-btn" aria-expanded="false" aria-label="Expand change history" title="Expand change history">▾</button>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
       <div class="troop-card" style="margin-top:1rem;">
-        <div class="troop-label" style="margin-bottom:0.5rem;">Driver Wizard Primitives (.troop-progress · .troop-choice-card · .troop-route-card · .troop-jogger-pill · .troop-loading-card)</div>
+        <div class="troop-label" style="margin-bottom:0.5rem;">Driver &amp; Travel Wizard Primitives (.troop-progress · .troop-choice-stack · .troop-choice-card · .troop-choice-radio-dot · .troop-route-card · .troop-jogger-pill · .troop-loading-card)</div>
         <div class="troop-progress">
           <div class="troop-prog-seg done"></div>
           <div class="troop-prog-seg active"></div>
@@ -785,13 +812,14 @@
           <div class="troop-prog-seg"></div>
         </div>
         <div class="troop-card-grid" style="margin-bottom:0.85rem;">
-          <div style="display:flex;flex-direction:column;gap:0.6rem;">
-            <button type="button" class="troop-choice-card selected" style="text-align:left;">
+          <div class="troop-choice-stack">
+            <button type="button" class="troop-choice-card selected" style="text-align:left;" role="radio" aria-checked="true">
               <div class="troop-choice-icon">🚗</div>
               <div>
-                <div style="font-weight:800;font-size:0.92rem;">Driving Both Ways</div>
-                <div style="font-size:0.78rem;color:var(--troop-muted);">Take scouts to the event and bring scouts home</div>
+                <div style="font-weight:800;font-size:0.92rem;">I will handle transportation</div>
+                <div style="font-size:0.78rem;color:var(--troop-muted);">I&apos;m driving my own scout both ways — no carpool seat needed</div>
               </div>
+              <span class="troop-choice-radio-dot" aria-hidden="true"></span>
             </button>
             <button type="button" class="troop-jogger-pill active" style="text-align:left;">
               <span>🕐 Different departure time</span>
@@ -956,6 +984,18 @@
                     <button type="button" class="troop-att-btn" data-att-val="?">?</button>
                   </div>
                 </div>
+                <div class="troop-family-att-row">
+                  <div class="troop-family-att-member">
+                    <span>Jordan Scout</span>
+                    <span class="troop-family-att-role">Scout</span>
+                    <button type="button" class="troop-travel-chip is-prompt">Travel plan? ▾</button>
+                  </div>
+                  <div class="troop-att-seg" role="group" aria-label="Scout attendance demo">
+                    <button type="button" class="troop-att-btn active" data-att-val="Y">Yes</button>
+                    <button type="button" class="troop-att-btn" data-att-val="N">No</button>
+                    <button type="button" class="troop-att-btn" data-att-val="?">?</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -1044,6 +1084,53 @@
           </div>
           <div class="troop-notif-row-actions">
             <button type="button" class="troop-notif-dismiss">Dismiss</button>
+          </div>
+        </div>
+        <div class="troop-notif-row warning">
+          <div class="troop-notif-row-main">
+            <span class="troop-notif-row-title">🎒 Travel plan needed for Jordan Scout (Rocknasium)</span>
+            <span class="troop-notif-row-desc"> — Let coordinators know if Jordan needs carpool or has their own ride. <a href="/carpool.html" class="troop-notif-inline-link">Set travel plan &rarr;</a></span>
+          </div>
+          <div class="troop-notif-row-actions">
+            <button type="button" class="troop-notif-quick-btn">🚗 Own ride</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="troop-card" style="margin-bottom:0.85rem;">
+        <div class="troop-label" style="margin-bottom:0.45rem;">Non-Driving Travel Plan · Open-Seat Driver Cards &amp; Request Banner</div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-bottom:0.65rem;">
+          <button type="button" class="troop-travel-chip is-prompt">Travel plan? ▾</button>
+          <button type="button" class="troop-travel-chip is-own">🚗 Own ride</button>
+          <button type="button" class="troop-travel-chip is-needs">🙋 Needs ride</button>
+          <button type="button" class="troop-travel-chip is-pending">⏳ Requested (Morgan T.)</button>
+          <button type="button" class="troop-travel-chip is-assigned">✓ w/ Morgan T.</button>
+        </div>
+        <div class="troop-open-driver-list" style="margin-bottom:0.65rem;">
+          <div class="troop-open-driver-card">
+            <div class="troop-open-driver-head">
+              <span>Morgan Taylor · Both legs</span>
+              <span class="troop-open-driver-seats">2 open (TO: 2, FROM: 2)</span>
+            </div>
+            <div class="troop-open-driver-meta">Cabin @ 4:30 PM · "Can fit extra packs in trunk"</div>
+            <div class="troop-open-driver-actions">
+              <div class="troop-open-driver-contacts">
+                <a href="sms:9255550142" class="troop-btn troop-btn-secondary troop-btn-xs">💬 Text</a>
+                <a href="tel:9255550142" class="troop-btn troop-btn-secondary troop-btn-xs">📞 Call</a>
+                <a href="mailto:morgan@example.com" class="troop-btn troop-btn-secondary troop-btn-xs">✉️ Email</a>
+              </div>
+              <div class="troop-open-driver-req-wrap">
+                <button type="button" class="troop-btn troop-btn-primary troop-btn-xs">🙋 Request Seat</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="troop-seat-req-banner">
+          <div><strong>🔔 Seat Request from Alex Parent</strong> — Jordan Scout wants a ride (<strong>TO &amp; FROM</strong>)</div>
+          <div style="font-size:0.8rem;color:var(--troop-muted);">Note: "Needs booster seat; can meet at Scout Cabin"</div>
+          <div class="troop-seat-req-banner-actions">
+            <button type="button" class="troop-btn troop-btn-positive troop-btn-sm">✓ Accept &amp; Add to My Car</button>
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm">Decline</button>
           </div>
         </div>
       </div>

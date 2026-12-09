@@ -38,6 +38,8 @@ All operational settings save independently per section with zero restart, ship 
 
 - **TroopWebHost Connection (`config/app-settings.json` + encrypted `twhPassword`):** stored strictly in persistent storage (never read from plaintext host env vars outside automated test suites): troop URL, service account username, and encrypted password.
 - **Email Overrides:** `emailProvider`, `emailFrom`, SMTP host/port/TLS/user, and encrypted `resendApiKey` / `smtpPass` vault overrides.
-- **Branding, Compliance & Automation:** `organizationName`, `appName`, `publicBaseUrl`, `annualMedFormDeadline`, `defaultGasCostPerMile`, `enableAutoReminderEmails`.
-- **Outings & Carpool Rules:** `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, `carpoolExcludeLocations`, `carpoolExcludeEventTypes`, `coordinatorNotifyEmails`.
-- **Auth & Caching:** `sessionMaxAgeDays`, `enablePhoneLogin`, `eventsCacheTtlMinutes`, `rosterCacheTtlHours`, `adultTrainingCacheTtlMinutes`, `eventFormWarmupTtlMinutes`, `twhSessionTtlMinutes`.
+- **Branding, Compliance & Automation:** `organizationName`, `appName`, `publicBaseUrl`, `subdomainRedirects`, `annualMedFormDeadline`, `defaultGasCostPerMile`, `enableAutoReminderEmails`.
+  - When `publicBaseUrl` (for example `https://app.yourtroop.org`) is set, production deployments automatically `302` redirect visitors arriving via alternate domains or subdomains (preserving paths and query strings) without affecting local dev instances (emergency host env bypass: `DISABLE_CANONICAL_REDIRECT=true`).
+  - Optional `subdomainRedirects` rules (e.g. `carpool.yourtroop.org=/events.html` or shorthand `carpool=/events.html`) send matching subdomain root `/` requests to a specific destination path in production.
+- **Outings & Carpool Rules:** `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, `carpoolExcludeLocations`, `carpoolExcludeEventTypes`, `coordinatorNotifyEmails` (also used automatically as `Reply-To` on all system emails, merged with `NOTIFY_COORDINATOR_EMAILS`).
+- **Auth & Caching:** `sessionMaxAgeDays`, `enablePhoneLogin`, `clientAutoRefreshMinutes` (default `5` min for background PWA/stale-screen checks; `0` = manual only), `eventsCacheTtlMinutes`, `rosterCacheTtlHours`, `adultTrainingCacheTtlMinutes`, `eventFormWarmupTtlMinutes`, `twhSessionTtlMinutes`.

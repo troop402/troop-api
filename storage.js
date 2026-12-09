@@ -62,9 +62,15 @@ export function createStorage(options = {}) {
 
   // In-memory store (used for 'memory' mode AND as fast read-through cache for 'github' mode)
   const memFiles = new Map();
+  const memFileTimestamps = new Map();
+  const githubCacheTtlMs = options.githubCacheTtlMs !== undefined ? Math.max(0, Number(options.githubCacheTtlMs) || 0) : 60 * 1000;
   const githubShaCache = new Map();
   const githubMissingCache = new Map();
   const GITHUB_MISSING_TTL_MS = 60 * 1000;
+
+  function isShortTtlGithubPath(cleanPath) {
+    return cleanPath.startsWith('events/') || cleanPath.startsWith('audit/');
+  }
 
   function resolveLocalPath(relPath) {
     const clean = normalizeRelPath(relPath);
@@ -262,7 +268,13 @@ export function createStorage(options = {}) {
 
     // mode === 'github'
     if (memFiles.has(clean)) {
-      return memFiles.get(clean);
+      if (!isShortTtlGithubPath(clean)) {
+        return memFiles.get(clean);
+      }
+      const fetchedAt = memFileTimestamps.get(clean) || 0;
+      if (githubCacheTtlMs > 0 && Date.now() - fetchedAt < githubCacheTtlMs) {
+        return memFiles.get(clean);
+      }
     }
     const missingAt = githubMissingCache.get(clean);
     if (missingAt && Date.now() - missingAt < GITHUB_MISSING_TTL_MS) {
@@ -275,6 +287,7 @@ export function createStorage(options = {}) {
     }
     githubMissingCache.delete(clean);
     memFiles.set(clean, remote.content);
+    memFileTimestamps.set(clean, Date.now());
     return remote.content;
   }
 
@@ -282,6 +295,7 @@ export function createStorage(options = {}) {
     const clean = normalizeRelPath(relPath);
     const text = String(contentStr ?? '');
     memFiles.set(clean, text);
+    memFileTimestamps.set(clean, Date.now());
     githubMissingCache.delete(clean);
 
     if (mode === 'memory') {
@@ -409,6 +423,7 @@ export function createStorage(options = {}) {
           remote ? remote.sha : null,
         );
         memFiles.set(relPath, nextContent);
+        memFileTimestamps.set(relPath, Date.now());
         return { ok: true, entry: enriched, sha: res.sha };
       } catch (err) {
         if (err.isConflict && attempt < maxAttempts) {

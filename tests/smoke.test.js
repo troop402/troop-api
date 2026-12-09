@@ -5158,6 +5158,8 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
           <tr>
             <td><span>Name</span><div>Simone, Jason</div></td>
             <td>
+              <input type="hidden" name="LINKCB18771ROW270" value="591">
+              <input type="hidden" name="OLDCB18771ROW270DATA73080" value="Y">
               <input type="radio" name="CB18771ROW270DATA73080" value="Y" checked="checked">
               <input type="radio" name="CB18771ROW270DATA73080" value="N">
               <input type="radio" name="CB18771ROW270DATA73080" value="?">
@@ -5166,6 +5168,8 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
           <tr>
             <td><span>Name</span><div>Simone, Morgan</div></td>
             <td>
+              <input type="hidden" name="LINKCB18771ROW269" value="590">
+              <input type="hidden" name="OLDCB18771ROW269DATA73080" value="?">
               <input type="radio" name="CB18771ROW269DATA73080" value="Y">
               <input type="radio" name="CB18771ROW269DATA73080" value="N">
               <input type="radio" name="CB18771ROW269DATA73080" value="?" checked="checked">
@@ -5174,6 +5178,8 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
           <tr>
             <td><span>Name</span><div>Simone, Riley</div></td>
             <td>
+              <input type="hidden" name="LINKCB18771ROW104" value="589">
+              <input type="hidden" name="OLDCB18771ROW104DATA73080" value="Y">
               <input type="radio" name="CB18771ROW104DATA73080" value="Y" checked="checked">
               <input type="radio" name="CB18771ROW104DATA73080" value="N">
               <input type="radio" name="CB18771ROW104DATA73080" value="?">
@@ -5182,6 +5188,8 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
           <tr>
             <td><span>Name</span><div>Unrelated, Alex</div></td>
             <td>
+              <input type="hidden" name="LINKCB18771ROW999" value="777">
+              <input type="hidden" name="OLDCB18771ROW999DATA73080" value="Y">
               <input type="radio" name="CB18771ROW999DATA73080" value="Y" checked="checked">
               <input type="radio" name="CB18771ROW999DATA73080" value="N">
             </td>
@@ -5197,11 +5205,14 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
 
     const preparedFamPost = applyFamilyAttendanceToEasyFormHtml(sampleSignupFormHtml, [
       { memberName: 'Simone, Jason', attending: 'N' },
-      { memberName: 'Simone, Morgan', attending: 'Y' },
-      { memberName: 'Simone, Riley', attending: '?' },
+      { twhMemberId: 'adult:590', memberName: 'Simone, M. (nickname variance)', attending: 'Y' },
+      { memberId: 'scout:589', memberName: 'Simone, Riley', attending: '?' },
     ]);
+    assert.equal(preparedFamPost.payload.OLDCB18771ROW270DATA73080, 'Y', 'OLDCB hidden value must stay at original TWH value');
+    assert.equal(preparedFamPost.payload.OLDCB18771ROW269DATA73080, '?', 'OLDCB hidden value must stay at original TWH value');
+    assert.equal(preparedFamPost.payload.OLDCB18771ROW104DATA73080, 'Y', 'OLDCB hidden value must stay at original TWH value');
     assert.equal(preparedFamPost.payload.CB18771ROW270DATA73080, 'N');
-    assert.equal(preparedFamPost.payload.CB18771ROW269DATA73080, 'Y');
+    assert.equal(preparedFamPost.payload.CB18771ROW269DATA73080, 'Y', 'ID-first match via twhMemberId adult:590 must update CB control even when display name varies');
     assert.equal(preparedFamPost.payload.CB18771ROW104DATA73080, '?');
     assert.equal(preparedFamPost.payload.CB18771ROW999DATA73080, 'Y', 'Unrelated members must remain untouched');
     assert.equal(preparedFamPost.payload.Selected_Action, 'save exit');
@@ -5222,6 +5233,59 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
     const testGuardRes = await testGuardNotifier.sendEmail({ to: 'coord@example.com', subject: 'Test', text: 'Body' });
     assert.equal(testGuardRes.delivered, false);
     assert.match(testGuardRes.skippedReason || '', /suppressed during automated test runs/i);
+
+    // Automatic multi-address Reply-To (Resend reply_to & SMTP replyTo), Admin Settings first + case-insensitive dedupe
+    const resendPayloads = [];
+    const resendReplyNotifier = createNotifier(
+      {
+        RESEND_API_KEY: 're_fake_key',
+        EMAIL_FROM: 'Troop Data <noreply@example.com>',
+        NOTIFY_COORDINATOR_EMAILS: 'env1@example.com, COORD1@example.com, coord2@example.com',
+      },
+      {
+        fetch: async (_url, opts) => {
+          resendPayloads.push(JSON.parse(opts.body));
+          return { ok: true, json: async () => ({ id: 'msg_reply_1' }) };
+        },
+      },
+    );
+    resendReplyNotifier.setOverrides({
+      coordinatorNotifyEmails: 'coord1@example.com, coord2@example.com',
+    });
+    const statusWithReplyTo = resendReplyNotifier.getStatus();
+    assert.deepEqual(statusWithReplyTo.replyTo, ['coord1@example.com', 'coord2@example.com', 'env1@example.com']);
+    await resendReplyNotifier.sendEmail({ to: 'parent@example.com', subject: 'OTP', text: 'Code 123456' });
+    assert.deepEqual(resendPayloads[0].reply_to, ['coord1@example.com', 'coord2@example.com', 'env1@example.com']);
+    await resendReplyNotifier.sendEmail({
+      to: 'parent@example.com',
+      subject: 'Custom',
+      text: 'Body',
+      replyTo: 'override@example.com',
+    });
+    assert.deepEqual(resendPayloads[1].reply_to, ['override@example.com']);
+
+    const smtpPayloads = [];
+    const smtpReplyNotifier = createNotifier(
+      {
+        SMTP_HOST: 'smtp.example.com',
+        SMTP_PORT: '587',
+        SMTP_USER: 'user@example.com',
+        SMTP_PASS: 'app-pass',
+        NOTIFY_COORDINATOR_EMAILS: 'coord2@example.com',
+      },
+      {
+        createTransport: () => ({
+          sendMail: async (mail) => {
+            smtpPayloads.push(mail);
+            return { messageId: 'smtp_reply_1' };
+          },
+          verify: async () => true,
+        }),
+      },
+    );
+    smtpReplyNotifier.setOverrides({ coordinatorNotifyEmails: 'coord1@example.com' });
+    await smtpReplyNotifier.sendEmail({ to: 'parent@example.com', subject: 'SMTP Test', text: 'Body' });
+    assert.deepEqual(smtpPayloads[0].replyTo, ['coord1@example.com', 'coord2@example.com']);
 
     // TWH FormList nested-table directory parsing (must find Simone, Jason and skip ID=0 Add button)
     const sampleTwhFormListHtml = `
@@ -5823,5 +5887,1117 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       resetAppSettingsCache();
       await new Promise((r) => server.close(r));
     }
+  });
+});
+
+describe('Normalized Event Audit Timeline, TWH Snapshot Diffing & Floating History UI', () => {
+  it('normalizes TWH seats/directions, hides unchanged app_sync snapshots, attributes external TWH changes, and serves enriched GET /api/events/:id/audit', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { createStorage } = await import('../storage.js');
+    const {
+      app,
+      storage,
+      createSignedToken,
+      normalizeAuditDrivingDirection,
+      normalizeTwhTotalSeatsToPassengerSeats,
+      enrichEventAuditTimeline,
+      buildDriverAuditChangeEntry,
+      maybeRecordEventStateSnapshot,
+    } = await import('../server.js');
+
+    // 1. Vocabulary & unit normalization
+    assert.equal(normalizeAuditDrivingDirection('To and From'), 'Both');
+    assert.equal(normalizeAuditDrivingDirection('Both'), 'Both');
+    assert.equal(normalizeAuditDrivingDirection('To'), 'To Only');
+    assert.equal(normalizeAuditDrivingDirection('From'), 'From Only');
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(4, 'Both'), 3);
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(5, 'Both'), 4);
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(1, 'Both'), 0);
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(0, 'Not Driving'), 0);
+
+    // 2. Chronological enrichment matching real TWH + app interplay
+    const rawTimeline = [
+      {
+        entryType: 'state_snapshot',
+        reason: 'baseline',
+        timestamp: '2026-12-01T10:00:00.000Z',
+        driverCount: 1,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+      {
+        entryType: 'change',
+        timestamp: '2026-12-02T11:00:00.000Z',
+        actor: { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent', source: 'driver_self_service' },
+        driver: { name: 'Parent, Alex', displayName: 'Alex Parent' },
+        changes: [
+          { field: 'comment', action: 'updated', from: 'BOTH (3): Sam P', to: 'BOTH (3): Sam P, Riley T' },
+          { field: 'seats', action: 'updated', from: null, to: 3 },
+          { field: 'drivingToFrom', action: 'updated', from: null, to: 'To and From' },
+        ],
+        snapshot: {
+          before: { comment: 'BOTH (3): Sam P', seats: null, drivingToFrom: null, attending: null },
+          after: { comment: 'BOTH (3): Sam P, Riley T', seats: 3, drivingToFrom: 'To and From', attending: null },
+        },
+      },
+      {
+        entryType: 'state_snapshot',
+        reason: 'external_twh_change',
+        timestamp: '2026-12-02T11:00:03.000Z',
+        driverCount: 1,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P, Riley T', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+      {
+        entryType: 'change',
+        timestamp: '2026-12-03T09:00:00.000Z',
+        actor: { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent', source: 'coordinator' },
+        driver: { name: 'Parent, Alex', displayName: 'Alex Parent' },
+        changes: [
+          { field: 'seats', action: 'updated', from: null, to: 3 },
+          { field: 'drivingToFrom', action: 'updated', from: null, to: 'Both' },
+        ],
+        snapshot: {
+          before: { comment: 'BOTH (3): Sam P, Riley T', seats: null, drivingToFrom: null, attending: null },
+          after: { comment: 'BOTH (3): Sam P, Riley T', seats: 3, drivingToFrom: 'Both', attending: null },
+        },
+      },
+      {
+        entryType: 'state_snapshot',
+        reason: 'external_twh_change',
+        timestamp: '2026-12-04T15:30:00.000Z',
+        driverCount: 2,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P, Riley T', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+          'Taylor, Morgan': { comment: 'BOTH (4):  none yet.', seats: 5, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+      {
+        entryType: 'state_snapshot',
+        reason: 'external_twh_change',
+        timestamp: '2026-12-05T08:00:00.000Z',
+        driverCount: 1,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P, Riley T', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+    ];
+
+    const enriched = enrichEventAuditTimeline(rawTimeline);
+    assert.equal(enriched.length, 6);
+
+    // Entry 0: baseline hidden by default
+    assert.equal(enriched[0].isBaseline, true);
+    assert.equal(enriched[0].isUnchanged, true);
+    assert.equal(enriched[0].where, 'TroopWebHost');
+
+    // Entry 1: self-service save collapses phantom seats(null->3) and direction(null->Both) noise
+    assert.equal(enriched[1].isUnchanged, false);
+    assert.equal(enriched[1].where, 'App · Driver Portal');
+    assert.equal(enriched[1].normalizedChanges.length, 1);
+    assert.equal(enriched[1].normalizedChanges[0].field, 'comment');
+
+    // Entry 2: TWH snapshot 3s after app save reconciles cleanly as app_sync (unchanged)
+    assert.equal(enriched[2].effectiveReason, 'app_sync');
+    assert.equal(enriched[2].diff.hasChanges, false);
+    assert.equal(enriched[2].isUnchanged, true);
+
+    // Entry 3: no-op coordinator save marks isNoOp & isUnchanged
+    assert.equal(enriched[3].isNoOp, true);
+    assert.equal(enriched[3].isUnchanged, true);
+
+    // Entry 4: external TWH snapshot adding Morgan Taylor
+    assert.equal(enriched[4].effectiveReason, 'external_twh_change');
+    assert.equal(enriched[4].actorLabel, 'Changed on TroopWebHost');
+    assert.equal(enriched[4].where, 'TroopWebHost');
+    assert.equal(enriched[4].isUnchanged, false);
+    assert.equal(enriched[4].diff.added.length, 1);
+    assert.equal(enriched[4].diff.added[0].displayName, 'Morgan Taylor');
+    assert.equal(enriched[4].diff.added[0].passengerSeats, 4);
+    assert.ok(enriched[4].summary.includes('Added driver Morgan Taylor'));
+
+    // Entry 5: external TWH snapshot removing Morgan Taylor
+    assert.equal(enriched[5].effectiveReason, 'external_twh_change');
+    assert.equal(enriched[5].diff.removed.length, 1);
+    assert.ok(enriched[5].summary.includes('Removed driver Morgan Taylor'));
+
+    // 3. Live maybeRecordEventStateSnapshot classifies app_sync vs external_twh_change
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-norm-snap-'));
+    const origGetAuditEntries = storage.getAuditEntries;
+    const origGetAuditPath = storage.getAuditPath;
+    let server;
+    try {
+      const store = createStorage({ dataDir: tmpDir, githubRepo: '', githubToken: '' });
+      await maybeRecordEventStateSnapshot('8821', [
+        { name: 'Parent, Alex', comment: 'BOTH (3): Sam P', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+      ], null, store);
+
+      const appChange = buildDriverAuditChangeEntry({
+        eventId: '8821',
+        actor: { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent' },
+        driverName: 'Parent, Alex',
+        before: { comment: 'BOTH (3): Sam P', seats: 3, drivingToFrom: 'Both' },
+        after: { comment: 'BOTH (4): Sam P', seats: 4, drivingToFrom: 'To and From' },
+        source: 'coordinator',
+      });
+      await store.appendAuditEntry('8821', appChange);
+
+      // TWH state reflecting exact normalized change -> auto-classified app_sync
+      const syncSnap = await maybeRecordEventStateSnapshot('8821', [
+        { name: 'Parent, Alex', comment: 'BOTH (4): Sam P', seats: 5, drivingToFrom: 'Both', attending: 'Y' },
+      ], null, store);
+      assert.ok(syncSnap);
+      assert.equal(syncSnap.reason, 'app_sync');
+      assert.equal(syncSnap.diff?.hasChanges, false);
+
+      // Unlogged external TWH edit -> auto-classified external_twh_change with driver addition
+      const extSnap = await maybeRecordEventStateSnapshot('8821', [
+        { name: 'Parent, Alex', comment: 'BOTH (4): Sam P', seats: 5, drivingToFrom: 'Both', attending: 'Y' },
+        { name: 'Taylor, Morgan', comment: 'TO (2): none', seats: 3, drivingToFrom: 'To', attending: 'Y' },
+      ], null, store);
+      assert.ok(extSnap);
+      assert.equal(extSnap.reason, 'external_twh_change');
+      assert.equal(extSnap.diff?.hasChanges, true);
+      assert.equal(extSnap.diff?.added?.length, 1);
+
+      // 4. GET /api/events/:id/audit HTTP payload verification
+      storage.getAuditEntries = async (evId, opts) => store.getAuditEntries(evId, opts);
+      storage.getAuditPath = (evId) => store.getAuditPath(evId);
+      server = app.listen(0);
+      await new Promise((r) => server.once('listening', r));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'kcoord',
+        name: 'Coordinator, Kim',
+        displayName: 'Kim Coordinator',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const auditRes = await fetch(`${baseUrl}/api/events/8821/audit`, {
+        headers: { Cookie: coordCookie },
+      });
+      assert.equal(auditRes.status, 200);
+      const auditJson = await auditRes.json();
+      assert.equal(auditJson.totalCount, 4);
+      assert.equal(auditJson.effectiveChangeCount, 2); // appChange + extSnap
+      assert.equal(auditJson.unchangedCount, 2); // baseline + app_sync
+      assert.equal(auditJson.lastEdit?.actorLabel, 'Changed on TroopWebHost');
+      assert.equal(auditJson.lastEdit?.where, 'TroopWebHost');
+      assert.ok(auditJson.lastEdit?.summary.includes('Added driver Morgan Taylor'));
+
+      const filteredRes = await fetch(`${baseUrl}/api/events/8821/audit?driverName=${encodeURIComponent('Morgan Taylor')}`, {
+        headers: { Cookie: coordCookie },
+      });
+      const filteredJson = await filteredRes.json();
+      assert.equal(filteredJson.count, 1);
+      assert.equal(filteredJson.entries[0].diff?.added?.[0]?.displayName, 'Morgan Taylor');
+    } finally {
+      storage.getAuditEntries = origGetAuditEntries;
+      storage.getAuditPath = origGetAuditPath;
+      if (server) await new Promise((r) => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 5. Coordinator floating history widget & style-guide markers
+    const coordHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'coordinator.html'), 'utf8');
+    const styleGuideContent = fs.readFileSync(path.join(process.cwd(), 'public', 'style-guide.html'), 'utf8');
+    const uiCssContent = fs.readFileSync(path.join(process.cwd(), 'public', 'shared', 'ui.css'), 'utf8');
+    assert.ok(coordHtml.includes('id="coordHistoryFloat"'), 'coordinator.html must render floating upper-right history box');
+    assert.ok(coordHtml.includes('id="historyShowUnchangedCb"'), 'coordinator.html must include checkbox to reveal unchanged snapshots');
+    assert.ok(!coordHtml.includes('id="coordHistoryBackdrop"'), 'legacy popup drawer #coordHistoryBackdrop must be replaced');
+    assert.ok(!coordHtml.includes('minimizeCoordHistoryBtn'), 'minimize-to-pill button must be removed');
+    assert.ok(!coordHtml.includes('restoreCoordHistoryPill'), 'restore pill button must be removed');
+    assert.ok(coordHtml.includes('troop-history-expand-btn') && uiCssContent.includes('.troop-history-expand-btn'), 'compact caret expand button styles must exist');
+    assert.ok(coordHtml.includes("return 'TWH'") && styleGuideContent.includes('title="TroopWebHost">TWH</span>'), 'TroopWebHost pill must use compact TWH label');
+    assert.ok(coordHtml.includes('padding-top: 76px'), 'mobile header must reserve top space below floating history bar at zero scroll');
+    assert.ok(uiCssContent.includes('.troop-history-float') && uiCssContent.includes('.troop-audit-badge'));
+    assert.ok(styleGuideContent.includes('troop-history-float') && styleGuideContent.includes('troop-audit-badge'));
+  });
+});
+
+describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
+  it('supports scout-travel own_ride math exclusion, household/driver seat-request endpoints, Home alerts, and UI markers', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const {
+      app,
+      storage,
+      cache,
+      createSignedToken,
+      resetAppSettingsCache,
+      applyScoutTravelAndComputeStats,
+    } = await import('../server.js');
+
+    // 1. Capacity math & own_ride exclusion unit check
+    const scoutsFixture = [
+      { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y' },
+      { memberId: 'scout:590', twhMemberId: 'scout:590', name: 'Wait, Riley', attending: 'Y' },
+      { memberId: 'scout:591', twhMemberId: 'scout:591', name: 'Off, Sam', attending: 'N' },
+    ];
+    const mockStateSplit = {
+      scoutTravel: {
+        'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', toPlan: 'own_ride', fromPlan: 'needs_ride' },
+      },
+      seatRequests: [],
+    };
+    const splitCap = applyScoutTravelAndComputeStats({
+      scouts: JSON.parse(JSON.stringify(scoutsFixture)),
+      drivers: [],
+      eventState: mockStateSplit,
+      totalSeatsOffered: 1,
+      adultRidersCount: 0,
+    });
+    assert.equal(splitCap.totalAttendingScouts, 2);
+    assert.equal(splitCap.unassignedScoutsCount, 2, 'Split own_ride TO + needs_ride FROM scout still needs return carpool');
+    assert.equal(splitCap.ownRideScoutsCount, 0);
+    assert.equal(splitCap.seatBalance, -1);
+
+    const mockStateBothOwn = {
+      scoutTravel: {
+        'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', toPlan: 'own_ride', fromPlan: 'own_ride' },
+      },
+      seatRequests: [],
+    };
+    const ownCap = applyScoutTravelAndComputeStats({
+      scouts: JSON.parse(JSON.stringify(scoutsFixture)),
+      drivers: [],
+      eventState: mockStateBothOwn,
+      totalSeatsOffered: 1,
+      adultRidersCount: 0,
+    });
+    assert.equal(ownCap.ownRideScoutsCount, 1);
+    assert.equal(ownCap.unassignedScoutsCount, 1, 'Only Riley Wait remains unassigned');
+    assert.equal(ownCap.seatBalance, 0, 'Own-ride scout excluded from seat shortfall');
+
+    // 2. Endpoint & Home notification lifecycle
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-travel-test-'));
+    const eventStates = new Map();
+    const auditLogs = [];
+    const origGetEventState = storage.getEventState;
+    const origSaveEventState = storage.saveEventState;
+    const origListEventIds = storage.listEventStateIds;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+    const prevTwhUrl = process.env.TWH_TROOP_URL;
+    const prevTwhUser = process.env.TWH_USERNAME;
+    const prevTwhPass = process.env.TWH_PASSWORD;
+
+    const jsonStore = new Map();
+    let server;
+    try {
+      storage.readJson = async (p) => (jsonStore.has(p) ? JSON.parse(JSON.stringify(jsonStore.get(p))) : null);
+      storage.writeJson = async (p, obj) => { jsonStore.set(p, JSON.parse(JSON.stringify(obj))); };
+      storage.getEventState = async (evId) => (eventStates.has(String(evId)) ? JSON.parse(JSON.stringify(eventStates.get(String(evId)))) : null);
+      storage.saveEventState = async (evId, st) => { eventStates.set(String(evId), JSON.parse(JSON.stringify(st))); };
+      storage.listEventStateIds = async () => new Set(eventStates.keys());
+      storage.appendAuditEntry = async (evId, entry) => { auditLogs.push({ evId: String(evId), entry }); return { entry }; };
+      delete process.env.TWH_TROOP_URL;
+      delete process.env.TWH_USERNAME;
+      delete process.env.TWH_PASSWORD;
+      resetAppSettingsCache();
+
+      const alexParent = { userId: 'palex', memberId: 'adult:591', twhMemberId: 'adult:591', name: 'Parent, Alex', displayName: 'Alex Parent', isAdult: true, cellPhone: '925-555-0101', email: 'alex@example.com' };
+      const otherParent = { userId: 'pother', memberId: 'adult:599', twhMemberId: 'adult:599', name: 'Other, Pat', displayName: 'Pat Other', isAdult: true, cellPhone: '925-555-0199', email: 'pat@example.com' };
+      const driverMorgan = { userId: 'dmorgan', memberId: 'adult:592', twhMemberId: 'adult:592', name: 'Taylor, Morgan', displayName: 'Morgan Taylor', isAdult: true, cellPhone: '925-555-0142', email: 'morgan@example.com' };
+      const jordanScout = { userId: 'sjordan', memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', displayName: 'Jordan Parent', isAdult: false, patrol: 'Otter' };
+
+      cache.rosterTimestamp = Date.now();
+      cache.rosterSummary = {
+        members: [alexParent, otherParent, driverMorgan, jordanScout],
+        adults: [alexParent, otherParent, driverMorgan],
+        scouts: [jordanScout],
+        membersByName: new Map([
+          ['parent, alex', alexParent], ['alex parent', alexParent],
+          ['other, pat', otherParent], ['pat other', otherParent],
+          ['taylor, morgan', driverMorgan], ['morgan taylor', driverMorgan],
+          ['parent, jordan', jordanScout], ['jordan parent', jordanScout],
+        ]),
+        crossRef: {
+          adultToScouts: new Map([['parent alex', [jordanScout]], ['alex parent', [jordanScout]]]),
+          scoutToParents: new Map([['parent jordan', [alexParent]], ['jordan parent', [alexParent]]]),
+        },
+      };
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map();
+      cache.eventsTimestamp = Date.now();
+      cache.events = [{
+        id: '4190',
+        title: 'Winter Climbing',
+        location: 'Climbing Gym',
+        eventType: 'Troop Outing',
+        start: 'Sat Dec 12 2026',
+        end: 'Sat Dec 12 2026',
+        isCarpoolCandidate: true,
+      }];
+      eventStates.set('4190', {
+        eventId: '4190',
+        drivers: {
+          'adult:592': {
+            driverId: 'adult:592',
+            twhMemberId: 'adult:592',
+            driverName: 'Taylor, Morgan',
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            passengerSeats: 3,
+            toSeats: 3,
+            fromSeats: 3,
+            toRiders: [],
+            fromRiders: [],
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y', updatedAt: new Date().toISOString() },
+        },
+      });
+
+      server = app.listen(0);
+      await new Promise((r) => server.once('listening', r));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      const mkCookie = (rec, caps = { canView: true, canDrive: true, canCoordinate: false, canAdmin: false }) =>
+        `twh_session=${encodeURIComponent(createSignedToken({ ...rec, authMethod: 'email_otp', capabilities: caps }))}`;
+
+      const parentCookie = mkCookie({ ...alexParent, relatedScouts: [jordanScout] });
+      const otherCookie = mkCookie({ ...otherParent, relatedScouts: [] });
+      const driverCookie = mkCookie({ ...driverMorgan, relatedScouts: [] });
+
+      // Unrelated parent rejected on scout-travel
+      const denyTravel = await fetch(`${baseUrl}/api/events/4190/scout-travel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: otherCookie },
+        body: JSON.stringify({ memberId: 'scout:589', plan: 'own_ride' }),
+      });
+      assert.equal(denyTravel.status, 403);
+
+      // Home notifies parent of unanswered attending scout before travel plan is saved
+      const homeBefore = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      const travelAlert = homeBefore.notifications.find((n) => n.type === 'travel_plan' && n.scoutMemberId === 'scout:589');
+      assert.ok(travelAlert && travelAlert.actionHref.includes('travelFor=scout%3A589'));
+
+      // Parent submits seat request to driver Morgan Taylor
+      const denyReq = await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: otherCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['TO', 'FROM'] }),
+      });
+      assert.equal(denyReq.status, 403);
+
+      const okReq = await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['TO'], note: 'Needs booster' }),
+      });
+      assert.equal(okReq.status, 200);
+      const reqJson1 = await okReq.json();
+      assert.equal(reqJson1.request.status, 'pending');
+      assert.deepEqual(reqJson1.request.legs, ['TO']);
+
+      // Re-posting pending request for same scout + driver deduplicates & updates legs
+      const updReq = await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['TO', 'FROM'], note: 'Booster ready' }),
+      });
+      assert.equal(updReq.status, 200);
+      const reqJson2 = await updReq.json();
+      assert.equal(reqJson2.request.id, reqJson1.request.id);
+      assert.deepEqual(reqJson2.request.legs, ['TO', 'FROM']);
+
+      // Home notifies target driver of incoming pending request
+      const driverHome = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: driverCookie } })).json();
+      assert.ok(driverHome.notifications.some((n) => n.type === 'seat_request' && n.requestId === reqJson2.request.id));
+
+      // Unauthorized user cannot decline or cancel
+      const denyResolve = await fetch(`${baseUrl}/api/events/4190/seat-requests/${reqJson2.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: otherCookie },
+        body: JSON.stringify({ action: 'decline' }),
+      });
+      assert.equal(denyResolve.status, 403);
+
+      // Accept fails cleanly when TWH credentials aren't configured (leaving request pending)
+      const unconfAccept = await fetch(`${baseUrl}/api/events/4190/seat-requests/${reqJson2.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ action: 'accept' }),
+      });
+      assert.equal(unconfAccept.status, 500);
+      assert.equal(eventStates.get('4190').seatRequests[0].status, 'pending');
+
+      // Driver declines -> status transitions cleanly
+      const okDecline = await fetch(`${baseUrl}/api/events/4190/seat-requests/${reqJson2.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ action: 'decline', responseNote: 'Car just filled up' }),
+      });
+      assert.equal(okDecline.status, 200);
+      assert.equal((await okDecline.json()).request.status, 'declined');
+
+      // Requester creates another request and cancels it
+      const req3 = await (await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['FROM'] }),
+      })).json();
+      const cancelRes = await fetch(`${baseUrl}/api/events/4190/seat-requests/${req3.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ action: 'cancel' }),
+      });
+      assert.equal(cancelRes.status, 200);
+      assert.equal((await cancelRes.json()).request.status, 'cancelled');
+
+      // Parent switches scout to Own Ride both ways -> travel_plan Home notification clears
+      const saveTravel = await fetch(`${baseUrl}/api/events/4190/scout-travel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ memberId: 'scout:589', toPlan: 'own_ride', fromPlan: 'own_ride', note: 'Parent dropping off' }),
+      });
+      assert.equal(saveTravel.status, 200);
+      const travelJson = await saveTravel.json();
+      assert.equal(travelJson.travelPlan.ownRideBoth, true);
+      assert.ok(auditLogs.some((x) => x.entry.entryType === 'scout_travel'));
+
+      const homeAfter = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.ok(!homeAfter.notifications.some((n) => n.type === 'travel_plan' && n.scoutMemberId === 'scout:589'));
+
+      // Self-driving parent must NOT receive a travel_plan alert when their attending scout already rides in the parent's own car
+      // (both name-only legacy driver sidecars and ID-based toRiderIds/fromRiderIds sidecars)
+      cache.events.push(
+        {
+          id: '4191',
+          title: 'Legacy Self-Drive Outing',
+          location: 'Trailhead A',
+          eventType: 'Troop Outing',
+          start: 'Sat Dec 19 2026',
+          end: 'Sat Dec 19 2026',
+          isCarpoolCandidate: true,
+        },
+        {
+          id: '4192',
+          title: 'ID-Matched Self-Drive Outing',
+          location: 'Trailhead B',
+          eventType: 'Troop Outing',
+          start: 'Sat Dec 26 2026',
+          end: 'Sat Dec 26 2026',
+          isCarpoolCandidate: true,
+        }
+      );
+      eventStates.set('4191', {
+        eventId: '4191',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'Y',
+            drivingToFrom: 'Both',
+            passengerSeats: 3,
+            toSeats: 3,
+            fromSeats: 3,
+            toRiders: ['Parent, Jordan'],
+            fromRiders: ['Parent, Jordan'],
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y', updatedAt: new Date().toISOString() },
+        },
+      });
+      eventStates.set('4192', {
+        eventId: '4192',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'Y',
+            drivingToFrom: 'Both',
+            passengerSeats: 3,
+            toSeats: 3,
+            fromSeats: 3,
+            toRiderIds: ['scout:589'],
+            fromRiderIds: ['scout:589'],
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y', updatedAt: new Date().toISOString() },
+        },
+      });
+      const homeSelfDrive = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      const unwantedAlerts = (homeSelfDrive.notifications || []).filter(
+        (n) => n.type === 'travel_plan' && (n.eventId === '4191' || n.eventId === '4192')
+      );
+      assert.equal(unwantedAlerts.length, 0, 'Self-driving parent must not receive travel_plan notifications for scouts in their own car');
+    } finally {
+      storage.getEventState = origGetEventState;
+      storage.saveEventState = origSaveEventState;
+      storage.listEventStateIds = origListEventIds;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      if (prevTwhUrl === undefined) delete process.env.TWH_TROOP_URL;
+      else process.env.TWH_TROOP_URL = prevTwhUrl;
+      if (prevTwhUser === undefined) delete process.env.TWH_USERNAME;
+      else process.env.TWH_USERNAME = prevTwhUser;
+      if (prevTwhPass === undefined) delete process.env.TWH_PASSWORD;
+      else process.env.TWH_PASSWORD = prevTwhPass;
+      resetAppSettingsCache();
+      if (server) await new Promise((r) => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // 3. Frontend UI & Style-Guide-First parity markers
+    const carpoolHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'carpool.html'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'index.html'), 'utf8');
+    const driverHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'driver.html'), 'utf8');
+    const coordHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'coordinator.html'), 'utf8');
+    const uiCss = fs.readFileSync(path.join(process.cwd(), 'public', 'shared', 'ui.css'), 'utf8');
+    const styleGuideHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'style-guide.html'), 'utf8');
+
+    assert.ok(carpoolHtml.includes('id="scoutTravelModalBackdrop"') && carpoolHtml.includes('openScoutTravelModal'));
+    assert.ok(carpoolHtml.includes('data-travel-scout-id') && carpoolHtml.includes('troop-open-driver-card'));
+    assert.ok(carpoolHtml.includes('data-travel-choice="own"') && carpoolHtml.includes('data-travel-choice="driver"') && carpoolHtml.includes('data-travel-choice="needs"'));
+    assert.ok(carpoolHtml.includes('id="travelWizardStep1"') && carpoolHtml.includes('id="travelWizardStep2"'));
+    assert.ok(carpoolHtml.includes('I will handle transportation') && carpoolHtml.includes('I can help carpool') && carpoolHtml.includes('They need a ride'));
+    assert.ok(carpoolHtml.includes('Continue to My Car'));
+    assert.ok(indexHtml.includes('data-quick-own-ride-event'));
+    assert.ok(driverHtml.includes('id="pendingSeatRequestsBox"') && driverHtml.includes('data-resolve-req'));
+    assert.ok(coordHtml.includes('id="ownRideSummaryBar"') && coordHtml.includes('ownRideTo'));
+    assert.ok(coordHtml.includes('twh_coord_carpool_'), 'coordinator.html must use an isolated localStorage key');
+    for (const cls of ['troop-travel-chip', 'troop-open-driver-card', 'troop-seat-req-banner', 'troop-notif-quick-btn', 'troop-choice-stack', 'troop-choice-radio-dot', 'troop-travel-leg-sub']) {
+      assert.ok(uiCss.includes(`.${cls}`), `ui.css must define .${cls}`);
+      if (cls !== 'troop-travel-leg-sub') {
+        assert.ok(styleGuideHtml.includes(cls), `style-guide.html must showcase ${cls}`);
+      }
+    }
+  });
+
+  it('re-fetches events/* in github storage mode after githubCacheTtlMs expires while caching non-event paths', async () => {
+    const { createStorage } = await import('../storage.js');
+    let eventVersion = 1;
+    let configVersion = 1;
+    const calls = [];
+    const mockFetch = async (url) => {
+      calls.push(url);
+      if (String(url).includes('/contents/events/1980.json')) {
+        const body = Buffer.from(JSON.stringify({ version: eventVersion }), 'utf8').toString('base64');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ content: body, sha: `sha-ev-${eventVersion}` }),
+        };
+      }
+      if (String(url).includes('/contents/config/settings.json')) {
+        const body = Buffer.from(JSON.stringify({ version: configVersion }), 'utf8').toString('base64');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ content: body, sha: `sha-cfg-${configVersion}` }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const st = createStorage({
+      dataDir: '',
+      githubRepo: 'example/data',
+      githubToken: 'ghp_test',
+      githubCacheTtlMs: 25,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(st.mode, 'github');
+
+    const ev1 = await st.readJson('events/1980.json');
+    const cfg1 = await st.readJson('config/settings.json');
+    assert.equal(ev1.version, 1);
+    assert.equal(cfg1.version, 1);
+
+    eventVersion = 2;
+    configVersion = 2;
+
+    // Immediate second reads use in-memory cache
+    assert.equal((await st.readJson('events/1980.json')).version, 1);
+    assert.equal((await st.readJson('config/settings.json')).version, 1);
+
+    // Wait past githubCacheTtlMs (25ms): events/* re-fetches, config/* remains cached
+    await new Promise((r) => setTimeout(r, 40));
+    const ev2 = await st.readJson('events/1980.json');
+    const cfg2 = await st.readJson('config/settings.json');
+    assert.equal(ev2.version, 2);
+    assert.equal(cfg2.version, 1);
+    assert.equal(calls.filter((u) => String(u).includes('/contents/events/1980.json')).length, 2);
+    assert.equal(calls.filter((u) => String(u).includes('/contents/config/settings.json')).length, 1);
+  });
+});
+
+describe('Canonical Host & Subdomain Redirects (Prod-Only)', () => {
+  it('redirects alternate hosts and optional subdomain roots to publicBaseUrl only in production', async () => {
+    const {
+      app,
+      storage,
+      resetAppSettingsCache,
+      isProductionRuntime,
+      normalizeHostValue,
+      parseSubdomainRedirectRules,
+      resolveCanonicalRedirect,
+    } = await import('../server.js');
+
+    // 1. Pure helper unit tests
+    assert.equal(isProductionRuntime({ NODE_ENV: 'development' }), false);
+    assert.equal(isProductionRuntime({ NODE_ENV: 'production' }), true);
+    assert.equal(isProductionRuntime({ K_SERVICE: 'troop-api' }), true);
+    assert.deepEqual(normalizeHostValue('Carpool.Troop402.org:443, proxy.local'), {
+      host: 'carpool.troop402.org',
+      hostname: 'carpool.troop402.org',
+    });
+
+    const baseSettings = {
+      publicBaseUrl: 'https://app.troop402.org',
+      subdomainRedirects: '',
+    };
+    const devEnv = { NODE_ENV: 'development' };
+    const prodEnv = { K_SERVICE: 'troop-api' };
+
+    // Dev never redirects even when publicBaseUrl is configured
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/', headers: { host: 'carpool.troop402.org' } }, baseSettings, devEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'unraid:3080' } }, baseSettings, devEnv),
+      null
+    );
+
+    // Prod redirects alternate custom subdomains, custom Cloud Run URL, and legacy run.app host
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/carpool.html', originalUrl: '/carpool.html?id=1980', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/carpool.html?id=1980'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'troop402.cloud.run' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/events.html'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/driver.html', originalUrl: '/driver.html?id=1980', headers: { host: 'troop-api-1059716507952.us-west1.run.app' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/driver.html?id=1980'
+    );
+
+    // Same primary HTTPS host does not redirect; HTTP forwarded proto upgrades to HTTPS
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'https' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html?a=1', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'http' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/events.html?a=1'
+    );
+
+    // Health checks, non-GET/HEAD methods, loopback hosts, and DISABLE_CANONICAL_REDIRECT are excluded
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/healthz', originalUrl: '/healthz', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/api/health', originalUrl: '/api/health', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'POST', path: '/api/auth/login', originalUrl: '/api/auth/login', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/login', originalUrl: '/login', headers: { host: 'localhost:8080' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/login', originalUrl: '/login', headers: { host: '127.0.0.1:8080' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/', headers: { host: 'carpool.troop402.org' } }, baseSettings, { ...prodEnv, DISABLE_CANONICAL_REDIRECT: 'true' }),
+      null
+    );
+
+    // Open-redirect protection on double leading slashes
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '//evil.com/phish', originalUrl: '//evil.com/phish', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/evil.com/phish'
+    );
+
+    // Custom subdomain root rules (shorthand + full host)
+    const ruleSettings = {
+      publicBaseUrl: 'https://app.troop402.org',
+      subdomainRedirects: '# comment\ncarpool=/events.html\nfaq.troop402.org -> /faq.html\napp.troop402.org=/should-ignore',
+    };
+    const parsedRules = parseSubdomainRedirectRules(ruleSettings.subdomainRedirects, new URL(ruleSettings.publicBaseUrl));
+    assert.equal(parsedRules.get('carpool.troop402.org')?.target, '/events.html');
+    assert.equal(parsedRules.get('faq.troop402.org')?.target, '/faq.html');
+    assert.equal(parsedRules.has('app.troop402.org'), false, 'Primary host cannot self-redirect in rule table');
+
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/?tab=upcoming', headers: { host: 'carpool.troop402.org' } }, ruleSettings, prodEnv),
+      'https://app.troop402.org/events.html?tab=upcoming'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/carpool.html', originalUrl: '/carpool.html?id=1980', headers: { host: 'carpool.troop402.org' } }, ruleSettings, prodEnv),
+      'https://app.troop402.org/carpool.html?id=1980'
+    );
+
+    // 2. HTTP Express middleware integration test
+    const origReadJson = storage.readJson;
+    const prevKService = process.env.K_SERVICE;
+    const prevRender = process.env.RENDER;
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDisable = process.env.DISABLE_CANONICAL_REDIRECT;
+    let testServer;
+    try {
+      storage.readJson = async (relPath) => {
+        if (relPath === 'config/app-settings.json') {
+          return {
+            publicBaseUrl: 'https://app.troop402.org',
+            subdomainRedirects: 'carpool=/events.html',
+            setupCompletedAt: '2026-01-01T00:00:00.000Z',
+          };
+        }
+        return origReadJson.call(storage, relPath);
+      };
+      delete process.env.K_SERVICE;
+      delete process.env.RENDER;
+      process.env.NODE_ENV = 'test';
+      delete process.env.DISABLE_CANONICAL_REDIRECT;
+      resetAppSettingsCache();
+
+      testServer = app.listen(0);
+      await new Promise((r) => testServer.once('listening', r));
+      const urlBase = `http://127.0.0.1:${testServer.address().port}`;
+
+      // Non-prod runtime does not redirect
+      const devRes = await fetch(`${urlBase}/login`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(devRes.status, 200);
+
+      // Production runtime redirects before auth middleware
+      process.env.K_SERVICE = 'troop-api';
+      resetAppSettingsCache();
+
+      const prodDeepRes = await fetch(`${urlBase}/carpool.html?id=1980`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(prodDeepRes.status, 302);
+      assert.equal(prodDeepRes.headers.get('location'), 'https://app.troop402.org/carpool.html?id=1980');
+
+      const prodSubRootRes = await fetch(`${urlBase}/?from=qr`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(prodSubRootRes.status, 302);
+      assert.equal(prodSubRootRes.headers.get('location'), 'https://app.troop402.org/events.html?from=qr');
+
+      const healthRes = await fetch(`${urlBase}/healthz`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'troop402.cloud.run', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(healthRes.status, 200);
+
+      const canonicalRes = await fetch(`${urlBase}/login`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'app.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(canonicalRes.status, 200);
+    } finally {
+      storage.readJson = origReadJson;
+      if (prevKService === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = prevKService;
+      if (prevRender === undefined) delete process.env.RENDER;
+      else process.env.RENDER = prevRender;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevDisable === undefined) delete process.env.DISABLE_CANONICAL_REDIRECT;
+      else process.env.DISABLE_CANONICAL_REDIRECT = prevDisable;
+      resetAppSettingsCache();
+      if (testServer) await new Promise((r) => testServer.close(r));
+    }
+
+    // 3. Admin UI controls & tooltip markers
+    const adminHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'admin.html'), 'utf8');
+    assert.ok(adminHtml.includes('id="settingSubdomainRedirects"'), 'admin.html must include settingSubdomainRedirects input');
+    assert.ok(adminHtml.includes('id="tipPublicBaseUrl"') && adminHtml.includes('id="tipSubdomainRedirects"'), 'admin.html must include info tooltips for Public App URL and Subdomain Redirects');
+  });
+});
+
+describe('Home Alert Sidecar Merge & PWA Auto-Refresh', () => {
+  it('merges sidecar driver riders onto warm cached carpool, honors Not Driving overrides, exposes clamped clientAutoRefreshMinutes, and verifies UI markers', async () => {
+    const {
+      app,
+      storage,
+      cache,
+      createSignedToken,
+      resetAppSettingsCache,
+      DEFAULT_APP_SETTINGS,
+    } = await import('../server.js');
+
+    assert.equal(DEFAULT_APP_SETTINGS.clientAutoRefreshMinutes, 5);
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origGetEventState = storage.getEventState;
+    const origListEventIds = storage.listEventStateIds;
+    const origAppendAudit = storage.appendAuditEntry;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+    const prevTwhUrl = process.env.TWH_TROOP_URL;
+    const prevTwhUser = process.env.TWH_USERNAME;
+    const prevTwhPass = process.env.TWH_PASSWORD;
+
+    const jsonStore = new Map();
+    const eventStates = new Map();
+    let server;
+    try {
+      jsonStore.set('config/app-settings.json', {
+        ...DEFAULT_APP_SETTINGS,
+        setupCompletedAt: '2026-01-01T00:00:00.000Z',
+      });
+      storage.readJson = async (p) => (jsonStore.has(p) ? JSON.parse(JSON.stringify(jsonStore.get(p))) : null);
+      storage.writeJson = async (p, obj) => { jsonStore.set(p, JSON.parse(JSON.stringify(obj))); };
+      storage.getEventState = async (evId) => (eventStates.has(String(evId)) ? JSON.parse(JSON.stringify(eventStates.get(String(evId)))) : null);
+      storage.listEventStateIds = async () => new Set(eventStates.keys());
+      storage.appendAuditEntry = async () => ({ ok: true });
+      delete process.env.TWH_TROOP_URL;
+      delete process.env.TWH_USERNAME;
+      delete process.env.TWH_PASSWORD;
+      resetAppSettingsCache();
+
+      const alexParent = { userId: 'palex', memberId: 'adult:591', twhMemberId: 'adult:591', name: 'Parent, Alex', displayName: 'Alex Parent', isAdult: true, cellPhone: '925-555-0101', email: 'alex@example.com' };
+      const jordanScout = { userId: 'sjordan', memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', displayName: 'Jordan Parent', isAdult: false, patrol: 'Otter' };
+
+      cache.rosterTimestamp = Date.now();
+      cache.rosterSummary = {
+        members: [alexParent, jordanScout],
+        adults: [alexParent],
+        scouts: [jordanScout],
+        membersByName: new Map([
+          ['parent, alex', alexParent], ['alex parent', alexParent],
+          ['parent, jordan', jordanScout], ['jordan parent', jordanScout],
+        ]),
+        crossRef: {
+          adultToScouts: new Map([['parent alex', [jordanScout]], ['alex parent', [jordanScout]]]),
+          scoutToParents: new Map([['parent jordan', [alexParent]], ['jordan parent', [alexParent]]]),
+        },
+      };
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map();
+      cache.eventsTimestamp = Date.now();
+      cache.events = [{
+        id: '4200',
+        title: 'Coastal Hike',
+        location: 'State Park',
+        eventType: 'Troop Outing',
+        start: 'Sat Jan 09 2027',
+        end: 'Sat Jan 09 2027',
+        isCarpoolCandidate: true,
+      }];
+
+      // Scenario A: Warm cache has Alex with EMPTY claimedScouts, while sidecar HAS Jordan assigned to Alex
+      cache.carpoolByEventId.set('4200', {
+        timestamp: Date.now(),
+        data: {
+          drivers: [{
+            memberId: 'adult:591',
+            twhMemberId: 'adult:591',
+            userId: 'palex',
+            name: 'Parent, Alex',
+            attending: 'Y',
+            seats: 4,
+            drivingToFrom: 'Both',
+            claimedScoutsTo: [],
+            claimedScoutsFrom: [],
+          }],
+          scouts: [{
+            memberId: 'scout:589',
+            twhMemberId: 'scout:589',
+            name: 'Parent, Jordan',
+            attending: 'Y',
+          }],
+        },
+      });
+      eventStates.set('4200', {
+        eventId: '4200',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            passengerSeats: 3,
+            toRiderIds: ['scout:589'],
+            fromRiderIds: ['scout:589'],
+            toRiders: ['Parent, Jordan'],
+            fromRiders: ['Parent, Jordan'],
+          },
+        },
+      });
+
+      server = app.listen(0);
+      await new Promise((r) => server.once('listening', r));
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const mkCookie = (caps) => `twh_session=${encodeURIComponent(createSignedToken({
+        ...alexParent,
+        relatedScouts: [jordanScout],
+        authMethod: 'email_otp',
+        capabilities: caps,
+      }))}`;
+      const parentCookie = mkCookie({ canView: true, canDrive: true, canCoordinate: false, canAdmin: false });
+      const adminCookie = mkCookie({ canView: true, canDrive: true, canCoordinate: true, canAdmin: true });
+
+      const homeMerged = await (await fetch(`${base}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.equal(
+        (homeMerged.notifications || []).some((n) => n.type === 'travel_plan' && n.eventId === '4200'),
+        false,
+        'Sidecar rider assignments must merge onto stale warm cache to suppress false travel_plan alerts'
+      );
+
+      // Scenario B: Sidecar marked Not Driving overrides stale warm cache that still listed Jordan as claimed
+      cache.carpoolByEventId.set('4200', {
+        timestamp: Date.now(),
+        data: {
+          drivers: [{
+            memberId: 'adult:591',
+            twhMemberId: 'adult:591',
+            userId: 'palex',
+            name: 'Parent, Alex',
+            attending: 'Y',
+            seats: 4,
+            drivingToFrom: 'Both',
+            claimedScoutsTo: [{ memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Jordan Parent', originalName: 'Parent, Jordan' }],
+            claimedScoutsFrom: [{ memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Jordan Parent', originalName: 'Parent, Jordan' }],
+          }],
+          scouts: [{
+            memberId: 'scout:589',
+            twhMemberId: 'scout:589',
+            name: 'Parent, Jordan',
+            attending: 'Y',
+          }],
+        },
+      });
+      eventStates.set('4200', {
+        eventId: '4200',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'N',
+            drivingToFrom: 'Not Driving',
+            passengerSeats: 0,
+            toRiderIds: [],
+            fromRiderIds: [],
+            toRiders: [],
+            fromRiders: [],
+          },
+        },
+      });
+      const homeWithdrawn = await (await fetch(`${base}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.equal(
+        (homeWithdrawn.notifications || []).some((n) => n.type === 'travel_plan' && n.eventId === '4200'),
+        true,
+        'Withdrawn Not Driving sidecar must clear stale cached rider claim so attending scout prompts for travel plan'
+      );
+
+      // Admin setting clamp (0..120) and /api/auth/me clientConfig exposure
+      const clampHigh = await (await fetch(`${base}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { clientAutoRefreshMinutes: 999 } }),
+      })).json();
+      assert.equal(clampHigh.settings.clientAutoRefreshMinutes, 120);
+
+      const zeroSet = await (await fetch(`${base}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { clientAutoRefreshMinutes: 0 } }),
+      })).json();
+      assert.equal(zeroSet.settings.clientAutoRefreshMinutes, 0);
+
+      const sevenSet = await (await fetch(`${base}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { clientAutoRefreshMinutes: 7 } }),
+      })).json();
+      assert.equal(sevenSet.settings.clientAutoRefreshMinutes, 7);
+
+      const meRes = await (await fetch(`${base}/api/auth/me`, { headers: { Cookie: parentCookie } })).json();
+      assert.deepEqual(meRes.clientConfig, { autoRefreshMinutes: 7 });
+    } finally {
+      cache.carpoolByEventId.delete('4200');
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.getEventState = origGetEventState;
+      storage.listEventStateIds = origListEventIds;
+      storage.appendAuditEntry = origAppendAudit;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      if (prevTwhUrl === undefined) delete process.env.TWH_TROOP_URL;
+      else process.env.TWH_TROOP_URL = prevTwhUrl;
+      if (prevTwhUser === undefined) delete process.env.TWH_USERNAME;
+      else process.env.TWH_USERNAME = prevTwhUser;
+      if (prevTwhPass === undefined) delete process.env.TWH_PASSWORD;
+      else process.env.TWH_PASSWORD = prevTwhPass;
+      resetAppSettingsCache();
+      if (server) await new Promise((r) => server.close(r));
+    }
+
+    // Frontend auto-refresh & stale cache cleanup markers
+    const authJs = fs.readFileSync(path.join(process.cwd(), 'public', 'shared', 'auth.js'), 'utf8');
+    const uiCss = fs.readFileSync(path.join(process.cwd(), 'public', 'shared', 'ui.css'), 'utf8');
+    const indexHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'index.html'), 'utf8');
+    const eventsHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'events.html'), 'utf8');
+    const carpoolHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'carpool.html'), 'utf8');
+    const coordHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'coordinator.html'), 'utf8');
+    const driverHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'driver.html'), 'utf8');
+    const adminHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'admin.html'), 'utf8');
+
+    assert.ok(authJs.includes('registerAutoRefresh') && authJs.includes('visibilitychange') && authJs.includes('pageshow') && authJs.includes('getClientConfig'));
+    assert.ok(uiCss.includes('.troop-sync-pill.clickable'));
+    assert.ok(indexHtml.includes('registerAutoRefresh') && indexHtml.includes('Checking Home'));
+    assert.ok(eventsHtml.includes('registerAutoRefresh') && eventsHtml.includes('Checking events'));
+    assert.ok(carpoolHtml.includes('registerAutoRefresh') && carpoolHtml.includes('hasUnsavedFamilyAttendanceDraft'));
+    assert.ok(coordHtml.includes('registerAutoRefresh') && coordHtml.includes('checkTwhDisparity'));
+    assert.ok(driverHtml.includes('troop_home_cache') && driverHtml.includes('localStorage.removeItem(`twh_event_carpool_${eventId}`)'));
+    assert.ok(adminHtml.includes('id="settingClientAutoRefreshMinutes"') && adminHtml.includes('id="tipClientAutoRefreshMinutes"'));
   });
 });

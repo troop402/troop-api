@@ -40,6 +40,10 @@ Point `OWNER_EMAIL` at a **troop role alias** (for example, `carpool-admin@your-
 
 `RESEND_API_KEY`, `SMTP_*`, and `GMAIL_*` on the host act as the bootstrap outbound email transport during setup Phase 2 and serve as an automatic fallback if vault overrides are cleared or storage is unavailable.
 
+### Canonical Redirect Bypass (`DISABLE_CANONICAL_REDIRECT`)
+
+Optional emergency host env var (`true`) to disable automatic production `302` redirects from alternate domains or subdomains to `publicBaseUrl`. Local development servers never trigger canonical redirects.
+
 ---
 
 ## Rotating `APP_SECRETS_MASTER_KEY`
@@ -59,8 +63,10 @@ Everything outside root bootstrap config lives in persistent storage and updates
 
 | Category | Storage File | Examples |
 | :--- | :--- | :--- |
-| **White-Label Branding, Compliance &amp; Automation** | `app-settings.json` | `organizationName`, `appName`, `publicBaseUrl`, `annualMedFormDeadline`, `defaultGasCostPerMile`, `enableAutoReminderEmails` |
+| **White-Label Branding, Compliance &amp; Automation** | `app-settings.json` | `organizationName`, `appName`, `publicBaseUrl`, `subdomainRedirects`, `annualMedFormDeadline`, `defaultGasCostPerMile`, `enableAutoReminderEmails` |
 | **TroopWebHost Credentials** *(storage-only, no host env fallback)* | `app-settings.json` + `secrets.enc.json` | `twhTroopUrl`, `twhUsername`, encrypted `twhPassword` |
 | **Email Provider Overrides** | `app-settings.json` + `secrets.enc.json` | `emailProvider`, `emailFrom`, SMTP settings, encrypted `resendApiKey` / `smtpPass` |
 | **Outings & Carpool Rules** | `app-settings.json` | `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, exclusion filters |
-| **Authentication & Cache Lifetimes** | `app-settings.json` | `sessionMaxAgeDays`, `enablePhoneLogin`, roster/event/form cache intervals |
+| **Authentication & Cache Lifetimes** | `app-settings.json` | `sessionMaxAgeDays`, `enablePhoneLogin`, `clientAutoRefreshMinutes` (default `5` min; `0` = manual only), roster/event/form cache intervals |
+
+When **Public App URL** (`publicBaseUrl`, such as `https://app.yourtroop.org`) is configured, production deployments automatically `302` redirect traffic arriving on alternate hostnames or subdomains to that primary URL while preserving paths and query strings (without affecting local dev servers). Optional **Subdomain Redirects** (`subdomainRedirects`, e.g. `carpool.yourtroop.org=/events.html` or shorthand `carpool=/events.html`) send a matching subdomain's root `/` request to a specific page in production.
