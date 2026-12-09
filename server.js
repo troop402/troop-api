@@ -1571,6 +1571,9 @@ function makeClient() {
 
   return gotScraping.extend({
     cookieJar,
+    timeout: {
+      request: 20000,
+    },
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
@@ -1603,6 +1606,8 @@ function getTroopWebHostRootUrl(troopUrl) {
 let cachedTwhSession = null;
 let cachedTwhSessionExpiresAt = 0;
 let cachedTwhSessionKey = '';
+let activeTwhAuthPromise = null;
+let activeTwhAuthKey = '';
 
 let twhKeepAliveInterval = null;
 
@@ -1642,99 +1647,151 @@ async function authenticateTroopWebHost({ troopUrl, username, password }, forceF
     return cachedTwhSession;
   }
 
-  const client = makeClient();
-  const rootUrl = getTroopWebHostRootUrl(troopUrl);
-
-  const homeResponse = await client.get(`${rootUrl}/Index.htm`);
-  let html = typeof homeResponse.body === 'string' ? homeResponse.body : String(homeResponse.body ?? '');
-
-  if (!html) {
-    throw new Error('Unable to load TroopWebHost landing page.');
+  if (cacheSession && activeTwhAuthPromise && activeTwhAuthKey === sessionKey) {
+    return activeTwhAuthPromise;
   }
 
-  let $ = cheerio.load(html);
-  let loginResponse = homeResponse;
+  const runAuth = async () => {
+    const client = makeClient();
+    const rootUrl = getTroopWebHostRootUrl(troopUrl);
 
-  if ($('form').length === 0) {
-    const redirectResponse = await client.get(`${rootUrl}/Redirect.htm`);
-    const $redirect = cheerio.load(String(redirectResponse.body ?? ''));
-    const redirectAction = $redirect('form').attr('action');
-    if (!redirectAction) {
-      throw new Error('TroopWebHost landing page did not provide a login redirect.');
+    let $;
+    let loginResponse;
+    let html = '';
+
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const homeResponse = await client.get(`${rootUrl}/Index.htm`);
+      html = typeof homeResponse.body === 'string' ? homeResponse.body : String(homeResponse.body ?? '');
+
+      if (!html) {
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 500));
+          continue;
+        }
+        throw new Error('Unable to load TroopWebHost landing page.');
+      }
+
+      $ = cheerio.load(html);
+      loginResponse = homeResponse;
+
+      if ($('form').length === 0) {
+        const redirectResponse = await client.get(`${rootUrl}/Redirect.htm`);
+        const redirectBody = String(redirectResponse.body ?? '');
+        const $redirect = cheerio.load(redirectBody);
+        const redirectAction = $redirect('form').attr('action');
+        let loginUrl = redirectAction ? new URL(redirectAction, redirectResponse.url).toString() : '';
+
+        if (!loginUrl) {
+          console.warn('[TWH Auth] Redirect.htm missing form:', {
+            attempt,
+            status: redirectResponse.statusCode,
+            url: redirectResponse.url,
+            snippet: redirectBody.replace(/\s+/g, ' ').slice(0, 200),
+          });
+          if (attempt < 2) {
+            await new Promise((r) => setTimeout(r, 600));
+            continue;
+          }
+          // Fallback to standard TroopWebHost Application_ID landing URL if Redirect.htm was rate-limited/empty
+          const fallbackOrigin = new URL(rootUrl).origin;
+          if (/troopwebhost\.org$/i.test(new URL(rootUrl).hostname)) {
+            loginUrl = `${fallbackOrigin}/Index.aspx?Application_ID=2858`;
+          } else {
+            throw new Error('TroopWebHost landing page did not provide a login redirect.');
+          }
+        }
+
+        loginResponse = await client.get(loginUrl);
+        html = typeof loginResponse.body === 'string'
+          ? loginResponse.body
+          : String(loginResponse.body ?? '');
+        $ = cheerio.load(html);
+      }
+
+      if ($('form').length > 0) break;
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 600));
+      }
     }
 
-    const loginUrl = new URL(redirectAction, redirectResponse.url).toString();
-    loginResponse = await client.get(loginUrl);
-    html = typeof loginResponse.body === 'string'
-      ? loginResponse.body
-      : String(loginResponse.body ?? '');
-    $ = cheerio.load(html);
-  }
-
-  const loginForm = $('form').first();
-  if (loginForm.length === 0) {
-    throw new Error('TroopWebHost login form was not found.');
-  }
-
-  const loginPayload = {};
-
-  loginForm.find('input').each((_, element) => {
-    const name = $(element).attr('name');
-    if (!name) {
-      return;
+    const loginForm = $('form').first();
+    if (loginForm.length === 0) {
+      throw new Error('TroopWebHost login form was not found.');
     }
 
-    loginPayload[name] = $(element).attr('value') || '';
-  });
+    const loginPayload = {};
 
-  const userInputName = loginForm.find('input[type="text"][name*="User" i]').attr('name') || 'txtUser';
-  const passInputName = loginForm.find('input[type="password"]').attr('name') || 'txtPassword';
+    loginForm.find('input').each((_, element) => {
+      const name = $(element).attr('name');
+      if (!name) {
+        return;
+      }
 
-  loginPayload[userInputName] = username;
-  loginPayload[passInputName] = password;
-  loginPayload.Selected_Action = 'login';
-  loginPayload.Selected_Button_ID = loginForm.find('input[name="login"]').attr('id') || 'login';
-
-  const formAction = loginForm.attr('action') || loginResponse.url;
-  const postUrl = new URL(formAction, loginResponse.url).toString();
-
-  const loginPostResponse = await client.post(postUrl, {
-    form: loginPayload,
-    followRedirect: false,
-    headers: {
-      Referer: `${rootUrl}/Index.htm`,
-    },
-  });
-
-  let sessionResult;
-  if (loginPostResponse.statusCode >= 300 && loginPostResponse.statusCode < 400) {
-    const redirectUrl = loginPostResponse.headers.location;
-    if (!redirectUrl) {
-      throw new Error('TroopWebHost login did not provide a redirect.');
-    }
-
-    const authenticatedResponse = await client.get(new URL(redirectUrl, postUrl).toString(), {
-      followRedirect: false,
+      loginPayload[name] = $(element).attr('value') || '';
     });
-    const bodyStr = String(authenticatedResponse.body || '');
-    const isLoggedIn = !/Invalid User ID|invalid password|Log On\s*</i.test(bodyStr)
-      && (/Log Off|Menu_Item_ID=|formCustom\.aspx/i.test(bodyStr) || authenticatedResponse.statusCode === 200);
 
-    sessionResult = { client, rootUrl, loginUrl: authenticatedResponse.url, authenticatedResponse, isLoggedIn };
-  } else {
-    const bodyStr = String(loginPostResponse.body || '');
-    const isLoggedIn = /Log Off/i.test(bodyStr) && !/Invalid User ID|invalid password/i.test(bodyStr);
-    sessionResult = { client, rootUrl, loginUrl: loginResponse.url, authenticatedResponse: loginPostResponse, isLoggedIn };
+    const userInputName = loginForm.find('input[type="text"][name*="User" i]').attr('name') || 'txtUser';
+    const passInputName = loginForm.find('input[type="password"]').attr('name') || 'txtPassword';
+
+    loginPayload[userInputName] = username;
+    loginPayload[passInputName] = password;
+    loginPayload.Selected_Action = 'login';
+    loginPayload.Selected_Button_ID = loginForm.find('input[name="login"]').attr('id') || 'login';
+
+    const formAction = loginForm.attr('action') || loginResponse.url;
+    const postUrl = new URL(formAction, loginResponse.url).toString();
+
+    const loginPostResponse = await client.post(postUrl, {
+      form: loginPayload,
+      followRedirect: false,
+      headers: {
+        Referer: `${rootUrl}/Index.htm`,
+      },
+    });
+
+    let sessionResult;
+    if (loginPostResponse.statusCode >= 300 && loginPostResponse.statusCode < 400) {
+      const redirectUrl = loginPostResponse.headers.location;
+      if (!redirectUrl) {
+        throw new Error('TroopWebHost login did not provide a redirect.');
+      }
+
+      const authenticatedResponse = await client.get(new URL(redirectUrl, postUrl).toString(), {
+        followRedirect: false,
+      });
+      const bodyStr = String(authenticatedResponse.body || '');
+      const isLoggedIn = !/Invalid User ID|invalid password|Log On\s*</i.test(bodyStr)
+        && (/Log Off|Menu_Item_ID=|formCustom\.aspx/i.test(bodyStr) || authenticatedResponse.statusCode === 200);
+
+      sessionResult = { client, rootUrl, loginUrl: authenticatedResponse.url, authenticatedResponse, isLoggedIn };
+    } else {
+      const bodyStr = String(loginPostResponse.body || '');
+      const isLoggedIn = /Log Off/i.test(bodyStr) && !/Invalid User ID|invalid password/i.test(bodyStr);
+      sessionResult = { client, rootUrl, loginUrl: loginResponse.url, authenticatedResponse: loginPostResponse, isLoggedIn };
+    }
+
+    if (cacheSession) {
+      cachedTwhSession = sessionResult;
+      cachedTwhSessionKey = sessionKey;
+      cachedTwhSessionExpiresAt = Date.now() + TWH_SESSION_TTL_MS;
+      ensureTwhKeepAlive();
+    }
+
+    return sessionResult;
+  };
+
+  if (!cacheSession) {
+    return runAuth();
   }
 
-  if (cacheSession) {
-    cachedTwhSession = sessionResult;
-    cachedTwhSessionKey = sessionKey;
-    cachedTwhSessionExpiresAt = Date.now() + TWH_SESSION_TTL_MS;
-    ensureTwhKeepAlive();
-  }
-
-  return sessionResult;
+  activeTwhAuthKey = sessionKey;
+  activeTwhAuthPromise = runAuth().finally(() => {
+    if (activeTwhAuthKey === sessionKey) {
+      activeTwhAuthPromise = null;
+      activeTwhAuthKey = '';
+    }
+  });
+  return activeTwhAuthPromise;
 }
 
 function getFirstAndLast(rawName) {
@@ -9719,7 +9776,7 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
     const isCarpoolCandidate = carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic;
     const warmedEntry = cachedEventForms.get(evKey);
     let fallbackPart = cache.participationByEventId.get(evKey) || null;
-    if (!warmedEntry && !fallbackPart && !isTestEnvironment && storage.mode !== 'memory') {
+    if (!warmedEntry && !fallbackPart && !isTestEnvironment && (storage.mode === 'fs' || storage.mode === 'hybrid')) {
       const diskPart = await storage.getCache(`event-participation-${evKey}`).catch(() => null);
       if (diskPart && diskPart.map && typeof diskPart.map === 'object') {
         fallbackPart = diskPart;
@@ -9754,6 +9811,7 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
       },
     });
   } catch (error) {
+    console.error(`[Carpool ${eventId}] Error:`, error?.message || error);
     return res.status(500).json({ error: error.message || 'Failed to retrieve event carpool details.' });
   }
 });
@@ -10020,7 +10078,7 @@ async function getWarmedEventForm(eventId, forceFresh = false) {
           map: Object.fromEntries(partMap.entries()),
         };
         cache.participationByEventId.set(normId, partBundle);
-        if (!isTestEnvironment && storage.mode !== 'memory') {
+        if (!isTestEnvironment && (storage.mode === 'fs' || storage.mode === 'hybrid')) {
           storage.setCache(`event-participation-${normId}`, partBundle).catch(() => {});
         }
       } catch {
@@ -11667,7 +11725,7 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
           cachedPart.map[v] = u.attending;
         }
       }
-      if (!isTestEnvironment && storage.mode !== 'memory') {
+      if (!isTestEnvironment && (storage.mode === 'fs' || storage.mode === 'hybrid')) {
         storage.setCache(`event-participation-${evKey}`, cachedPart).catch(() => {});
       }
     }
@@ -13744,7 +13802,6 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       const formFetchedAt = cachedForm?.fetchedAt ?? (cachedPartObj?.fetchedAt ?? null);
       let hydratedCarpoolForEv = cachedCarpool;
       let hydrationAttemptedForEv = Boolean(cachedCarpool);
-      let didColdHydrate = false;
       for (const scoutRec of familyRecords.filter((f) => !f.isAdult)) {
         const sCanonical = scoutRec.twhMemberId || scoutRec.memberId || normalizeFullName(scoutRec.name);
         const sCanonKey = getCanonicalPersonKey(scoutRec.name);
@@ -13788,42 +13845,21 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           continue;
         }
 
-        if (!hydratedCarpoolForEv && !hydrationAttemptedForEv && hasTwhConfig && !isTestEnvironment && coldHydrateCount < 3) {
-          hydrationAttemptedForEv = true;
-          coldHydrateCount += 1;
-          hydratedCarpoolForEv = await fetchEventCarpoolDetails({
-            eventId: evId,
-            forceRefresh: false,
-            skipTraining: true,
-            includeDetails: false,
-            prefetchedEventState: sidecarState,
-            prefetchedAppSettings: appSettings,
-          }).catch(() => null);
-          didColdHydrate = Boolean(hydratedCarpoolForEv);
-        }
-        if (didColdHydrate && Array.isArray(hydratedCarpoolForEv?.drivers)) {
-          const matchedInHydrated = hydratedCarpoolForEv.drivers.some((hd) => {
-            const claimed = [
-              ...(hd.claimedRidersTo || []),
-              ...(hd.claimedScoutsTo || []),
-              ...(hd.claimedRidersFrom || []),
-              ...(hd.claimedScoutsFrom || []),
-            ].filter(Boolean);
-            return claimed.some((r) => {
-              const rObj = typeof r === 'string' ? { name: r } : r;
-              const rNm = rObj?.originalName || rObj?.name || '';
-              const rCk = getCanonicalPersonKey(rNm);
-              return matchesMemberIdentity(scoutRec, rObj) || (sCanonKey && rCk && sCanonKey === rCk);
-            });
-          });
-          if (matchedInHydrated) {
-            for (const k of [sCanonical, scoutRec.twhMemberId, scoutRec.memberId, sCanonKey]) {
-              if (k) assignedScoutKeys.add(String(k).toLowerCase());
-            }
-            continue;
+        if (!hydratedCarpoolForEv && hasTwhConfig && !isTestEnvironment) {
+          // Cold server cache: never block /api/home on TWH scraping. Warm in background and
+          // suppress speculative travel_plan alerts until real carpool data is available.
+          if (!hydrationAttemptedForEv && coldHydrateCount < 3) {
+            hydrationAttemptedForEv = true;
+            coldHydrateCount += 1;
+            fetchEventCarpoolDetails({
+              eventId: evId,
+              forceRefresh: false,
+              skipTraining: true,
+              includeDetails: false,
+              prefetchedEventState: sidecarState,
+              prefetchedAppSettings: appSettings,
+            }).catch(() => null);
           }
-        } else if (isDrivingEv) {
-          // Avoid emitting speculative travel_plan alerts for a driving parent when TWH carpool hydration is unavailable
           continue;
         }
 
