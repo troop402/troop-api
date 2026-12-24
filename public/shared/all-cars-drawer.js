@@ -165,52 +165,76 @@
 
   function findPersonDetails(name, kindHint, data, memberId = '') {
     const d = data || activeData;
+    const utils = window.TroopUtils || {};
     const targetRef = { twhMemberId: /^(adult|scout):\d+$/i.test(memberId) ? memberId : '', memberId, name };
     const drv = (d?.drivers || []).find((x) => (memberId ? sameMember(x, targetRef) : samePerson(x.name, name)));
     const sc = (d?.scouts || []).find((s) => (memberId ? sameMember(s, targetRef) : samePerson(s.name, name)));
     const ad = (d?.adults || []).find((a) => (memberId ? sameMember(a, targetRef) : samePerson(a.name, name)));
+    const typedPhones = (obj) => (utils.extractTypedPhones ? utils.extractTypedPhones(obj) : []);
 
     if (kindHint === 'driver' && drv) {
-      const phones = [drv.cellPhone, drv.homePhone, drv.phone].filter(Boolean);
       const veh = drv.registeredVehicle || drv.vehicle || '';
       return {
+        memberId: drv.twhMemberId || drv.memberId || '',
         name: drv.name,
+        displayName: utils.toDisplayName ? utils.toDisplayName(drv.name) : drv.name,
         role: `Driver${drv.attending === 'N' ? ' • Not Attending' : ' • Adult'}`,
-        phones: Array.from(new Set(phones)),
+        isScout: false,
+        photoThumbUrl: drv.photoThumbUrl || '',
+        phones: typedPhones(drv),
         email: drv.email || '',
+        parents: [],
         venmoHandle: (drv.venmoShareConsent && drv.venmoHandle) ? drv.venmoHandle : '',
         extra: [veh ? `🚗 ${veh}` : '', drv.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
       };
     }
     if (sc) {
-      const phones = [sc.parentPhone, sc.cellPhone, sc.phone].filter(Boolean);
+      const structuredParents = Array.isArray(sc.parents) && sc.parents.length
+        ? sc.parents.map((p) => ({
+          memberId: p.twhMemberId || p.memberId || '',
+          name: p.name,
+          displayName: p.displayName || (utils.toDisplayName ? utils.toDisplayName(p.name) : p.name),
+          relationship: p.relationship || 'Parent',
+          phones: typedPhones(p),
+          email: p.email || '',
+          photoThumbUrl: p.photoThumbUrl || '',
+        }))
+        : [];
       return {
+        memberId: sc.twhMemberId || sc.memberId || '',
         name: sc.name,
+        displayName: utils.toDisplayName ? utils.toDisplayName(sc.name) : sc.name,
         role: `Scout${sc.patrol ? ` • ${sc.patrol}` : ''}`,
-        phones: Array.from(new Set(phones)),
-        email: sc.parentEmail || sc.email || '',
+        isScout: true,
+        photoThumbUrl: sc.photoThumbUrl || '',
+        phones: typedPhones(sc),
+        email: sc.email || '',
+        parents: structuredParents,
         venmoHandle: '',
         extra: [
           sc.boosterStatus === 'needs_booster' ? '🪑 Booster noted (CA AB 435)' : '',
-          sc.parentNames ? `👨‍👩‍👧 Parent: ${sc.parentNames}` : '',
           sc.rideStatus === 'unassigned' ? '⚠️ Needs a ride' : (sc.assignedDriver ? `🚗 With ${sc.assignedDriver}` : ''),
         ].filter(Boolean),
       };
     }
     if (drv || ad) {
       const p = drv || ad;
-      const phones = [p.cellPhone, p.homePhone, p.phone].filter(Boolean);
       const veh = p.registeredVehicle || p.vehicle || '';
       return {
+        memberId: p.twhMemberId || p.memberId || '',
         name: p.name,
+        displayName: utils.toDisplayName ? utils.toDisplayName(p.name) : p.name,
         role: drv ? 'Driver • Adult' : 'Adult',
-        phones: Array.from(new Set(phones)),
+        isScout: false,
+        photoThumbUrl: p.photoThumbUrl || '',
+        phones: typedPhones(p),
         email: p.email || '',
+        parents: [],
         venmoHandle: (p.venmoShareConsent && p.venmoHandle) ? p.venmoHandle : '',
         extra: veh ? [`🚗 ${veh}`] : [],
       };
     }
-    return { name, role: 'Member', phones: [], email: '', venmoHandle: '', extra: [] };
+    return { memberId: '', name, displayName: name, role: 'Member', isScout: false, photoThumbUrl: '', phones: [], email: '', parents: [], venmoHandle: '', extra: [] };
   }
 
   function ensurePopoverMounted() {
@@ -220,9 +244,12 @@
     popWrap.innerHTML = `
       <div class="troop-person-pop" id="troopSharedPersonPop" role="dialog" aria-hidden="true">
         <div class="troop-person-pop-head">
-          <div>
-            <div class="troop-person-pop-name" id="troopSharedPopName"></div>
-            <div class="troop-person-pop-role" id="troopSharedPopRole"></div>
+          <div style="display:flex;align-items:center;gap:0.55rem;min-width:0;">
+            <div id="troopSharedPopAvatar"></div>
+            <div style="min-width:0;">
+              <div class="troop-person-pop-name" id="troopSharedPopName"></div>
+              <div class="troop-person-pop-role" id="troopSharedPopRole"></div>
+            </div>
           </div>
           <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="troopSharedPopClose" aria-label="Close">✕</button>
         </div>
@@ -256,39 +283,79 @@
     });
   }
 
+  function renderTypedPhoneLine(ph) {
+    const typeCls = ph.type === 'cell' ? 'is-cell' : 'is-other';
+    const smsBtn = ph.type === 'cell'
+      ? ` <a href="sms:${esc(ph.digits)}" class="troop-phone-sms-mini" title="Text ${esc(ph.raw)}">Text</a>`
+      : '';
+    return `<div class="troop-phone-line ${typeCls}"><span class="troop-phone-icon" aria-hidden="true">${esc(ph.icon)}</span><a href="tel:${esc(ph.digits)}" class="troop-phone-link">${esc(ph.raw)}</a><span class="troop-phone-tag">${esc(ph.label)}</span>${smsBtn}</div>`;
+  }
+
   function openPersonPop(targetEl, name, kindHint, data, memberId = '') {
     ensurePopoverMounted();
     if (popHoverTimer) {
       clearTimeout(popHoverTimer);
       popHoverTimer = null;
     }
+    const utils = window.TroopUtils || {};
     const info = findPersonDetails(name, kindHint, data, memberId);
-    popNameEl.textContent = info.name;
+    const avEl = document.getElementById('troopSharedPopAvatar');
+    if (avEl && utils.renderAvatarHtml) {
+      avEl.innerHTML = utils.renderAvatarHtml(info.displayName || info.name, info.photoThumbUrl, 'sm');
+    } else if (avEl) {
+      avEl.innerHTML = '';
+    }
+    popNameEl.textContent = info.displayName || info.name;
     popRoleEl.textContent = info.role;
     const lines = [];
-    if (info.phones.length) {
-      lines.push(info.phones.map((ph) => `<div>📞 <a href="tel:${esc(ph.replace(/[^0-9+]/g, ''))}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;">${esc(ph)}</a></div>`).join(''));
+    if (info.isScout && info.parents.length) {
+      lines.push(`<div class="troop-pop-section-lbl">Parents / Guardians</div>`);
+      info.parents.forEach((p) => {
+        const pLink = p.memberId
+          ? `<a href="/roster.html?member=${encodeURIComponent(p.memberId)}" class="troop-pop-parent-name">${esc(p.displayName)}</a>`
+          : `<span class="troop-pop-parent-name">${esc(p.displayName)}</span>`;
+        const pPhones = p.phones.map(renderTypedPhoneLine).join('');
+        const pEmail = p.email
+          ? `<div class="troop-phone-line"><span class="troop-phone-icon" aria-hidden="true">✉️</span><a href="mailto:${esc(p.email)}" class="troop-phone-link" style="word-break:break-all;">${esc(p.email)}</a></div>`
+          : '';
+        lines.push(`
+          <div class="troop-pop-parent-block">
+            <div>${pLink} <span class="troop-pop-rel">${esc(p.relationship)}</span></div>
+            ${pPhones}${pEmail}
+            ${(!pPhones && !pEmail) ? '<div class="troop-pop-muted">No contact on file</div>' : ''}
+          </div>
+        `);
+      });
     }
-    if (info.email) {
-      lines.push(`<div>✉️ <a href="mailto:${esc(info.email)}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;word-break:break-all;">${esc(info.email)}</a></div>`);
+    if (info.phones.length || info.email) {
+      if (info.isScout) lines.push(`<div class="troop-pop-section-lbl" style="margin-top:0.35rem;">Scout Direct Contact</div>`);
+      if (info.phones.length) {
+        lines.push(info.phones.map(renderTypedPhoneLine).join(''));
+      }
+      if (info.email) {
+        lines.push(`<div class="troop-phone-line"><span class="troop-phone-icon" aria-hidden="true">✉️</span><a href="mailto:${esc(info.email)}" class="troop-phone-link" style="word-break:break-all;">${esc(info.email)}</a></div>`);
+      }
     }
     if (info.venmoHandle) {
       const h = String(info.venmoHandle).replace(/^@+/, '').trim();
       if (h) {
-        lines.push(`<div>💳 <a href="https://venmo.com/u/${encodeURIComponent(h)}" target="_blank" rel="noopener" style="color:var(--troop-primary);text-decoration:none;font-weight:700;">Venmo (@${esc(h)}) ↗</a></div>`);
+        lines.push(`<div class="troop-phone-line"><span class="troop-phone-icon" aria-hidden="true">💳</span><a href="https://venmo.com/u/${encodeURIComponent(h)}" target="_blank" rel="noopener" class="troop-phone-link">Venmo (@${esc(h)}) ↗</a></div>`);
       }
     }
-    if (!info.phones.length && !info.email && !info.venmoHandle) {
-      lines.push('<div style="color:var(--troop-muted);font-style:italic;">No phone or email on file.</div>');
+    if (!info.phones.length && !info.email && !info.parents.length && !info.venmoHandle) {
+      lines.push('<div class="troop-pop-muted">No phone or email on file.</div>');
     }
     if (info.extra.length) {
-      lines.push(`<div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--troop-border);font-size:0.78rem;color:#334155;">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
+      lines.push(`<div class="troop-pop-extra">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
     }
+    const rosterHref = info.memberId ? `/roster.html?member=${encodeURIComponent(info.memberId)}` : '/roster.html';
+    lines.push(`<div class="troop-pop-footer"><a href="${rosterHref}" class="troop-pop-roster-link">📇 View in Roster →</a></div>`);
     popBodyEl.innerHTML = lines.join('');
 
     const rect = targetEl.getBoundingClientRect();
-    personPopEl.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 292))}px`;
-    personPopEl.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 210))}px`;
+    const popW = Math.min(310, window.innerWidth - 24);
+    personPopEl.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - popW - 12))}px`;
+    personPopEl.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 280))}px`;
     personPopEl.classList.add('open');
     personPopEl.setAttribute('aria-hidden', 'false');
   }
@@ -309,6 +376,11 @@
   function mountAndRenderAllCars(containerEl, state) {
     if (!containerEl || !state?.data) return;
     ensurePopoverMounted();
+    const utils = window.TroopUtils || {};
+    const SMS_MAX = utils.SMS_MAX_RECIPIENTS || 20;
+    if (!state.selectedSms) state.selectedSms = new Map(); // normKey -> { digits, raw, label }
+    const selectMode = Boolean(state.selectMode);
+
     const { data, user } = state;
     const filterVal = state.filter || 'all';
     const drivers = data.drivers || [];
@@ -323,6 +395,32 @@
       return oTo > 0 || oFrom > 0;
     });
 
+    const toggleSmsPhone = (ph, label) => {
+      if (!ph?.key) return;
+      if (state.selectedSms.has(ph.key)) {
+        state.selectedSms.delete(ph.key);
+      } else if (state.selectedSms.size < SMS_MAX) {
+        state.selectedSms.set(ph.key, { digits: ph.digits, raw: ph.raw, label });
+      }
+    };
+
+    const renderSmsPhoneChecks = (person, ownerLabel) => {
+      const phones = utils.extractTypedPhones ? utils.extractTypedPhones(person) : [];
+      if (!phones.length) return `<span class="troop-pop-muted">No phone on file</span>`;
+      const atMax = state.selectedSms.size >= SMS_MAX;
+      return `<div class="troop-sms-check-group">${phones.map((ph) => {
+        const checked = state.selectedSms.has(ph.key);
+        const disabled = !checked && atMax;
+        return `
+          <label class="troop-sms-check ${ph.type === 'cell' ? 'is-cell' : 'is-other'} ${checked ? 'is-checked' : ''}">
+            <input type="checkbox" data-sms-key="${esc(ph.key)}" data-sms-digits="${esc(ph.digits)}" data-sms-raw="${esc(ph.raw)}" data-sms-label="${esc(ownerLabel)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+            <span>${esc(ph.icon)} ${esc(ph.raw)}</span>
+            <span class="troop-phone-tag">${esc(ph.label)}</span>
+          </label>
+        `;
+      }).join('')}</div>`;
+    };
+
     const filterBar = `
       <div class="troop-seg-group troop-seg-group-full" data-all-cars-filter style="margin-bottom:0.85rem;">
         <button type="button" class="troop-seg-btn ${filterVal === 'all' ? 'active' : ''}" data-pfilter="all">🚘 All (${drivers.length})</button>
@@ -330,9 +428,37 @@
         <button type="button" class="troop-seg-btn ${filterVal === 'needs' ? 'active' : ''}" data-pfilter="needs">⚠️ Needs Ride (${needsRide.length})</button>
       </div>
     `;
+    const textGroupRowHtml = selectMode
+      ? ''
+      : `<div style="display:flex;justify-content:flex-start;margin-top:0.75rem;">
+           <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" data-toggle-sms-mode>💬 Text Group</button>
+         </div>`;
 
     let bodyHtml = '';
-    if (filterVal === 'needs') {
+    if (selectMode) {
+      if (filterVal === 'needs') {
+        bodyHtml = !needsRide.length
+          ? '<div class="troop-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
+          : `<div class="troop-sms-hint">Select parent/guardian numbers (cell 📱 recommended; hard max ${SMS_MAX}).</div>
+             <div class="troop-sms-list">${needsRide.map((s) => {
+               const parents = Array.isArray(s.parents) ? s.parents : [];
+               const sName = compactName(s.name, data);
+               const pRows = parents.length
+                 ? parents.map((p) => `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(p.displayName || p.name)} <span class="troop-pop-rel">${esc(p.relationship || 'Parent')}</span></span>${renderSmsPhoneChecks(p, p.displayName || p.name)}</div>`).join('')
+                 : '<span class="troop-pop-muted">No parent phone on file</span>';
+               return `<div class="troop-sms-card"><div class="troop-sms-card-title">⚠️ ${esc(sName)}</div>${pRows}</div>`;
+             }).join('')}</div>`;
+      } else {
+        const visible = filterVal === 'open' ? openDrivers : drivers;
+        bodyHtml = !visible.length
+          ? '<div style="color:var(--troop-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
+          : `<div class="troop-sms-hint">Select driver numbers (cell 📱 recommended; hard max ${SMS_MAX}).</div>
+             <div class="troop-sms-list">${visible.map((d) => {
+               const dName = compactName(d.name, data);
+               return `<div class="troop-sms-card"><div class="troop-sms-card-title">🚗 ${esc(dName)}</div>${renderSmsPhoneChecks(d, dName)}</div>`;
+             }).join('')}</div>`;
+      }
+    } else if (filterVal === 'needs') {
       bodyHtml = !needsRide.length
         ? '<div class="troop-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
         : `<div style="font-size:0.8rem;color:var(--troop-muted);margin-bottom:0.6rem;">Hover or tap any scout for parent contact info:</div>
@@ -401,11 +527,108 @@
         }).join('');
     }
 
-    containerEl.innerHTML = filterBar + bodyHtml;
+    const renderCapWarningHtml = (skippedCount) => (skippedCount > 0
+      ? `<div class="troop-sms-warn">⚠️ ${skippedCount} ${skippedCount === 1 ? 'person was' : 'people were'} not preselected (20-recipient limit reached).</div>`
+      : '');
+
+    const selCount = state.selectedSms.size;
+    const smsNumbers = Array.from(state.selectedSms.values()).map((v) => v.digits);
+    const smsHref = utils.buildSmsUri ? utils.buildSmsUri(smsNumbers) : (smsNumbers.length ? `sms:${smsNumbers.join(',')}` : '');
+    const carrierWarn = selCount > 10
+      ? `<div class="troop-sms-warn">Some carriers cap group MMS at 10–20 recipients.</div>`
+      : '';
+    const smsBarHtml = selectMode
+      ? `
+        <div class="troop-sms-bar" role="region" aria-label="Group text selection">
+          <div class="troop-sms-bar-top">
+            <span class="troop-sms-count"><strong>${selCount}</strong> / ${SMS_MAX}</span>
+            ${selCount > 0
+              ? `<a href="${esc(smsHref)}" class="troop-btn troop-btn-primary troop-btn-sm">💬 Text (${selCount})</a>`
+              : `<button type="button" class="troop-btn troop-btn-primary troop-btn-sm" disabled>💬 Text (0)</button>`}
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" data-sms-copy ${selCount === 0 ? 'disabled' : ''} title="Copy selected numbers">📋</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm" data-sms-clear ${selCount === 0 ? 'disabled' : ''} title="Deselect all">Clear</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm" data-sms-cancel title="Close text selection">✕</button>
+          </div>
+          ${renderCapWarningHtml(state.smsSkippedCount || 0)}
+          ${carrierWarn}
+        </div>
+      `
+      : '';
+
+    containerEl.innerHTML = filterBar + bodyHtml + textGroupRowHtml + smsBarHtml;
     containerEl.querySelectorAll('[data-all-cars-filter] .troop-seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.filter = btn.getAttribute('data-pfilter') || 'all';
         closePersonPop();
+        mountAndRenderAllCars(containerEl, state);
+      });
+    });
+    containerEl.querySelector('[data-toggle-sms-mode]')?.addEventListener('click', () => {
+      state.selectMode = !selectMode;
+      state.selectedSms.clear();
+      state.smsSkippedCount = 0;
+      if (state.selectMode && filterVal !== 'needs') {
+        const visibleDrivers = filterVal === 'open' ? openDrivers : drivers;
+        const candidates = [];
+        for (const d of visibleDrivers) {
+          if (user && sameMember(d, user)) continue;
+          const phones = utils.extractTypedPhones ? utils.extractTypedPhones(d) : [];
+          if (!phones.length) continue;
+          candidates.push({ label: compactName(d.name, data), phones });
+        }
+        const selectedLabels = new Set();
+        // Pass 1: all cell numbers first
+        for (const c of candidates) {
+          const cell = c.phones.find((p) => p.type === 'cell');
+          if (!cell || !cell.key) continue;
+          if (state.selectedSms.has(cell.key)) { selectedLabels.add(c.label); continue; }
+          if (state.selectedSms.size >= SMS_MAX) continue;
+          state.selectedSms.set(cell.key, { digits: cell.digits, raw: cell.raw, label: c.label });
+          selectedLabels.add(c.label);
+        }
+        // Pass 2: fallback non-cell numbers only for drivers without a cell
+        for (const c of candidates) {
+          if (selectedLabels.has(c.label)) continue;
+          if (c.phones.some((p) => p.type === 'cell')) continue;
+          const fallback = c.phones[0];
+          if (!fallback || !fallback.key) continue;
+          if (state.selectedSms.has(fallback.key)) { selectedLabels.add(c.label); continue; }
+          if (state.selectedSms.size >= SMS_MAX) continue;
+          state.selectedSms.set(fallback.key, { digits: fallback.digits, raw: fallback.raw, label: c.label });
+          selectedLabels.add(c.label);
+        }
+        state.smsSkippedCount = candidates.filter((c) => !selectedLabels.has(c.label)).length;
+      }
+      closePersonPop();
+      mountAndRenderAllCars(containerEl, state);
+    });
+    containerEl.querySelector('[data-sms-clear]')?.addEventListener('click', () => {
+      state.selectedSms.clear();
+      state.smsSkippedCount = 0;
+      mountAndRenderAllCars(containerEl, state);
+    });
+    containerEl.querySelector('[data-sms-cancel]')?.addEventListener('click', () => {
+      state.selectMode = false;
+      state.selectedSms.clear();
+      state.smsSkippedCount = 0;
+      mountAndRenderAllCars(containerEl, state);
+    });
+    containerEl.querySelector('[data-sms-copy]')?.addEventListener('click', async (e) => {
+      const list = Array.from(state.selectedSms.values()).map((v) => v.raw).join(', ');
+      if (!list) return;
+      try {
+        await navigator.clipboard.writeText(list);
+        e.currentTarget.textContent = '✓';
+        setTimeout(() => { if (e.currentTarget) e.currentTarget.textContent = '📋'; }, 1200);
+      } catch {}
+    });
+    containerEl.querySelectorAll('input[data-sms-key]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        toggleSmsPhone({
+          key: cb.getAttribute('data-sms-key'),
+          digits: cb.getAttribute('data-sms-digits'),
+          raw: cb.getAttribute('data-sms-raw'),
+        }, cb.getAttribute('data-sms-label') || '');
         mountAndRenderAllCars(containerEl, state);
       });
     });
@@ -495,6 +718,7 @@
     activeFilter = 'all';
     activeUser = currentUser || null;
     titleEl.textContent = eventTitle ? `🚗🚗 All Cars — ${eventTitle}` : '🚗🚗 All Cars';
+    fullLinkEl.style.display = '';
     fullLinkEl.href = eventId ? `/carpool.html?id=${encodeURIComponent(eventId)}` : '/carpool.html';
     backdropEl.classList.add('open');
 
@@ -531,5 +755,141 @@
     }
   }
 
-  window.TroopAllCarsDrawer = { open, close: closeDrawer, renderInline };
+  function openSmsPicker({ title = '💬 Text Group', subtitle = '', groups = [], preselectFirstCell = true, currentUser = null } = {}) {
+    ensureDrawerMounted();
+    ensurePopoverMounted();
+    closePersonPop();
+    const utils = window.TroopUtils || {};
+    const SMS_MAX = utils.SMS_MAX_RECIPIENTS || 20;
+    const selectedSms = new Map();
+    let skippedCount = 0;
+
+    if (preselectFirstCell) {
+      const candidates = [];
+      for (const g of groups) {
+        for (const row of (g.rows || [])) {
+          if (currentUser && sameMember(row.person, currentUser)) continue;
+          const phones = utils.extractTypedPhones ? utils.extractTypedPhones(row.person) : [];
+          if (!phones.length) continue;
+          candidates.push({ label: row.label || '', phones });
+        }
+      }
+      const selectedIdx = new Set();
+      // Pass 1: preselect all cell numbers first
+      candidates.forEach((c, idx) => {
+        const cell = c.phones.find((p) => p.type === 'cell');
+        if (!cell || !cell.key) return;
+        if (selectedSms.has(cell.key)) { selectedIdx.add(idx); return; }
+        if (selectedSms.size >= SMS_MAX) return;
+        selectedSms.set(cell.key, { digits: cell.digits, raw: cell.raw, label: c.label });
+        selectedIdx.add(idx);
+      });
+      // Pass 2: fallback non-cell numbers for people with no cell
+      candidates.forEach((c, idx) => {
+        if (selectedIdx.has(idx)) return;
+        if (c.phones.some((p) => p.type === 'cell')) return;
+        const fallback = c.phones[0];
+        if (!fallback || !fallback.key) return;
+        if (selectedSms.has(fallback.key)) { selectedIdx.add(idx); return; }
+        if (selectedSms.size >= SMS_MAX) return;
+        selectedSms.set(fallback.key, { digits: fallback.digits, raw: fallback.raw, label: c.label });
+        selectedIdx.add(idx);
+      });
+      skippedCount = candidates.filter((_, idx) => !selectedIdx.has(idx)).length;
+    }
+
+    titleEl.textContent = title;
+    fullLinkEl.style.display = 'none';
+    backdropEl.classList.add('open');
+
+    const renderPicker = () => {
+      const atMax = selectedSms.size >= SMS_MAX;
+      const cardsHtml = groups.length
+        ? groups.map((g) => {
+            const rowsHtml = (g.rows || []).length
+              ? g.rows.map((row) => {
+                  const phones = utils.extractTypedPhones ? utils.extractTypedPhones(row.person) : [];
+                  const checks = phones.length
+                    ? `<div class="troop-sms-check-group">${phones.map((ph) => {
+                        const checked = selectedSms.has(ph.key);
+                        const disabled = !checked && atMax;
+                        return `<label class="troop-sms-check ${ph.type === 'cell' ? 'is-cell' : 'is-other'} ${checked ? 'is-checked' : ''}">
+                          <input type="checkbox" data-picker-sms-key="${esc(ph.key)}" data-picker-sms-digits="${esc(ph.digits)}" data-picker-sms-raw="${esc(ph.raw)}" data-picker-sms-label="${esc(row.label || '')}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''}>
+                          <span>${esc(ph.icon)} ${esc(ph.raw)}</span>
+                          <span class="troop-phone-tag">${esc(ph.label)}</span>
+                        </label>`;
+                      }).join('')}</div>`
+                    : `<span class="troop-pop-muted">No phone on file</span>`;
+                  return `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(row.label || '')}${row.sub ? ` <span class="troop-pop-rel">${esc(row.sub)}</span>` : ''}</span>${checks}</div>`;
+                }).join('')
+              : `<span class="troop-pop-muted">No contact phone on file</span>`;
+            return `<div class="troop-sms-card"><div class="troop-sms-card-title">${esc(g.title || '')}</div>${rowsHtml}</div>`;
+          }).join('')
+        : '<div class="troop-pop-muted">No riders or contacts found.</div>';
+
+      const selCount = selectedSms.size;
+      const nums = Array.from(selectedSms.values()).map((v) => v.digits);
+      const smsHref = utils.buildSmsUri ? utils.buildSmsUri(nums) : (nums.length ? `sms:${nums.join(',')}` : '');
+      const warn = selCount > 10 ? `<div class="troop-sms-warn">Some carriers cap group MMS at 10–20 recipients.</div>` : '';
+      const capWarn = skippedCount > 0
+        ? `<div class="troop-sms-warn">⚠️ ${skippedCount} ${skippedCount === 1 ? 'person was' : 'people were'} not preselected (20-recipient limit reached).</div>`
+        : '';
+
+      bodyEl.innerHTML = `
+        ${subtitle ? `<div class="troop-sms-hint">${esc(subtitle)}</div>` : ''}
+        <div class="troop-sms-list">${cardsHtml}</div>
+        <div class="troop-sms-bar" role="region" aria-label="Group text selection">
+          <div class="troop-sms-bar-top">
+            <span class="troop-sms-count"><strong>${selCount}</strong> / ${SMS_MAX}</span>
+            ${selCount > 0
+              ? `<a href="${esc(smsHref)}" class="troop-btn troop-btn-primary troop-btn-sm">💬 Text (${selCount})</a>`
+              : `<button type="button" class="troop-btn troop-btn-primary troop-btn-sm" disabled>💬 Text (0)</button>`}
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" data-picker-copy ${selCount === 0 ? 'disabled' : ''} title="Copy selected numbers">📋</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm" data-picker-clear ${selCount === 0 ? 'disabled' : ''} title="Deselect all">Clear</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm" data-picker-close title="Close text selection">✕</button>
+          </div>
+          ${capWarn}
+          ${warn}
+        </div>
+      `;
+
+      bodyEl.querySelectorAll('input[data-picker-sms-key]').forEach((cb) => {
+        cb.addEventListener('change', () => {
+          const key = cb.getAttribute('data-picker-sms-key');
+          if (selectedSms.has(key)) {
+            selectedSms.delete(key);
+          } else if (selectedSms.size < SMS_MAX) {
+            selectedSms.set(key, {
+              digits: cb.getAttribute('data-picker-sms-digits'),
+              raw: cb.getAttribute('data-picker-sms-raw'),
+              label: cb.getAttribute('data-picker-sms-label') || '',
+            });
+          }
+          renderPicker();
+        });
+      });
+      bodyEl.querySelector('[data-picker-clear]')?.addEventListener('click', () => {
+        selectedSms.clear();
+        skippedCount = 0;
+        renderPicker();
+      });
+      bodyEl.querySelector('[data-picker-close]')?.addEventListener('click', () => {
+        fullLinkEl.style.display = '';
+        closeDrawer();
+      });
+      bodyEl.querySelector('[data-picker-copy]')?.addEventListener('click', async (e) => {
+        const list = Array.from(selectedSms.values()).map((v) => v.raw).join(', ');
+        if (!list) return;
+        try {
+          await navigator.clipboard.writeText(list);
+          e.currentTarget.textContent = '✓';
+          setTimeout(() => { if (e.currentTarget) e.currentTarget.textContent = '📋'; }, 1200);
+        } catch {}
+      });
+    };
+
+    renderPicker();
+  }
+
+  window.TroopAllCarsDrawer = { open, close: closeDrawer, renderInline, openPersonPop, closePersonPop, openSmsPicker };
 })();

@@ -204,9 +204,10 @@
       { href: '/', label: '🏠 Home', active: path === '/' || path === '/index.html' },
       {
         href: '/events.html',
-        label: '🦉 Events',
+        label: '📅 Events',
         active: path === '/events.html' || path === '/carpool.html' || path === '/driver.html' || path === '/coordinator.html',
       },
+      { href: '/roster.html', label: '👥 Roster', active: path === '/roster.html' || path === '/roster' },
       { href: '/faq.html', label: '❓ FAQs', active: path === '/faq.html' },
     ];
     if (caps.canCoordinate || caps.canAdmin) {

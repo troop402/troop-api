@@ -3305,7 +3305,13 @@
     }
 
     function renderMyCarSummaryLegPills(riders, openCount) {
-      const parts = (riders || []).map((r) => `<span class="troop-mycar-pill">${escapeHtml(r.compact || r.name || r)}</span>`);
+      const parts = (riders || []).map((r) => {
+        const rawName = (typeof r === 'string' ? r : (r.name || r.displayName || r.compact || '')).trim();
+        const label = (typeof r === 'string' ? r : (r.compact || r.displayName || r.name || '')).trim();
+        const mId = (typeof r === 'object' && (r.twhMemberId || r.memberId)) ? String(r.twhMemberId || r.memberId) : '';
+        if (!rawName) return `<span class="troop-mycar-pill">${escapeHtml(label)}</span>`;
+        return `<button type="button" class="troop-mycar-pill is-clickable" data-mycar-pop-person="${escapeHtml(rawName)}" data-mycar-pop-member-id="${escapeHtml(mId)}" title="View contact info for ${escapeHtml(label)}">${escapeHtml(label)}</button>`;
+      });
       if (openCount > 0) parts.push(`<span class="troop-mycar-pill-open">+${openCount} open</span>`);
       if (!parts.length) return '<span class="troop-mycar-leg-sub" style="font-style:italic;">No riders assigned yet</span>';
       return parts.join('');
@@ -3357,7 +3363,7 @@
         familyList = [{
           name: user.name,
           displayName: user.displayName || toDisplayName(user.name),
-          compact: toCompactDisplayName(user.name),
+          compact: toDisplayName(user.name),
           role: 'You',
           isAdult: Boolean(user.isAdult),
           isSelf: true,
@@ -3375,6 +3381,20 @@
           ? '<span class="troop-mine-badge">✓ Family Signed Up</span>'
           : '<span class="troop-mine-badge troop-mine-badge-muted">Not Signed Up</span>');
 
+      const myCarRidersCombined = [];
+      if (isDriving && myCar && !/^not\s*driving$/i.test(myCar.drivingToFrom || '')) {
+        const seenR = new Set();
+        for (const r of [...(myCar.toRiders || []), ...(myCar.fromRiders || [])]) {
+          const rName = typeof r === 'string' ? r : (r?.name || r?.displayName || '');
+          const rKey = normalizeName(rName);
+          if (!rKey || seenR.has(rKey)) continue;
+          seenR.add(rKey);
+          myCarRidersCombined.push(rName);
+        }
+      }
+      const myCarSmsRowHtml = myCarRidersCombined.length > 0
+        ? `<div style="display:flex;justify-content:flex-start;margin-top:0.65rem;"><button type="button" id="myCarTextParentsBtn" class="troop-btn troop-btn-secondary troop-btn-sm">💬 Text Parents</button></div>`
+        : '';
       const driveCtaHtml = canDrive
         ? `<a href="/driver.html?id=${encodeURIComponent(eventId)}" class="troop-btn ${isDriving ? 'troop-btn-primary' : 'troop-btn-positive'}">${isDriving ? '🚘 Manage My Car' : '🚘 Register to Drive'}</a>`
         : '';
@@ -3454,13 +3474,14 @@
 
       const drivingCardHtml = `
         <article class="troop-event-card-mine" id="carpoolDrivingCard">
-          <div class="troop-card-head-row" style="margin-bottom:0;">
-            <div class="troop-mine-badges" style="margin-bottom:0;">
+          <div class="troop-card-head-row" style="margin-bottom:0;flex-wrap:nowrap;">
+            <div class="troop-mine-badges" style="margin-bottom:0;white-space:nowrap;">
               ${badgeHtml}
             </div>
             ${driveCtaHtml}
           </div>
           ${drivingLegs.length > 0 ? `<div class="troop-mycar-summary">${drivingLegs.join('')}</div>` : ''}
+          ${myCarSmsRowHtml}
         </article>
       `;
 
@@ -3580,6 +3601,52 @@
       if (personalGrid) {
         personalGrid.innerHTML = `${drivingCardHtml}${familyCardHtml}`;
         personalGrid.style.display = (drivingCardHtml || familyCardHtml) ? '' : 'none';
+
+        // Wire clickable rider pills in My Car summary -> shared contact popover
+        personalGrid.querySelectorAll('[data-mycar-pop-person]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!window.TroopAllCarsDrawer?.openPersonPop) return;
+            window.TroopAllCarsDrawer.openPersonPop(
+              btn,
+              btn.getAttribute('data-mycar-pop-person') || '',
+              'rider',
+              data,
+              btn.getAttribute('data-mycar-pop-member-id') || '',
+            );
+          });
+        });
+
+        // Wire "💬 Text Parents" -> preselected parent/guardian cell numbers for riders in My Car
+        personalGrid.querySelector('#myCarTextParentsBtn')?.addEventListener('click', () => {
+          if (!window.TroopAllCarsDrawer?.openSmsPicker) return;
+          const groups = myCarRidersCombined.map((rName) => {
+            const sc = scouts.find((s) => nameMatches(s.name, rName));
+            if (sc) {
+              const parents = Array.isArray(sc.parents) ? sc.parents : [];
+              return {
+                title: `🎒 ${toDisplayName(sc.name)}`,
+                rows: parents.map((p) => ({
+                  label: p.displayName || toDisplayName(p.name),
+                  sub: p.relationship || 'Parent',
+                  person: p,
+                })),
+              };
+            }
+            const ad = adults.find((a) => nameMatches(a.name, rName)) || drivers.find((d) => nameMatches(d.name, rName));
+            return {
+              title: `👤 ${toDisplayName(rName)}`,
+              rows: ad ? [{ label: ad.displayName || toDisplayName(ad.name), sub: 'Adult rider', person: ad }] : [],
+            };
+          });
+          window.TroopAllCarsDrawer.openSmsPicker({
+            title: '💬 Text Passenger Parents',
+            subtitle: 'Preselected cell numbers for parents/guardians of riders in your car (max 20, excluding you).',
+            groups,
+            preselectFirstCell: true,
+            currentUser: user,
+          });
+        });
       }
 
       // 2. Compact 1-Line Capacity Summary

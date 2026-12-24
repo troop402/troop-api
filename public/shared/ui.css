@@ -130,9 +130,9 @@
   position: relative;
   color: #cbd5e1;
   text-decoration: none;
-  font-size: 0.85rem;
+  font-size: 0.92rem;
   font-weight: 600;
-  padding: 0.42rem 0.72rem;
+  padding: 0.54rem 0.85rem;
   border-radius: 8px;
   white-space: nowrap;
   border-bottom: 2px solid transparent;
@@ -687,8 +687,11 @@
   align-items: center;
   gap: 0.5rem;
   min-height: 46px;
-  padding: 0.72rem 0.95rem;
-  font-size: 0.98rem;
+  padding: 0.86rem 1rem;
+  font-size: 1.06rem;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
   border-radius: 10px;
   border-bottom: none;
   border-left: 3px solid transparent;
@@ -1828,16 +1831,16 @@
 .troop-person-pop {
   position: fixed;
   z-index: 1200;
-  width: 280px;
+  width: 300px;
   max-width: calc(100vw - 24px);
   background: var(--troop-surface);
   color: var(--troop-text);
   border: 1px solid var(--troop-border-strong);
   border-radius: 12px;
   box-shadow: 0 16px 36px rgba(15, 23, 42, 0.26);
-  padding: 0.85rem 0.95rem;
+  padding: 0.9rem 1rem;
   display: none;
-  font-size: 0.84rem;
+  font-size: 0.85rem;
   line-height: 1.45;
 }
 
@@ -1847,21 +1850,21 @@
 
 .troop-person-pop-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
-  margin-bottom: 0.45rem;
+  gap: 0.55rem;
+  margin-bottom: 0.5rem;
 }
 
 .troop-person-pop-name {
-  font-size: 0.94rem;
+  font-size: 1.04rem;
   font-weight: 800;
   color: var(--troop-text);
   line-height: 1.25;
 }
 
 .troop-person-pop-role {
-  font-size: 0.75rem;
+  font-size: 0.79rem;
   font-weight: 600;
   color: var(--troop-muted);
   margin-top: 0.1rem;
@@ -3935,6 +3938,441 @@ a {
   background: #f0fdf4;
   border-color: #86efac;
   color: #166534;
+}
+
+/* ============================================================
+   Photo Avatars, Typed Phone Lines, Structured Contact Popovers,
+   Group SMS Selector Bar & Troop Roster Page
+   ============================================================ */
+.troop-photo-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  background: #dbeafe;
+  color: #1e40af;
+  font-size: 0.9rem;
+  font-weight: 800;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  padding: 0;
+  font-family: inherit;
+}
+
+.troop-photo-avatar.sm {
+  width: 42px;
+  height: 42px;
+  font-size: 0.8rem;
+}
+
+.troop-photo-avatar.lg {
+  width: 88px;
+  height: 88px;
+  font-size: 1.5rem;
+}
+
+.troop-photo-avatar.is-zoomable {
+  cursor: zoom-in;
+  transition: box-shadow 0.14s, transform 0.14s;
+}
+
+.troop-photo-avatar.is-zoomable:hover {
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+}
+
+.troop-photo-avatar.is-zoomable:focus-visible {
+  outline: 2px solid var(--troop-primary);
+  outline-offset: 2px;
+}
+
+.troop-photo-lightbox {
+  width: min(420px, calc(100vw - 28px));
+  padding: 0;
+  border: 1px solid var(--troop-border-strong);
+  border-radius: 16px;
+  background: #0f172a;
+  color: #f8fafc;
+  box-shadow: 0 24px 56px rgba(15, 23, 42, 0.45);
+  overflow: hidden;
+}
+
+.troop-photo-lightbox:modal {
+  overscroll-behavior: contain;
+}
+
+.troop-photo-lightbox::backdrop {
+  background: rgba(15, 23, 42, 0.72);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.troop-photo-lightbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid #1e293b;
+}
+
+.troop-photo-lightbox-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.troop-photo-lightbox-head .troop-btn-ghost {
+  color: #cbd5e1;
+}
+
+.troop-photo-lightbox-head .troop-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.troop-photo-lightbox-body {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.85rem;
+  background: #020617;
+}
+
+.troop-photo-lightbox-body img {
+  max-width: 100%;
+  max-height: 70dvh;
+  border-radius: 10px;
+  object-fit: contain;
+  display: block;
+}
+
+.troop-mycar-pill.is-clickable {
+  cursor: pointer;
+  border: 1px solid #93c5fd;
+  background: #ffffff;
+  color: #1e40af;
+  font-family: inherit;
+  transition: border-color 0.14s, background 0.14s, color 0.14s;
+}
+
+.troop-mycar-pill.is-clickable:hover {
+  border-color: var(--troop-primary);
+  background: #eff6ff;
+  color: var(--troop-primary-dark);
+}
+
+.troop-photo-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.troop-phone-line {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.troop-phone-line.is-other .troop-phone-link {
+  color: #475569;
+  font-weight: 600;
+}
+
+.troop-phone-icon {
+  flex-shrink: 0;
+}
+
+.troop-phone-link {
+  color: var(--troop-primary);
+  text-decoration: none;
+  font-weight: 700;
+}
+
+.troop-phone-link:hover {
+  text-decoration: underline;
+}
+
+.troop-phone-tag {
+  font-size: 0.67rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.08rem 0.35rem;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.troop-phone-line.is-cell .troop-phone-tag {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.troop-phone-sms-mini {
+  font-size: 0.69rem;
+  font-weight: 700;
+  color: #0369a1;
+  background: #e0f2fe;
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  text-decoration: none;
+}
+
+.troop-pop-section-lbl {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--troop-muted);
+  margin-bottom: 0.15rem;
+}
+
+.troop-pop-parent-block {
+  padding: 0.38rem 0.48rem;
+  margin-bottom: 0.35rem;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--troop-border);
+}
+
+.troop-pop-parent-name {
+  font-size: 0.83rem;
+  font-weight: 800;
+  color: var(--troop-text);
+  text-decoration: none;
+}
+
+.troop-pop-parent-name:hover {
+  color: var(--troop-primary);
+  text-decoration: underline;
+}
+
+.troop-pop-rel {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--troop-muted);
+}
+
+.troop-pop-muted {
+  font-size: 0.78rem;
+  color: var(--troop-muted);
+  font-style: italic;
+}
+
+.troop-pop-extra {
+  margin-top: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--troop-border);
+  font-size: 0.78rem;
+  color: #334155;
+}
+
+.troop-pop-footer {
+  margin-top: 0.45rem;
+  padding-top: 0.38rem;
+  border-top: 1px solid var(--troop-border);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.troop-pop-roster-link {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--troop-primary);
+  text-decoration: none;
+}
+
+.troop-pop-roster-link:hover {
+  text-decoration: underline;
+}
+
+.troop-sms-hint {
+  font-size: 0.78rem;
+  color: var(--troop-muted);
+  margin-bottom: 0.55rem;
+}
+
+.troop-sms-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding-bottom: 0.5rem;
+}
+
+.troop-sms-card {
+  border: 1px solid var(--troop-border);
+  border-radius: 10px;
+  padding: 0.55rem 0.7rem;
+  background: #ffffff;
+}
+
+.troop-sms-card-title {
+  font-size: 0.86rem;
+  font-weight: 800;
+  color: var(--troop-text);
+  margin-bottom: 0.3rem;
+}
+
+.troop-sms-parent-row {
+  padding-top: 0.25rem;
+  margin-top: 0.25rem;
+  border-top: 1px dashed #e2e8f0;
+}
+
+.troop-sms-parent-row:first-of-type {
+  border-top: none;
+  padding-top: 0;
+  margin-top: 0;
+}
+
+.troop-sms-parent-lbl {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #334155;
+  margin-bottom: 0.2rem;
+}
+
+.troop-sms-check-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.troop-sms-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.28rem 0.55rem;
+  border-radius: 8px;
+  border: 1.5px solid var(--troop-border-strong);
+  background: #f8fafc;
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+}
+
+.troop-sms-check.is-cell {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #166534;
+}
+
+.troop-sms-check.is-checked {
+  border-color: var(--troop-primary);
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.troop-sms-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 12px;
+  background: #0f172a;
+  color: #f8fafc;
+  box-shadow: 0 -4px 18px rgba(15, 23, 42, 0.22);
+}
+
+.troop-sms-bar-top {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+  flex-wrap: nowrap;
+}
+
+.troop-sms-count {
+  font-size: 0.8rem;
+  margin-right: auto;
+  white-space: nowrap;
+}
+
+.troop-sms-bar-top .troop-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding-inline: 0.5rem;
+}
+
+.troop-sms-bar .troop-btn-ghost {
+  color: #cbd5e1;
+}
+
+.troop-sms-bar .troop-btn-ghost:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.troop-sms-warn {
+  margin-top: 0.35rem;
+  font-size: 0.74rem;
+  color: #fde68a;
+}
+
+.troop-roster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
+  gap: 0.75rem;
+}
+
+.troop-roster-card {
+  display: flex;
+  gap: 0.72rem;
+  padding: 0.85rem;
+  border: 1px solid var(--troop-border);
+  border-radius: 12px;
+  background: #ffffff;
+  cursor: pointer;
+  transition: border-color 0.14s, box-shadow 0.14s;
+  text-align: left;
+}
+
+.troop-roster-card:hover {
+  border-color: var(--troop-border-strong);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+}
+
+.troop-roster-card.is-selected {
+  border-color: var(--troop-primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+.troop-roster-card-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.troop-roster-name {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--troop-text);
+  margin: 0;
+}
+
+.troop-roster-meta {
+  font-size: 0.76rem;
+  color: var(--troop-muted);
+  margin-top: 0.1rem;
+}
+
+.troop-roster-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+  margin-bottom: 0.9rem;
 }
 
 .troop-open-driver-list {

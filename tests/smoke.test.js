@@ -4292,6 +4292,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const htmlPages = [
       'index.html',
       'events.html',
+      'roster.html',
       'faq.html',
       'seatbelt-law.html',
       'login.html',
@@ -7351,6 +7352,239 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       cache.eventsTimestamp = prevEventsTs;
       if (prevDetails) cache.eventDetailsByEventId.set('9100', prevDetails);
       else cache.eventDetailsByEventId.delete('9100');
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('parses TWH member photos, enforces roster/carpool scout contact privacy, and wires SMS & Roster UI parity', async () => {
+    const http = await import('node:http');
+    const {
+      cache,
+      storage,
+      parseMemberPhotosFromHtml,
+      sanitizeCarpoolForViewer,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+
+    // 1. parseMemberPhotosFromHtml extracts Azure Blob thumbnail URLs by numeric ID and name
+    const photoHtml = `
+      <table>
+        <tr id="ROW1">
+          <td><img src="https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg" /></td>
+          <td><a href="form.aspx?Form_ID=5429&amp;ID=401">Leader, Alice</a></td>
+        </tr>
+        <tr id="ROW2">
+          <td><img src="https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/scout_501.jpg" /></td>
+          <td><a href="form.aspx?Form_ID=5429&amp;ID=501">Scout, Riley</a></td>
+        </tr>
+        <tr id="ROW3">
+          <td><img src="https://example.com/ignored.jpg" /></td>
+          <td><a href="form.aspx?Form_ID=5429&amp;ID=999">Ignored, Person</a></td>
+        </tr>
+      </table>
+    `;
+    const adultPhotos = parseMemberPhotosFromHtml(photoHtml, true);
+    assert.equal(adultPhotos.byKey['adult:401'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg');
+    assert.equal(adultPhotos.byName['adult:leader alice'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg');
+    assert.equal(adultPhotos.byKey['adult:999'], undefined);
+
+    const scoutPhotos = parseMemberPhotosFromHtml(photoHtml, false);
+    assert.equal(scoutPhotos.byKey['scout:501'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/scout_501.jpg');
+
+    // 2. sanitizeCarpoolForViewer strips other scouts' direct contact info while keeping parents[]
+    const sampleCarpool = {
+      drivers: [],
+      adults: [],
+      scouts: [
+        {
+          name: 'Scout, Other',
+          phone: '(925) 555-0100',
+          cellPhone: '(925) 555-0100',
+          homePhone: '(925) 555-0101',
+          workPhone: '',
+          email: 'other-scout@example.com',
+          email2: 'other2@example.com',
+          parents: [{ name: 'Parent, Other', cellPhone: '(925) 555-0155', email: 'other-parent@example.com' }],
+        },
+        {
+          name: 'Scout, Riley',
+          phone: '(925) 555-0200',
+          cellPhone: '(925) 555-0200',
+          email: 'riley@example.com',
+          parents: [{ name: 'Leader, Pat', cellPhone: '(925) 555-0255', email: 'pat@example.com' }],
+        },
+      ],
+    };
+    const viewerUser = {
+      name: 'Leader, Pat',
+      displayName: 'Pat Leader',
+      email: 'pat@example.com',
+      relatedScouts: ['Scout, Riley'],
+      capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+    };
+    const sanitized = sanitizeCarpoolForViewer(sampleCarpool, viewerUser);
+    const otherScout = sanitized.scouts.find((s) => s.name === 'Scout, Other');
+    const ownScout = sanitized.scouts.find((s) => s.name === 'Scout, Riley');
+    assert.equal(otherScout.phone, undefined);
+    assert.equal(otherScout.cellPhone, undefined);
+    assert.equal(otherScout.homePhone, undefined);
+    assert.equal(otherScout.email, undefined);
+    assert.equal(otherScout.parents.length, 1);
+    assert.equal(otherScout.parents[0].cellPhone, '(925) 555-0155');
+    assert.equal(ownScout.cellPhone, '(925) 555-0200');
+    assert.equal(ownScout.email, 'riley@example.com');
+
+    // 3. GET /api/roster RBAC privacy
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevPhotosTs = cache.memberPhotosTimestamp;
+    const prevPhotosByKey = cache.memberPhotosByKey;
+    const origReadJson = storage.readJson;
+
+    const adultMember = {
+      memberId: 'adult:401',
+      twhMemberId: '401',
+      userId: 'pleader',
+      name: 'Leader, Pat',
+      displayName: 'Pat Leader',
+      isAdult: true,
+      cellPhone: '(925) 555-0255',
+      homePhone: '(925) 555-0256',
+      workPhone: '',
+      email: 'pat@example.com',
+      email2: '',
+      bsaRegistrationEnds: '12/31/2027',
+    };
+    const ownScoutMember = {
+      memberId: 'scout:501',
+      twhMemberId: '501',
+      name: 'Scout, Riley',
+      displayName: 'Riley Scout',
+      isAdult: false,
+      patrol: 'Owl',
+      cellPhone: '(925) 555-0200',
+      email: 'riley@example.com',
+      medicalPartA: '05/01/2026',
+    };
+    const otherScoutMember = {
+      memberId: 'scout:502',
+      twhMemberId: '502',
+      name: 'Scout, Other',
+      displayName: 'Other Scout',
+      isAdult: false,
+      patrol: 'Fox',
+      cellPhone: '(925) 555-0100',
+      homePhone: '(925) 555-0101',
+      email: 'other-scout@example.com',
+      medicalPartA: '05/01/2026',
+    };
+
+    cache.rosterSummary = {
+      totalMembers: 3,
+      scoutsCount: 2,
+      adultsCount: 1,
+      membersByName: new Map([
+        ['leader, pat', adultMember],
+        ['scout, riley', ownScoutMember],
+        ['scout, other', otherScoutMember],
+      ]),
+      membersById: new Map([
+        ['adult:401', adultMember],
+        ['scout:501', ownScoutMember],
+        ['scout:502', otherScoutMember],
+      ]),
+      crossRef: {
+        adultToScouts: new Map([['leader pat', [{ ...ownScoutMember, relationship: 'Mother' }]]]),
+        scoutToParents: new Map([
+          ['scout riley', [{ name: 'Leader, Pat', displayName: 'Pat Leader', memberId: 'adult:401', cellPhone: '(925) 555-0255', email: 'pat@example.com', relationship: 'Mother' }]],
+          ['scout other', [{ name: 'Parent, Other', displayName: 'Other Parent', memberId: 'adult:499', cellPhone: '(925) 555-0155', email: 'other-parent@example.com', relationship: 'Father' }]],
+        ]),
+      },
+      security: { usersByUserId: new Map(), usersByName: new Map(), rolesByTask: new Map() },
+    };
+    cache.rosterTimestamp = Date.now();
+    cache.memberPhotosByKey = new Map([['adult:401', 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/pat_401.jpg']]);
+    cache.memberPhotosTimestamp = Date.now();
+    storage.readJson = async (p) => {
+      if (p === 'users/member-profiles.json') return { members: {}, updatedAt: null };
+      return origReadJson.call(storage, p);
+    };
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const portBase = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const parentCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pleader',
+        name: 'Leader, Pat',
+        displayName: 'Pat Leader',
+        isAdult: true,
+        relatedScouts: ['Scout, Riley'],
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coord, Sam',
+        displayName: 'Sam Coord',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const parentRes = await fetch(`${portBase}/api/roster`, { headers: { Cookie: parentCookie } });
+      assert.equal(parentRes.status, 200);
+      const parentJson = await parentRes.json();
+      assert.equal(parentJson.canSeeScoutContacts, false);
+      assert.equal(parentJson.canSeeCompliance, false);
+      const pOther = parentJson.members.find((m) => m.memberId === 'scout:502');
+      const pOwn = parentJson.members.find((m) => m.memberId === 'scout:501');
+      const pAdult = parentJson.members.find((m) => m.memberId === 'adult:401');
+      assert.equal(pOther.cellPhone, undefined);
+      assert.equal(pOther.email, undefined);
+      assert.equal(pOther.compliance, undefined);
+      assert.equal(pOther.parents[0].cellPhone, '(925) 555-0155');
+      assert.equal(pOwn.cellPhone, '(925) 555-0200');
+      assert.ok(pOwn.compliance);
+      assert.equal(pAdult.cellPhone, '(925) 555-0255');
+      assert.equal(pAdult.photoThumbUrl, 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/pat_401.jpg');
+
+      const coordRes = await fetch(`${portBase}/api/roster`, { headers: { Cookie: coordCookie } });
+      assert.equal(coordRes.status, 200);
+      const coordJson = await coordRes.json();
+      assert.equal(coordJson.canSeeScoutContacts, true);
+      assert.equal(coordJson.canSeeCompliance, true);
+      const cOther = coordJson.members.find((m) => m.memberId === 'scout:502');
+      assert.equal(cOther.cellPhone, '(925) 555-0100');
+      assert.ok(cOther.compliance);
+
+      // 4. Frontend markers & Style Guide parity
+      const publicDir = path.join(__dirname, '..', 'public');
+      const authJs = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
+      assert.ok(authJs.includes("href: '/roster.html'") && authJs.includes('👥 Roster') && authJs.includes('📅 Events'));
+      const rosterHtml = fs.readFileSync(path.join(publicDir, 'roster.html'), 'utf8');
+      assert.ok(rosterHtml.includes('troop-roster-grid') && rosterHtml.includes('troop-sms-bar') && rosterHtml.includes('troop_roster_cache_v1'));
+      const styleGuide = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
+      for (const cls of [
+        'troop-photo-avatar', 'troop-photo-lightbox', 'troop-phone-line', 'troop-phone-tag', 'troop-phone-sms-mini',
+        'troop-pop-parent-block', 'troop-pop-roster-link', 'troop-sms-check', 'troop-sms-bar',
+        'troop-roster-grid', 'troop-roster-card', 'troop-roster-controls', 'troop-mycar-pill is-clickable',
+      ]) {
+        assert.ok(styleGuide.includes(cls), `style-guide.html must document .${cls}`);
+      }
+      const personUtils = fs.readFileSync(path.join(publicDir, 'shared', 'person-utils.js'), 'utf8');
+      assert.ok(personUtils.includes('SMS_MAX_RECIPIENTS = 20') && personUtils.includes('buildSmsUri') && personUtils.includes('extractTypedPhones') && personUtils.includes('openPhotoLightbox'));
+      const drawerJs = fs.readFileSync(path.join(publicDir, 'shared', 'all-cars-drawer.js'), 'utf8');
+      assert.ok(drawerJs.includes('troop-sms-bar') && drawerJs.includes('troop-pop-roster-link') && drawerJs.includes('/roster.html?member=') && drawerJs.includes('openSmsPicker') && drawerJs.includes('visibleDrivers') && drawerJs.includes('20-recipient limit reached') && drawerJs.includes('sameMember(d, user)'));
+      const carpoolHtml = fs.readFileSync(path.join(publicDir, 'carpool.html'), 'utf8');
+      assert.ok(carpoolHtml.includes('myCarTextParentsBtn') && carpoolHtml.includes('data-mycar-pop-person') && carpoolHtml.includes('currentUser: user'));
+    } finally {
+      storage.readJson = origReadJson;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.memberPhotosTimestamp = prevPhotosTs;
+      cache.memberPhotosByKey = prevPhotosByKey;
       resetAppSettingsCache();
       await new Promise((r) => server.close(r));
     }
