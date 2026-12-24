@@ -13,10 +13,11 @@ The core vision established during early brainstorming:
 - **TroopWebHost as System of Record:** Read data from TWH directly rather than replacing it.
 - **Developer Workflow:** Developed in VS Code with AI pair programming on the user's local Unraid machine, version-controlled via GitHub (`main` branch), protected by CI, and deployed live to Google Cloud Run (`us-west1`).
   - **Local Development Policy ("dev" = Local Unraid) & Branching:** The user is only ever running "dev" on local. When the user says "dev", that explicitly and exclusively means their local Unraid development environment running via npm (`npm run dev`). Active solo iteration, commits, refactoring, and testing remain strictly local directly on local `main` (do **not** create `dev/*` or `feat/*` branches unless explicitly requested). The AI MUST NOT push to GitHub (`origin/main`), open a PR, or deploy to live/production (Google Cloud Run) without explicit user instruction.
-  - **Summary URL Delivery:** Whenever changes are summarized, the AI assistant supplies clickable URLs to the relevant endpoints:
+  - **Summary URL Delivery:** Whenever changes are summarized, the AI assistant ALWAYS includes the **Home** link alongside clickable URLs to the specific page(s) touched:
     - **Local dev** (Unraid box on **PORT 3080**, query parameter `?id=:id` required for event pages):
       - Home: `http://unraid:3080/`
       - Events: `http://unraid:3080/events.html`
+      - Roster: `http://unraid:3080/roster.html`
       - My Car Wizard: `http://unraid:3080/driver.html?id=:id`
       - Coordinator: `http://unraid:3080/coordinator.html?id=:id`
       - Carpool View: `http://unraid:3080/carpool.html?id=:id`
@@ -26,12 +27,16 @@ The core vision established during early brainstorming:
     - **Live Google Cloud Run (Primary — outbound email enabled; `https://troop402.cloud.run` & `https://carpool.troop402.org` redirect here in production):**
       - Home: `https://app.troop402.org/`
       - Events: `https://app.troop402.org/events.html`
+      - Roster: `https://app.troop402.org/roster.html`
       - My Car Wizard: `https://app.troop402.org/driver.html?id=:id`
       - Coordinator: `https://app.troop402.org/coordinator.html?id=:id`
       - Carpool View: `https://app.troop402.org/carpool.html?id=:id`
       - Tools & Settings: `https://app.troop402.org/admin.html`
       - FAQs: `https://app.troop402.org/faq.html`
       - Living Style Guide: `https://app.troop402.org/style-guide.html`
+  - **Implementation Guardrails:**
+    - **Frontend Scope, Contrast & Mobile Wrapping:** When editing inline HTML `<script>` blocks, verify every helper called is defined in that page or its loaded shared scripts (`node --check` won't catch missing globals). Whenever overriding `background` on an existing CSS class, explicitly verify/set contrasting `color`. Keep mobile header and filter rows unwrapped by placing secondary actions (e.g., `Text Group`, `Text Parents`) on their own bottom row and using `flex-wrap: nowrap` with compact labels on sticky action bars.
+    - **Verify Server Producer Shapes & Past-Record Fallbacks:** Before writing UI consumers or mock tests, inspect the actual server producer shape (e.g., `evaluateMemberCompliance()`, `Map` vs. plain objects, `getNameVariations()` keys without commas) and verify metadata fallbacks for past records that age out of upcoming-only caches (like `cache.events`).
 - **Alpha Framing:** The project is in active alpha development (`0.3.4-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
 
 ---

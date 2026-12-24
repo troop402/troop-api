@@ -258,6 +258,13 @@
       <select id="rosterPatrolSelect" class="roster-select" aria-label="Filter by patrol">
         <option value="">All patrols</option>
       </select>
+      <select id="rosterSortSelect" class="roster-select" aria-label="Sort members">
+        <option value="first">Sort: First name</option>
+        <option value="last">Sort: Last name</option>
+        <option value="age">Sort: Age</option>
+        <option value="rank">Sort: Rank</option>
+        <option value="patrol">Sort: Patrol</option>
+      </select>
       <input type="search" id="rosterSearchInput" class="roster-search" placeholder="Search name, patrol, phone, email, parent…" aria-label="Search roster">
     </div>
 
@@ -321,6 +328,7 @@
         membersByName: new Map(),
         typeFilter: 'all',
         patrolFilter: '',
+        sortBy: 'first',
         search: '',
         selectMode: false,
         selectedSms: new Map(),
@@ -331,7 +339,22 @@
       const syncEl = document.getElementById('rosterSyncText');
       const errEl = document.getElementById('rosterErrorBanner');
       const patrolSel = document.getElementById('rosterPatrolSelect');
+      const sortSel = document.getElementById('rosterSortSelect');
       const searchEl = document.getElementById('rosterSearchInput');
+
+      function formatScoutPatrol(patrol) {
+        return String(patrol || '').replace(/\s*\((?:F|M|B|G|Female|Male|Boy|Girl)\)\s*$/i, '').trim();
+      }
+
+      const RANK_ORDER = [
+        'eagle', 'life', 'star', 'first class', 'second class', 'tenderfoot', 'scout',
+      ];
+      function rankScore(rank) {
+        const clean = String(rank || '').trim().toLowerCase();
+        if (!clean) return RANK_ORDER.length + 1;
+        const idx = RANK_ORDER.findIndex((r) => clean.includes(r));
+        return idx >= 0 ? idx : RANK_ORDER.length;
+      }
       const toggleSmsBtn = document.getElementById('rosterToggleSmsBtn');
       const refreshBtn = document.getElementById('rosterRefreshBtn');
       const smsHintEl = document.getElementById('rosterSmsHint');
@@ -420,7 +443,7 @@
         const prevPatrol = state.patrolFilter;
         const sortedPatrols = Array.from(patrols).sort((a, b) => a.localeCompare(b));
         patrolSel.innerHTML = '<option value="">All patrols</option>'
-          + sortedPatrols.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+          + sortedPatrols.map((p) => `<option value="${esc(p)}">${esc(formatScoutPatrol(p))}</option>`).join('');
         patrolSel.value = sortedPatrols.includes(prevPatrol) ? prevPatrol : '';
         state.patrolFilter = patrolSel.value;
 
@@ -505,12 +528,39 @@
       function getFilteredMembers() {
         const list = state.roster?.members || [];
         const q = state.search.trim().toLowerCase();
-        return list.filter((m) => {
+        const filtered = list.filter((m) => {
           if (state.typeFilter === 'adults' && !m.isAdult) return false;
           if (state.typeFilter === 'scouts' && m.isAdult) return false;
           if (state.patrolFilter && (m.isAdult || String(m.patrol || '').trim() !== state.patrolFilter)) return false;
           if (q && !memberMatchesSearch(m, q)) return false;
           return true;
+        });
+        const cmpFirst = (a, b) => String(a.displayName || a.name || '').localeCompare(String(b.displayName || b.name || ''));
+        const cmpLast = (a, b) => String(a.name || a.displayName || '').localeCompare(String(b.name || b.displayName || ''));
+        return filtered.sort((a, b) => {
+          if (state.sortBy === 'last') return cmpLast(a, b);
+          if (state.sortBy === 'age') {
+            const ageA = parseFloat(a.age);
+            const ageB = parseFloat(b.age);
+            const hasA = Number.isFinite(ageA);
+            const hasB = Number.isFinite(ageB);
+            if (hasA !== hasB) return hasA ? -1 : 1;
+            if (hasA && ageA !== ageB) return ageA - ageB;
+            return cmpLast(a, b);
+          }
+          if (state.sortBy === 'rank') {
+            if (a.isAdult !== b.isAdult) return a.isAdult ? 1 : -1;
+            const rDiff = rankScore(a.rank) - rankScore(b.rank);
+            return rDiff !== 0 ? rDiff : cmpLast(a, b);
+          }
+          if (state.sortBy === 'patrol') {
+            const pA = a.isAdult ? '' : formatScoutPatrol(a.patrol);
+            const pB = b.isAdult ? '' : formatScoutPatrol(b.patrol);
+            if (Boolean(pA) !== Boolean(pB)) return pA ? -1 : 1;
+            const pDiff = pA.localeCompare(pB);
+            return pDiff !== 0 ? pDiff : cmpLast(a, b);
+          }
+          return cmpFirst(a, b);
         });
       }
 
@@ -584,10 +634,13 @@
 
         gridEl.innerHTML = filtered.map((m) => {
           const disp = m.displayName || m.name;
+          const displayPatrol = m.isAdult ? m.patrol : formatScoutPatrol(m.patrol);
           const metaParts = [
             m.isAdult ? 'Adult' : 'Scout',
-            m.patrol,
+            displayPatrol,
             m.rank,
+            !m.isAdult && m.age ? `Age ${m.age}` : '',
+            !m.isAdult && m.grade ? `Grade ${m.grade}` : '',
             m.leadership,
           ].filter(Boolean);
           const directPhones = extractPhones(m);
@@ -737,7 +790,7 @@
         detailName.textContent = disp;
         const metaParts = [
           m.isAdult ? 'Adult' : 'Scout',
-          m.patrol,
+          m.isAdult ? m.patrol : formatScoutPatrol(m.patrol),
           m.rank,
           m.leadership,
           m.age ? `Age ${m.age}` : '',
@@ -867,6 +920,11 @@
 
       patrolSel.addEventListener('change', () => {
         state.patrolFilter = patrolSel.value;
+        renderRoster();
+      });
+
+      sortSel?.addEventListener('change', () => {
+        state.sortBy = sortSel.value || 'first';
         renderRoster();
       });
 
