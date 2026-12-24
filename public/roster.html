@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Troop Roster — Troop Data</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--troop-bg);
+      color: var(--troop-text);
+      line-height: 1.45;
+    }
+    .roster-search {
+      flex: 1 1 210px;
+      min-width: 190px;
+      padding: 0.56rem 0.8rem;
+      border: 1.5px solid var(--troop-border-strong);
+      border-radius: 10px;
+      font-size: 0.92rem;
+      background: #ffffff;
+      color: var(--troop-text);
+    }
+    .roster-search:focus,
+    .roster-select:focus {
+      outline: none;
+      border-color: var(--troop-primary);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+    .roster-select {
+      padding: 0.54rem 0.7rem;
+      border: 1.5px solid var(--troop-border-strong);
+      border-radius: 10px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      background: #ffffff;
+      color: var(--troop-text);
+    }
+    .roster-status-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.45rem;
+      margin-bottom: 0.85rem;
+      font-size: 0.8rem;
+      color: var(--troop-muted);
+    }
+    .roster-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.4rem;
+    }
+    .roster-name-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      margin: 0;
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      color: var(--troop-text);
+    }
+    .roster-name-btn:hover {
+      color: var(--troop-primary);
+      text-decoration: underline;
+    }
+    .roster-name-btn:focus-visible {
+      outline: 2px solid var(--troop-primary);
+      outline-offset: 2px;
+      border-radius: 4px;
+    }
+    .roster-contact-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.22rem;
+      margin-top: 0.42rem;
+    }
+    .roster-email-link {
+      font-size: 0.79rem;
+      color: var(--troop-primary);
+      text-decoration: none;
+      word-break: break-word;
+    }
+    .roster-email-link:hover {
+      text-decoration: underline;
+    }
+    .roster-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.28rem;
+      margin-top: 0.45rem;
+    }
+    .roster-parent-preview {
+      margin-top: 0.42rem;
+      padding-top: 0.38rem;
+      border-top: 1px dashed var(--troop-border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+    }
+    .roster-parent-mini {
+      font-size: 0.78rem;
+    }
+    .roster-parent-mini-name {
+      font-weight: 700;
+      color: #334155;
+    }
+    .roster-empty {
+      padding: 2rem 1rem;
+      text-align: center;
+      color: var(--troop-muted);
+      background: #ffffff;
+      border: 1px solid var(--troop-border);
+      border-radius: 12px;
+    }
+    .roster-sms-wrap {
+      margin-top: 0.5rem;
+      padding-top: 0.45rem;
+      border-top: 1px dashed var(--troop-border);
+    }
+    .roster-dialog {
+      width: min(560px, calc(100vw - 24px));
+      max-height: calc(100dvh - 32px);
+      padding: 0;
+      border: 1px solid var(--troop-border-strong);
+      border-radius: 16px;
+      background: #ffffff;
+      color: var(--troop-text);
+      box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
+      overflow: hidden;
+    }
+    .roster-dialog[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    .roster-dialog:modal {
+      overscroll-behavior: contain;
+    }
+    .roster-dialog::backdrop {
+      background: rgba(15, 23, 42, 0.58);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+    .roster-dialog-head {
+      display: flex;
+      align-items: center;
+      gap: 0.9rem;
+      padding: 1rem 1.1rem;
+      border-bottom: 1px solid var(--troop-border);
+      background: #f8fafc;
+    }
+    .roster-dialog-title-wrap {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    .roster-dialog-title {
+      margin: 0;
+      font-size: 1.16rem;
+      font-weight: 800;
+      color: var(--troop-text);
+      line-height: 1.25;
+    }
+    .roster-dialog-body {
+      padding: 1rem 1.1rem;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+    .roster-dialog-section h2 {
+      margin: 0 0 0.4rem;
+      font-size: 0.74rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--troop-muted);
+    }
+    .roster-rel-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      width: 100%;
+      padding: 0.52rem 0.68rem;
+      border: 1px solid var(--troop-border);
+      border-radius: 10px;
+      background: #f8fafc;
+      color: var(--troop-text);
+      font: inherit;
+      font-size: 0.86rem;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: left;
+    }
+    .roster-rel-btn:hover {
+      border-color: var(--troop-primary);
+      background: #eff6ff;
+      color: var(--troop-primary-dark);
+    }
+    .roster-comp-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.45rem;
+    }
+    .roster-comp-item {
+      border: 1px solid var(--troop-border);
+      border-radius: 9px;
+      padding: 0.45rem 0.6rem;
+      font-size: 0.8rem;
+      background: #f8fafc;
+    }
+    .roster-comp-label {
+      font-size: 0.7rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: var(--troop-muted);
+      margin-bottom: 0.12rem;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="troop-container">
+    <div class="troop-page-hero">
+      <div class="troop-page-hero-row">
+        <div class="troop-page-hero-main">
+          <h1>Troop Roster</h1>
+          <p class="troop-page-lead">Directory of active adults and scouts, family contacts, and group text builder.</p>
+        </div>
+        <div class="troop-page-hero-actions">
+          <button type="button" id="rosterToggleSmsBtn" class="troop-btn troop-btn-secondary">💬 Text Group</button>
+          <button type="button" id="rosterRefreshBtn" class="troop-btn troop-btn-secondary">↻ Refresh</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="troop-roster-controls">
+      <div class="troop-seg-group" id="rosterTypeSeg" role="tablist" aria-label="Filter members by type">
+        <button type="button" class="troop-seg-btn active" data-type="all" role="tab" aria-selected="true">All</button>
+        <button type="button" class="troop-seg-btn" data-type="adults" role="tab" aria-selected="false">Adults</button>
+        <button type="button" class="troop-seg-btn" data-type="scouts" role="tab" aria-selected="false">Scouts</button>
+      </div>
+      <select id="rosterPatrolSelect" class="roster-select" aria-label="Filter by patrol">
+        <option value="">All patrols</option>
+      </select>
+      <input type="search" id="rosterSearchInput" class="roster-search" placeholder="Search name, patrol, phone, email, parent…" aria-label="Search roster">
+    </div>
+
+    <div id="rosterSmsHint" class="troop-sms-hint hidden">
+      Select up to <strong>20</strong> phone numbers. <strong>📱 Cell</strong> numbers are highlighted; Home/Work numbers can also be checked if needed.
+    </div>
+
+    <div class="roster-status-row">
+      <span id="rosterSummaryText">Loading roster…</span>
+      <span id="rosterSyncText"></span>
+    </div>
+
+    <div id="rosterErrorBanner" class="troop-banner danger hidden" style="margin-bottom:0.85rem;"></div>
+
+    <section id="rosterGrid" class="troop-roster-grid" aria-live="polite">
+      <div class="roster-empty">Loading troop roster…</div>
+    </section>
+
+    <div id="rosterSmsBar" class="troop-sms-bar hidden" role="region" aria-label="Group text selection">
+      <div class="troop-sms-bar-top">
+        <span class="troop-sms-count" id="rosterSmsCount"><strong>0</strong> / 20</span>
+        <a id="rosterSmsLaunchLink" href="#" class="troop-btn troop-btn-primary troop-btn-sm hidden">💬 Text (0)</a>
+        <button id="rosterSmsLaunchDisabled" type="button" class="troop-btn troop-btn-primary troop-btn-sm" disabled>💬 Text (0)</button>
+        <button id="rosterSmsCopyBtn" type="button" class="troop-btn troop-btn-secondary troop-btn-sm" disabled title="Copy selected numbers">📋</button>
+        <button id="rosterSmsClearBtn" type="button" class="troop-btn troop-btn-ghost troop-btn-sm" disabled title="Deselect all">Clear</button>
+        <button id="rosterSmsCancelBtn" type="button" class="troop-btn troop-btn-ghost troop-btn-sm" title="Close text selection">✕</button>
+      </div>
+      <div id="rosterSmsWarn" class="troop-sms-warn hidden">Some carriers cap group MMS at 10–20 recipients.</div>
+    </div>
+  </main>
+
+  <dialog id="rosterDetailDialog" class="roster-dialog" closedby="any" aria-labelledby="rosterDetailName">
+    <div class="roster-dialog-head">
+      <div id="rosterDetailAvatar"></div>
+      <div class="roster-dialog-title-wrap">
+        <h1 class="roster-dialog-title" id="rosterDetailName"></h1>
+        <div class="troop-roster-meta" id="rosterDetailMeta"></div>
+      </div>
+      <form method="dialog" style="margin:0;">
+        <button type="submit" class="troop-btn troop-btn-ghost troop-btn-sm" aria-label="Close member details">✕</button>
+      </form>
+    </div>
+    <div class="roster-dialog-body" id="rosterDetailBody"></div>
+  </dialog>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script>
+    (function () {
+      const CACHE_KEY = 'troop_roster_cache_v1';
+      const utils = window.TroopUtils || {};
+      const SMS_MAX = utils.SMS_MAX_RECIPIENTS || 20;
+      const esc = (s) => (utils.escapeHtml ? utils.escapeHtml(s) : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+      const extractPhones = (p) => (utils.extractTypedPhones ? utils.extractTypedPhones(p) : []);
+      const renderAvatar = (name, url, cls) => (utils.renderAvatarHtml ? utils.renderAvatarHtml(name, url, cls) : `<span class="troop-photo-avatar ${esc(cls || '')}"><span>?</span></span>`);
+
+      const state = {
+        user: null,
+        roster: null,
+        membersById: new Map(),
+        membersByName: new Map(),
+        typeFilter: 'all',
+        patrolFilter: '',
+        search: '',
+        selectMode: false,
+        selectedSms: new Map(),
+      };
+
+      const gridEl = document.getElementById('rosterGrid');
+      const summaryEl = document.getElementById('rosterSummaryText');
+      const syncEl = document.getElementById('rosterSyncText');
+      const errEl = document.getElementById('rosterErrorBanner');
+      const patrolSel = document.getElementById('rosterPatrolSelect');
+      const searchEl = document.getElementById('rosterSearchInput');
+      const toggleSmsBtn = document.getElementById('rosterToggleSmsBtn');
+      const refreshBtn = document.getElementById('rosterRefreshBtn');
+      const smsHintEl = document.getElementById('rosterSmsHint');
+      const smsBarEl = document.getElementById('rosterSmsBar');
+      const smsCountEl = document.getElementById('rosterSmsCount');
+      const smsLaunchLink = document.getElementById('rosterSmsLaunchLink');
+      const smsLaunchDisabled = document.getElementById('rosterSmsLaunchDisabled');
+      const smsCopyBtn = document.getElementById('rosterSmsCopyBtn');
+      const smsClearBtn = document.getElementById('rosterSmsClearBtn');
+      const smsCancelBtn = document.getElementById('rosterSmsCancelBtn');
+      const smsWarnEl = document.getElementById('rosterSmsWarn');
+      const detailDialog = document.getElementById('rosterDetailDialog');
+      const detailAvatar = document.getElementById('rosterDetailAvatar');
+      const detailName = document.getElementById('rosterDetailName');
+      const detailMeta = document.getElementById('rosterDetailMeta');
+      const detailBody = document.getElementById('rosterDetailBody');
+
+      // Fallback light-dismiss for browsers without <dialog closedby="any">
+      if (detailDialog && !('closedBy' in HTMLDialogElement.prototype)) {
+        const outside = (e) => {
+          const r = detailDialog.getBoundingClientRect();
+          return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        let pressedOutside = false;
+        detailDialog.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+        detailDialog.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e)) detailDialog.close(); });
+      }
+
+      function expectedScope(user) {
+        const caps = user?.capabilities || {};
+        const canGroup = Boolean(caps.canCoordinate || caps.canAdmin);
+        return {
+          userKey: String(user?.userId || user?.name || '').toLowerCase(),
+          canSeeScoutContacts: canGroup,
+          canSeeCompliance: canGroup,
+        };
+      }
+
+      function readCachedRoster(user) {
+        try {
+          const raw = localStorage.getItem(CACHE_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          const scope = expectedScope(user);
+          if (!parsed || !parsed.data || !Array.isArray(parsed.data.members)) return null;
+          if (parsed.userKey !== scope.userKey) return null;
+          if (Boolean(parsed.data.canSeeScoutContacts) !== scope.canSeeScoutContacts) return null;
+          if (Boolean(parsed.data.canSeeCompliance) !== scope.canSeeCompliance) return null;
+          return parsed;
+        } catch {
+          return null;
+        }
+      }
+
+      function writeCachedRoster(user, data) {
+        try {
+          const scope = expectedScope(user);
+          localStorage.setItem(CACHE_KEY, JSON.stringify({
+            userKey: scope.userKey,
+            savedAt: new Date().toISOString(),
+            data,
+          }));
+        } catch {
+          // Ignore storage quota issues
+        }
+      }
+
+      function formatSyncTime(iso) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return '';
+        return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      }
+
+      function indexRoster(data) {
+        state.roster = data;
+        state.membersById = new Map();
+        state.membersByName = new Map();
+        const patrols = new Set();
+        for (const m of (data?.members || [])) {
+          if (m.memberId) state.membersById.set(String(m.memberId), m);
+          if (m.twhMemberId) state.membersById.set(String(m.twhMemberId), m);
+          if (m.name) state.membersByName.set(String(m.name).trim().toLowerCase(), m);
+          if (!m.isAdult && m.patrol) patrols.add(String(m.patrol).trim());
+        }
+        const prevPatrol = state.patrolFilter;
+        const sortedPatrols = Array.from(patrols).sort((a, b) => a.localeCompare(b));
+        patrolSel.innerHTML = '<option value="">All patrols</option>'
+          + sortedPatrols.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+        patrolSel.value = sortedPatrols.includes(prevPatrol) ? prevPatrol : '';
+        state.patrolFilter = patrolSel.value;
+
+        const adults = Number(data?.adultsCount ?? (data?.members || []).filter((m) => m.isAdult).length);
+        const scouts = Number(data?.scoutsCount ?? (data?.members || []).filter((m) => !m.isAdult).length);
+        const total = Number(data?.totalMembers ?? (data?.members || []).length);
+        document.querySelectorAll('#rosterTypeSeg .troop-seg-btn').forEach((btn) => {
+          const t = btn.getAttribute('data-type');
+          if (t === 'all') btn.textContent = `All (${total})`;
+          else if (t === 'adults') btn.textContent = `Adults (${adults})`;
+          else if (t === 'scouts') btn.textContent = `Scouts (${scouts})`;
+        });
+      }
+
+      function renderPhoneLinesHtml(phones, { compact = false } = {}) {
+        if (!phones.length) return '';
+        return phones.map((ph) => {
+          const isCell = ph.type === 'cell';
+          return `<div class="troop-phone-line ${isCell ? 'is-cell' : 'is-other'}">
+            <span class="troop-phone-icon" aria-hidden="true">${ph.icon}</span>
+            <a href="tel:${esc(ph.digits)}" class="troop-phone-link">${esc(ph.raw)}</a>
+            <span class="troop-phone-tag">${esc(ph.label)}</span>
+            ${!compact && isCell ? `<a href="sms:${esc(ph.digits)}" class="troop-phone-sms-mini">Text</a>` : ''}
+          </div>`;
+        }).join('');
+      }
+
+      function compStatusTone(val) {
+        const s = String(val || '').toLowerCase();
+        if (!s || s === 'n/a' || s === 'unknown') return 'neutral';
+        if (/expired|missing|overdue|needs_booster|no\b|non-compliant/.test(s)) return 'danger';
+        if (/soon|expiring|warn|pending/.test(s)) return 'warn';
+        return 'ok';
+      }
+
+      function summarizeComplianceBadges(m) {
+        const c = m.compliance;
+        if (!c || typeof c !== 'object') return '';
+        const pills = [];
+        const add = (label, raw) => {
+          if (!raw || raw === 'none' || raw === 'unset') return;
+          const tone = compStatusTone(raw);
+          const cls = tone === 'danger' ? 'troop-pill-danger' : tone === 'warn' ? 'troop-pill-warn' : tone === 'ok' ? 'troop-pill-ok' : '';
+          const pretty = String(raw).replace(/_/g, ' ');
+          pills.push(`<span class="troop-pill ${cls}" style="font-size:0.69rem;">${esc(label)}: ${esc(pretty)}</span>`);
+        };
+        if (m.isAdult) {
+          if (c.bsa?.status) add('BSA', c.bsa.status);
+          if (c.medical?.overall) add('Med', c.medical.overall);
+          if (c.training?.syt?.status) add('SYT', c.training.syt.status);
+          else if (c.training?.overall) add('Training', c.training.overall);
+          if (c.swim?.level) add('Swim', c.swim.status === 'expired' ? 'expired' : c.swim.level);
+        } else {
+          if (c.bsa?.status) add('BSA', c.bsa.status);
+          if (c.medical?.overall) add('Med', c.medical.overall);
+          if (c.swim?.level) add('Swim', c.swim.status === 'expired' ? 'expired' : c.swim.level);
+          const bStatus = c.booster?.status || m.boosterStatus;
+          if (bStatus === 'needs_booster') pills.push('<span class="troop-pill troop-pill-warn" style="font-size:0.69rem;">Needs booster</span>');
+          else if (bStatus === 'passes_5step') pills.push('<span class="troop-pill troop-pill-ok" style="font-size:0.69rem;">No booster</span>');
+        }
+        return pills.join('');
+      }
+
+      function memberMatchesSearch(m, q) {
+        if (!q) return true;
+        const qDigits = q.replace(/\D/g, '');
+        const parts = [
+          m.displayName, m.name, m.patrol, m.rank, m.leadership,
+          m.email, m.email2, m.cellPhone, m.homePhone, m.workPhone,
+          ...(m.parents || []).flatMap((p) => [p.displayName, p.name, p.email, p.cellPhone, p.homePhone, p.workPhone]),
+          ...(m.relatedScouts || []).flatMap((s) => [s.displayName, s.name, s.patrol]),
+        ];
+        const hay = parts.filter(Boolean).join(' ').toLowerCase();
+        if (hay.includes(q)) return true;
+        if (qDigits.length >= 4) {
+          const allDigits = parts.filter(Boolean).join(' ').replace(/\D/g, '');
+          if (allDigits.includes(qDigits)) return true;
+        }
+        return false;
+      }
+
+      function getFilteredMembers() {
+        const list = state.roster?.members || [];
+        const q = state.search.trim().toLowerCase();
+        return list.filter((m) => {
+          if (state.typeFilter === 'adults' && !m.isAdult) return false;
+          if (state.typeFilter === 'scouts' && m.isAdult) return false;
+          if (state.patrolFilter && (m.isAdult || String(m.patrol || '').trim() !== state.patrolFilter)) return false;
+          if (q && !memberMatchesSearch(m, q)) return false;
+          return true;
+        });
+      }
+
+      function toggleSmsPhone(ph, label) {
+        if (!ph || !ph.key) return;
+        if (state.selectedSms.has(ph.key)) {
+          state.selectedSms.delete(ph.key);
+        } else if (state.selectedSms.size < SMS_MAX) {
+          state.selectedSms.set(ph.key, { digits: ph.digits, raw: ph.raw, label });
+        }
+        updateSmsBar();
+      }
+
+      function updateSmsBar() {
+        smsHintEl.classList.toggle('hidden', !state.selectMode);
+        smsBarEl.classList.toggle('hidden', !state.selectMode);
+        toggleSmsBtn.textContent = state.selectMode ? '✕ Exit Text Mode' : '💬 Text Group';
+        toggleSmsBtn.classList.toggle('troop-btn-primary', state.selectMode);
+        toggleSmsBtn.classList.toggle('troop-btn-secondary', !state.selectMode);
+
+        const count = state.selectedSms.size;
+        smsCountEl.innerHTML = `<strong>${count}</strong> / ${SMS_MAX}`;
+        smsWarnEl.classList.toggle('hidden', count <= 10);
+        smsCopyBtn.disabled = count === 0;
+        if (smsClearBtn) smsClearBtn.disabled = count === 0;
+        if (count > 0) {
+          const nums = Array.from(state.selectedSms.values()).map((v) => v.digits);
+          const href = utils.buildSmsUri ? utils.buildSmsUri(nums) : `sms:${nums.join(',')}`;
+          smsLaunchLink.href = href;
+          smsLaunchLink.textContent = `💬 Text (${count})`;
+          smsLaunchLink.classList.remove('hidden');
+          smsLaunchDisabled.classList.add('hidden');
+        } else {
+          smsLaunchLink.classList.add('hidden');
+          smsLaunchDisabled.classList.remove('hidden');
+        }
+      }
+
+      function buildSmsCheckboxGroupHtml(phones, ownerLabel) {
+        if (!phones.length) return '';
+        return `<div class="troop-sms-check-group">
+          ${phones.map((ph) => {
+            const checked = state.selectedSms.has(ph.key);
+            const atCap = !checked && state.selectedSms.size >= SMS_MAX;
+            return `<label class="troop-sms-check ${ph.type === 'cell' ? 'is-cell' : ''} ${checked ? 'is-checked' : ''}">
+              <input type="checkbox" data-sms-key="${esc(ph.key)}" data-sms-digits="${esc(ph.digits)}" data-sms-raw="${esc(ph.raw)}" data-sms-label="${esc(ownerLabel)}" ${checked ? 'checked' : ''} ${atCap ? 'disabled' : ''}>
+              <span>${ph.icon} ${esc(ph.raw)}</span>
+            </label>`;
+          }).join('')}
+        </div>`;
+      }
+
+      function memberHasSelectedPhone(m) {
+        const direct = extractPhones(m);
+        if (direct.some((p) => state.selectedSms.has(p.key))) return true;
+        return (m.parents || []).some((p) => extractPhones(p).some((ph) => state.selectedSms.has(ph.key)));
+      }
+
+      function renderRoster() {
+        const filtered = getFilteredMembers();
+        const total = state.roster?.members?.length || 0;
+        summaryEl.textContent = total
+          ? `Showing ${filtered.length} of ${total} active member${total === 1 ? '' : 's'}`
+          : 'No active members loaded.';
+        updateSmsBar();
+
+        if (!filtered.length) {
+          gridEl.innerHTML = `<div class="roster-empty" style="grid-column:1 / -1;">No members match your current filters.</div>`;
+          return;
+        }
+
+        gridEl.innerHTML = filtered.map((m) => {
+          const disp = m.displayName || m.name;
+          const metaParts = [
+            m.isAdult ? 'Adult' : 'Scout',
+            m.patrol,
+            m.rank,
+            m.leadership,
+          ].filter(Boolean);
+          const directPhones = extractPhones(m);
+          const isSelected = state.selectMode && memberHasSelectedPhone(m);
+
+          let contactHtml = '';
+          if (state.selectMode) {
+            const blocks = [];
+            if (directPhones.length) {
+              blocks.push(`<div class="roster-sms-wrap">
+                ${!m.isAdult ? `<span class="troop-sms-parent-lbl">${esc(disp)} (scout)</span>` : ''}
+                ${buildSmsCheckboxGroupHtml(directPhones, disp)}
+              </div>`);
+            }
+            if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
+              for (const p of m.parents) {
+                const pPhones = extractPhones(p);
+                if (!pPhones.length) continue;
+                const pDisp = p.displayName || p.name;
+                blocks.push(`<div class="roster-sms-wrap">
+                  <span class="troop-sms-parent-lbl">${esc(pDisp)} <span class="troop-pop-rel">(${esc(p.relationship || 'Parent')})</span></span>
+                  ${buildSmsCheckboxGroupHtml(pPhones, pDisp)}
+                </div>`);
+              }
+            }
+            contactHtml = blocks.length ? blocks.join('') : '<div class="troop-pop-muted" style="margin-top:0.35rem;">No phone numbers listed</div>';
+          } else {
+            const directLines = [];
+            if (directPhones.length) directLines.push(renderPhoneLinesHtml(directPhones, { compact: true }));
+            if (m.email) directLines.push(`<a href="mailto:${esc(m.email)}" class="roster-email-link">✉️ ${esc(m.email)}</a>`);
+            contactHtml = directLines.length ? `<div class="roster-contact-list">${directLines.join('')}</div>` : '';
+
+            if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
+              contactHtml += `<div class="roster-parent-preview">
+                ${m.parents.map((p) => {
+                  const pPhones = extractPhones(p);
+                  const firstPhone = pPhones[0];
+                  return `<div class="roster-parent-mini">
+                    <span class="roster-parent-mini-name">${esc(p.displayName || p.name)}</span>
+                    <span class="troop-pop-rel">(${esc(p.relationship || 'Parent')})</span>
+                    ${firstPhone ? `<div class="troop-phone-line ${firstPhone.type === 'cell' ? 'is-cell' : 'is-other'}">
+                      <span class="troop-phone-icon" aria-hidden="true">${firstPhone.icon}</span>
+                      <a href="tel:${esc(firstPhone.digits)}" class="troop-phone-link">${esc(firstPhone.raw)}</a>
+                      <span class="troop-phone-tag">${esc(firstPhone.label)}</span>
+                    </div>` : ''}
+                  </div>`;
+                }).join('')}
+              </div>`;
+            }
+          }
+
+          const relBadges = [];
+          if (m.isAdult && Array.isArray(m.relatedScouts) && m.relatedScouts.length) {
+            relBadges.push(`<span class="troop-pill" style="font-size:0.69rem;">${m.relatedScouts.length} scout${m.relatedScouts.length === 1 ? '' : 's'}</span>`);
+          }
+          if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
+            relBadges.push(`<span class="troop-pill" style="font-size:0.69rem;">${m.parents.length} parent${m.parents.length === 1 ? '' : 's'}</span>`);
+          }
+          const compHtml = summarizeComplianceBadges(m);
+          const badgesHtml = (relBadges.length || compHtml)
+            ? `<div class="roster-badges">${relBadges.join('')}${compHtml}</div>`
+            : '';
+
+          return `<article class="troop-roster-card ${isSelected ? 'is-selected' : ''}" data-open-member="${esc(m.memberId || m.name)}">
+            ${renderAvatar(disp, m.photoThumbUrl)}
+            <div class="troop-roster-card-body">
+              <div class="roster-card-head">
+                <button type="button" class="roster-name-btn" data-open-member="${esc(m.memberId || m.name)}">
+                  <h2 class="troop-roster-name">${esc(disp)}</h2>
+                </button>
+                <span class="troop-pill" style="font-size:0.67rem;">${m.isAdult ? 'Adult' : 'Scout'}</span>
+              </div>
+              <div class="troop-roster-meta">${esc(metaParts.join(' · '))}</div>
+              ${contactHtml}
+              ${badgesHtml}
+            </div>
+          </article>`;
+        }).join('');
+
+        gridEl.querySelectorAll('input[data-sms-key]').forEach((cb) => {
+          cb.addEventListener('change', (e) => {
+            e.stopPropagation();
+            toggleSmsPhone({
+              key: cb.getAttribute('data-sms-key'),
+              digits: cb.getAttribute('data-sms-digits'),
+              raw: cb.getAttribute('data-sms-raw'),
+            }, cb.getAttribute('data-sms-label') || '');
+            renderRoster();
+          });
+        });
+
+        gridEl.querySelectorAll('article[data-open-member]').forEach((card) => {
+          card.addEventListener('click', (e) => {
+            if (e.target.closest('a, input, label')) return;
+            const key = card.getAttribute('data-open-member');
+            const m = findMember(key);
+            if (m) openMemberDetail(m);
+          });
+        });
+      }
+
+      function findMember(key) {
+        if (!key) return null;
+        const k = String(key).trim();
+        return state.membersById.get(k) || state.membersByName.get(k.toLowerCase()) || null;
+      }
+
+      function renderComplianceDetailHtml(m) {
+        const c = m.compliance;
+        if (!c || typeof c !== 'object') return '';
+        const items = [];
+        const pushItem = (label, value, detail) => {
+          if (!value && !detail) return;
+          const pretty = String(value || '—').replace(/_/g, ' ');
+          items.push(`<div class="roster-comp-item">
+            <div class="roster-comp-label">${esc(label)}</div>
+            <div><strong>${esc(pretty)}</strong>${detail ? ` <span class="troop-pop-rel">${esc(detail)}</span>` : ''}</div>
+          </div>`);
+        };
+        if (c.bsa?.status) pushItem('BSA Registration', c.bsa.status, c.bsa.expiresAt || c.bsa.endsRaw || '');
+        if (c.medical?.overall) {
+          const medExp = c.medical.partA?.expiresAt || c.medical.partB?.expiresAt || '';
+          pushItem('Medical Forms (A/B)', c.medical.overall, medExp ? `exp ${medExp}` : '');
+        }
+        if (c.training?.syt?.status) pushItem('SYT / Youth Protection', c.training.syt.status, c.training.syt.expiresAt ? `exp ${c.training.syt.expiresAt}` : '');
+        if (c.training?.ab506?.status) pushItem('AB-506', c.training.ab506.status, c.training.ab506.expiresAt ? `exp ${c.training.ab506.expiresAt}` : '');
+        if (c.training?.liveScan?.status) pushItem('Live Scan', c.training.liveScan.status, c.training.liveScan.expiresAt ? `exp ${c.training.liveScan.expiresAt}` : '');
+        if (c.swim?.level) pushItem('Swim Test', c.swim.level, c.swim.date || '');
+        if (!m.isAdult) {
+          const bStatus = c.booster?.status || m.boosterStatus;
+          if (bStatus === 'needs_booster') pushItem('Booster Plan', 'Needs booster');
+          else if (bStatus === 'passes_5step') pushItem('Booster Plan', 'No booster needed');
+        }
+        if (Array.isArray(c.warnings) && c.warnings.length) {
+          items.push(`<div class="troop-banner warning" style="grid-column:1 / -1;font-size:0.8rem;">${c.warnings.map((w) => esc(w)).join(' · ')}</div>`);
+        }
+        if (!items.length) return '';
+        return `<section class="roster-dialog-section">
+          <h2>Compliance</h2>
+          <div class="roster-comp-grid">${items.join('')}</div>
+        </section>`;
+      }
+
+      function openMemberDetail(m) {
+        const disp = m.displayName || m.name;
+        detailAvatar.innerHTML = renderAvatar(disp, m.photoUrl || m.photoThumbUrl, 'lg');
+        detailName.textContent = disp;
+        const metaParts = [
+          m.isAdult ? 'Adult' : 'Scout',
+          m.patrol,
+          m.rank,
+          m.leadership,
+          m.age ? `Age ${m.age}` : '',
+          m.grade ? `Grade ${m.grade}` : '',
+        ].filter(Boolean);
+        detailMeta.textContent = metaParts.join(' · ');
+
+        const sections = [];
+        const phones = extractPhones(m);
+        const emails = [m.email, m.email2].filter(Boolean);
+        if (phones.length || emails.length || m.venmoHandle) {
+          const lines = [];
+          if (phones.length) lines.push(renderPhoneLinesHtml(phones));
+          for (const em of emails) {
+            lines.push(`<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(em)}" class="troop-phone-link">${esc(em)}</a></div>`);
+          }
+          if (m.venmoHandle) {
+            lines.push(`<div class="troop-phone-line"><span aria-hidden="true">💸</span><span>Venmo: <strong>${esc(m.venmoHandle)}</strong></span></div>`);
+          }
+          sections.push(`<section class="roster-dialog-section">
+            <h2>Contact</h2>
+            <div style="display:flex;flex-direction:column;gap:0.32rem;">${lines.join('')}</div>
+          </section>`);
+        } else if (!m.isAdult && !state.roster?.canSeeScoutContacts && !m.isOwnFamily) {
+          sections.push(`<section class="roster-dialog-section">
+            <h2>Contact</h2>
+            <div class="troop-pop-muted">Direct scout contact info is visible to coordinators, site admins, and the scout's own family. Reach out via a parent or guardian below.</div>
+          </section>`);
+        }
+
+        if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
+          sections.push(`<section class="roster-dialog-section">
+            <h2>Parents / Guardians</h2>
+            ${m.parents.map((p) => {
+              const pDisp = p.displayName || p.name;
+              const pPhones = extractPhones(p);
+              const targetKey = p.memberId || p.name;
+              return `<div class="troop-pop-parent-block" style="padding:0.55rem 0.65rem;">
+                <div style="display:flex;align-items:center;gap:0.55rem;margin-bottom:0.32rem;">
+                  ${renderAvatar(pDisp, p.photoThumbUrl, 'sm')}
+                  <div style="min-width:0;flex:1 1 auto;">
+                    <button type="button" class="roster-name-btn" data-jump-member="${esc(targetKey)}">
+                      <span class="troop-pop-parent-name">${esc(pDisp)}</span>
+                    </button>
+                    <div class="troop-pop-rel">${esc(p.relationship || 'Parent')}</div>
+                  </div>
+                </div>
+                ${renderPhoneLinesHtml(pPhones)}
+                ${p.email ? `<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(p.email)}" class="troop-phone-link">${esc(p.email)}</a></div>` : ''}
+                ${p.email2 ? `<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(p.email2)}" class="troop-phone-link">${esc(p.email2)}</a></div>` : ''}
+              </div>`;
+            }).join('')}
+          </section>`);
+        }
+
+        if (m.isAdult && Array.isArray(m.relatedScouts) && m.relatedScouts.length) {
+          sections.push(`<section class="roster-dialog-section">
+            <h2>Scouts in Troop</h2>
+            <div style="display:flex;flex-direction:column;gap:0.4rem;">
+              ${m.relatedScouts.map((sc) => {
+                const scDisp = sc.displayName || sc.name;
+                const targetKey = sc.memberId || sc.name;
+                return `<button type="button" class="roster-rel-btn" data-jump-member="${esc(targetKey)}">
+                  <span>${esc(scDisp)} ${sc.patrol ? `<span class="troop-pop-rel">· ${esc(sc.patrol)}</span>` : ''}</span>
+                  <span class="troop-pop-rel">${esc(sc.relationship || 'Scout')} →</span>
+                </button>`;
+              }).join('')}
+            </div>
+          </section>`);
+        }
+
+        const compHtml = renderComplianceDetailHtml(m);
+        if (compHtml) sections.push(compHtml);
+
+        detailBody.innerHTML = sections.join('') || '<div class="troop-pop-muted">No additional details available.</div>';
+        detailBody.querySelectorAll('[data-jump-member]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const target = findMember(btn.getAttribute('data-jump-member'));
+            if (target) openMemberDetail(target);
+          });
+        });
+
+        if (!detailDialog.open) {
+          detailDialog.showModal();
+        }
+      }
+
+      async function fetchRoster({ forceRefresh = false, silent = false } = {}) {
+        errEl.classList.add('hidden');
+        try {
+          const url = forceRefresh ? '/api/roster?forceRefresh=true' : '/api/roster';
+          const res = await window.TroopAuth.apiFetch(url);
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          writeCachedRoster(state.user, data);
+          indexRoster(data);
+          syncEl.textContent = data.cachedAt ? `Synced ${formatSyncTime(data.cachedAt)}` : '';
+          renderRoster();
+          return { updated: true };
+        } catch (err) {
+          if (state.roster) {
+            syncEl.textContent = `Offline — showing saved roster`;
+            if (!silent) {
+              errEl.textContent = `Could not refresh roster: ${err.message || err}. Showing cached copy.`;
+              errEl.classList.remove('hidden');
+            }
+          } else {
+            errEl.textContent = err.message || 'Unable to load troop roster.';
+            errEl.classList.remove('hidden');
+            gridEl.innerHTML = `<div class="roster-empty" style="grid-column:1 / -1;">Unable to load troop roster.</div>`;
+          }
+          throw err;
+        }
+      }
+
+      document.querySelectorAll('#rosterTypeSeg .troop-seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.typeFilter = btn.getAttribute('data-type') || 'all';
+          document.querySelectorAll('#rosterTypeSeg .troop-seg-btn').forEach((other) => {
+            const active = other === btn;
+            other.classList.toggle('active', active);
+            other.setAttribute('aria-selected', String(active));
+          });
+          renderRoster();
+        });
+      });
+
+      patrolSel.addEventListener('change', () => {
+        state.patrolFilter = patrolSel.value;
+        renderRoster();
+      });
+
+      searchEl.addEventListener('input', () => {
+        state.search = searchEl.value;
+        renderRoster();
+      });
+
+      toggleSmsBtn.addEventListener('click', () => {
+        state.selectMode = !state.selectMode;
+        if (!state.selectMode) state.selectedSms.clear();
+        renderRoster();
+      });
+
+      smsClearBtn?.addEventListener('click', () => {
+        state.selectedSms.clear();
+        renderRoster();
+      });
+
+      smsCancelBtn.addEventListener('click', () => {
+        state.selectMode = false;
+        state.selectedSms.clear();
+        renderRoster();
+      });
+
+      smsCopyBtn.addEventListener('click', async () => {
+        const list = Array.from(state.selectedSms.values()).map((v) => v.raw).join(', ');
+        if (!list) return;
+        try {
+          await navigator.clipboard.writeText(list);
+          smsCopyBtn.textContent = '✓';
+          setTimeout(() => { smsCopyBtn.textContent = '📋'; }, 1200);
+        } catch {}
+      });
+
+      refreshBtn.addEventListener('click', async () => {
+        refreshBtn.disabled = true;
+        try {
+          await window.TroopAuth.trackSync('Refreshing roster…', () => fetchRoster({ forceRefresh: true }));
+        } catch {} finally {
+          refreshBtn.disabled = false;
+        }
+      });
+
+      async function init() {
+        const user = await window.TroopAuth.ready();
+        if (!user) return;
+        state.user = user;
+        const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
+        document.title = `Troop Roster — ${brandName}`;
+
+        const cached = readCachedRoster(user);
+        if (cached) {
+          indexRoster(cached.data);
+          syncEl.textContent = `Cached ${formatSyncTime(cached.data.cachedAt || cached.savedAt)}`;
+          renderRoster();
+        }
+
+        try {
+          await window.TroopAuth.trackSync('Roster…', () => fetchRoster({ forceRefresh: false, silent: Boolean(cached) }));
+        } catch {}
+
+        const memberParam = new URLSearchParams(window.location.search).get('member');
+        if (memberParam) {
+          const target = findMember(memberParam);
+          if (target) openMemberDetail(target);
+        }
+
+        if (window.TroopAuth.registerAutoRefresh) {
+          window.TroopAuth.registerAutoRefresh({
+            label: 'Roster…',
+            refresh: ({ silent }) => fetchRoster({ forceRefresh: false, silent }),
+            isBusy: () => Boolean(detailDialog.open || state.selectMode),
+          });
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

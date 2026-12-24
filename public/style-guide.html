@@ -1310,6 +1310,75 @@
           <div class="troop-timeline-scroll-thumb" style="width:65%;"></div>
         </div>
       </div>
+
+      <div style="margin-top:1rem;">
+        <div class="troop-label" style="margin-bottom:0.45rem;">Roster Cards · Photo Avatars · Typed Phones · Group SMS Selector</div>
+        <div class="troop-roster-controls">
+          <span class="troop-pill">Filter: All / Adults / Scouts</span>
+          <span class="troop-sms-hint" style="margin:0;">Select up to <strong>20</strong> numbers. <strong>📱 Cell</strong> highlighted.</span>
+        </div>
+        <div class="troop-roster-grid" style="margin-bottom:0.75rem;">
+          <article class="troop-roster-card is-selected">
+            <span class="troop-photo-avatar"><span>MP</span></span>
+            <div class="troop-roster-card-body">
+              <div class="troop-roster-name">Morgan Parent</div>
+              <div class="troop-roster-meta">Adult · Driver</div>
+              <div class="troop-phone-line is-cell">
+                <span class="troop-phone-icon">📱</span>
+                <a href="#tel" class="troop-phone-link" onclick="return false;">(925) 555-0142</a>
+                <span class="troop-phone-tag">Cell</span>
+                <a href="#sms" class="troop-phone-sms-mini" onclick="return false;">Text</a>
+              </div>
+              <div class="troop-phone-line is-other">
+                <span class="troop-phone-icon">🏠</span>
+                <a href="#tel" class="troop-phone-link" onclick="return false;">(925) 555-0199</a>
+                <span class="troop-phone-tag">Home</span>
+              </div>
+            </div>
+          </article>
+          <article class="troop-roster-card">
+            <span class="troop-photo-avatar sm"><span>JS</span></span>
+            <div class="troop-roster-card-body">
+              <div class="troop-pop-section-lbl">Parents / Guardians</div>
+              <div class="troop-pop-parent-block">
+                <a href="#roster" class="troop-pop-parent-name" onclick="return false;">Morgan Parent</a>
+                <span class="troop-pop-rel">(Parent)</span>
+              </div>
+              <div class="troop-pop-muted">Direct scout contact hidden for non-coordinators.</div>
+              <div class="troop-pop-extra">Patrol: Owl</div>
+              <div class="troop-pop-footer">
+                <a href="/roster.html" class="troop-pop-roster-link" onclick="return false;">📇 View in Roster →</a>
+              </div>
+            </div>
+          </article>
+        </div>
+        <div class="troop-sms-list">
+          <div class="troop-sms-card">
+            <div class="troop-sms-card-title">Jordan Scout</div>
+            <div class="troop-sms-parent-row">
+              <span class="troop-sms-parent-lbl">Morgan Parent</span>
+              <div class="troop-sms-check-group">
+                <label class="troop-sms-check is-cell is-checked"><input type="checkbox" checked disabled> <span>📱 (925) 555-0142</span></label>
+                <label class="troop-sms-check"><input type="checkbox" disabled> <span>🏠 (925) 555-0199</span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="troop-sms-bar" style="position:static;margin-top:0.5rem;">
+          <div class="troop-sms-bar-top">
+            <span class="troop-sms-count"><strong>11</strong> / 20</span>
+            <button type="button" class="troop-btn troop-btn-primary troop-btn-sm">💬 Text (11)</button>
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm">📋</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm">Cancel</button>
+          </div>
+          <div class="troop-sms-warn">Some carriers cap group MMS at 10–20 recipients.</div>
+        </div>
+        <div style="margin-top:0.6rem;display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+          <span class="troop-photo-avatar lg is-zoomable"><span>MP</span></span>
+          <span class="troop-roster-meta">Large clickable avatar (<code>.troop-photo-avatar.lg.is-zoomable</code>) opening the native photo lightbox dialog (<code>.troop-photo-lightbox</code>).</span>
+          <button type="button" class="troop-mycar-pill is-clickable">Jordan S.</button>
+        </div>
+      </div>
     </section>
   </div>
 

@@ -618,10 +618,15 @@ const cache = {
   twhMemberIdMapTimestamp: 0,
   twhMemberIdRolesLoaded: new Set(),
   twhMemberIdItemsByKey: new Map(),
+  memberPhotosByKey: new Map(), // 24-hr persisted TWH Azure Blob thumbnail URL map
+  memberPhotosByName: new Map(),
+  memberPhotosTimestamp: 0,
   profileFormWarmupByKey: new Map(), // 2-min pre-warmed TWH profile edit HTML
 };
 
 const TWH_MEMBER_IDS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const TWH_MEMBER_PHOTOS_TTL_MS = 24 * 60 * 60 * 1000;
+let activeMemberPhotosPromise = null;
 const PROFILE_FORM_WARMUP_TTL_MS = 2 * 60 * 1000;
 const activeProfileWarmupPromises = new Map();
 let profileRosterRefreshTimer = null;
@@ -2148,8 +2153,12 @@ function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, mem
       }
     }
 
-    const pPhone = cleanAndDedupePhones(aInfo?.phone || aInfo?.cellPhone || aInfo?.homePhone || parentPhone || '');
+    const pCell = cleanAndDedupePhones(aInfo?.cellPhone || '');
+    const pHome = cleanAndDedupePhones(aInfo?.homePhone || '');
+    const pWork = cleanAndDedupePhones(aInfo?.workPhone || '');
+    const pPhone = cleanAndDedupePhones(aInfo?.phone || pCell || pHome || parentPhone || '');
     const pEmail = aInfo?.email || parentEmail || '';
+    const pEmail2 = aInfo?.email2 || '';
 
     // Add to scoutToParents
     for (const sv of sVars) {
@@ -2160,11 +2169,17 @@ function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, mem
       });
       if (!already) {
         list.push({
+          memberId: aInfo?.memberId || null,
+          twhMemberId: aInfo?.twhMemberId || null,
           name: aInfo?.name || parentName,
           displayName: aInfo?.name ? toDisplayName(aInfo.name) : toDisplayName(parentName),
           relationship: relationship || 'Parent',
+          cellPhone: pCell,
+          homePhone: pHome,
+          workPhone: pWork,
           phone: pPhone,
           email: pEmail,
+          email2: pEmail2,
         });
       }
       scoutToParents.set(sv, list);
@@ -4093,6 +4108,9 @@ async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle 
   const fields = extractTwhDetailPairs($, form);
 
   const parsedTitle = fields.get('event name') || eventTitle || '';
+  const parsedEventType = fields.get('event type') || fields.get('type') || '';
+  const parsedStart = fields.get('start date & time') || fields.get('start date') || fields.get('begin date/time') || '';
+  const parsedEnd = fields.get('end date & time') || fields.get('end date') || fields.get('end date/time') || '';
   const signupStartDate = fields.get('sign-up start date') || '';
   const signupDeadline = fields.get('sign-up deadline') || '';
   const estimatedCost = fields.get('estimated cost per person') || '';
@@ -4150,6 +4168,10 @@ async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle 
 
   const details = {
     eventId: evId,
+    title: parsedTitle,
+    eventType: parsedEventType,
+    start: parsedStart,
+    end: parsedEnd,
     signupStartDate,
     signupDeadline,
     estimatedCost,
@@ -4342,6 +4364,155 @@ async function hydrateTwhMemberIdMapFromStorage() {
   } catch {
     return false;
   }
+}
+
+async function hydrateMemberPhotosFromStorage() {
+  try {
+    const saved = await storage.getCache('twh-member-photos');
+    if (!saved || typeof saved !== 'object') return false;
+    const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
+    if (!savedAtMs || Date.now() - savedAtMs >= TWH_MEMBER_PHOTOS_TTL_MS) return false;
+    if (saved.byKey && typeof saved.byKey === 'object') {
+      cache.memberPhotosByKey = new Map(Object.entries(saved.byKey));
+    }
+    if (saved.byName && typeof saved.byName === 'object') {
+      cache.memberPhotosByName = new Map(Object.entries(saved.byName));
+    }
+    cache.memberPhotosTimestamp = savedAtMs;
+    return cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function resolveMemberPhotoUrls(member) {
+  if (!member) return { photoThumbUrl: '', photoUrl: '' };
+  const keys = [
+    member.twhMemberId,
+    member.memberId,
+  ].filter(Boolean);
+  let thumb = '';
+  for (const k of keys) {
+    const hit = cache.memberPhotosByKey.get(String(k));
+    if (hit) { thumb = hit; break; }
+  }
+  if (!thumb && member.name) {
+    const rolePrefix = member.isAdult ? 'adult:' : 'scout:';
+    const norm = normalizeFullName(member.name);
+    thumb = cache.memberPhotosByName.get(`${rolePrefix}${norm}`)
+      || cache.memberPhotosByName.get(norm)
+      || '';
+  }
+  if (!thumb || !/^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(thumb)) {
+    return { photoThumbUrl: '', photoUrl: '' };
+  }
+  return {
+    photoThumbUrl: thumb,
+    photoUrl: thumb.replace('/Thumbnails/', '/'),
+  };
+}
+
+function parseMemberPhotosFromHtml(html, isAdult = true) {
+  const byKey = {};
+  const byName = {};
+  if (!html || typeof html !== 'string') return { byKey, byName };
+  const $ = cheerio.load(html);
+  const rolePrefix = isAdult ? 'adult' : 'scout';
+
+  $('img[src*="troopwebhost.blob.core.windows.net"]').each((_, img) => {
+    const src = String($(img).attr('src') || '').trim();
+    if (!/^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(src)) return;
+    if (!/\/Thumbnails\//i.test(src)) return;
+
+    const container = $(img).closest('tr[id*="ROW"], table.no-border, tr').first();
+    const rowScope = container.closest('td[id*="ROW"]').length ? container.closest('td[id*="ROW"]') : container;
+    let numericId = '';
+    rowScope.find('a[href*="ID="], a[onclick*="ID="]').each((__, a) => {
+      if (numericId) return;
+      const raw = `${$(a).attr('href') || ''} ${$(a).attr('onclick') || ''}`;
+      const m = raw.match(/(?:Form_ID=\d+[^"']*?[&?]ID=|&amp;ID=|[?&]ID=)(\d+)/i);
+      if (m) numericId = m[1];
+    });
+    if (numericId) {
+      byKey[`${rolePrefix}:${numericId}`] = src;
+    }
+
+    let memberName = '';
+    rowScope.find('a').each((__, a) => {
+      if (memberName) return;
+      const txt = $(a).text().replace(/\s+/g, ' ').trim();
+      if (txt && txt.length > 2 && txt.length < 70 && /,/.test(txt)) {
+        memberName = txt;
+      }
+    });
+    if (!memberName) {
+      rowScope.find('.mobile-grid-data').each((__, td) => {
+        if (memberName) return;
+        const txt = $(td).text().replace(/\s+/g, ' ').trim();
+        if (txt && /,/.test(txt) && txt.length < 70 && !/\d{3}/.test(txt)) {
+          memberName = txt;
+        }
+      });
+    }
+    if (memberName) {
+      const norm = normalizeFullName(memberName);
+      if (norm) byName[`${rolePrefix}:${norm}`] = src;
+    }
+  });
+
+  return { byKey, byName };
+}
+
+async function getMemberPhotosMap({ forceRefresh = false } = {}) {
+  if (!forceRefresh && cache.memberPhotosTimestamp && Date.now() - cache.memberPhotosTimestamp < TWH_MEMBER_PHOTOS_TTL_MS && (cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0)) {
+    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+  }
+  if (!forceRefresh && !cache.memberPhotosTimestamp) {
+    const hydrated = await hydrateMemberPhotosFromStorage();
+    if (hydrated) return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+  }
+  if (isTestEnvironment) {
+    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+  }
+  if (activeMemberPhotosPromise) return activeMemberPhotosPromise;
+
+  activeMemberPhotosPromise = (async () => {
+    try {
+      const config = getTroopWebHostConfig();
+      const session = await authenticateTroopWebHost(config);
+      const { client, loginUrl, rootUrl } = session;
+      const [adultRes, scoutRes] = await Promise.all([
+        client.get(new URL('/FormList.aspx?Menu_Item_ID=45883&Stack=0', loginUrl).toString(), {
+          headers: { Referer: `${rootUrl}/Index.htm` },
+          timeout: { request: 20000 },
+        }).catch(() => null),
+        client.get(new URL('/FormList.aspx?Menu_Item_ID=45882&Stack=0', loginUrl).toString(), {
+          headers: { Referer: `${rootUrl}/Index.htm` },
+          timeout: { request: 20000 },
+        }).catch(() => null),
+      ]);
+      const aMap = parseMemberPhotosFromHtml(adultRes?.body || '', true);
+      const sMap = parseMemberPhotosFromHtml(scoutRes?.body || '', false);
+      const nextByKey = { ...aMap.byKey, ...sMap.byKey };
+      const nextByName = { ...aMap.byName, ...sMap.byName };
+      const nowMs = Date.now();
+      cache.memberPhotosByKey = new Map(Object.entries(nextByKey));
+      cache.memberPhotosByName = new Map(Object.entries(nextByName));
+      cache.memberPhotosTimestamp = nowMs;
+      storage.setCache('twh-member-photos', {
+        cachedAt: new Date(nowMs).toISOString(),
+        byKey: nextByKey,
+        byName: nextByName,
+      }).catch(() => {});
+    } catch (err) {
+      console.warn('[Member Photos] Refresh skipped:', err?.message || err);
+    } finally {
+      activeMemberPhotosPromise = null;
+    }
+    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+  })();
+
+  return activeMemberPhotosPromise;
 }
 
 function persistTwhMemberIdMapToStorage() {
@@ -6721,6 +6892,16 @@ async function fetchEventCarpoolDetails({
       eventTitle: cachedEntry.data.meta?.title || knownTitle,
     }).catch(() => null);
     const upgraded = { ...cachedEntry.data, twhDetails };
+    if (upgraded.meta && (!upgraded.meta.title || upgraded.meta.title === `Event #${evKey}`) && twhDetails?.title) {
+      upgraded.meta = {
+        ...upgraded.meta,
+        title: twhDetails.title,
+        eventType: (upgraded.meta.eventType && upgraded.meta.eventType !== 'Troop Event') ? upgraded.meta.eventType : (twhDetails.eventType || upgraded.meta.eventType),
+        location: upgraded.meta.location || twhDetails.locationLabel || '',
+        start: upgraded.meta.start || twhDetails.start || '',
+        end: upgraded.meta.end || twhDetails.end || '',
+      };
+    }
     cache.carpoolByEventId.set(evKey, {
       data: upgraded,
       timestamp: cachedEntry.timestamp,
@@ -6823,7 +7004,12 @@ async function fetchEventCarpoolDetails({
         stateTraining: row['State Training'] || row['State Training Status'] || evaluateStateTrainingStatus(trainingInfo),
         registered: row['BSA Registered?'] || '',
         phone: rosterInfo.phone || '',
+        cellPhone: rosterInfo.cellPhone || '',
+        homePhone: rosterInfo.homePhone || '',
+        workPhone: rosterInfo.workPhone || '',
         email: rosterInfo.email || '',
+        email2: rosterInfo.email2 || '',
+        ...resolveMemberPhotoUrls(rosterInfo),
         vehicle: rosterInfo.vehicle || '',
         licensePlate: rosterInfo.licensePlate || '',
       };
@@ -6920,7 +7106,12 @@ async function fetchEventCarpoolDetails({
         seats,
         comment,
         phone: rosterInfo.phone || '',
+        cellPhone: rosterInfo.cellPhone || '',
+        homePhone: rosterInfo.homePhone || '',
+        workPhone: rosterInfo.workPhone || '',
         email: rosterInfo.email || '',
+        email2: rosterInfo.email2 || '',
+        ...resolveMemberPhotoUrls(rosterInfo),
         registeredVehicle: rosterInfo.vehicle || '',
         leadership: matchingAdult?.leadership || rosterInfo.leadership || '',
         licensePlate: rosterInfo.licensePlate || '',
@@ -7009,18 +7200,41 @@ async function fetchEventCarpoolDetails({
       // Deduplicate parent contacts from official cross-reference
       const dedupedParents = [];
       for (const p of matchedParents) {
-        const cleanPhone = cleanAndDedupePhones(p.phone);
+        const pRoster = resolveRosterMemberByIdentity(rosterSummary, p) || {};
+        const pCell = cleanAndDedupePhones(p.cellPhone || pRoster.cellPhone || '');
+        const pHome = cleanAndDedupePhones(p.homePhone || pRoster.homePhone || '');
+        const pWork = cleanAndDedupePhones(p.workPhone || pRoster.workPhone || '');
+        const cleanPhone = cleanAndDedupePhones(p.phone || pCell || pHome);
         const existing = dedupedParents.find((x) => areExactSamePersonName(x.name, p.name));
         if (existing) {
+          existing.cellPhone = cleanAndDedupePhones(existing.cellPhone, pCell);
+          existing.homePhone = cleanAndDedupePhones(existing.homePhone, pHome);
+          existing.workPhone = cleanAndDedupePhones(existing.workPhone, pWork);
           existing.phone = cleanAndDedupePhones(existing.phone, cleanPhone);
-          if (!existing.email && p.email) existing.email = p.email;
+          if (!existing.email && (p.email || pRoster.email)) existing.email = p.email || pRoster.email;
+          if (!existing.email2 && (p.email2 || pRoster.email2)) existing.email2 = p.email2 || pRoster.email2;
+          if (!existing.twhMemberId && (p.twhMemberId || pRoster.twhMemberId)) existing.twhMemberId = p.twhMemberId || pRoster.twhMemberId;
+          if (!existing.memberId && (p.memberId || pRoster.memberId)) existing.memberId = p.memberId || pRoster.memberId;
         } else {
+          const pPhotos = resolveMemberPhotoUrls({
+            twhMemberId: p.twhMemberId || pRoster.twhMemberId,
+            memberId: p.memberId || pRoster.memberId,
+            name: p.name,
+            isAdult: true,
+          });
           dedupedParents.push({
+            memberId: p.memberId || pRoster.memberId || null,
+            twhMemberId: p.twhMemberId || pRoster.twhMemberId || null,
             name: p.name,
             displayName: p.displayName || toDisplayName(p.name),
             relationship: p.relationship || 'Parent',
+            cellPhone: pCell,
+            homePhone: pHome,
+            workPhone: pWork,
             phone: cleanPhone,
-            email: p.email || '',
+            email: p.email || pRoster.email || '',
+            email2: p.email2 || pRoster.email2 || '',
+            ...pPhotos,
             isEmergencyContact: false,
           });
         }
@@ -7115,6 +7329,29 @@ async function fetchEventCarpoolDetails({
       // Best-effort metadata enrichment
     }
 
+    // Past events (e.g., Lassen, Año Nuevo) drop out of fetchUpcomingEvents().
+    // Fall back to Form 5429 details so title/type/location/dates stay populated.
+    if (twhDetails) {
+      if ((!meta.title || meta.title === `Event #${eventId}`) && twhDetails.title) {
+        meta.title = twhDetails.title;
+      }
+      if ((!meta.eventType || meta.eventType === 'Troop Event') && twhDetails.eventType) {
+        meta.eventType = twhDetails.eventType;
+      }
+      if (!meta.location && twhDetails.locationLabel) {
+        meta.location = twhDetails.locationLabel;
+      }
+      if (!meta.start && twhDetails.start) {
+        meta.start = twhDetails.start;
+      }
+      if (!meta.end && twhDetails.end) {
+        meta.end = twhDetails.end;
+      }
+    }
+    if ((!meta.title || meta.title === `Event #${eventId}`) && eventState?.pinnedTitle) {
+      meta.title = eventState.pinnedTitle;
+    }
+
     try {
       const config = getTroopWebHostConfig();
       const origin = new URL(config.troopUrl).origin;
@@ -7190,6 +7427,10 @@ async function fetchEventCarpoolDetails({
       });
       s.memberId = s.memberId || rosterInfo.memberId || null;
       s.twhMemberId = s.twhMemberId || rosterInfo.twhMemberId || null;
+      s.cellPhone = s.cellPhone || rosterInfo.cellPhone || '';
+      s.homePhone = s.homePhone || rosterInfo.homePhone || '';
+      s.workPhone = s.workPhone || rosterInfo.workPhone || '';
+      Object.assign(s, resolveMemberPhotoUrls({ ...rosterInfo, twhMemberId: s.twhMemberId, memberId: s.memberId, name: s.name, isAdult: false }));
       s.boosterStatus = prof.boosterStatus || '';
       s.eventCompliance = evaluateMemberCompliance(
         {
@@ -8476,6 +8717,188 @@ app.post('/api/export-roster', requireAppAuth, async (req, res) => {
   }
 });
 
+app.get('/api/roster', requireUserAuth, async (req, res) => {
+  try {
+    const forceRefresh = req.query.forceRefresh === 'true';
+    const user = req.user || {};
+    const canSeeGroupComp = Boolean(user?.capabilities?.canCoordinate || user?.capabilities?.canAdmin);
+
+    if (!cache.rosterSummary || forceRefresh) {
+      if (forceRefresh) {
+        await getRosterData(true);
+      } else {
+        await hydrateRosterFromStorage().catch(() => null);
+        if (!cache.rosterSummary) {
+          await getRosterData(false).catch(() => null);
+        }
+      }
+    }
+
+    const [profilesDoc, appSettings] = await Promise.all([
+      readMemberProfiles().catch(() => ({ members: {} })),
+      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+      !cache.memberPhotosTimestamp || forceRefresh
+        ? getMemberPhotosMap({ forceRefresh }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const summary = cache.rosterSummary;
+    const uniqueMembers = summary?.membersByName instanceof Map
+      ? Array.from(new Set(summary.membersByName.values()))
+      : [];
+    const crossRef = summary?.crossRef || { adultToScouts: new Map(), scoutToParents: new Map() };
+    const trainingMap = (canSeeGroupComp && cache.adultTrainingMap instanceof Map) ? cache.adultTrainingMap : new Map();
+
+    const myName = String(user.name || user.displayName || '').trim();
+    const myEmail = String(user.verifiedEmail || user.email || '').trim().toLowerCase();
+    const linked = Array.isArray(user.relatedScouts) ? user.relatedScouts : [];
+    const isOwnFamilyMember = (m) => {
+      if (myName && areExactSamePersonName(m.name, myName)) return true;
+      if (user.userId && m.userId && String(m.userId).toLowerCase() === String(user.userId).toLowerCase()) return true;
+      if (!m.isAdult && linked.some((sc) => areExactSamePersonName(typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || ''), m.name))) {
+        return true;
+      }
+      if (!m.isAdult) {
+        const sVars = getNameVariations(m.name);
+        for (const v of sVars) {
+          const parents = crossRef.scoutToParents?.get(v) || [];
+          if (parents.some((p) => (myName && areExactSamePersonName(p.name, myName)) || (myEmail && String(p.email || '').toLowerCase() === myEmail))) {
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    const members = uniqueMembers
+      .filter((m) => m && m.name)
+      .map((m) => {
+        const isAdult = Boolean(m.isAdult);
+        const ownFamily = isOwnFamilyMember(m);
+        const canSeeDirectContact = isAdult || canSeeGroupComp || ownFamily;
+        const mId = m.memberId || buildCanonicalMemberId(m) || '';
+        const prof = getMemberProfileEntry(profilesDoc, {
+          memberId: mId,
+          twhMemberId: m.twhMemberId,
+          userId: m.userId,
+          name: m.name,
+        });
+        const photos = resolveMemberPhotoUrls(m);
+
+        const base = {
+          memberId: mId || null,
+          twhMemberId: m.twhMemberId || null,
+          name: m.name,
+          displayName: m.displayName || toDisplayName(m.name),
+          isAdult,
+          isOwnFamily: ownFamily,
+          patrol: m.patrol || '',
+          rank: m.rank || '',
+          leadership: m.leadership || '',
+          age: isAdult ? '' : (m.age || ''),
+          grade: isAdult ? '' : (m.grade || ''),
+          photoThumbUrl: photos.photoThumbUrl,
+          photoUrl: photos.photoUrl,
+        };
+
+        if (canSeeDirectContact) {
+          base.cellPhone = m.cellPhone || '';
+          base.homePhone = m.homePhone || '';
+          base.workPhone = m.workPhone || '';
+          base.email = m.email || '';
+          base.email2 = m.email2 || '';
+        }
+
+        if (isAdult) {
+          if (prof.venmoShareConsent && prof.venmoHandle) {
+            base.venmoHandle = prof.venmoHandle;
+          }
+          const aVars = getNameVariations(m.name);
+          let relScouts = [];
+          for (const v of aVars) {
+            const hit = crossRef.adultToScouts?.get(v);
+            if (Array.isArray(hit) && hit.length > 0) {
+              relScouts = hit;
+              break;
+            }
+          }
+          base.relatedScouts = relScouts.map((sc) => {
+            const scRoster = resolveRosterMemberByIdentity(summary, sc) || sc;
+            return {
+              memberId: scRoster.memberId || null,
+              twhMemberId: scRoster.twhMemberId || null,
+              name: scRoster.name || sc.name,
+              displayName: scRoster.displayName || sc.displayName || toDisplayName(sc.name),
+              patrol: scRoster.patrol || sc.patrol || '',
+              relationship: sc.relationship || 'Parent',
+            };
+          });
+        } else {
+          base.boosterStatus = prof.boosterStatus || '';
+          const sVars = getNameVariations(m.name);
+          let rawParents = [];
+          for (const v of sVars) {
+            const hit = crossRef.scoutToParents?.get(v);
+            if (Array.isArray(hit) && hit.length > 0) {
+              rawParents = hit;
+              break;
+            }
+          }
+          base.parents = rawParents.map((p) => {
+            const pRoster = resolveRosterMemberByIdentity(summary, p) || {};
+            const pPhotos = resolveMemberPhotoUrls({
+              twhMemberId: p.twhMemberId || pRoster.twhMemberId,
+              memberId: p.memberId || pRoster.memberId,
+              name: p.name,
+              isAdult: true,
+            });
+            return {
+              memberId: p.memberId || pRoster.memberId || null,
+              twhMemberId: p.twhMemberId || pRoster.twhMemberId || null,
+              name: p.name,
+              displayName: p.displayName || toDisplayName(p.name),
+              relationship: p.relationship || 'Parent',
+              cellPhone: p.cellPhone || pRoster.cellPhone || '',
+              homePhone: p.homePhone || pRoster.homePhone || '',
+              workPhone: p.workPhone || pRoster.workPhone || '',
+              email: p.email || pRoster.email || '',
+              email2: p.email2 || pRoster.email2 || '',
+              photoThumbUrl: pPhotos.photoThumbUrl,
+            };
+          });
+        }
+
+        if (canSeeGroupComp || ownFamily) {
+          const tInfo = isAdult ? resolveAdultTrainingInfo(trainingMap, m.name) : null;
+          base.compliance = evaluateMemberCompliance(
+            { ...m, boosterStatus: prof.boosterStatus || '' },
+            {
+              adultTrainingInfo: tInfo,
+              targetDate: new Date(),
+              annualMedFormDeadline: appSettings.annualMedFormDeadline,
+            },
+          );
+        }
+
+        return base;
+      })
+      .sort((a, b) => String(a.displayName || a.name).localeCompare(String(b.displayName || b.name)));
+
+    return res.json({
+      cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : new Date().toISOString(),
+      photosCachedAt: cache.memberPhotosTimestamp ? new Date(cache.memberPhotosTimestamp).toISOString() : null,
+      canSeeScoutContacts: canSeeGroupComp,
+      canSeeCompliance: canSeeGroupComp,
+      totalMembers: members.length,
+      adultsCount: members.filter((m) => m.isAdult).length,
+      scoutsCount: members.filter((m) => !m.isAdult).length,
+      members,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to load troop roster.' });
+  }
+});
+
 app.get(['/api/roster/summary', '/api/roster-summary'], requireAppAuth, async (req, res) => {
   const { forceRefresh } = req.query;
 
@@ -9333,6 +9756,13 @@ function sanitizeCarpoolForViewer(carpool, user) {
       medicalPartC: _medC,
       bsaRegistered: _bsa,
       bsaRegistrationEnds: _bsaEnd,
+      // Safer privacy policy: non-coordinators see parent/guardian contact info, not scout direct contact info
+      phone: _ph,
+      cellPhone: _cp,
+      homePhone: _hp,
+      workPhone: _wp,
+      email: _em,
+      email2: _em2,
       ...rest
     } = s;
     return rest;
@@ -15274,6 +15704,7 @@ export {
   parseTwhSignupDate,
   evaluateEventSignupWindow,
   extractTwhDetailPairs,
+  parseMemberPhotosFromHtml,
   enrichAuditFilesWithTitles,
   DEFAULT_FAQS,
   normalizeEventLogistics,
