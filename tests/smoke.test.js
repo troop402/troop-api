@@ -7564,7 +7564,7 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       const authJs = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
       assert.ok(authJs.includes("href: '/roster.html'") && authJs.includes('👥 Roster') && authJs.includes('📅 Events'));
       const rosterHtml = fs.readFileSync(path.join(publicDir, 'roster.html'), 'utf8');
-      assert.ok(rosterHtml.includes('troop-roster-grid') && rosterHtml.includes('troop-sms-bar') && rosterHtml.includes('troop_roster_cache_v1'));
+      assert.ok(rosterHtml.includes('troop-roster-grid') && rosterHtml.includes('troop-sms-bar') && rosterHtml.includes('troop_roster_cache_v1') && rosterHtml.includes('rosterSortSelect') && rosterHtml.includes('formatScoutPatrol'));
       const styleGuide = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
       for (const cls of [
         'troop-photo-avatar', 'troop-photo-lightbox', 'troop-phone-line', 'troop-phone-tag', 'troop-phone-sms-mini',

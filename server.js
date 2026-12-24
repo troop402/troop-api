@@ -4262,22 +4262,20 @@ function parseFormListMemberLinks(html, { isAdult, menuItemId, formId }) {
   return found;
 }
 
-async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
-  const listPath = `/FormList.aspx?Menu_Item_ID=${opts.menuItemId}&Stack=0`;
+async function fetchFormListExpandedHtml(client, loginUrl, rootUrl, { menuItemId, timeoutMs = 25000 }) {
+  const listPath = `/FormList.aspx?Menu_Item_ID=${menuItemId}&Stack=0`;
   const listUrl = new URL(listPath, loginUrl).toString();
   const res = await client.get(listUrl, {
     headers: { Referer: `${rootUrl}/Index.htm` },
     timeout: { request: 20000 },
   });
-  const bodyStr = String(res.body || '');
+  let bodyStr = String(res.body || '');
   const $ = cheerio.load(bodyStr);
   if (bodyStr.includes('FormLogin') || ($('table').length === 0 && !bodyStr.includes('FormList'))) {
     const err = new Error('TroopWebHost session expired while fetching member directory.');
     err.isSessionExpired = true;
     throw err;
   }
-
-  let list = parseFormListMemberLinks(bodyStr, opts);
 
   const hasPagination = $('select[name="SelectRowsPerPage"], a[href*="GoToSectionPageNumber"]').length > 0;
   if (hasPagination) {
@@ -4292,7 +4290,7 @@ async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
         const allRes = await client.post(action, {
           form: payload,
           headers: { Referer: listUrl },
-          timeout: { request: 25000 },
+          timeout: { request: timeoutMs },
         });
         const allBody = String(allRes.body || '');
         if (allBody.includes('FormLogin')) {
@@ -4300,17 +4298,21 @@ async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
           err.isSessionExpired = true;
           throw err;
         }
-        const expanded = parseFormListMemberLinks(allBody, opts);
-        if (expanded.length >= list.length) {
-          list = expanded;
+        if (allBody.length > bodyStr.length) {
+          bodyStr = allBody;
         }
       } catch (err) {
         if (err?.isSessionExpired) throw err;
-        // Keep initial page rows if ALL post fails
+        // Keep initial page HTML if ALL post fails
       }
     }
   }
-  return list;
+  return bodyStr;
+}
+
+async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
+  const bodyStr = await fetchFormListExpandedHtml(client, loginUrl, rootUrl, { menuItemId: opts.menuItemId });
+  return parseFormListMemberLinks(bodyStr, opts);
 }
 
 function rebuildTwhMemberIdMapFromItems() {
@@ -4387,9 +4389,11 @@ async function hydrateMemberPhotosFromStorage() {
 
 function resolveMemberPhotoUrls(member) {
   if (!member) return { photoThumbUrl: '', photoUrl: '' };
+  const rolePrefix = member.isAdult ? 'adult:' : 'scout:';
   const keys = [
-    member.twhMemberId,
+    member.twhMemberId ? `${rolePrefix}${member.twhMemberId}` : '',
     member.memberId,
+    member.twhMemberId,
   ].filter(Boolean);
   let thumb = '';
   for (const k of keys) {
@@ -4397,7 +4401,6 @@ function resolveMemberPhotoUrls(member) {
     if (hit) { thumb = hit; break; }
   }
   if (!thumb && member.name) {
-    const rolePrefix = member.isAdult ? 'adult:' : 'scout:';
     const norm = normalizeFullName(member.name);
     thumb = cache.memberPhotosByName.get(`${rolePrefix}${norm}`)
       || cache.memberPhotosByName.get(norm)
@@ -4427,11 +4430,12 @@ function parseMemberPhotosFromHtml(html, isAdult = true) {
     const container = $(img).closest('tr[id*="ROW"], table.no-border, tr').first();
     const rowScope = container.closest('td[id*="ROW"]').length ? container.closest('td[id*="ROW"]') : container;
     let numericId = '';
-    rowScope.find('a[href*="ID="], a[onclick*="ID="]').each((__, a) => {
+    rowScope.find('a[href*="ID="], a[onclick*="ID="], button[onclick*="FormDetail"], input[onclick*="FormDetail"]').each((__, el) => {
       if (numericId) return;
-      const raw = `${$(a).attr('href') || ''} ${$(a).attr('onclick') || ''}`;
-      const m = raw.match(/(?:Form_ID=\d+[^"']*?[&?]ID=|&amp;ID=|[?&]ID=)(\d+)/i);
-      if (m) numericId = m[1];
+      const raw = `${$(el).attr('href') || ''} ${$(el).attr('onclick') || ''}`;
+      const m = raw.match(/Form_ID=\d+[^"']*?[&?]ID=(\d+)/i)
+        || raw.match(/(?:&amp;ID=|[?&]ID=)(\d+)/i);
+      if (m && m[1] !== '0') numericId = m[1];
     });
     if (numericId) {
       byKey[`${rolePrefix}:${numericId}`] = src;
@@ -4481,18 +4485,12 @@ async function getMemberPhotosMap({ forceRefresh = false } = {}) {
       const config = getTroopWebHostConfig();
       const session = await authenticateTroopWebHost(config);
       const { client, loginUrl, rootUrl } = session;
-      const [adultRes, scoutRes] = await Promise.all([
-        client.get(new URL('/FormList.aspx?Menu_Item_ID=45883&Stack=0', loginUrl).toString(), {
-          headers: { Referer: `${rootUrl}/Index.htm` },
-          timeout: { request: 20000 },
-        }).catch(() => null),
-        client.get(new URL('/FormList.aspx?Menu_Item_ID=45882&Stack=0', loginUrl).toString(), {
-          headers: { Referer: `${rootUrl}/Index.htm` },
-          timeout: { request: 20000 },
-        }).catch(() => null),
+      const [adultHtml, scoutHtml] = await Promise.all([
+        fetchFormListExpandedHtml(client, loginUrl, rootUrl, { menuItemId: 45883 }).catch(() => ''),
+        fetchFormListExpandedHtml(client, loginUrl, rootUrl, { menuItemId: 45882 }).catch(() => ''),
       ]);
-      const aMap = parseMemberPhotosFromHtml(adultRes?.body || '', true);
-      const sMap = parseMemberPhotosFromHtml(scoutRes?.body || '', false);
+      const aMap = parseMemberPhotosFromHtml(adultHtml, true);
+      const sMap = parseMemberPhotosFromHtml(scoutHtml, false);
       const nextByKey = { ...aMap.byKey, ...sMap.byKey };
       const nextByName = { ...aMap.byName, ...sMap.byName };
       const nowMs = Date.now();
