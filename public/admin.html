@@ -1335,11 +1335,23 @@
         if (missingCntEl) missingCntEl.textContent = rosterMissingMembers.length;
         renderRosterMissing();
 
-        // Tab 4: Populate Audit File Select
+        // Tab 4: Populate Audit File Select (with event titles & system labels)
         const auditSel = document.getElementById('auditFileSelect');
         const prevSel = auditSel.value;
+        window.__auditFilesMetaByPath = {};
+        auditFiles.forEach((f) => {
+          window.__auditFilesMetaByPath[f.path] = f;
+        });
+        const formatAuditOptionLabel = (f) => {
+          if (f.kind === 'event' || f.eventId) {
+            const titlePart = f.eventTitle ? `${f.eventTitle} (#${f.eventId})` : `Event #${f.eventId}`;
+            return `📅 ${titlePart} — ${fmtBytes(f.bytes)}`;
+          }
+          const sysPart = f.eventTitle || f.label || f.path;
+          return `⚙️ ${sysPart} — ${fmtBytes(f.bytes)}`;
+        };
         auditSel.innerHTML = auditFiles.length
-          ? auditFiles.map((f) => `<option value="${esc(f.path)}">${esc(f.path)} (${fmtBytes(f.bytes)})</option>`).join('')
+          ? auditFiles.map((f) => `<option value="${esc(f.path)}">${esc(formatAuditOptionLabel(f))}</option>`).join('')
           : '<option value="">No audit files yet</option>';
         if (prevSel && auditFiles.some((f) => f.path === prevSel)) {
           auditSel.value = prevSel;
@@ -1972,7 +1984,20 @@
           const res = await window.TroopAuth.apiFetch(`/api/admin/audit?${qs.toString()}`);
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
-          meta.textContent = `Showing ${data.count} entry(ies) from ${data.selectedFile}`;
+          const selectedMeta = data.selectedFileMeta || (window.__auditFilesMetaByPath && window.__auditFilesMetaByPath[data.selectedFile]) || null;
+          if (selectedMeta && data.selectedFile) {
+            if (!window.__auditFilesMetaByPath) window.__auditFilesMetaByPath = {};
+            window.__auditFilesMetaByPath[data.selectedFile] = selectedMeta;
+          }
+          const selTitle = selectedMeta?.eventTitle || '';
+          const selEvId = selectedMeta?.eventId || '';
+          const selDate = selectedMeta?.eventDate ? ` · ${esc(selectedMeta.eventDate)}` : '';
+          const quickLinks = selEvId
+            ? ` <a href="/carpool.html?id=${encodeURIComponent(selEvId)}" style="color:var(--troop-primary);font-weight:700;text-decoration:none;">Carpool ↗</a> · <a href="/coordinator.html?id=${encodeURIComponent(selEvId)}" style="color:var(--troop-primary);font-weight:700;text-decoration:none;">Coordinator ↗</a>`
+            : '';
+          meta.innerHTML = selTitle
+            ? `<div><strong>${esc(selEvId ? `📅 ${selTitle} (Event #${selEvId})` : `⚙️ ${selTitle}`)}</strong>${selDate}${quickLinks ? ` · ${quickLinks}` : ''}</div><div style="margin-top:0.18rem;">Showing ${esc(data.count)} entry(ies) from <code>${esc(data.selectedFile)}</code></div>`
+            : `Showing ${esc(data.count)} entry(ies) from <code>${esc(data.selectedFile)}</code>`;
           if (!data.entries?.length) {
             feed.innerHTML = '<div style="color:var(--troop-muted);">No matching audit entries.</div>';
             return;
@@ -1981,13 +2006,17 @@
             const isSnap = e.entryType === 'state_snapshot';
             const hasConf = Array.isArray(e.conflicts) && e.conflicts.length > 0;
             const cls = ['troop-audit-item', isSnap ? 'snapshot' : '', hasConf ? 'conflict' : ''].filter(Boolean).join(' ');
-            const actorLabel = e.actor?.name || e.actor?.email || e.actor?.userId || (isSnap ? 'TWH Snapshot' : 'System');
+            const actorLabel = e.actor?.name || e.actor?.displayName || e.actor?.email || e.actor?.userId || (isSnap ? 'TWH Snapshot' : 'System');
             const summary = formatAuditSummary(e);
+            const entryTitle = e.eventTitle || selectedMeta?.eventTitle || '';
+            const titleChip = entryTitle
+              ? ` <span class="admin-badge blue" style="margin-left:0.35rem;font-weight:600;">${esc(e.eventId && /^\d+$/.test(String(e.eventId)) ? `${entryTitle} (#${e.eventId})` : entryTitle)}</span>`
+              : '';
             const rawStr = JSON.stringify(e, null, 2);
             return `
               <div class="${cls}">
                 <div class="troop-audit-meta">
-                  <strong>${esc(e.entryType || 'event')} • ${esc(actorLabel)}</strong>
+                  <strong>${esc(e.entryType || 'event')} • ${esc(actorLabel)}${titleChip}</strong>
                   <span>${esc(fmtTime(e.timestamp))}</span>
                 </div>
                 <div style="font-size:0.88rem;color:var(--troop-text);">${esc(summary)}</div>

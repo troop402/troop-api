@@ -909,6 +909,7 @@
           <div class="event-meta">
             <span id="eventDate">📅 Date</span>
             <span id="eventLocation">📍 Location</span>
+            <span id="eventDeadline" class="carpool-deadline-meta" style="display:none;"></span>
           </div>
         </div>
         <div class="actions no-print" style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.45rem;">
@@ -949,6 +950,9 @@
           </div>
         </div>
       </header>
+
+      <!-- Split Personal Cards: Driving Status (Carpool-First) & Separate Family Attendance -->
+      <div id="carpoolPersonalGrid" class="troop-event-personal-grid no-print"></div>
 
       <!-- Mobile-First Concise Event View -->
       <div id="mobileEventView"></div>
@@ -1101,8 +1105,9 @@
               <option value="medical" class="coord-compliance-col">Sort: Medical Forms</option>
               <option value="bsa" class="coord-compliance-col">Sort: BSA Reg</option>
               <option value="swimTest">Sort: Swim Test</option>
+              <option value="booster">Sort: Booster</option>
             </select>
-            <input type="text" id="scoutSearch" class="search-input" placeholder="Search scouts, patrol, note, ride, medical, swim..." oninput="filterScouts()" style="min-width: 220px;">
+            <input type="text" id="scoutSearch" class="search-input" placeholder="Search scouts, patrol, note, ride, medical, swim, booster..." oninput="filterScouts()" style="min-width: 220px;">
           </div>
         </div>
         <div class="table-container troop-responsive-table-wrap">
@@ -1118,10 +1123,11 @@
                 <th class="sortable coord-compliance-col" id="th-medical" onclick="toggleScoutSort('medical')" style="text-align:center;" title="Click to sort by Medical Forms">Medical Forms <span id="sort-medical" class="sort-indicator">↕</span></th>
                 <th class="sortable coord-compliance-col" id="th-bsa" onclick="toggleScoutSort('bsa')" style="text-align:center;" title="Click to sort by BSA Registration">BSA Reg <span id="sort-bsa" class="sort-indicator">↕</span></th>
                 <th class="sortable" id="th-swimTest" onclick="toggleScoutSort('swimTest')" style="text-align:center;" title="Click to sort by Swim Test & Date">Swim Test <span id="sort-swimTest" class="sort-indicator">↕</span></th>
+                <th class="sortable" id="th-booster" onclick="toggleScoutSort('booster')" style="text-align:center;" title="Click to sort by Booster Plan (CA AB 435)">Booster <span id="sort-booster" class="sort-indicator">↕</span></th>
               </tr>
             </thead>
             <tbody id="scoutsTbody">
-              <tr><td colspan="9" class="muted" style="text-align:center;">Loading scouts...</td></tr>
+              <tr><td colspan="10" class="muted" style="text-align:center;">Loading scouts...</td></tr>
             </tbody>
           </table>
         </div>
@@ -1587,6 +1593,24 @@
         locHtml += ` <a href="${escapeHtml(combinedMeta.mapLink)}" target="_blank" rel="noopener" class="clickable-contact" title="Open in Google Maps">🗺️ Map ↗</a>`;
       }
       document.getElementById('eventLocation').innerHTML = locHtml;
+      const deadlineEl = document.getElementById('eventDeadline');
+      if (deadlineEl) {
+        const sw = data?.signupWindow || null;
+        const dlText = sw?.signupDeadline || data?.twhDetails?.signupDeadline || '';
+        if (dlText) {
+          deadlineEl.style.display = 'inline-flex';
+          if (sw?.isPastDeadline) {
+            deadlineEl.innerHTML = `<span class="troop-deadline-pill is-closed">🔒 Sign-up closed (${escapeHtml(dlText)})</span>`;
+          } else if (sw?.isBeforeStart && sw?.signupStartDate) {
+            deadlineEl.innerHTML = `<span class="troop-deadline-pill is-override">⏳ Opens ${escapeHtml(sw.signupStartDate)} · Due ${escapeHtml(dlText)}</span>`;
+          } else {
+            deadlineEl.innerHTML = `<span class="troop-deadline-pill is-open">⏰ Sign-up deadline: ${escapeHtml(dlText)}</span>`;
+          }
+        } else {
+          deadlineEl.style.display = 'none';
+          deadlineEl.innerHTML = '';
+        }
+      }
       document.getElementById('cachedAtTime').textContent = effectiveCachedAt ? new Date(effectiveCachedAt).toLocaleTimeString() : 'Just now';
       document.getElementById('coordGridLink').href = `/coordinator.html?id=${encodeURIComponent(eventId)}`;
       const driveLink = document.getElementById('driverSelfServiceLink');
@@ -2087,7 +2111,7 @@
       const total = currentScoutsList.length;
       if (total === 0) {
         document.getElementById('scoutsCountBadge').textContent = '0 Scouts';
-        scoutsTbody.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center; padding: 1.5rem;">No scouts registered yet.</td></tr>';
+        scoutsTbody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center; padding: 1.5rem;">No scouts registered yet.</td></tr>';
         return;
       }
 
@@ -2125,7 +2149,11 @@
           const matchMed = (s.medicalNeeded || '').toLowerCase().includes(q);
           const matchBsa = (s.bsaRegistered || '').toLowerCase().includes(q);
           const matchSwim = ((s.swimTest || '') + ' ' + (s.swimDate || '')).toLowerCase().includes(q);
-          if (!matchName && !matchPatrol && !matchTo && !matchFrom && !matchComment && !matchMed && !matchBsa && !matchSwim) return false;
+          const boosterLabel = s.boosterStatus === 'needs_booster'
+            ? 'needs booster'
+            : (s.boosterStatus === 'passes_5step' ? 'passes 5-step fit' : '');
+          const matchBooster = boosterLabel.includes(q);
+          if (!matchName && !matchPatrol && !matchTo && !matchFrom && !matchComment && !matchMed && !matchBsa && !matchSwim && !matchBooster) return false;
         }
         return true;
       });
@@ -2209,6 +2237,11 @@
             cmp = hasB - hasA || swimA.localeCompare(swimB) || (a.swimDate || '').localeCompare(b.swimDate || '') || (a.name || '').localeCompare(b.name || '');
             break;
           }
+          case 'booster': {
+            const rank = (st) => (st === 'needs_booster' ? 0 : (st === 'passes_5step' ? 1 : 2));
+            cmp = rank(a.boosterStatus) - rank(b.boosterStatus) || (a.name || '').localeCompare(b.name || '');
+            break;
+          }
           default:
             cmp = (a.name || '').localeCompare(b.name || '');
         }
@@ -2219,7 +2252,7 @@
       currentFilteredScouts = filtered;
 
       // Update header indicators
-      const allCols = ['name', 'patrol', 'rideTo', 'rideFrom', 'comment', 'permission', 'medical', 'bsa', 'swimTest'];
+      const allCols = ['name', 'patrol', 'rideTo', 'rideFrom', 'comment', 'permission', 'medical', 'bsa', 'swimTest', 'booster'];
       allCols.forEach(col => {
         const th = document.getElementById(`th-${col}`);
         const indicator = document.getElementById(`sort-${col}`);
@@ -2252,7 +2285,7 @@
 
       scoutsTbody.innerHTML = '';
       if (filtered.length === 0) {
-        scoutsTbody.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center; padding: 1.5rem;">No scouts matching current filter or search.</td></tr>';
+        scoutsTbody.innerHTML = '<tr><td colspan="10" class="muted" style="text-align:center; padding: 1.5rem;">No scouts matching current filter or search.</td></tr>';
         return;
       }
 
@@ -2342,12 +2375,15 @@
         }
 
         const extraScoutWarnPills = buildComplianceWarningPills(s);
-        const boosterBadge = s.boosterStatus === 'needs_booster'
-          ? '<div style="margin-top:0.25rem;"><a href="/seatbelt-law.html" class="troop-pill troop-pill-warn" style="text-decoration:none;" title="Needs booster seat per CA AB 435 — click for guide">🪑 Booster Needed</a></div>'
-          : '';
+        let boosterCellHtml = '<span class="muted">-</span>';
+        if (s.boosterStatus === 'needs_booster') {
+          boosterCellHtml = '<a href="/seatbelt-law.html" class="troop-pill troop-pill-warn" style="text-decoration:none;white-space:nowrap;" title="Needs booster per CA AB 435 — click for guide">🪑 Needs Booster</a>';
+        } else if (s.boosterStatus === 'passes_5step') {
+          boosterCellHtml = '<span class="badge badge-success" style="white-space:nowrap;">✓ 5-Step Fit</span>';
+        }
 
         tr.innerHTML = `
-          <td>${renderNameWithTrigger(s.name, 'scout')}${boosterBadge}${extraScoutWarnPills ? `<div class="carpool-compliance-row">${extraScoutWarnPills}</div>` : ''}</td>
+          <td>${renderNameWithTrigger(s.name, 'scout')}${extraScoutWarnPills ? `<div class="carpool-compliance-row">${extraScoutWarnPills}</div>` : ''}</td>
           <td data-label="Patrol">${escapeHtml(s.patrol || 'Unassigned')}</td>
           <td data-label="Ride TO">${rideToBadge}</td>
           <td data-label="Ride FROM">${rideFromBadge}</td>
@@ -2356,6 +2392,7 @@
           <td data-label="Medical Forms" class="coord-compliance-col" style="text-align:center;">${medicalHtml}</td>
           <td data-label="BSA Reg" class="coord-compliance-col" style="text-align:center;">${bsaHtml}</td>
           <td data-label="Swim Test" style="text-align:center;">${swimHtml}</td>
+          <td data-label="Booster" style="text-align:center;">${boosterCellHtml}</td>
         `;
         scoutsTbody.appendChild(tr);
       });
@@ -2480,6 +2517,7 @@
       'rider_parent_phone',
       'rider_permission',
       'rider_medical_forms',
+      'rider_booster',
     ];
 
     const TABULAR_COLUMNS = [
@@ -2527,6 +2565,7 @@
       { id: 'rider_bsa_id', label: 'BSA ID', category: 'Rider / Passenger' },
       { id: 'rider_swim_test', label: 'Swim Test', category: 'Rider / Passenger' },
       { id: 'rider_swim_date', label: 'Swim Date', category: 'Rider / Passenger' },
+      { id: 'rider_booster', label: 'Booster Plan', category: 'Rider / Passenger' },
       { id: 'rider_attendance_comment', label: 'Rider Attendance Comment', category: 'Rider / Passenger' },
       { id: 'rider_allergies', label: 'Allergies', category: 'Rider / Passenger' },
       { id: 'rider_dietary', label: 'Dietary Restrictions', category: 'Rider / Passenger' },
@@ -2959,6 +2998,8 @@
         if (person.age) detailTokens.push(`Age ${escapeHtml(person.age)}`);
         if (person.grade) detailTokens.push(`Grade ${escapeHtml(person.grade)}`);
         if (person.swimLevel) detailTokens.push(`Swim: ${escapeHtml(person.swimLevel)}`);
+        if (person.boosterStatus === 'needs_booster') detailTokens.push('Booster: Needs Booster');
+        else if (person.boosterStatus === 'passes_5step') detailTokens.push('Booster: Passes 5-Step Fit');
         if (detailTokens.length > 0) {
           bodyHtml += `
             <div class="person-popover-section">
@@ -3352,14 +3393,19 @@
         ? `<a href="/driver.html?id=${encodeURIComponent(eventId)}" class="troop-btn ${isDriving ? 'troop-btn-primary' : 'troop-btn-positive'}">${isDriving ? '🚘 Manage My Car' : '🚘 Register to Drive'}</a>`
         : '';
 
-      const summaryLegs = [];
+      const signupWindow = data?.signupWindow || null;
+      const signupDeadlineText = signupWindow?.signupDeadline || data?.twhDetails?.signupDeadline || '';
+      const attendanceLocked = Boolean(signupWindow?.isClosed && !signupWindow?.canEditAttendance);
+      const isCoordOverride = Boolean(signupWindow?.coordinatorOverride);
+
+      const drivingLegs = [];
       if (isDriving && myCar && !/^not\s*driving$/i.test(myCar.drivingToFrom || '')) {
         const plan = myCar.drivingToFrom || 'To and From';
         const isToOnly = /^to(\s*only)?$/i.test(plan);
         const isFromOnly = /^from(\s*only)?$/i.test(plan);
         if (!isFromOnly) {
           const toSub = [myCar.departureToPlace || 'Scout Cabin', myCar.departureToTime || 'Standard departure'].filter(Boolean).join(' · ');
-          summaryLegs.push(`
+          drivingLegs.push(`
             <div class="troop-mycar-leg">
               <div class="troop-mycar-leg-head">
                 <span class="troop-mycar-leg-title">➡️ Outbound (TO)</span>
@@ -3371,7 +3417,7 @@
         }
         if (!isToOnly) {
           const fromSub = [myCar.departureFromPlace || 'Scout Cabin', myCar.departureFromTime || 'Standard return'].filter(Boolean).join(' · ');
-          summaryLegs.push(`
+          drivingLegs.push(`
             <div class="troop-mycar-leg">
               <div class="troop-mycar-leg-head">
                 <span class="troop-mycar-leg-title">⬅️ Return (FROM)</span>
@@ -3383,7 +3429,7 @@
         }
         const notesLine = [myCar.cargoNotes ? `🎒 ${myCar.cargoNotes}` : '', myCar.note ? `💬 ${myCar.note}` : ''].filter(Boolean).join('  ·  ');
         if (notesLine) {
-          summaryLegs.push(`<div class="troop-mycar-leg"><div class="troop-mycar-note" style="margin-top:0;">${escapeHtml(notesLine)}</div></div>`);
+          drivingLegs.push(`<div class="troop-mycar-leg"><div class="troop-mycar-note" style="margin-top:0;">${escapeHtml(notesLine)}</div></div>`);
         }
       } else {
         const attendingScouts = familyList.filter((m) => !m.isAdult && m.attending === 'Y');
@@ -3398,10 +3444,12 @@
               rideTxt = `TO ${s.assignedDriverTo}`;
             } else if (s.assignedDriverFrom) {
               rideTxt = `FROM ${s.assignedDriverFrom}`;
+            } else if (s.travelPlan?.ownRideBoth) {
+              rideTxt = 'Own ride';
             }
             return `<span class="troop-mycar-pill">${escapeHtml(s.compact || s.displayName)} · ${escapeHtml(rideTxt)}</span>`;
           }).join('');
-          summaryLegs.push(`
+          drivingLegs.push(`
             <div class="troop-mycar-leg">
               <div class="troop-mycar-leg-head">
                 <span class="troop-mycar-leg-title">🎒 Signed-Up Scout${attendingScouts.length > 1 ? 's' : ''}</span>
@@ -3409,83 +3457,138 @@
               <div class="troop-mycar-pills">${scoutPills}</div>
             </div>
           `);
+        } else if (canDrive) {
+          drivingLegs.push(`
+            <div class="troop-mycar-leg">
+              <div class="troop-mycar-leg-sub">Not driving for this event yet. Register your vehicle and open seats so scouts can coordinate rides.</div>
+            </div>
+          `);
         }
       }
 
-      if (familyList.length > 0) {
-        const formatTravelChip = (m, mId) => {
-          if (m.isAdult || m.attending !== 'Y' || !mId) return '';
-          const assignedTo = m.assignedDriverTo || '';
-          const assignedFrom = m.assignedDriverFrom || '';
-          const pending = Array.isArray(m.pendingSeatRequests) ? m.pendingSeatRequests : [];
-          const tp = m.travelPlan || {};
-          if (assignedTo && assignedFrom) {
-            const sameDrv = assignedTo === assignedFrom ? assignedTo : `${assignedTo} / ${assignedFrom}`;
-            return `<button type="button" class="troop-travel-chip is-assigned" data-travel-scout-id="${escapeHtml(mId)}">✓ w/ ${escapeHtml(sameDrv)}</button>`;
-          }
-          if (pending.length > 0) {
-            const dName = toDisplayName(pending[0].driverName || '').split(' ')[0] || 'Driver';
-            return `<button type="button" class="troop-travel-chip is-pending" data-travel-scout-id="${escapeHtml(mId)}">⏳ Requested (${escapeHtml(dName)})</button>`;
-          }
-          if (tp.answered) {
-            if (tp.ownRideBoth) {
-              return `<button type="button" class="troop-travel-chip is-own" data-travel-scout-id="${escapeHtml(mId)}">🚗 Own ride</button>`;
-            }
-            if (tp.ownRideTo && !assignedFrom) {
-              return `<button type="button" class="troop-travel-chip is-needs" data-travel-scout-id="${escapeHtml(mId)}">🚗 TO · 🙋 FROM</button>`;
-            }
-            if (tp.ownRideFrom && !assignedTo) {
-              return `<button type="button" class="troop-travel-chip is-needs" data-travel-scout-id="${escapeHtml(mId)}">🙋 TO · 🚗 FROM</button>`;
-            }
-            return `<button type="button" class="troop-travel-chip is-needs" data-travel-scout-id="${escapeHtml(mId)}">🙋 Needs ride</button>`;
-          }
-          return `<button type="button" class="troop-travel-chip is-prompt" data-travel-scout-id="${escapeHtml(mId)}">Travel plan? ▾</button>`;
-        };
-
-        const famRowsHtml = familyList.map((m, idx) => {
-          const curAtt = ['Y', 'N', '?'].includes(m.attending) ? m.attending : '?';
-          const mId = String(m.twhMemberId || m.memberId || '').trim();
-          const travelChipHtml = formatTravelChip(m, mId);
-          return `
-            <div class="troop-family-att-row" data-fam-idx="${idx}">
-              <div class="troop-family-att-member">
-                <span>${escapeHtml(m.displayName || m.name)}</span>
-                <span class="troop-family-att-role">${escapeHtml(m.role || (m.isAdult ? 'Adult' : 'Scout'))}</span>
-                ${travelChipHtml}
-              </div>
-              <div class="troop-att-seg" role="group" aria-label="Attendance for ${escapeHtml(m.displayName || m.name)}">
-                <button type="button" class="troop-att-btn ${curAtt === 'Y' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="Y" aria-pressed="${curAtt === 'Y'}" ${!mId ? 'disabled' : ''}>Yes</button>
-                <button type="button" class="troop-att-btn ${curAtt === 'N' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="N" aria-pressed="${curAtt === 'N'}" ${!mId ? 'disabled' : ''}>No</button>
-                <button type="button" class="troop-att-btn ${curAtt === '?' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="?" aria-pressed="${curAtt === '?'}" ${!mId ? 'disabled' : ''}>?</button>
-              </div>
-            </div>
-          `;
-        }).join('');
-        summaryLegs.push(`
-          <div class="troop-mycar-leg">
-            <div class="troop-family-att-head">
-              <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-                <span class="troop-mycar-leg-title">👨‍👩‍👧 Family Attendance</span>
-                <span id="familyAttStatus" style="font-size:0.75rem; font-weight:700; color:var(--text-muted);" aria-live="polite"></span>
-              </div>
-              <button type="button" id="saveFamilyAttBtn" class="troop-btn troop-btn-positive troop-btn-sm" disabled>💾 Save Attendance</button>
-            </div>
-            <div class="troop-family-att-list">${famRowsHtml}</div>
-          </div>
-        `);
-      }
-
-      const spotlightCardHtml = `
-        <article class="troop-event-card-mine" id="carpoolMySummaryCard">
+      const drivingCardHtml = `
+        <article class="troop-event-card-mine" id="carpoolDrivingCard">
           <div class="troop-card-head-row" style="margin-bottom:0;">
             <div class="troop-mine-badges" style="margin-bottom:0;">
               ${badgeHtml}
             </div>
             ${driveCtaHtml}
           </div>
-          ${summaryLegs.length > 0 ? `<div class="troop-mycar-summary">${summaryLegs.join('')}</div>` : ''}
+          ${drivingLegs.length > 0 ? `<div class="troop-mycar-summary">${drivingLegs.join('')}</div>` : ''}
         </article>
       `;
+
+      let familyCardHtml = '';
+      if (familyList.length > 0) {
+        const formatTravelAction = (m, mId) => {
+          if (m.isAdult || m.attending !== 'Y' || !mId) return '';
+          const assignedTo = m.assignedDriverTo || '';
+          const assignedFrom = m.assignedDriverFrom || '';
+          const pending = Array.isArray(m.pendingSeatRequests) ? m.pendingSeatRequests : [];
+          const tp = m.travelPlan || {};
+          let cls = 'is-prompt';
+          let statusTxt = '⚠️ Travel plan not set yet';
+          let ctaTxt = 'Set travel plan →';
+          if (assignedTo && assignedFrom) {
+            const sameDrv = assignedTo === assignedFrom ? assignedTo : `${assignedTo} / ${assignedFrom}`;
+            cls = 'is-assigned';
+            statusTxt = `✓ Riding with ${sameDrv}`;
+            ctaTxt = 'Details →';
+          } else if (pending.length > 0) {
+            const dName = toDisplayName(pending[0].driverName || '').split(' ')[0] || 'Driver';
+            cls = 'is-pending';
+            statusTxt = `⏳ Seat requested (${dName})`;
+            ctaTxt = 'View request →';
+          } else if (tp.answered) {
+            if (tp.ownRideBoth) {
+              cls = 'is-own';
+              statusTxt = '🚗 Handling own ride (TO & FROM)';
+              ctaTxt = 'Change →';
+            } else if (tp.ownRideTo && !assignedFrom) {
+              cls = 'is-needs';
+              statusTxt = '🚗 Own ride TO · 🙋 Needs ride FROM';
+              ctaTxt = 'Find open seat →';
+            } else if (tp.ownRideFrom && !assignedTo) {
+              cls = 'is-needs';
+              statusTxt = '🙋 Needs ride TO · 🚗 Own ride FROM';
+              ctaTxt = 'Find open seat →';
+            } else {
+              cls = 'is-needs';
+              statusTxt = '🙋 Needs a ride (TO & FROM)';
+              ctaTxt = 'Find open seat →';
+            }
+          }
+          return `
+            <div class="troop-travel-action-row">
+              <button type="button" class="troop-travel-action ${cls}" data-travel-scout-id="${escapeHtml(mId)}">
+                <span class="troop-travel-action-main">${escapeHtml(statusTxt)}</span>
+                <span class="troop-travel-action-cta">${escapeHtml(ctaTxt)}</span>
+              </button>
+            </div>
+          `;
+        };
+
+        const famRowsHtml = familyList.map((m, idx) => {
+          const curAtt = ['Y', 'N', '?'].includes(m.attending) ? m.attending : '?';
+          const mId = String(m.twhMemberId || m.memberId || '').trim();
+          const travelActionHtml = formatTravelAction(m, mId);
+          const btnDisabled = !mId || attendanceLocked;
+          return `
+            <div class="troop-family-att-item" data-fam-idx="${idx}">
+              <div class="troop-family-att-row">
+                <div class="troop-family-att-member">
+                  <span>${escapeHtml(m.displayName || m.name)}</span>
+                  <span class="troop-family-att-role">${escapeHtml(m.role || (m.isAdult ? 'Adult' : 'Scout'))}</span>
+                </div>
+                <div class="troop-att-seg" role="group" aria-label="Attendance for ${escapeHtml(m.displayName || m.name)}">
+                  <button type="button" class="troop-att-btn ${curAtt === 'Y' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="Y" aria-pressed="${curAtt === 'Y'}" ${btnDisabled ? 'disabled' : ''}>Yes</button>
+                  <button type="button" class="troop-att-btn ${curAtt === 'N' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="N" aria-pressed="${curAtt === 'N'}" ${btnDisabled ? 'disabled' : ''}>No</button>
+                  <button type="button" class="troop-att-btn ${curAtt === '?' ? 'active' : ''}" data-fam-member-id="${escapeHtml(mId)}" data-att-val="?" aria-pressed="${curAtt === '?'}" ${btnDisabled ? 'disabled' : ''}>?</button>
+                </div>
+              </div>
+              ${travelActionHtml}
+            </div>
+          `;
+        }).join('');
+
+        let deadlinePillHtml = '';
+        if (signupDeadlineText) {
+          if (attendanceLocked) {
+            deadlinePillHtml = `<span class="troop-deadline-pill is-closed">🔒 Closed ${escapeHtml(signupDeadlineText)}</span>`;
+          } else if (isCoordOverride) {
+            deadlinePillHtml = `<span class="troop-deadline-pill is-override">⚠ Override (${escapeHtml(signupDeadlineText)})</span>`;
+          } else {
+            deadlinePillHtml = `<span class="troop-deadline-pill is-open">⏰ Due ${escapeHtml(signupDeadlineText)}</span>`;
+          }
+        }
+
+        const lockBannerHtml = attendanceLocked
+          ? `<div class="troop-att-lock-banner" role="status">🔒 ${escapeHtml(signupWindow?.message || `Sign-up deadline (${signupDeadlineText}) has passed. Contact a coordinator to update attendance.`)}</div>`
+          : (isCoordOverride
+            ? `<div class="troop-att-lock-banner is-override" role="status">⚠️ Sign-up deadline (${escapeHtml(signupDeadlineText)}) passed — Coordinator override active.</div>`
+            : '');
+
+        familyCardHtml = `
+          <article class="troop-family-att-card" id="carpoolFamilyCard">
+            <div class="troop-family-att-head">
+              <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap;">
+                <span class="troop-mycar-leg-title">👨‍👩‍👧 Family Attendance</span>
+                ${deadlinePillHtml}
+                <span id="familyAttStatus" style="font-size:0.75rem; font-weight:700; color:var(--text-muted);" aria-live="polite"></span>
+              </div>
+              <button type="button" id="saveFamilyAttBtn" class="troop-btn troop-btn-positive troop-btn-sm" disabled>💾 Save Attendance</button>
+            </div>
+            ${lockBannerHtml}
+            <div class="troop-family-att-list">${famRowsHtml}</div>
+          </article>
+        `;
+      }
+
+      const personalGrid = document.getElementById('carpoolPersonalGrid');
+      if (personalGrid) {
+        personalGrid.innerHTML = `${drivingCardHtml}${familyCardHtml}`;
+        personalGrid.style.display = (drivingCardHtml || familyCardHtml) ? '' : 'none';
+      }
 
       // 2. Compact 1-Line Capacity Summary
       const offered = stats.totalSeatsOffered || 0;
@@ -3512,7 +3615,6 @@
       // 4. Inline All Cars (shared feature-parity component with Events All Cars drawer)
       const activeDrivers = drivers.filter((d) => d.attending === 'Y' || (d.claimedScouts && d.claimedScouts.length > 0));
       mobileContainer.innerHTML = `
-        ${spotlightCardHtml}
         ${compactCapHtml}
         ${logCardHtml}
         <div class="troop-card">
@@ -3525,9 +3627,9 @@
 
       wireResourceStrips(mobileContainer);
 
-      // Interactive draft state for household family attendance
+      // Interactive draft state for household family attendance (scoped to #carpoolPersonalGrid)
       hasUnsavedFamilyAttendanceDraft = false;
-      if (familyList.length > 0) {
+      if (personalGrid && familyList.length > 0) {
         const savedAtt = new Map();
         const draftAtt = new Map();
         familyList.forEach((m) => {
@@ -3547,7 +3649,7 @@
           }
           hasUnsavedFamilyAttendanceDraft = dirtyCount > 0;
           if (saveBtn) {
-            saveBtn.disabled = dirtyCount === 0;
+            saveBtn.disabled = attendanceLocked || dirtyCount === 0;
             saveBtn.textContent = dirtyCount > 0 ? `💾 Save Attendance (${dirtyCount})` : '💾 Save Attendance';
           }
           if (statusEl) {
@@ -3556,8 +3658,9 @@
           }
         };
 
-        mobileContainer.querySelectorAll('.troop-att-btn[data-fam-member-id]').forEach((btn) => {
+        personalGrid.querySelectorAll('.troop-att-btn[data-fam-member-id]').forEach((btn) => {
           btn.addEventListener('click', () => {
+            if (attendanceLocked) return;
             const memberId = btn.getAttribute('data-fam-member-id');
             const nextVal = btn.getAttribute('data-att-val');
             if (!memberId || !['Y', 'N', '?'].includes(nextVal)) return;
@@ -3574,7 +3677,7 @@
           });
         });
 
-        mobileContainer.querySelectorAll('[data-travel-scout-id]').forEach((chip) => {
+        personalGrid.querySelectorAll('[data-travel-scout-id]').forEach((chip) => {
           chip.addEventListener('click', () => {
             const sId = chip.getAttribute('data-travel-scout-id');
             if (sId && typeof window.openScoutTravelModal === 'function') {
@@ -3584,6 +3687,7 @@
         });
 
         saveBtn?.addEventListener('click', async () => {
+          if (attendanceLocked) return;
           const updates = [];
           const newlyAttendingIds = new Set();
           let needsCsvRefresh = false;
@@ -3597,7 +3701,7 @@
           }
           if (updates.length === 0) return;
 
-          const allBtns = mobileContainer.querySelectorAll('.troop-att-btn');
+          const allBtns = personalGrid.querySelectorAll('.troop-att-btn');
           allBtns.forEach((b) => { b.disabled = true; });
           saveBtn.disabled = true;
           saveBtn.textContent = 'Saving…';

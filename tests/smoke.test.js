@@ -2008,7 +2008,7 @@ describe('Tabular Cartesian Excel export unit test', () => {
     const row1 = sheet.getRow(1);
     assert.equal(row1.getCell(1).value, 'Trip Leg');
     assert.equal(row1.getCell(2).value, 'Driver Name');
-    assert.equal(row1.getCell(STANDARD_TABULAR_COLUMNS.length).value, 'Medical Forms Needed');
+    assert.equal(row1.getCell(STANDARD_TABULAR_COLUMNS.length).value, 'Booster Plan');
 
     // Verify comments are not in standard columns
     const headerValues = [];
@@ -5381,9 +5381,9 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       const okRes = await fetch(`${baseUrl}/seatbelt-law.html`, { headers: { Cookie: userCookie } });
       assert.equal(okRes.status, 200);
       const lawHtml = await okRes.text();
-      assert.ok(lawHtml.includes('California Child Seat Belt Law (AB 435)'));
-      assert.ok(lawHtml.includes('I will provide a car seat'));
-      assert.ok(lawHtml.includes('If your Scout might not pass the 5-step test'));
+      assert.ok(lawHtml.includes('CA Seat Belt Law (AB 435)'));
+      assert.ok(lawHtml.includes('I will provide a booster'));
+      assert.ok(lawHtml.includes('If your scout might not pass the 5-step test'));
       assert.ok(!lawHtml.includes('fit-step-cb'));
       for (let stepIdx = 1; stepIdx <= 5; stepIdx += 1) {
         const assetPath = path.join(__dirname, '..', 'public', 'images', `seatbelt-step-${stepIdx}.png`);
@@ -6999,5 +6999,292 @@ describe('Home Alert Sidecar Merge & PWA Auto-Refresh', () => {
     assert.ok(coordHtml.includes('registerAutoRefresh') && coordHtml.includes('checkTwhDisparity'));
     assert.ok(driverHtml.includes('troop_home_cache') && driverHtml.includes('localStorage.removeItem(`twh_event_carpool_${eventId}`)'));
     assert.ok(adminHtml.includes('id="settingClientAutoRefreshMinutes"') && adminHtml.includes('id="tipClientAutoRefreshMinutes"'));
+  });
+});
+
+describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Cards & Booster Reporting', () => {
+  it('renders mobile-standard top bar, <dialog> left slide-out drawer, split carpool cards, and Style-Guide parity', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const publicDir = path.join(process.cwd(), 'public');
+    const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
+    const authJs = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
+    const sgHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
+    const carpoolHtml = fs.readFileSync(path.join(publicDir, 'carpool.html'), 'utf8');
+    const adminHtml = fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8');
+    const lawHtml = fs.readFileSync(path.join(publicDir, 'seatbelt-law.html'), 'utf8');
+
+    // Top bar height & drawer
+    assert.ok(uiCss.includes('--troop-bar-height: 60px;'));
+    assert.ok(uiCss.includes('--troop-bar-height: 64px;'));
+    assert.ok(uiCss.includes('width: 44px;') && uiCss.includes('height: 44px;'));
+    assert.ok(authJs.includes("document.createElement('dialog')") && authJs.includes('troop-nav-drawer'));
+    assert.ok(authJs.includes('aria-current="page"') && authJs.includes('openNavDrawer') && authJs.includes('closeNavDrawer'));
+    for (const cls of [
+      'troop-nav-drawer-sheet',
+      'troop-nav-drawer-head',
+      'troop-nav-drawer-close',
+      'troop-nav-drawer-account',
+      'troop-nav-drawer-account-toggle',
+      'troop-nav-drawer-account-chevron',
+      'troop-nav-drawer-account-panel',
+      'troop-nav-drawer-links',
+      'troop-event-personal-grid',
+      'troop-family-att-card',
+      'troop-deadline-pill',
+      'troop-att-lock-banner',
+      'troop-travel-action-row',
+      'troop-travel-action',
+      'troop-travel-action-cta',
+    ]) {
+      assert.ok(uiCss.includes(`.${cls}`), `ui.css must define .${cls}`);
+      assert.ok(sgHtml.includes(cls), `style-guide.html must showcase ${cls}`);
+    }
+
+    // Split cards & Booster column in carpool.html
+    assert.ok(carpoolHtml.includes('id="eventDeadline"'));
+    assert.ok(carpoolHtml.includes('id="carpoolPersonalGrid"'));
+    assert.ok(carpoolHtml.includes('id="carpoolDrivingCard"') && carpoolHtml.includes('id="carpoolFamilyCard"'));
+    assert.ok(carpoolHtml.includes('id="th-booster"') && carpoolHtml.includes("id: 'rider_booster'"));
+    assert.ok(carpoolHtml.includes('Set travel plan →') && carpoolHtml.includes('Find open seat →'));
+
+    // Admin audit titles UI
+    assert.ok(adminHtml.includes('formatAuditOptionLabel') && adminHtml.includes('selectedFileMeta'));
+
+    // Seat Belt Law page ordering & fast endpoint
+    const boosterIdx = lawHtml.indexOf('id="scoutBoosterList"');
+    const imgIdx = lawHtml.indexOf('/images/seatbelt-step-1.png');
+    assert.ok(boosterIdx > 0 && imgIdx > boosterIdx, 'Scout Booster Plan must appear above the 5-step fit test graphics');
+    assert.ok(lawHtml.includes('/api/me/scouts') && !lawHtml.includes("apiFetch('/api/home')"));
+    assert.ok(!/car seat/i.test(lawHtml), 'seatbelt-law.html should consistently use booster terminology');
+  });
+
+  it('evaluates Pacific-timezone TWH signup deadlines, enforces 403 on family-attendance after deadline with coordinator override, enriches audit titles, and serves /api/me/scouts + booster exports', async () => {
+    const http = await import('node:http');
+    const {
+      app,
+      cache,
+      storage,
+      createSignedToken,
+      parseTwhSignupDate,
+      evaluateEventSignupWindow,
+      evaluateMemberCompliance,
+      enrichAuditFilesWithTitles,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+    const { buildCarpoolWorkbook, buildTabularWorkbook, STANDARD_TABULAR_COLUMNS } = await import('../excel-export.js');
+
+    // 1. Signup deadline parser & timezone end-of-day behavior
+    const parsed = parseTwhSignupDate('01/10/2027');
+    assert.equal(parsed?.ymd, '2027-01-10');
+    assert.equal(parsed?.hasTime, false);
+
+    // 2027-01-11T06:00:00Z is 2027-01-10 10:00 PM PST -> still OPEN!
+    const stillOpen = evaluateEventSignupWindow(
+      { signupDeadline: '01/10/2027' },
+      { now: new Date('2027-01-11T06:00:00Z'), isCoordinator: false },
+    );
+    assert.equal(stillOpen.isPastDeadline, false);
+    assert.equal(stillOpen.canEditAttendance, true);
+
+    // 2027-01-11T09:00:00Z is 2027-01-11 01:00 AM PST -> CLOSED for parents, OVERRIDE for coordinators
+    const closedParent = evaluateEventSignupWindow(
+      { signupDeadline: '01/10/2027' },
+      { now: new Date('2027-01-11T09:00:00Z'), isCoordinator: false },
+    );
+    assert.equal(closedParent.isPastDeadline, true);
+    assert.equal(closedParent.canEditAttendance, false);
+
+    const overrideCoord = evaluateEventSignupWindow(
+      { signupDeadline: '01/10/2027' },
+      { now: new Date('2027-01-11T09:00:00Z'), isCoordinator: true },
+    );
+    assert.equal(overrideCoord.isPastDeadline, true);
+    assert.equal(overrideCoord.canEditAttendance, true);
+    assert.equal(overrideCoord.coordinatorOverride, true);
+
+    // 2. Booster compliance summary (informational, non-blocking)
+    const compNeeds = evaluateMemberCompliance({ isAdult: false, boosterStatus: 'needs_booster', bsaRegistrationEnds: '12/31/2099', medicalPartA: '01/01/2099', medicalPartB: '01/01/2099' });
+    assert.deepEqual(compNeeds.booster, { status: 'needs_booster', label: 'Needs Booster' });
+    assert.equal(compNeeds.hasBlockingIssues, false);
+
+    // 3. Audit file title enrichment (upcoming + system files)
+    const enriched = await enrichAuditFilesWithTitles(
+      [
+        { path: 'audit/audit-event-9100.jsonl', bytes: 120 },
+        { path: 'audit/audit-event-member-profiles.jsonl', bytes: 80 },
+      ],
+      {
+        upcomingEvents: [{ id: '9100', title: 'Redwoods Spring Trip', start: '04/10/2027' }],
+        eventSettings: {},
+      },
+    );
+    assert.equal(enriched[0].eventTitle, 'Redwoods Spring Trip');
+    assert.equal(enriched[0].label, 'Redwoods Spring Trip (Event #9100)');
+    assert.equal(enriched[1].kind, 'system');
+    assert.equal(enriched[1].eventTitle, 'Member Profiles & Booster Plans');
+
+    // 4. Excel extracts include Booster Plan
+    const sampleData = {
+      eventId: '9100',
+      meta: { title: 'Redwoods Spring Trip', start: '04/10/2027', end: '04/12/2027', location: 'Big Basin' },
+      stats: { totalAttendingScouts: 1, assignedScoutsCount: 1, unassignedScoutsCount: 0, seatBalance: 1 },
+      drivers: [{
+        name: 'Leader, Pat',
+        phone: '925-555-0100',
+        attending: 'Y',
+        seats: 3,
+        drivingToFrom: 'Both',
+        claimedScouts: [{ name: 'Scout, Riley' }],
+      }],
+      scouts: [{
+        name: 'Scout, Riley',
+        patrol: 'Fox',
+        boosterStatus: 'needs_booster',
+        swimTest: 'Swimmer',
+      }],
+      adults: [{ name: 'Leader, Pat' }],
+    };
+    const carpoolWb = await buildCarpoolWorkbook(sampleData);
+    const scoutSheet = carpoolWb.getWorksheet('Scout roster');
+    assert.equal(scoutSheet.getCell('F1').value, 'Booster Plan');
+    assert.equal(scoutSheet.getCell('F2').value, 'Needs Booster');
+
+    const tabWb = await buildTabularWorkbook(sampleData, null, null, { columns: STANDARD_TABULAR_COLUMNS });
+    const tabSheet = tabWb.getWorksheet('Carpool Tabular');
+    const hdrRow = tabSheet.getRow(1).values;
+    const boosterColIdx = hdrRow.indexOf('Booster Plan');
+    assert.ok(boosterColIdx > 0, 'Standard tabular export should include Booster Plan column');
+    assert.equal(tabSheet.getRow(2).getCell(boosterColIdx).value, 'Needs Booster');
+
+    // 5. HTTP checks: GET /api/me/scouts & POST /api/events/:id/family-attendance deadline enforcement + GET /api/admin/audit
+    const origReadJson = storage.readJson;
+    const origListFiles = storage.listFiles;
+    const origReadText = storage.readText;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevDetails = cache.eventDetailsByEventId.get('9100');
+
+    const scoutMember = {
+      memberId: 'scout:501',
+      twhMemberId: 'scout:501',
+      name: 'Scout, Riley',
+      displayName: 'Riley Scout',
+      isAdult: false,
+      age: '10',
+      patrol: 'Fox',
+    };
+    const parentMember = {
+      memberId: 'adult:401',
+      twhMemberId: 'adult:401',
+      userId: 'pleader',
+      name: 'Leader, Pat',
+      displayName: 'Pat Leader',
+      isAdult: true,
+    };
+
+    cache.rosterSummary = {
+      totalMembers: 2,
+      scoutsCount: 1,
+      adultsCount: 1,
+      membersByName: new Map([
+        ['scout, riley', scoutMember],
+        ['leader, pat', parentMember],
+      ]),
+      membersById: new Map([
+        ['scout:501', scoutMember],
+        ['adult:401', parentMember],
+      ]),
+      crossRef: {
+        adultToScouts: new Map([['leader, pat', [scoutMember]], ['pat leader', [scoutMember]]]),
+        scoutToParents: new Map(),
+      },
+      security: { usersByUserId: new Map(), usersByName: new Map(), rolesByTask: new Map() },
+    };
+    cache.rosterTimestamp = Date.now();
+    cache.events = [{ id: '9100', title: 'Redwoods Spring Trip', start: '04/10/2027' }];
+    cache.eventsTimestamp = Date.now();
+    cache.eventDetailsByEventId.set('9100', {
+      data: { eventId: '9100', signupStartDate: '01/01/2020', signupDeadline: '01/01/2020' },
+      ts: Date.now(),
+    });
+
+    storage.readJson = async (p) => {
+      if (p === 'users/member-profiles.json') {
+        return { members: { 'scout:501': { boosterStatus: 'needs_booster' } }, updatedAt: null };
+      }
+      if (p === 'events/event-settings.json') return {};
+      return origReadJson.call(storage, p);
+    };
+    storage.listFiles = async (prefix) => {
+      if (prefix === 'audit') return [{ path: 'audit/audit-event-9100.jsonl', bytes: 150 }];
+      return origListFiles.call(storage, prefix);
+    };
+    storage.readText = async (p) => {
+      if (p === 'audit/audit-event-9100.jsonl') {
+        return `${JSON.stringify({ entryType: 'attendance', eventId: '9100', timestamp: '2026-12-09T00:00:00Z', summary: 'Updated attendance' })}\n`;
+      }
+      return origReadText.call(storage, p);
+    };
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const parentCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pleader',
+        name: 'Leader, Pat',
+        displayName: 'Pat Leader',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coord, Sam',
+        displayName: 'Sam Coord',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const scoutsRes = await fetch(`${baseUrl}/api/me/scouts`, { headers: { Cookie: parentCookie } });
+      assert.equal(scoutsRes.status, 200);
+      const scoutsJson = await scoutsRes.json();
+      assert.equal(scoutsJson.canSelfEdit, true);
+      assert.equal(scoutsJson.scouts.length, 1);
+      assert.equal(scoutsJson.scouts[0].profile.boosterStatus, 'needs_booster');
+
+      const blockedRes = await fetch(`${baseUrl}/api/events/9100/family-attendance`, {
+        method: 'POST',
+        headers: { Cookie: parentCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates: [{ memberId: 'scout:501', attending: 'N' }] }),
+      });
+      assert.equal(blockedRes.status, 403);
+      const blockedJson = await blockedRes.json();
+      assert.equal(blockedJson.code, 'SIGNUP_DEADLINE_PASSED');
+
+      const auditRes = await fetch(`${baseUrl}/api/admin/audit?file=${encodeURIComponent('audit/audit-event-9100.jsonl')}`, {
+        headers: { Cookie: coordCookie },
+      });
+      assert.equal(auditRes.status, 200);
+      const auditJson = await auditRes.json();
+      assert.equal(auditJson.selectedFileMeta?.eventTitle, 'Redwoods Spring Trip');
+      assert.equal(auditJson.entries[0]?.eventTitle, 'Redwoods Spring Trip');
+    } finally {
+      storage.readJson = origReadJson;
+      storage.listFiles = origListFiles;
+      storage.readText = origReadText;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      if (prevDetails) cache.eventDetailsByEventId.set('9100', prevDetails);
+      else cache.eventDetailsByEventId.delete('9100');
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
   });
 });

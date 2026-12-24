@@ -3560,6 +3560,17 @@ function evaluateMemberCompliance(member = {}, opts = {}) {
     status: swimStatus,
   };
 
+  // 4b. Booster Plan (informational, non-blocking — CA AB 435)
+  const rawBoosterStatus = String(member?.boosterStatus || member?.profile?.boosterStatus || '').trim();
+  const booster = member?.isAdult
+    ? null
+    : {
+      status: rawBoosterStatus === 'needs_booster' || rawBoosterStatus === 'passes_5step' ? rawBoosterStatus : 'unset',
+      label: rawBoosterStatus === 'needs_booster'
+        ? 'Needs Booster'
+        : (rawBoosterStatus === 'passes_5step' ? 'Passes 5-Step' : ''),
+    };
+
   // 5. Contact Completeness
   const phones = extract10DigitPhones(member?.cellPhone, member?.homePhone, member?.workPhone, member?.phone);
   const emails = [member?.email, member?.email2]
@@ -3626,6 +3637,7 @@ function evaluateMemberCompliance(member = {}, opts = {}) {
     },
     training,
     swim,
+    booster,
     contact,
     warnings,
     medicalExpiredBeforeEnd,
@@ -7161,6 +7173,7 @@ async function fetchEventCarpoolDetails({
         {
           ...rosterInfo,
           isAdult: false,
+          boosterStatus: s.boosterStatus,
           medicalPartA: s.medicalPartA || rosterInfo.medicalPartA,
           medicalPartB: s.medicalPartB || rosterInfo.medicalPartB,
           medicalPartC: s.medicalPartC || rosterInfo.medicalPartC,
@@ -9798,10 +9811,20 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
       appSettings,
     });
     const responseCarpool = sanitizeCarpoolForViewer(carpool, req.user);
+    const canCoordForSignup = Boolean(
+      req.user?.capabilities?.canCoordinate
+      || req.user?.capabilities?.canAdmin
+      || req.user?.canCoordinate
+      || req.user?.isSiteAdmin,
+    );
+    const signupWindow = evaluateEventSignupWindow(carpool.twhDetails || null, {
+      isCoordinator: canCoordForSignup,
+    });
 
     return res.status(200).json({
       ...responseCarpool,
       mySummary,
+      signupWindow,
       defaultDepartureLocation: appSettings.defaultDepartureLocation || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
       sidecar: eventState || { eventId: String(eventId), drivers: {} },
       carpoolStatus: {
@@ -11591,8 +11614,10 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
       ) || null
       : null;
 
+    const knownEventTitle = resolveKnownEventTitle(eventId);
     const auditEntry = buildDriverAuditChangeEntry({
       eventId,
+      ...(knownEventTitle ? { eventTitle: knownEventTitle } : {}),
       actor: user,
       driverId: canonicalDriverKey,
       driverName: canonicalDriverName,
@@ -11618,6 +11643,7 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
       auditEntry.conflicts = conflicts;
       auditEntry.notification = notification;
     }
+    if (knownEventTitle && !auditEntry.eventTitle) auditEntry.eventTitle = knownEventTitle;
     storage.appendAuditEntry(eventId, auditEntry).catch((err) => {
       console.warn('[Audit] Failed to append driver self-service audit entry:', err.message);
     });
@@ -11651,6 +11677,22 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
   }
 
   try {
+    const isCoord = Boolean(
+      req.user?.capabilities?.canCoordinate
+      || req.user?.capabilities?.canAdmin
+      || req.user?.canCoordinate
+      || req.user?.isSiteAdmin,
+    );
+    const twhDetails = await fetchEventTwhDetails({ eventId, forceRefresh: false }).catch(() => null);
+    const signupWindow = evaluateEventSignupWindow(twhDetails, { isCoordinator: isCoord });
+    if (!signupWindow.canEditAttendance) {
+      return res.status(403).json({
+        error: signupWindow.message || 'Attendance updates are closed for this event.',
+        code: signupWindow.isPastDeadline ? 'SIGNUP_DEADLINE_PASSED' : 'SIGNUP_NOT_OPEN',
+        signupWindow,
+      });
+    }
+
     if (!cache.rosterSummary) {
       await hydrateRosterFromStorage().catch(() => null);
     }
@@ -11745,24 +11787,28 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
     const user = req.user || {};
     const actorDisplay = user.displayName || user.name || 'Member';
     const attText = canonicalUpdates.map((u) => `${toDisplayName(u.memberName)}: ${u.attending}`).join(', ');
+    const famEvTitle = resolveKnownEventTitle(eventId);
     await storage.appendAuditEntry(eventId, {
       eventId: String(eventId),
+      ...(famEvTitle ? { eventTitle: famEvTitle } : {}),
       entryType: 'attendance',
       action: 'family_attendance_update',
       timestamp: nowIso,
+      ...(signupWindow.coordinatorOverride ? { coordinatorOverride: true } : {}),
       actor: {
         userId: user.userId || null,
         displayName: actorDisplay,
         authMethod: user.authMethod || 'session',
       },
       updates: canonicalUpdates,
-      summary: `${actorDisplay} updated family attendance (${attText})`,
+      summary: `${actorDisplay} updated family attendance (${attText})${signupWindow.coordinatorOverride ? ' [coordinator override]' : ''}`,
     }).catch(() => {});
 
     return res.status(200).json({
       ok: true,
       eventId: String(eventId),
       updated: canonicalUpdates,
+      signupWindow,
       twh: twhRes,
     });
   } catch (error) {
@@ -11864,8 +11910,10 @@ app.post('/api/events/:id/scout-travel', requireUserAuth, async (req, res) => {
     const planDesc = toPlan === fromPlan
       ? (toPlan === 'own_ride' ? 'Own ride (both ways)' : 'Needs carpool (both ways)')
       : `TO: ${toPlan === 'own_ride' ? 'Own ride' : 'Needs ride'}, FROM: ${fromPlan === 'own_ride' ? 'Own ride' : 'Needs ride'}`;
+    const travelEvTitle = resolveKnownEventTitle(eventId);
     await storage.appendAuditEntry(eventId, {
       eventId: String(eventId),
+      ...(travelEvTitle ? { eventTitle: travelEvTitle } : {}),
       entryType: 'scout_travel',
       action: 'scout_travel_update',
       timestamp: nowIso,
@@ -12041,8 +12089,10 @@ app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
     });
 
     const legsLabel = legs.join(' & ');
+    const reqCreateEvTitle = resolveKnownEventTitle(eventId);
     await storage.appendAuditEntry(eventId, {
       eventId: String(eventId),
+      ...(reqCreateEvTitle ? { eventTitle: reqCreateEvTitle } : {}),
       entryType: 'seat_request',
       action: 'created',
       timestamp: nowIso,
@@ -12374,8 +12424,10 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
       cache.carpoolByEventId.delete(String(eventId));
     }
 
+    const reqResolveEvTitle = resolveKnownEventTitle(eventId);
     await storage.appendAuditEntry(eventId, {
       eventId: String(eventId),
+      ...(reqResolveEvTitle ? { eventTitle: reqResolveEvTitle } : {}),
       entryType: 'seat_request',
       action: action === 'cancel' ? 'cancelled' : (action === 'decline' ? 'declined' : 'accepted'),
       timestamp: nowIso,
@@ -12440,6 +12492,285 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
     return res.status(500).json({ error: error.message || 'Failed to resolve seat request.' });
   }
 });
+
+// ============================================================
+// Event Signup Deadline Parsing & Audit Log Title Enrichment
+// ============================================================
+
+const DEFAULT_TROOP_TIMEZONE = 'America/Los_Angeles';
+
+function getZonedYmd(date, timeZone = DEFAULT_TROOP_TIMEZONE) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  } catch {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+}
+
+function zonedLocalToEpochMs(year, month1, day, hour = 0, minute = 0, second = 0, timeZone = DEFAULT_TROOP_TIMEZONE) {
+  const approxUtc = Date.UTC(year, month1 - 1, day, hour, minute, second);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour12: false,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    }).formatToParts(new Date(approxUtc));
+    const map = {};
+    for (const p of parts) map[p.type] = p.value;
+    const hVal = Number(map.hour) === 24 ? 0 : Number(map.hour);
+    const tzAsUtc = Date.UTC(
+      Number(map.year),
+      Number(map.month) - 1,
+      Number(map.day),
+      hVal,
+      Number(map.minute),
+      Number(map.second),
+    );
+    const offsetMs = tzAsUtc - approxUtc;
+    return approxUtc - offsetMs;
+  } catch {
+    return approxUtc;
+  }
+}
+
+function parseTwhSignupDate(raw, { timeZone = DEFAULT_TROOP_TIMEZONE } = {}) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+
+  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10);
+    const d = parseInt(isoMatch[3], 10);
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const hasTime = isoMatch[4] !== undefined;
+    let hh = hasTime ? parseInt(isoMatch[4], 10) : 0;
+    const mm = hasTime ? parseInt(isoMatch[5], 10) : 0;
+    const ss = hasTime && isoMatch[6] ? parseInt(isoMatch[6], 10) : 0;
+    const ap = (isoMatch[7] || '').toUpperCase();
+    if (ap === 'PM' && hh < 12) hh += 12;
+    if (ap === 'AM' && hh === 12) hh = 0;
+    const ymd = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return {
+      raw: s,
+      ymd,
+      hasTime,
+      epochMs: hasTime ? zonedLocalToEpochMs(y, m, d, hh, mm, ss, timeZone) : null,
+    };
+  }
+
+  const slashMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
+  if (slashMatch) {
+    const m = parseInt(slashMatch[1], 10);
+    const d = parseInt(slashMatch[2], 10);
+    let y = parseInt(slashMatch[3], 10);
+    if (y < 100) y += y < 70 ? 2000 : 1900;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    const hasTime = slashMatch[4] !== undefined;
+    let hh = hasTime ? parseInt(slashMatch[4], 10) : 0;
+    const mm = hasTime ? parseInt(slashMatch[5], 10) : 0;
+    const ss = hasTime && slashMatch[6] ? parseInt(slashMatch[6], 10) : 0;
+    const ap = (slashMatch[7] || '').toUpperCase();
+    if (ap === 'PM' && hh < 12) hh += 12;
+    if (ap === 'AM' && hh === 12) hh = 0;
+    const ymd = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    return {
+      raw: s,
+      ymd,
+      hasTime,
+      epochMs: hasTime ? zonedLocalToEpochMs(y, m, d, hh, mm, ss, timeZone) : null,
+    };
+  }
+
+  const parsedMs = Date.parse(s);
+  if (!Number.isFinite(parsedMs)) return null;
+  const parsedDate = new Date(parsedMs);
+  const hasTime = /\d{1,2}:\d{2}/.test(s);
+  return {
+    raw: s,
+    ymd: getZonedYmd(parsedDate, timeZone),
+    hasTime,
+    epochMs: hasTime ? parsedMs : null,
+  };
+}
+
+function evaluateEventSignupWindow(twhDetails, { now = new Date(), isCoordinator = false, timeZone = DEFAULT_TROOP_TIMEZONE } = {}) {
+  const signupStartDate = String(twhDetails?.signupStartDate || '').trim();
+  const signupDeadline = String(twhDetails?.signupDeadline || '').trim();
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowYmd = getZonedYmd(nowDate, timeZone);
+  const nowMs = nowDate.getTime();
+
+  const startParsed = parseTwhSignupDate(signupStartDate, { timeZone });
+  const deadlineParsed = parseTwhSignupDate(signupDeadline, { timeZone });
+
+  let isBeforeStart = false;
+  if (startParsed) {
+    isBeforeStart = startParsed.hasTime && startParsed.epochMs !== null
+      ? nowMs < startParsed.epochMs
+      : nowYmd < startParsed.ymd;
+  }
+
+  let isPastDeadline = false;
+  if (deadlineParsed) {
+    isPastDeadline = deadlineParsed.hasTime && deadlineParsed.epochMs !== null
+      ? nowMs > deadlineParsed.epochMs
+      : nowYmd > deadlineParsed.ymd;
+  }
+
+  const isClosed = Boolean(isPastDeadline || isBeforeStart);
+  const canEditAttendance = Boolean(!isClosed || isCoordinator);
+  const coordinatorOverride = Boolean(isClosed && isCoordinator);
+
+  let status = 'no_deadline';
+  let message = '';
+  if (isPastDeadline) {
+    status = 'past_deadline';
+    message = isCoordinator
+      ? `Sign-up deadline (${signupDeadline}) has passed. Coordinator override is enabled.`
+      : `Sign-up deadline (${signupDeadline}) has passed. Contact a coordinator to change attendance.`;
+  } else if (isBeforeStart) {
+    status = 'before_start';
+    message = isCoordinator
+      ? `Sign-ups do not open until ${signupStartDate}. Coordinator override is enabled.`
+      : `Sign-ups open on ${signupStartDate}. Contact a coordinator if you need help early.`;
+  } else if (deadlineParsed) {
+    status = 'open';
+    message = `Sign-up deadline: ${signupDeadline}`;
+  }
+
+  return {
+    signupStartDate,
+    signupDeadline,
+    isBeforeStart,
+    isPastDeadline,
+    isClosed,
+    canEditAttendance,
+    coordinatorOverride,
+    status,
+    message,
+  };
+}
+
+function resolveKnownEventTitle(eventId) {
+  const key = String(eventId || '').trim();
+  if (!key || !/^\d+$/.test(key)) return '';
+  if (Array.isArray(cache.events)) {
+    const ev = cache.events.find((e) => String(e.id) === key);
+    if (ev?.title) return String(ev.title).trim();
+  }
+  const cachedCarpool = cache.carpoolByEventId?.get(key)?.data;
+  if (cachedCarpool?.meta?.title) return String(cachedCarpool.meta.title).trim();
+  return '';
+}
+
+const SYSTEM_AUDIT_TITLES = {
+  settings: 'App Settings & Configuration',
+  'event-settings': 'Event Overrides & Pins',
+  'member-profiles': 'Member Profiles & Booster Plans',
+};
+
+async function enrichAuditFilesWithTitles(auditFiles = [], { upcomingEvents = [], eventSettings = {} } = {}) {
+  const list = Array.isArray(auditFiles) ? auditFiles : [];
+  const upcomingById = new Map();
+  for (const ev of (Array.isArray(upcomingEvents) ? upcomingEvents : [])) {
+    if (ev?.id !== undefined && ev?.id !== null) {
+      upcomingById.set(String(ev.id), ev);
+    }
+  }
+
+  const enriched = await Promise.all(list.map(async (f) => {
+    const filePath = String(f?.path || '');
+    const baseName = path.basename(filePath);
+    const evMatch = baseName.match(/^audit-event-(\d+)\.jsonl$/);
+    if (evMatch) {
+      const evId = evMatch[1];
+      const up = upcomingById.get(evId) || null;
+      let eventTitle = String(
+        up?.title
+        || eventSettings?.[evId]?.pinnedTitle
+        || resolveKnownEventTitle(evId)
+        || '',
+      ).trim();
+      const eventDate = String(up?.start || '').trim();
+
+      if (!eventTitle) {
+        try {
+          const st = await storage.getEventState(evId);
+          eventTitle = String(st?.meta?.title || st?.title || '').trim();
+        } catch {
+          // Optional fallback
+        }
+      }
+      if (!eventTitle) {
+        try {
+          const raw = await storage.readText(filePath);
+          const lines = String(raw || '').split('\n').map((l) => l.trim()).filter(Boolean);
+          for (let i = lines.length - 1; i >= Math.max(0, lines.length - 20); i -= 1) {
+            try {
+              const obj = JSON.parse(lines[i]);
+              const candidate = String(obj?.eventTitle || obj?.meta?.title || obj?.snapshot?.title || '').trim();
+              if (candidate) {
+                eventTitle = candidate;
+                break;
+              }
+            } catch {
+              // Skip malformed line
+            }
+          }
+        } catch {
+          // Optional fallback
+        }
+      }
+
+      return {
+        ...f,
+        kind: 'event',
+        eventId: evId,
+        eventTitle: eventTitle || null,
+        eventDate: eventDate || null,
+        label: eventTitle ? `${eventTitle} (Event #${evId})` : `Event #${evId}`,
+      };
+    }
+
+    const sysMatch = baseName.match(/^audit-event-([a-zA-Z0-9._-]+)\.jsonl$/);
+    const slug = sysMatch ? sysMatch[1] : baseName.replace(/\.jsonl$/, '');
+    const sysTitle = SYSTEM_AUDIT_TITLES[slug]
+      || slug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+
+    return {
+      ...f,
+      kind: 'system',
+      eventId: null,
+      eventTitle: sysTitle,
+      eventDate: null,
+      label: sysTitle,
+    };
+  }));
+
+  enriched.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'event' ? -1 : 1;
+    if (a.kind === 'event' && b.kind === 'event') {
+      return Number(b.eventId || 0) - Number(a.eventId || 0);
+    }
+    return String(a.label || a.path).localeCompare(String(b.label || b.path));
+  });
+
+  return enriched;
+}
 
 // ============================================================
 // Tools & Settings Console (Role-Scoped Coordinator & Admin)
@@ -12534,6 +12865,7 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
     const upcomingEvents = Array.isArray(cache.events) ? cache.events : [];
     const upcomingIds = new Set(upcomingEvents.map((e) => String(e.id)));
     const upcomingById = new Map(upcomingEvents.map((e) => [String(e.id), e]));
+    const enrichedAuditFiles = await enrichAuditFilesWithTitles(auditFiles, { upcomingEvents, eventSettings });
     const settingsEntries = Object.entries(eventSettings || {}).map(([id, cfg]) => ({
       eventId: id,
       carpoolEnabled: cfg?.carpoolEnabled,
@@ -12576,9 +12908,9 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       branding,
       docsBaseUrl: getDocsBaseUrl(),
       files: isSiteAdmin
-        ? { cache: cacheFiles, events: eventFiles, audit: auditFiles, config: configFiles, users: usersFiles }
-        : { audit: auditFiles },
-      auditFilesCount: auditFiles.length,
+        ? { cache: cacheFiles, events: eventFiles, audit: enrichedAuditFiles, config: configFiles, users: usersFiles }
+        : { audit: enrichedAuditFiles },
+      auditFilesCount: enrichedAuditFiles.length,
       pinnedEvents,
       eventLogisticsById,
       faqsCount: Array.isArray(faqsList) ? faqsList.length : 0,
@@ -12642,7 +12974,12 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
 
 app.get('/api/admin/audit', requireCoordinatorAuth, async (req, res) => {
   try {
-    const auditFiles = await storage.listFiles('audit');
+    const [rawAuditFiles, eventSettings] = await Promise.all([
+      storage.listFiles('audit'),
+      readEventSettings().catch(() => ({})),
+    ]);
+    const upcomingEvents = Array.isArray(cache.events) ? cache.events : [];
+    const auditFiles = await enrichAuditFilesWithTitles(rawAuditFiles, { upcomingEvents, eventSettings });
     const requestedFile = req.query.file ? String(req.query.file).trim() : '';
     const entryType = req.query.entryType ? String(req.query.entryType).trim() : '';
     const query = req.query.q ? String(req.query.q).trim().toLowerCase() : '';
@@ -12657,6 +12994,7 @@ app.get('/api/admin/audit', requireCoordinatorAuth, async (req, res) => {
       return res.status(400).json({ error: 'Invalid audit file path.' });
     }
 
+    const selectedFileMeta = auditFiles.find((f) => f.path === selectedFile) || null;
     const raw = selectedFile ? await storage.readText(selectedFile) : '';
 
     if (req.query.download === '1' && selectedFile) {
@@ -12672,7 +13010,11 @@ app.get('/api/admin/audit', requireCoordinatorAuth, async (req, res) => {
       .filter(Boolean)
       .map((l) => {
         try {
-          return JSON.parse(l);
+          const parsed = JSON.parse(l);
+          if (parsed && typeof parsed === 'object' && !parsed.eventTitle && selectedFileMeta?.eventTitle) {
+            parsed.eventTitle = selectedFileMeta.eventTitle;
+          }
+          return parsed;
         } catch {
           return null;
         }
@@ -12691,6 +13033,7 @@ app.get('/api/admin/audit', requireCoordinatorAuth, async (req, res) => {
     return res.json({
       files: auditFiles,
       selectedFile: selectedFile || null,
+      selectedFileMeta,
       count: entries.length,
       entries,
     });
@@ -13326,11 +13669,14 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           name: mInfo.name,
         });
       const tInfo = mInfo.isAdult ? resolveAdultTrainingInfo(trainingMap, mInfo.name) : null;
-      const compliance = evaluateMemberCompliance(mInfo, {
-        adultTrainingInfo: tInfo,
-        targetDate: new Date(),
-        annualMedFormDeadline: appSettings.annualMedFormDeadline,
-      });
+      const compliance = evaluateMemberCompliance(
+        { ...mInfo, boosterStatus: mProf.boosterStatus || '' },
+        {
+          adultTrainingInfo: tInfo,
+          targetDate: new Date(),
+          annualMedFormDeadline: appSettings.annualMedFormDeadline,
+        },
+      );
       return {
         memberId: mId,
         twhMemberId: mInfo.twhMemberId || null,
@@ -14135,6 +14481,47 @@ function resolveAuthorizedProfileTarget(user = {}, body = {}, rosterSummary = nu
   };
 }
 
+// Lightweight household scouts endpoint (no TWH training/event scrapes — fast for Seat Belt Law page)
+app.get('/api/me/scouts', requireUserAuth, async (req, res) => {
+  try {
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+    const profilesDoc = await readMemberProfiles().catch(() => ({ members: {}, updatedAt: null }));
+    const family = resolveAuthorizedFamilyMembers(req.user || {}, cache.rosterSummary);
+    const scouts = family
+      .filter((m) => !m.isAdult)
+      .map((m) => {
+        const mId = m.memberId || buildCanonicalMemberId(m) || null;
+        const prof = getMemberProfileEntry(profilesDoc, {
+          memberId: mId,
+          twhMemberId: m.twhMemberId,
+          userId: m.userId,
+          name: m.name,
+        });
+        return {
+          memberId: mId,
+          twhMemberId: m.twhMemberId || null,
+          name: m.name,
+          displayName: m.displayName || toDisplayName(m.name),
+          age: m.age || '',
+          grade: m.grade || '',
+          patrol: m.patrol || '',
+          profile: {
+            boosterStatus: prof.boosterStatus || '',
+          },
+        };
+      });
+
+    return res.json({
+      canSelfEdit: Boolean(req.user?.isAdult),
+      scouts,
+    });
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to load linked scouts.' });
+  }
+});
+
 app.post('/api/me/profile', requireUserAuth, async (req, res) => {
   try {
     const user = req.user || {};
@@ -14833,6 +15220,9 @@ export {
   parseSubdomainRedirectRules,
   resolveCanonicalRedirect,
   evaluateMemberCompliance,
+  parseTwhSignupDate,
+  evaluateEventSignupWindow,
+  enrichAuditFilesWithTitles,
   DEFAULT_FAQS,
   normalizeEventLogistics,
   normalizeVenmoHandle,

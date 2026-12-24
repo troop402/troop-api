@@ -169,15 +169,19 @@
     }
   }
 
-  function closeMenus() {
+  let closeDrawerFn = null;
+
+  function closeMenus({ instant = false } = {}) {
     const accountMenu = document.getElementById('troopAccountMenu');
     const accountBtn = document.getElementById('troopAccountBtn');
-    const mobileNav = document.getElementById('troopMobileNav');
     const hamburgerBtn = document.getElementById('troopHamburgerBtn');
     if (accountMenu) accountMenu.classList.remove('open');
     if (accountBtn) accountBtn.setAttribute('aria-expanded', 'false');
-    if (mobileNav) mobileNav.classList.remove('open');
-    if (hamburgerBtn) hamburgerBtn.setAttribute('aria-expanded', 'false');
+    if (typeof closeDrawerFn === 'function') {
+      closeDrawerFn({ instant });
+    } else if (hamburgerBtn) {
+      hamburgerBtn.setAttribute('aria-expanded', 'false');
+    }
   }
 
   function renderAuthBar(user) {
@@ -188,6 +192,7 @@
       const el = document.getElementById(id);
       if (el) el.remove();
     });
+    closeDrawerFn = null;
 
     const badge = getPrimaryRoleBadge(user);
     const caps = user.capabilities || {};
@@ -212,8 +217,9 @@
     }
 
     const desktopNavHtml = navLinks
-      .map((item) => `<a href="${item.href}" class="troop-nav-link ${item.active ? 'active' : ''}">${item.label}</a>`)
+      .map((item) => `<a href="${item.href}" class="troop-nav-link ${item.active ? 'active' : ''}"${item.active ? ' aria-current="page"' : ''}>${item.label}</a>`)
       .join('');
+    const drawerNavHtml = desktopNavHtml;
 
     const demoPill = user.authMethod === 'demo'
       ? `<span class="troop-role-badge troop-role-demo" title="Demo session">Demo</span>`
@@ -261,7 +267,13 @@
     bar.innerHTML = `
       <div class="troop-auth-bar-inner">
         <div class="troop-auth-left">
-          <button type="button" class="troop-hamburger-btn" id="troopHamburgerBtn" aria-label="Toggle navigation" aria-expanded="false" aria-controls="troopMobileNav">☰</button>
+          <button type="button" class="troop-hamburger-btn" id="troopHamburgerBtn" aria-label="Open navigation menu" aria-expanded="false" aria-controls="troopMobileNav">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="12" x2="21" y2="12"/>
+              <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
           <a href="/" class="troop-auth-brand">🦉 <span>${escapeHtml(brandName)}</span></a>
           <nav class="troop-auth-nav" aria-label="Primary">${desktopNavHtml}</nav>
         </div>
@@ -297,11 +309,49 @@
       </div>
     `;
 
-    const mobileNav = document.createElement('nav');
+    const userSubtitle = user.userId ? `@${user.userId} • ${authMethodLabel}` : authMethodLabel;
+    const mobileNav = document.createElement('dialog');
     mobileNav.id = 'troopMobileNav';
-    mobileNav.className = 'troop-mobile-nav';
-    mobileNav.setAttribute('aria-label', 'Mobile Navigation');
-    mobileNav.innerHTML = desktopNavHtml;
+    mobileNav.className = 'troop-mobile-nav troop-nav-drawer';
+    mobileNav.setAttribute('aria-label', 'Navigation menu');
+    mobileNav.innerHTML = `
+      <div class="troop-nav-drawer-scroller">
+        <nav class="troop-nav-drawer-sheet" aria-label="Primary navigation">
+          <div class="troop-nav-drawer-head">
+            <a href="/" class="troop-auth-brand">🦉 <span>${escapeHtml(brandName)}</span></a>
+            <button type="button" class="troop-nav-drawer-close" id="troopDrawerCloseBtn" aria-label="Close navigation menu" autofocus>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+            </button>
+          </div>
+          <div class="troop-nav-drawer-account">
+            <button type="button" class="troop-nav-drawer-account-toggle" id="troopDrawerAccountToggle" aria-expanded="false" aria-controls="troopDrawerAccountPanel">
+              <span class="troop-avatar ${badge.cls}">${escapeHtml(initials)}</span>
+              <span class="troop-nav-drawer-user-meta">
+                <span class="troop-nav-drawer-user-name">${escapeHtml(displayName)}</span>
+                <span class="troop-nav-drawer-user-role">${escapeHtml(userSubtitle)}</span>
+              </span>
+              <span class="troop-nav-drawer-account-chevron" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9"/>
+                </svg>
+              </span>
+            </button>
+            <div class="troop-nav-drawer-account-panel" id="troopDrawerAccountPanel" hidden>
+              <div class="troop-nav-drawer-account-badges">
+                <span class="troop-role-badge ${badge.cls}">${escapeHtml(badge.label)}</span>
+                ${demoPill}
+              </div>
+              ${adminPreviewSectionHtml}
+              <button type="button" class="troop-logout-btn" id="troopDrawerLogoutBtn">Log Out / Switch Account</button>
+            </div>
+          </div>
+          <div class="troop-nav-drawer-links">${drawerNavHtml}</div>
+        </nav>
+      </div>
+    `;
 
     const spacer = document.createElement('div');
     spacer.id = 'troopAuthBarSpacer';
@@ -330,6 +380,8 @@
 
       const logoutBtn = document.getElementById('troopLogoutBtn');
       if (logoutBtn) logoutBtn.addEventListener('click', logout);
+      const drawerLogoutBtn = document.getElementById('troopDrawerLogoutBtn');
+      if (drawerLogoutBtn) drawerLogoutBtn.addEventListener('click', logout);
 
       const exitPreviewBtn = document.getElementById('troopExitPreviewBtn');
       if (exitPreviewBtn) {
@@ -339,23 +391,184 @@
         });
       }
 
-      bar.querySelectorAll('[data-preview-role]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const role = btn.getAttribute('data-preview-role');
-          if (role) switchPreviewRole(role);
+      [bar, mobileNav].forEach((container) => {
+        container.querySelectorAll('[data-preview-role]').forEach((btn) => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const role = btn.getAttribute('data-preview-role');
+            if (role) switchPreviewRole(role);
+          });
         });
       });
 
       const accountBtn = document.getElementById('troopAccountBtn');
       const accountMenu = document.getElementById('troopAccountMenu');
       const hamburgerBtn = document.getElementById('troopHamburgerBtn');
+      const drawerScroller = mobileNav.querySelector('.troop-nav-drawer-scroller');
+      const drawerSheet = mobileNav.querySelector('.troop-nav-drawer-sheet');
+      const drawerCloseBtn = mobileNav.querySelector('#troopDrawerCloseBtn');
+      const drawerAccountToggle = mobileNav.querySelector('#troopDrawerAccountToggle');
+      const drawerAccountPanel = mobileNav.querySelector('#troopDrawerAccountPanel');
+
+      const setDrawerAccountExpanded = (expanded) => {
+        if (drawerAccountToggle) drawerAccountToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        if (drawerAccountPanel) drawerAccountPanel.hidden = !expanded;
+      };
+
+      if (drawerAccountToggle && drawerAccountPanel) {
+        drawerAccountToggle.addEventListener('click', () => {
+          const isExpanded = drawerAccountToggle.getAttribute('aria-expanded') === 'true';
+          setDrawerAccountExpanded(!isExpanded);
+        });
+      }
+
+      let drawerCloseTimer = null;
+      let drawerHasBeenVisible = false;
+      const supportsScrollInitialTarget = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('scroll-initial-target', 'nearest');
+      const supportsScrollTimeline = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('animation-timeline: scroll()');
+      const prefersReducedMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      const finishDrawerClose = () => {
+        if (drawerCloseTimer) {
+          clearTimeout(drawerCloseTimer);
+          drawerCloseTimer = null;
+        }
+        drawerHasBeenVisible = false;
+        setDrawerAccountExpanded(false);
+        if (mobileNav.open && typeof mobileNav.close === 'function') {
+          mobileNav.close();
+        }
+        mobileNav.classList.remove('open');
+        if (hamburgerBtn) hamburgerBtn.setAttribute('aria-expanded', 'false');
+        mobileNav.style.setProperty('--drawer-backdrop', '0');
+      };
+
+      const closeNavDrawer = ({ instant = false } = {}) => {
+        if (!mobileNav.open && !mobileNav.classList.contains('open')) return;
+        if (drawerCloseTimer) {
+          clearTimeout(drawerCloseTimer);
+          drawerCloseTimer = null;
+        }
+        if (instant || prefersReducedMotion || !drawerScroller || typeof drawerScroller.scrollTo !== 'function') {
+          finishDrawerClose();
+          return;
+        }
+        drawerScroller.scrollTo({ left: drawerScroller.offsetWidth, behavior: 'auto' });
+        drawerCloseTimer = setTimeout(() => {
+          finishDrawerClose();
+        }, 420);
+      };
+      closeDrawerFn = closeNavDrawer;
+
+      const openNavDrawer = async ({ expandAccount = false } = {}) => {
+        if (accountMenu) accountMenu.classList.remove('open');
+        if (accountBtn) accountBtn.setAttribute('aria-expanded', 'false');
+        if (drawerCloseTimer) {
+          clearTimeout(drawerCloseTimer);
+          drawerCloseTimer = null;
+        }
+        setDrawerAccountExpanded(Boolean(expandAccount));
+        drawerHasBeenVisible = false;
+        if (!mobileNav.open && typeof mobileNav.showModal === 'function') {
+          mobileNav.showModal();
+        }
+        mobileNav.classList.add('open');
+        if (hamburgerBtn) hamburgerBtn.setAttribute('aria-expanded', 'true');
+        if (drawerScroller && typeof drawerScroller.scrollTo === 'function') {
+          if (!supportsScrollInitialTarget && !prefersReducedMotion) {
+            drawerScroller.scrollTo({ left: drawerScroller.offsetWidth, behavior: 'instant' });
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          }
+          drawerScroller.scrollTo({ left: 0, behavior: 'auto' });
+        }
+        if (!supportsScrollTimeline) {
+          mobileNav.style.setProperty('--drawer-backdrop', '1');
+        }
+      };
+
+      if (!supportsScrollTimeline && drawerScroller && drawerSheet) {
+        drawerScroller.addEventListener('scroll', () => {
+          const w = drawerSheet.offsetWidth || 1;
+          const ratio = Math.max(0, Math.min(1, 1 - drawerScroller.scrollLeft / w));
+          mobileNav.style.setProperty('--drawer-backdrop', String(ratio));
+        }, { passive: true });
+      }
+
+      if (typeof IntersectionObserver === 'function' && drawerSheet) {
+        const visibleThreshold = 1 / Math.max(1, window.innerWidth || 360);
+        const drawerObserver = new IntersectionObserver(
+          (entries) => {
+            const entry = entries[entries.length - 1];
+            if (!entry) return;
+            if (mobileNav.open && entry.intersectionRatio >= visibleThreshold) {
+              drawerHasBeenVisible = true;
+            }
+            if (mobileNav.open && drawerHasBeenVisible && entry.intersectionRatio < visibleThreshold) {
+              finishDrawerClose();
+            } else if (mobileNav.open && entry.intersectionRatio === 1 && hamburgerBtn) {
+              hamburgerBtn.setAttribute('aria-expanded', 'true');
+            }
+          },
+          { root: mobileNav, threshold: [visibleThreshold, 1] },
+        );
+        drawerObserver.observe(drawerSheet);
+      }
+
+      mobileNav.addEventListener('close', () => {
+        drawerHasBeenVisible = false;
+        setDrawerAccountExpanded(false);
+        mobileNav.classList.remove('open');
+        if (hamburgerBtn) hamburgerBtn.setAttribute('aria-expanded', 'false');
+        mobileNav.style.setProperty('--drawer-backdrop', '0');
+      });
+
+      if (drawerCloseBtn) {
+        drawerCloseBtn.addEventListener('click', () => closeNavDrawer());
+      }
+
+      mobileNav.addEventListener('click', (e) => {
+        if (drawerSheet && !drawerSheet.contains(e.target)) {
+          closeNavDrawer();
+        }
+      });
+
+      mobileNav.addEventListener('cancel', (e) => {
+        if (e.cancelable) {
+          e.preventDefault();
+          closeNavDrawer();
+        }
+      });
+
+      mobileNav.querySelectorAll('a.troop-nav-link').forEach((lnk) => {
+        lnk.addEventListener('click', () => closeNavDrawer({ instant: true }));
+      });
+
+      if (typeof window.matchMedia === 'function') {
+        const wideMq = window.matchMedia('(min-width: 901px)');
+        const onMqChange = (ev) => {
+          if (ev.matches) closeNavDrawer({ instant: true });
+        };
+        if (typeof wideMq.addEventListener === 'function') wideMq.addEventListener('change', onMqChange);
+        else if (typeof wideMq.addListener === 'function') wideMq.addListener(onMqChange);
+      }
+
+      const mobileDrawerMq = typeof window.matchMedia === 'function' ? window.matchMedia('(max-width: 900px)') : null;
 
       if (accountBtn && accountMenu) {
         accountBtn.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (mobileDrawerMq && mobileDrawerMq.matches) {
+            if (mobileNav.open && drawerAccountToggle?.getAttribute('aria-expanded') === 'true') {
+              closeNavDrawer();
+            } else if (mobileNav.open) {
+              setDrawerAccountExpanded(true);
+            } else {
+              openNavDrawer({ expandAccount: true });
+            }
+            return;
+          }
           const willOpen = !accountMenu.classList.contains('open');
-          closeMenus();
+          closeMenus({ instant: true });
           if (willOpen) {
             accountMenu.classList.add('open');
             accountBtn.setAttribute('aria-expanded', 'true');
@@ -366,23 +579,23 @@
       if (hamburgerBtn) {
         hamburgerBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          const willOpen = !mobileNav.classList.contains('open');
-          closeMenus();
-          if (willOpen) {
-            mobileNav.classList.add('open');
-            hamburgerBtn.setAttribute('aria-expanded', 'true');
-          }
+          if (mobileNav.open) closeNavDrawer();
+          else openNavDrawer({ expandAccount: false });
         });
       }
 
       document.addEventListener('click', (e) => {
         if (!bar.contains(e.target) && !mobileNav.contains(e.target)) {
-          closeMenus();
+          if (accountMenu) accountMenu.classList.remove('open');
+          if (accountBtn) accountBtn.setAttribute('aria-expanded', 'false');
         }
       });
 
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeMenus();
+        if (e.key === 'Escape' && accountMenu?.classList.contains('open')) {
+          accountMenu.classList.remove('open');
+          if (accountBtn) accountBtn.setAttribute('aria-expanded', 'false');
+        }
       });
 
       applySyncPillDOM();
@@ -477,7 +690,7 @@
     if (left < pad) left = Math.max(pad, wrapRect.left);
     left = Math.max(pad, Math.min(left, vw - pad - tipW));
 
-    // Prefer above trigger unless colliding with fixed auth bar (~52px)
+    // Prefer above trigger unless colliding with fixed auth bar (~64px)
     let top = wrapRect.top - tipH - 8;
     if (top < 64) {
       const belowTop = wrapRect.bottom + 8;
