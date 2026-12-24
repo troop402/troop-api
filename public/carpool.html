@@ -618,14 +618,16 @@
       background: #f1f5f9;
       border-color: var(--border);
     }
-    #carpoolContent[data-view-mode="mobile"] #desktopActionRows,
-    #carpoolContent[data-view-mode="mobile"] #desktopLogisticsStrip,
-    #carpoolContent[data-view-mode="mobile"] #desktopReportView {
-      display: none !important;
-    }
-    #carpoolContent[data-view-mode="desktop"] #mobileMoreDropdown,
-    #carpoolContent[data-view-mode="desktop"] #mobileEventView {
-      display: none !important;
+    @media screen {
+      #carpoolContent[data-view-mode="mobile"] #desktopActionRows,
+      #carpoolContent[data-view-mode="mobile"] #desktopLogisticsStrip,
+      #carpoolContent[data-view-mode="mobile"] #desktopReportView {
+        display: none !important;
+      }
+      #carpoolContent[data-view-mode="desktop"] #mobileMoreDropdown,
+      #carpoolContent[data-view-mode="desktop"] #mobileEventView {
+        display: none !important;
+      }
     }
     #mobileEventView {
       display: flex;
@@ -681,6 +683,8 @@
         color: black;
       }
       .actions, .search-input, .no-print, .carpool-mode-bar, .carpool-more-dropdown, #mobileEventView { display: none !important; }
+      #carpoolContent[data-view-mode="mobile"] #desktopReportView,
+      #carpoolContent[data-view-mode="desktop"] #desktopReportView,
       #desktopReportView { display: block !important; }
       .container { max-width: 100% !important; width: 100% !important; margin: 0 !important; }
       .card {
@@ -922,13 +926,12 @@
             <details id="mobileMoreDropdown" class="carpool-more-dropdown">
               <summary class="btn">📊 More ▾</summary>
               <div class="carpool-more-menu">
-                <a id="mobileDriverLink" href="#" class="btn" style="display:none;">🚘 My Car</a>
-                <a id="mobileCoordLink" href="#" class="btn" style="display:none;">🗂️ Coordinator View</a>
-                <a id="mobileTwhEventLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;">📅 Website Event ↗</a>
-                <button type="button" class="btn" onclick="refreshData(); closeMoreDropdown();">🔄 Refresh Website Data</button>
+                <button type="button" class="btn" onclick="window.print(); closeMoreDropdown();">🖨️ Print</button>
                 <button type="button" class="btn" onclick="openTabularExportModal(); closeMoreDropdown();">📑 Custom Report (.xlsx)</button>
                 <button type="button" class="btn" onclick="downloadExcel(); closeMoreDropdown();">📥 Legacy Spreadsheet (.xlsx)</button>
-                <button type="button" class="btn" onclick="window.print(); closeMoreDropdown();">🖨️ Print</button>
+                <a id="mobileCoordLink" href="#" class="btn" style="display:none;">🗂️ Coordinator View</a>
+                <button type="button" class="btn" onclick="refreshData(); closeMoreDropdown();">🔄 Refresh Website Data</button>
+                <a id="mobileTwhEventLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;">📅 Website Event ↗</a>
               </div>
             </details>
           </div>
@@ -936,15 +939,14 @@
           <div id="desktopActionRows" style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
             <!-- Export & Print -->
             <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-              <button class="btn" onclick="window.print()">🖨️ Print</button>
-              <button id="tabularExportBtn" class="btn" onclick="openTabularExportModal()" title="Export flat cartesian spreadsheet with customizable columns">📑 Custom Report (.xlsx)</button>
-              <button id="downloadExcelBtn" class="btn" onclick="downloadExcel()">📥 Legacy Spreadsheet (.xlsx)</button>
+              <button type="button" class="btn" onclick="window.print()">🖨️ Print</button>
+              <button type="button" id="tabularExportBtn" class="btn" onclick="openTabularExportModal()" title="Export flat cartesian spreadsheet with customizable columns">📑 Custom Report (.xlsx)</button>
+              <button type="button" id="downloadExcelBtn" class="btn" onclick="downloadExcel()">📥 Legacy Spreadsheet (.xlsx)</button>
             </div>
-            <!-- Operations & Navigation -->
+            <!-- Navigation & Operations -->
             <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-              <a id="driverSelfServiceLink" href="#" class="btn" style="display:none;">🚘 My Car</a>
               <a id="coordGridLink" href="#" class="btn">🗂️ Coordinator View</a>
-              <button id="refreshBtn" class="btn" onclick="refreshData()">🔄 Refresh Website Data</button>
+              <button type="button" id="refreshBtn" class="btn" onclick="refreshData()">🔄 Refresh Website Data</button>
               <a id="twhEventLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View event details on Website">📅 Website Event ↗</a>
             </div>
           </div>
@@ -1597,36 +1599,21 @@
       if (deadlineEl) {
         const sw = data?.signupWindow || null;
         const dlText = sw?.signupDeadline || data?.twhDetails?.signupDeadline || '';
-        if (dlText) {
-          deadlineEl.style.display = 'inline-flex';
-          if (sw?.isPastDeadline) {
-            deadlineEl.innerHTML = `<span class="troop-deadline-pill is-closed">🔒 Sign-up closed (${escapeHtml(dlText)})</span>`;
-          } else if (sw?.isBeforeStart && sw?.signupStartDate) {
-            deadlineEl.innerHTML = `<span class="troop-deadline-pill is-override">⏳ Opens ${escapeHtml(sw.signupStartDate)} · Due ${escapeHtml(dlText)}</span>`;
-          } else {
-            deadlineEl.innerHTML = `<span class="troop-deadline-pill is-open">⏰ Sign-up deadline: ${escapeHtml(dlText)}</span>`;
-          }
+        deadlineEl.style.display = 'inline-flex';
+        if (sw?.isPastDeadline && dlText) {
+          deadlineEl.innerHTML = `<span class="troop-deadline-pill is-closed">🔒 Sign-up deadline passed (${escapeHtml(dlText)})</span>`;
+        } else if (sw?.isPastEvent) {
+          deadlineEl.innerHTML = `<span class="troop-deadline-pill is-closed">🔒 Event ended</span>`;
+        } else if (sw?.isBeforeStart && sw?.signupStartDate) {
+          deadlineEl.innerHTML = `<span class="troop-deadline-pill is-override">⏳ Opens ${escapeHtml(sw.signupStartDate)}${dlText ? ` · Due ${escapeHtml(dlText)}` : ''}</span>`;
+        } else if (dlText) {
+          deadlineEl.innerHTML = `<span class="troop-deadline-pill is-open">⏰ Sign-up deadline: ${escapeHtml(dlText)}</span>`;
         } else {
-          deadlineEl.style.display = 'none';
-          deadlineEl.innerHTML = '';
+          deadlineEl.innerHTML = `<span class="troop-deadline-pill">⏰ No sign-up deadline set</span>`;
         }
       }
       document.getElementById('cachedAtTime').textContent = effectiveCachedAt ? new Date(effectiveCachedAt).toLocaleTimeString() : 'Just now';
       document.getElementById('coordGridLink').href = `/coordinator.html?id=${encodeURIComponent(eventId)}`;
-      const driveLink = document.getElementById('driverSelfServiceLink');
-      if (driveLink) {
-        driveLink.href = `/driver.html?id=${encodeURIComponent(eventId)}`;
-        const u = window.TroopAuth && window.TroopAuth.getUser ? window.TroopAuth.getUser() : null;
-        if (u?.capabilities?.canDrive) {
-          const uNorm = normalizeName(u.name || '');
-          const uEmail = String(u.email || '').trim().toLowerCase();
-          const alreadyDrv = (drivers || []).some((d) => nameMatches(d.name, u.name) || (uEmail && String(d.email || '').toLowerCase() === uEmail));
-          driveLink.textContent = alreadyDrv ? '🚘 My Car' : '🚘 Register to Drive';
-          driveLink.style.display = '';
-        } else {
-          driveLink.style.display = 'none';
-        }
-      }
       if (!window.__troopAutoOpenedCustomReport && new URLSearchParams(window.location.search).get('openCustomReport') === '1') {
         window.__troopAutoOpenedCustomReport = true;
         setTimeout(() => { if (typeof openTabularExportModal === 'function') openTabularExportModal(); }, 100);
@@ -3139,7 +3126,6 @@
       const user = (window.TroopAuth && typeof window.TroopAuth.getUser === 'function') ? window.TroopAuth.getUser() : null;
       const canCoord = Boolean(user && (user.capabilities?.canCoordinate || user.capabilities?.canAdmin || user.canCoordinate || user.isSiteAdmin));
       const pairs = [
-        ['driverSelfServiceLink', 'mobileDriverLink', null],
         ['coordGridLink', 'mobileCoordLink', canCoord],
         ['twhEventLink', 'mobileTwhEventLink', null],
       ];
@@ -3560,12 +3546,18 @@
           } else {
             deadlinePillHtml = `<span class="troop-deadline-pill is-open">⏰ Due ${escapeHtml(signupDeadlineText)}</span>`;
           }
+        } else if (signupWindow?.isPastEvent) {
+          deadlinePillHtml = isCoordOverride
+            ? `<span class="troop-deadline-pill is-override">⚠ Event ended (Override)</span>`
+            : `<span class="troop-deadline-pill is-closed">🔒 Event ended</span>`;
+        } else {
+          deadlinePillHtml = `<span class="troop-deadline-pill">⏰ No deadline set</span>`;
         }
 
         const lockBannerHtml = attendanceLocked
-          ? `<div class="troop-att-lock-banner" role="status">🔒 ${escapeHtml(signupWindow?.message || `Sign-up deadline (${signupDeadlineText}) has passed. Contact a coordinator to update attendance.`)}</div>`
+          ? `<div class="troop-att-lock-banner" role="status">🔒 ${escapeHtml(signupWindow?.message || (signupWindow?.isPastEvent ? 'This event has ended. Attendance can no longer be changed.' : `Sign-up deadline (${signupDeadlineText}) has passed. Contact a coordinator to update attendance.`))}</div>`
           : (isCoordOverride
-            ? `<div class="troop-att-lock-banner is-override" role="status">⚠️ Sign-up deadline (${escapeHtml(signupDeadlineText)}) passed — Coordinator override active.</div>`
+            ? `<div class="troop-att-lock-banner is-override" role="status">⚠️ ${escapeHtml(signupWindow?.message || `Sign-up deadline (${signupDeadlineText}) passed — Coordinator override active.`)}</div>`
             : '');
 
         familyCardHtml = `

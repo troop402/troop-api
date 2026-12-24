@@ -24,43 +24,6 @@
       color: var(--troop-text);
       line-height: 1.5;
     }
-    .law-hero {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.55rem 0.9rem;
-      margin-bottom: 0.8rem;
-    }
-    .law-hero h1 {
-      margin: 0;
-      font-size: 1.28rem;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      line-height: 1.25;
-    }
-    .law-badges {
-      display: flex;
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      gap: 0.32rem;
-      margin-top: 0.32rem;
-      scrollbar-width: none;
-    }
-    .law-badges::-webkit-scrollbar {
-      display: none;
-    }
-    .law-badges .troop-pill {
-      font-size: 0.72rem;
-      padding: 0.16rem 0.5rem;
-      white-space: nowrap;
-      flex-shrink: 0;
-    }
-    .law-stack {
-      display: flex;
-      flex-direction: column;
-      gap: 1.1rem;
-    }
     .step-visual-grid {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -132,13 +95,6 @@
       }
     }
 
-    .scout-booster-subheading {
-      margin: 0.25rem 0 0.85rem;
-      font-size: 0.94rem;
-      font-weight: 700;
-      color: #1e293b;
-      line-height: 1.45;
-    }
     .scout-booster-list {
       display: flex;
       flex-direction: column;
@@ -212,26 +168,31 @@
 </head>
 <body>
   <main class="troop-container">
-    <div class="law-hero">
-      <div style="min-width:0;">
-        <h1>🚗 CA Seat Belt Law (AB 435)</h1>
-        <div class="law-badges">
-          <span class="troop-pill troop-pill-warn">Effective Jan 1, 2027</span>
-          <span class="troop-pill troop-pill-info">Ages 8–15</span>
-          <span class="troop-pill troop-pill-muted">5-Step Fit Test</span>
+    <div class="troop-page-hero">
+      <div class="troop-page-hero-row">
+        <div class="troop-page-hero-main">
+          <h1>🚗 CA Seat Belt Law (AB 435)</h1>
+          <div class="troop-page-pills">
+            <span class="troop-pill troop-pill-warn">Effective Jan 1, 2027</span>
+            <span class="troop-pill troop-pill-info">Ages 8–15</span>
+            <span class="troop-pill troop-pill-muted">5-Step Fit Test</span>
+          </div>
+        </div>
+        <div class="troop-page-hero-actions">
+          <a href="/faq.html" class="troop-btn troop-btn-secondary troop-btn-sm">&larr; FAQs</a>
+          <a href="/" class="troop-btn troop-btn-primary troop-btn-sm">🏠 Home</a>
         </div>
       </div>
-      <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
-        <a href="/faq.html" class="troop-btn troop-btn-secondary troop-btn-sm">&larr; FAQs</a>
-        <a href="/" class="troop-btn troop-btn-primary troop-btn-sm">🏠 Home</a>
-      </div>
+      <p class="troop-page-lead">
+        Under <strong>California AB 435</strong> (taking effect <strong>Jan 1, 2027</strong>), turning age 8 or reaching 4&prime;9&Prime; is no longer enough on its own. Passengers ages 8–15 must ride in a booster unless they pass <strong>all five steps</strong> in the specific vehicle and seat they are riding in.
+      </p>
     </div>
 
-    <div class="law-stack">
+    <div class="troop-page-stack">
       <!-- Per-Scout Booster Plan (placed first to encourage adoption) -->
       <section class="troop-card" id="scoutBoosterSection">
-        <h2 style="margin:0;font-size:1.08rem;font-weight:800;">Scout Booster Plan</h2>
-        <p class="scout-booster-subheading">
+        <h2 class="troop-card-title">Scout Booster Plan</h2>
+        <p class="troop-card-sub">
           If your scout might not pass the 5-step test, provide a booster and confirm with your driver or plan to drive them.
         </p>
 
@@ -242,10 +203,7 @@
 
       <!-- Visual 5-Step Fit Test -->
       <section class="troop-card">
-        <h2 style="margin:0 0 0.4rem;font-size:1.08rem;font-weight:800;">The 5-Step Seat Belt Fit Test</h2>
-        <p style="margin:0;font-size:0.89rem;color:#334155;">
-          Under <strong>California AB 435</strong> (taking effect <strong>Jan 1, 2027</strong>), turning age 8 or reaching 4&prime;9&Prime; is no longer enough on its own. Passengers ages 8–15 must ride in a booster unless they pass <strong>all five steps</strong> in the specific vehicle and seat they are riding in:
-        </p>
+        <h2 class="troop-card-title">The 5-Step Seat Belt Fit Test</h2>
 
         <div class="step-visual-grid">
           <article class="step-visual-card">

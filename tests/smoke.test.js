@@ -7036,10 +7036,39 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       'troop-travel-action-row',
       'troop-travel-action',
       'troop-travel-action-cta',
+      'troop-page-hero',
+      'troop-page-hero-row',
+      'troop-page-hero-main',
+      'troop-page-hero-actions',
+      'troop-page-pills',
+      'troop-page-lead',
+      'troop-page-stack',
+      'troop-card-title',
+      'troop-card-sub',
     ]) {
       assert.ok(uiCss.includes(`.${cls}`), `ui.css must define .${cls}`);
       assert.ok(sgHtml.includes(cls), `style-guide.html must showcase ${cls}`);
     }
+
+    // Mobile print override, removed redundant My Car button, and button ordering parity
+    const coordHtml = fs.readFileSync(path.join(publicDir, 'coordinator.html'), 'utf8');
+    const faqHtml = fs.readFileSync(path.join(publicDir, 'faq.html'), 'utf8');
+    assert.ok(carpoolHtml.includes('@media screen {') && carpoolHtml.includes('#carpoolContent[data-view-mode="mobile"] #desktopReportView,'));
+    assert.ok(!carpoolHtml.includes('id="driverSelfServiceLink"') && !carpoolHtml.includes('id="mobileDriverLink"'));
+    assert.ok(carpoolHtml.includes('No sign-up deadline set') && carpoolHtml.includes('Event ended'));
+    const moreIdx = (label) => carpoolHtml.indexOf(label, carpoolHtml.indexOf('id="mobileMoreDropdown"'));
+    assert.ok(
+      moreIdx('🖨️ Print') < moreIdx('📑 Custom Report (.xlsx)')
+      && moreIdx('📑 Custom Report (.xlsx)') < moreIdx('📥 Legacy Spreadsheet (.xlsx)')
+      && moreIdx('📥 Legacy Spreadsheet (.xlsx)') < moreIdx('🗂️ Coordinator View')
+      && moreIdx('🗂️ Coordinator View') < moreIdx('🔄 Refresh Website Data')
+      && moreIdx('🔄 Refresh Website Data') < moreIdx('📅 Website Event ↗'),
+      'mobileMoreDropdown button order must match desktop action rows',
+    );
+    assert.ok(coordHtml.includes('🔄 Refresh Website Data') && coordHtml.indexOf('🚗 Carpool View') < coordHtml.indexOf('🔄 Refresh Website Data'));
+    assert.ok(uiCss.includes('.troop-att-btn.active:disabled'));
+    assert.ok(lawHtml.includes('class="troop-page-hero"') && lawHtml.includes('class="troop-page-lead"') && !lawHtml.includes('scout-booster-subheading'));
+    assert.ok(faqHtml.includes('class="troop-page-hero"') && faqHtml.includes('class="troop-page-hero-actions"'));
 
     // Split cards & Booster column in carpool.html
     assert.ok(carpoolHtml.includes('id="eventDeadline"'));
@@ -7068,11 +7097,50 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       createSignedToken,
       parseTwhSignupDate,
       evaluateEventSignupWindow,
+      extractTwhDetailPairs,
       evaluateMemberCompliance,
       enrichAuditFilesWithTitles,
       resetAppSettingsCache,
     } = await import('../server.js');
+    const cheerio = await import('cheerio');
     const { buildCarpoolWorkbook, buildTabularWorkbook, STANDARD_TABULAR_COLUMNS } = await import('../excel-export.js');
+
+    // 0. Real TWH Form 5429 DIVENTRY* / DIVENTRY*X markup (hidden RequiredIndicator span inside label)
+    const sample5429 = `
+      <form id="easyform">
+        <table>
+          <tr id="DIVENTRY10423216"><td><label class="mobile-control-label-display"><span class="RequiredIndicator" style="visibility:hidden"> * </span> Sign-Up Start Date </label></td></tr>
+          <tr id="DIVENTRY10423216X"><td><span class="text-left"> </span></td></tr>
+          <tr id="DIVENTRY10422316"><td><label class="mobile-control-label-display"><span class="RequiredIndicator" style="visibility:hidden"> * </span> Sign-Up Deadline </label></td></tr>
+          <tr id="DIVENTRY10422316X"><td><span class="text-left"> 10/01/2026 </span></td></tr>
+          <tr id="DIVENTRY999"><td><label class="mobile-control-label-display"><span class="RequiredIndicator" style="visibility:hidden"> * </span> Location </label></td></tr>
+          <tr id="DIVENTRY999X"><td><span class="text-left"> Mt. Lassen State Park </span></td></tr>
+        </table>
+      </form>
+    `;
+    const $5429 = cheerio.load(sample5429);
+    const extracted = extractTwhDetailPairs($5429, $5429('form#easyform'));
+    assert.equal(extracted.get('sign-up deadline'), '10/01/2026');
+    assert.equal(extracted.get('location'), 'Mt. Lassen State Park');
+    assert.equal(extracted.get('sign-up start date'), '');
+
+    // Past event without an explicit signupDeadline still locks for non-coordinators
+    const endedParent = evaluateEventSignupWindow(
+      { signupDeadline: '' },
+      { now: new Date('2026-12-23T12:00:00Z'), isCoordinator: false, eventEndDate: '10/12/2026' },
+    );
+    assert.equal(endedParent.isPastEvent, true);
+    assert.equal(endedParent.isClosed, true);
+    assert.equal(endedParent.canEditAttendance, false);
+    assert.equal(endedParent.status, 'event_ended');
+
+    const endedCoord = evaluateEventSignupWindow(
+      { signupDeadline: '' },
+      { now: new Date('2026-12-23T12:00:00Z'), isCoordinator: true, eventEndDate: '10/12/2026' },
+    );
+    assert.equal(endedCoord.isPastEvent, true);
+    assert.equal(endedCoord.canEditAttendance, true);
+    assert.equal(endedCoord.coordinatorOverride, true);
 
     // 1. Signup deadline parser & timezone end-of-day behavior
     const parsed = parseTwhSignupDate('01/10/2027');

@@ -24,20 +24,6 @@
       color: var(--troop-text);
       line-height: 1.5;
     }
-    .faq-hero {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.75rem 1rem;
-      margin-bottom: 1rem;
-    }
-    .faq-hero h1 {
-      margin: 0;
-      font-size: 1.5rem;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-    }
     .faq-controls {
       display: flex;
       flex-wrap: wrap;
@@ -151,12 +137,16 @@
 </head>
 <body>
   <main class="troop-container">
-    <div class="faq-hero">
-      <h1>Frequently Asked Questions</h1>
-      <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;">
-        <a href="/seatbelt-law.html" class="troop-btn troop-btn-secondary">🚗 CA Seat Belt Law Guide &rarr;</a>
-        <button type="button" id="openNewFaqBtn" class="troop-btn troop-btn-primary hidden">➕ Add FAQ</button>
-        <button type="button" id="resetFaqsDefaultBtn" class="troop-btn troop-btn-ghost hidden">↺ Restore Defaults</button>
+    <div class="troop-page-hero">
+      <div class="troop-page-hero-row">
+        <div class="troop-page-hero-main">
+          <h1>Frequently Asked Questions</h1>
+        </div>
+        <div class="troop-page-hero-actions">
+          <a href="/seatbelt-law.html" class="troop-btn troop-btn-secondary">🚗 CA Seat Belt Law Guide &rarr;</a>
+          <button type="button" id="openNewFaqBtn" class="troop-btn troop-btn-primary hidden">➕ Add FAQ</button>
+          <button type="button" id="resetFaqsDefaultBtn" class="troop-btn troop-btn-ghost hidden">↺ Restore Defaults</button>
+        </div>
       </div>
     </div>
 
