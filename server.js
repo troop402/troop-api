@@ -3911,6 +3911,26 @@ function extractTwhDetailPairs($, scopeEl) {
   const root = scopeEl && scopeEl.length ? scopeEl : $('form#easyform');
   if (!root.length) return fields;
 
+  // Pass 1: TroopWebHost desktop/responsive Form 5429 detail rows (<tr id="DIVENTRY..."> + <tr id="DIVENTRY...X">).
+  // Labels live inside <label class="mobile-control-label-display"> and often contain a hidden
+  // <span class="RequiredIndicator"> * </span> child, so inspect these BEFORE participant grid rows.
+  root.find('tr[id^="DIVENTRY"]').each((_, tr) => {
+    const $tr = $(tr);
+    const id = String($tr.attr('id') || '');
+    if (!id || id.endsWith('X')) return;
+    const $label = $tr.find('label.mobile-control-label-display').first();
+    if (!$label.length) return;
+    const cleanLbl = $label.text().replace(/\s+/g, ' ').trim().replace(/^\*\s*/, '').replace(/:$/, '').trim().toLowerCase();
+    if (!cleanLbl || fields.has(cleanLbl)) return;
+    const $valRow = root.find(`tr[id="${id}X"]`).first();
+    const valCell = $valRow.length ? $valRow.find('td').first() : $tr.next('tr').find('td').first();
+    if (valCell.length) {
+      const valText = valCell.text().replace(/\s+/g, ' ').trim();
+      fields.set(cleanLbl, valText);
+    }
+  });
+
+  // Pass 2: Standard mobile-grid caption/data pairs (skip overwriting fields already extracted from DIVENTRY header)
   root.find('.mobile-grid-caption').each((_, cap) => {
     const label = $(cap).text().replace(/\s+/g, ' ').trim().replace(/^\*\s*/, '').replace(/:$/, '').trim();
     const valCell = $(cap).closest('tr').find('.mobile-grid-data').first();
@@ -3919,6 +3939,7 @@ function extractTwhDetailPairs($, scopeEl) {
     }
   });
 
+  // Pass 3: Two-column key/value table rows whose left cell starts with '*'
   root.find('tr').each((_, tr) => {
     const $tr = $(tr);
     if ($tr.find('table').length > 0) return;
@@ -3935,6 +3956,7 @@ function extractTwhDetailPairs($, scopeEl) {
     }
   });
 
+  // Pass 4: Fallback stacked label rows starting with '*'
   const labelSpans = root.find('span, label, td, div').filter((_, el) => {
     if ($(el).children().length > 0) return false;
     const t = $(el).text().replace(/\s+/g, ' ').trim();
@@ -9819,6 +9841,8 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
     );
     const signupWindow = evaluateEventSignupWindow(carpool.twhDetails || null, {
       isCoordinator: canCoordForSignup,
+      eventStartDate: carpool.meta?.start || '',
+      eventEndDate: carpool.meta?.end || '',
     });
 
     return res.status(200).json({
@@ -11684,11 +11708,20 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
       || req.user?.isSiteAdmin,
     );
     const twhDetails = await fetchEventTwhDetails({ eventId, forceRefresh: false }).catch(() => null);
-    const signupWindow = evaluateEventSignupWindow(twhDetails, { isCoordinator: isCoord });
+    const knownEvMeta = (Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null)
+      || cache.carpoolByEventId?.get(String(eventId))?.data?.meta
+      || null;
+    const signupWindow = evaluateEventSignupWindow(twhDetails, {
+      isCoordinator: isCoord,
+      eventStartDate: knownEvMeta?.start || '',
+      eventEndDate: knownEvMeta?.end || '',
+    });
     if (!signupWindow.canEditAttendance) {
       return res.status(403).json({
         error: signupWindow.message || 'Attendance updates are closed for this event.',
-        code: signupWindow.isPastDeadline ? 'SIGNUP_DEADLINE_PASSED' : 'SIGNUP_NOT_OPEN',
+        code: signupWindow.isPastDeadline
+          ? 'SIGNUP_DEADLINE_PASSED'
+          : (signupWindow.isPastEvent ? 'EVENT_ENDED' : 'SIGNUP_NOT_OPEN'),
         signupWindow,
       });
     }
@@ -12607,7 +12640,10 @@ function parseTwhSignupDate(raw, { timeZone = DEFAULT_TROOP_TIMEZONE } = {}) {
   };
 }
 
-function evaluateEventSignupWindow(twhDetails, { now = new Date(), isCoordinator = false, timeZone = DEFAULT_TROOP_TIMEZONE } = {}) {
+function evaluateEventSignupWindow(
+  twhDetails,
+  { now = new Date(), isCoordinator = false, timeZone = DEFAULT_TROOP_TIMEZONE, eventStartDate = '', eventEndDate = '' } = {},
+) {
   const signupStartDate = String(twhDetails?.signupStartDate || '').trim();
   const signupDeadline = String(twhDetails?.signupDeadline || '').trim();
   const nowDate = now instanceof Date ? now : new Date(now);
@@ -12616,6 +12652,7 @@ function evaluateEventSignupWindow(twhDetails, { now = new Date(), isCoordinator
 
   const startParsed = parseTwhSignupDate(signupStartDate, { timeZone });
   const deadlineParsed = parseTwhSignupDate(signupDeadline, { timeZone });
+  const evEndParsed = parseTwhSignupDate(eventEndDate || eventStartDate, { timeZone });
 
   let isBeforeStart = false;
   if (startParsed) {
@@ -12631,7 +12668,14 @@ function evaluateEventSignupWindow(twhDetails, { now = new Date(), isCoordinator
       : nowYmd > deadlineParsed.ymd;
   }
 
-  const isClosed = Boolean(isPastDeadline || isBeforeStart);
+  let isPastEvent = false;
+  if (evEndParsed) {
+    isPastEvent = evEndParsed.hasTime && evEndParsed.epochMs !== null
+      ? nowMs > evEndParsed.epochMs
+      : nowYmd > evEndParsed.ymd;
+  }
+
+  const isClosed = Boolean(isPastDeadline || isBeforeStart || isPastEvent);
   const canEditAttendance = Boolean(!isClosed || isCoordinator);
   const coordinatorOverride = Boolean(isClosed && isCoordinator);
 
@@ -12642,6 +12686,12 @@ function evaluateEventSignupWindow(twhDetails, { now = new Date(), isCoordinator
     message = isCoordinator
       ? `Sign-up deadline (${signupDeadline}) has passed. Coordinator override is enabled.`
       : `Sign-up deadline (${signupDeadline}) has passed. Contact a coordinator to change attendance.`;
+  } else if (isPastEvent) {
+    status = 'event_ended';
+    const endedLabel = String(eventEndDate || eventStartDate || '').trim();
+    message = isCoordinator
+      ? `This event has ended${endedLabel ? ` (${endedLabel})` : ''}. Coordinator override is enabled.`
+      : `This event has ended${endedLabel ? ` (${endedLabel})` : ''}. Attendance can no longer be changed.`;
   } else if (isBeforeStart) {
     status = 'before_start';
     message = isCoordinator
@@ -12657,6 +12707,7 @@ function evaluateEventSignupWindow(twhDetails, { now = new Date(), isCoordinator
     signupDeadline,
     isBeforeStart,
     isPastDeadline,
+    isPastEvent,
     isClosed,
     canEditAttendance,
     coordinatorOverride,
@@ -15222,6 +15273,7 @@ export {
   evaluateMemberCompliance,
   parseTwhSignupDate,
   evaluateEventSignupWindow,
+  extractTwhDetailPairs,
   enrichAuditFilesWithTitles,
   DEFAULT_FAQS,
   normalizeEventLogistics,

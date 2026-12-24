@@ -1450,19 +1450,19 @@
         <div class="actions no-print" style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
           <!-- Export & Print -->
           <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-            <button class="btn" onclick="window.print()">🖨️ Print</button>
-            <button id="tabularExportBtn" class="btn" onclick="openTabularExportModal()" title="Export flat cartesian spreadsheet with customizable columns">📑 Custom Report (.xlsx)</button>
-            <button id="downloadExcelBtn" class="btn" onclick="downloadCoordinatorExcel()">📥 Legacy Spreadsheet (.xlsx)</button>
+            <button type="button" class="btn" onclick="window.print()">🖨️ Print</button>
+            <button type="button" id="tabularExportBtn" class="btn" onclick="openTabularExportModal()" title="Export flat cartesian spreadsheet with customizable columns">📑 Custom Report (.xlsx)</button>
+            <button type="button" id="downloadExcelBtn" class="btn" onclick="downloadCoordinatorExcel()">📥 Legacy Spreadsheet (.xlsx)</button>
           </div>
-          <!-- Navigation -->
+          <!-- Navigation & Operations -->
           <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
+            <a id="viewCarpoolLink" href="#" class="btn">🚗 Carpool View</a>
+            <button type="button" id="refreshBtn" class="btn" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">🔄 Refresh Website Data</button>
+            <a id="twhEventLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View event details on Website">📅 Website Event ↗</a>
+            <a id="twhSignupLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View or edit sign-ups on Website">🌐 Website Sign-Ups ↗</a>
             <button type="button" id="coordLogisticsBtn" class="btn" onclick="openLogisticsModal()" title="Configure event miles, gear requirements, driver deadline, and min extra seats">📦 Logistics</button>
             <button type="button" id="coordHistoryBtn" class="btn" onclick="toggleCoordinatorHistoryBox()" title="Expand or collapse the floating Event Change History box">🕒 History</button>
             <button type="button" id="coordCarpoolToggleBtn" class="btn" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">❌ No Carpool</button>
-            <button type="button" id="refreshBtn" class="btn" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">🔄 Refresh</button>
-            <a id="viewCarpoolLink" href="#" class="btn">🚗 Carpool View</a>
-            <a id="twhSignupLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View or edit sign-ups on Website">🌐 Website Sign-Ups ↗</a>
-            <a id="twhEventLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View event details on Website">📅 Website Event ↗</a>
           </div>
         </div>
       </header>

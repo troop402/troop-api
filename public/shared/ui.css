@@ -808,6 +808,90 @@
   box-sizing: border-box;
 }
 
+/* Base page defaults (safe for pages using /shared/ui.css) */
+.troop-page-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.9rem;
+}
+
+.troop-page-hero-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem 0.9rem;
+}
+
+.troop-page-hero-main {
+  min-width: 0;
+}
+
+.troop-page-hero-main h1,
+.troop-page-hero h1 {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--troop-text);
+}
+
+.troop-page-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.troop-page-pills {
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  gap: 0.32rem;
+  margin-top: 0.32rem;
+  scrollbar-width: none;
+}
+
+.troop-page-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.troop-page-pills .troop-pill {
+  font-size: 0.72rem;
+  padding: 0.16rem 0.5rem;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.troop-page-lead {
+  margin: 0;
+  font-size: 0.89rem;
+  line-height: 1.5;
+  color: #334155;
+}
+
+.troop-page-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.troop-card-title {
+  margin: 0 0 0.35rem;
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--troop-text);
+}
+
+.troop-card-sub {
+  margin: 0 0 0.75rem;
+  font-size: 0.89rem;
+  line-height: 1.48;
+  color: #334155;
+}
+
 .troop-card-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
@@ -2679,8 +2763,10 @@ button.troop-timeline-pill-open:active {
 }
 
 .troop-att-btn:disabled {
-  opacity: 0.6;
+  opacity: 0.75;
   cursor: not-allowed;
+  background: transparent;
+  color: #94a3b8;
 }
 
 .troop-att-btn.active[data-att-val="Y"] {
@@ -2696,6 +2782,15 @@ button.troop-timeline-pill-open:active {
 .troop-att-btn.active[data-att-val="?"] {
   background: #475569;
   color: #ffffff;
+}
+
+.troop-att-btn.active:disabled,
+.troop-att-btn.active:disabled[data-att-val="Y"],
+.troop-att-btn.active:disabled[data-att-val="N"],
+.troop-att-btn.active:disabled[data-att-val="?"] {
+  background: #cbd5e1;
+  color: #475569;
+  opacity: 0.85;
 }
 
 .troop-card-head-row {
