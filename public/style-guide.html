@@ -1098,6 +1098,108 @@
       </div>
 
       <div class="troop-card" style="margin-bottom:0.85rem;">
+        <div class="troop-label" style="margin-bottom:0.45rem;">Mobile-Standard Top Bar &amp; Left Slide-Out Navigation Drawer (<code>&lt;dialog&gt;</code>)</div>
+        <div class="troop-nav-drawer-sheet" style="height:auto;max-width:300px;border-radius:12px;border:1px solid #1e293b;">
+          <div class="troop-nav-drawer-head">
+            <span class="troop-auth-brand">🦉 <span>Troop Data</span></span>
+            <button type="button" class="troop-nav-drawer-close" aria-label="Close menu preview">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </div>
+          <div class="troop-nav-drawer-account">
+            <button type="button" class="troop-nav-drawer-account-toggle" aria-expanded="false">
+              <span class="troop-avatar troop-role-driver">PL</span>
+              <span class="troop-nav-drawer-user-meta">
+                <span class="troop-nav-drawer-user-name">Pat Leader</span>
+                <span class="troop-nav-drawer-user-role">@pleader • Email Code</span>
+              </span>
+              <span class="troop-nav-drawer-account-chevron" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+              </span>
+            </button>
+            <div class="troop-nav-drawer-account-panel" hidden>
+              <div class="troop-nav-drawer-account-badges">
+                <span class="troop-role-badge troop-role-driver">Driver</span>
+              </div>
+              <button type="button" class="troop-logout-btn">Log Out / Switch Account</button>
+            </div>
+          </div>
+          <div class="troop-nav-drawer-links">
+            <a href="#sg-home" class="troop-nav-link active" aria-current="page" onclick="return false;">🏠 Home</a>
+            <a href="#sg-events" class="troop-nav-link" onclick="return false;">🦉 Events</a>
+            <a href="#sg-faqs" class="troop-nav-link" onclick="return false;">❓ FAQs</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="troop-card" style="margin-bottom:0.85rem;">
+        <div class="troop-label" style="margin-bottom:0.45rem;">Split Event Personal Cards (Driving First + Separate Family Attendance) &amp; Travel Action Buttons</div>
+        <div class="troop-event-personal-grid" style="margin-bottom:0;">
+          <article class="troop-event-card-mine">
+            <div class="troop-card-head-row" style="margin-bottom:0;">
+              <div class="troop-mine-badges" style="margin-bottom:0;">
+                <span class="troop-mine-badge">🚘 You're Driving</span>
+              </div>
+              <span class="troop-btn troop-btn-primary troop-btn-sm">🚘 Manage My Car</span>
+            </div>
+            <div class="troop-mycar-summary">
+              <div class="troop-mycar-leg">
+                <div class="troop-mycar-leg-head">
+                  <span class="troop-mycar-leg-title">➡️ Outbound (TO)</span>
+                  <span class="troop-mycar-leg-sub">Scout Cabin · Fri 5:30 PM</span>
+                </div>
+                <div class="troop-mycar-pills">
+                  <span class="troop-mycar-pill">Jordan S.</span>
+                  <span class="troop-mycar-pill-open">+2 open</span>
+                </div>
+              </div>
+            </div>
+          </article>
+          <article class="troop-family-att-card">
+            <div class="troop-family-att-head">
+              <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;">
+                <span class="troop-mycar-leg-title">👨‍👩‍👧 Family Attendance</span>
+                <span class="troop-deadline-pill is-open">⏰ Due Jan 10</span>
+                <span class="troop-deadline-pill is-closed">🔒 Closed</span>
+                <span class="troop-deadline-pill is-override">⚠ Override</span>
+              </div>
+              <button type="button" class="troop-btn troop-btn-positive troop-btn-sm">💾 Save Attendance</button>
+            </div>
+            <div class="troop-att-lock-banner is-override">⚠️ Sign-up deadline passed — Coordinator override active</div>
+            <div class="troop-family-att-list">
+              <div class="troop-family-att-item">
+                <div class="troop-family-att-row">
+                  <div class="troop-family-att-member">
+                    <span>Jordan Scout</span>
+                    <span class="troop-family-att-role">Scout</span>
+                  </div>
+                  <div class="troop-att-seg" role="group" aria-label="Scout attendance preview">
+                    <button type="button" class="troop-att-btn active">Yes</button>
+                    <button type="button" class="troop-att-btn">No</button>
+                    <button type="button" class="troop-att-btn">?</button>
+                  </div>
+                </div>
+                <div class="troop-travel-action-row">
+                  <button type="button" class="troop-travel-action is-needs">
+                    <span class="troop-travel-action-main">🙋 Needs a ride (TO &amp; FROM)</span>
+                    <span class="troop-travel-action-cta">Find open seat →</span>
+                  </button>
+                </div>
+              </div>
+              <div class="troop-family-att-item">
+                <div class="troop-travel-action-row" style="margin-top:0;">
+                  <button type="button" class="troop-travel-action is-prompt">
+                    <span class="troop-travel-action-main">⚠️ Travel plan not set yet</span>
+                    <span class="troop-travel-action-cta">Set travel plan →</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div class="troop-card" style="margin-bottom:0.85rem;">
         <div class="troop-label" style="margin-bottom:0.45rem;">Non-Driving Travel Plan · Open-Seat Driver Cards &amp; Request Banner</div>
         <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-bottom:0.65rem;">
           <button type="button" class="troop-travel-chip is-prompt">Travel plan? ▾</button>

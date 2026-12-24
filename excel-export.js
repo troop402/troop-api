@@ -755,22 +755,32 @@ export async function buildCarpoolWorkbook(carpoolData, rosterSummary = null, cu
     { width: 18 }, // Cell Phone
     { width: 30 }, // Email
     { width: 30 }, // Email #2
+    { width: 18 }, // Booster Plan
   ];
 
-  scoutSheet.addRow(['Name', 'Home Phone', 'Cell Phone', 'Email', 'Email #2']);
+  scoutSheet.addRow(['Name', 'Home Phone', 'Cell Phone', 'Email', 'Email #2', 'Booster Plan']);
   scoutSheet.getRow(1).eachCell(cell => {
     cell.font = fontHeader11Bold;
     cell.fill = fillHeaderGray;
     cell.border = borderMediumBottom;
   });
 
+  const scoutBoosterByKey = new Map();
+  scouts.forEach((s) => {
+    if (s && s.name && s.boosterStatus) {
+      scoutBoosterByKey.set(normalizeNameKey(s.name), s.boosterStatus);
+    }
+  });
+
   allRosterScouts.forEach(s => {
+    const rawBooster = s.boosterStatus || scoutBoosterByKey.get(normalizeNameKey(s.name)) || '';
     const row = scoutSheet.addRow([
       formatLastFirst(s.name),
       s.homePhone || '',
       s.phone || s.cellPhone || '',
       s.email || '',
       s.email2 || '',
+      formatBoosterStatusLabel(rawBooster),
     ]);
     row.eachCell(cell => {
       cell.font = font11;
@@ -822,6 +832,12 @@ export async function buildCarpoolWorkbook(carpoolData, rosterSummary = null, cu
 // TABULAR CARTESIAN EXCEL EXPORT
 // ============================================================================
 
+export function formatBoosterStatusLabel(status) {
+  if (status === 'needs_booster') return 'Needs Booster';
+  if (status === 'passes_5step') return 'Passes 5-Step Fit';
+  return '';
+}
+
 export const STANDARD_TABULAR_COLUMNS = [
   'trip_leg',
   'adult_name',
@@ -835,6 +851,7 @@ export const STANDARD_TABULAR_COLUMNS = [
   'rider_parent_phone',
   'rider_permission',
   'rider_medical_forms',
+  'rider_booster',
 ];
 
 export const TABULAR_COLUMN_CATALOG = [
@@ -882,6 +899,7 @@ export const TABULAR_COLUMN_CATALOG = [
   { id: 'rider_bsa_id', label: 'BSA ID', category: 'Rider / Passenger', defaultWidth: 14, align: 'center' },
   { id: 'rider_swim_test', label: 'Swim Test', category: 'Rider / Passenger', defaultWidth: 14, align: 'center' },
   { id: 'rider_swim_date', label: 'Swim Date', category: 'Rider / Passenger', defaultWidth: 14, align: 'center' },
+  { id: 'rider_booster', label: 'Booster Plan', category: 'Rider / Passenger', defaultWidth: 18, align: 'center' },
   { id: 'rider_attendance_comment', label: 'Rider Attendance Comment', category: 'Rider / Passenger', defaultWidth: 32, align: 'left' },
   { id: 'rider_allergies', label: 'Allergies', category: 'Rider / Passenger', defaultWidth: 18, align: 'left' },
   { id: 'rider_dietary', label: 'Dietary Restrictions', category: 'Rider / Passenger', defaultWidth: 20, align: 'left' },
@@ -936,6 +954,7 @@ const COLUMN_EXTRACTORS = {
   rider_bsa_id: row => (row.rider ? (row.rider.bsaId || '') : ''),
   rider_swim_test: row => (row.rider ? (row.rider.swimTest || '') : ''),
   rider_swim_date: row => (row.rider ? (row.rider.swimDate || '') : ''),
+  rider_booster: row => (row.rider ? formatBoosterStatusLabel(row.rider.boosterStatus) : ''),
   rider_attendance_comment: row => (row.rider ? (row.rider.comment || '') : ''),
   rider_allergies: row => (row.rider ? (row.rider.allergies || '') : ''),
   rider_dietary: row => (row.rider ? (row.rider.dietary || '') : ''),

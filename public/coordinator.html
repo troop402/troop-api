@@ -3823,6 +3823,9 @@
           ? `<div style="font-size:0.75rem;color:#065f46;background:#ecfdf5;padding:0.2rem 0.4rem;border-radius:3px;margin-top:3px;border:1px solid #a7f3d0;">🚗 Travel note: ${escapeHtml(tp.note)}</div>`
           : '';
 
+        const boosterMetaTxt = s.boosterStatus === 'needs_booster'
+          ? ' • <span style="color:#92400e; font-weight:600;">🪑 Needs Booster</span>'
+          : (s.boosterStatus === 'passes_5step' ? ' • <span style="color:#166534; font-weight:600;">✓ 5-Step Fit</span>' : '');
         return `
           <div class="waitlist-card">
             <div class="waitlist-card-header">
@@ -3832,6 +3835,7 @@
             <div style="font-size:0.75rem; color:var(--text-muted);">
               ${s.patrol ? `Patrol: ${escapeHtml(s.patrol)}` : 'No Patrol'}
               ${s.swimTest ? ` • Swim: ${escapeHtml(s.swimTest)}${s.swimDate ? ` (${escapeHtml(s.swimDate)})` : ''}` : ''}
+              ${boosterMetaTxt}
               ${s.medicalNeeded ? ` • <span style="color:#b45309; font-weight:600;">Needs Med ${escapeHtml(s.medicalNeeded)}</span>` : ''}
             </div>
             ${extraCompHtml}
@@ -6581,6 +6585,7 @@
       'rider_parent_phone',
       'rider_permission',
       'rider_medical_forms',
+      'rider_booster',
     ];
 
     const TABULAR_COLUMNS = [
@@ -6628,6 +6633,7 @@
       { id: 'rider_bsa_id', label: 'BSA ID', category: 'Rider / Passenger' },
       { id: 'rider_swim_test', label: 'Swim Test', category: 'Rider / Passenger' },
       { id: 'rider_swim_date', label: 'Swim Date', category: 'Rider / Passenger' },
+      { id: 'rider_booster', label: 'Booster Plan', category: 'Rider / Passenger' },
       { id: 'rider_attendance_comment', label: 'Rider Attendance Comment', category: 'Rider / Passenger' },
       { id: 'rider_allergies', label: 'Allergies', category: 'Rider / Passenger' },
       { id: 'rider_dietary', label: 'Dietary Restrictions', category: 'Rider / Passenger' },
@@ -7067,6 +7073,8 @@
         if (person.age) detailTokens.push(`Age ${escapeHtml(person.age)}`);
         if (person.grade) detailTokens.push(`Grade ${escapeHtml(person.grade)}`);
         if (person.swimLevel) detailTokens.push(`Swim: ${escapeHtml(person.swimLevel)}`);
+        if (person.boosterStatus === 'needs_booster') detailTokens.push('Booster: Needs Booster');
+        else if (person.boosterStatus === 'passes_5step') detailTokens.push('Booster: Passes 5-Step Fit');
         if (detailTokens.length > 0) {
           bodyHtml += `
             <div class="person-popover-section">

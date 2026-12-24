@@ -191,7 +191,7 @@
         email: sc.parentEmail || sc.email || '',
         venmoHandle: '',
         extra: [
-          sc.boosterStatus === 'needs_booster' ? '🪑 Booster / car seat noted (CA AB 435)' : '',
+          sc.boosterStatus === 'needs_booster' ? '🪑 Booster noted (CA AB 435)' : '',
           sc.parentNames ? `👨‍👩‍👧 Parent: ${sc.parentNames}` : '',
           sc.rideStatus === 'unassigned' ? '⚠️ Needs a ride' : (sc.assignedDriver ? `🚗 With ${sc.assignedDriver}` : ''),
         ].filter(Boolean),
