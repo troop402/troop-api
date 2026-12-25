@@ -4587,15 +4587,20 @@ async function getMemberPhotosMap({ forceRefresh = false } = {}) {
       const sMap = parseMemberPhotosFromHtml(scoutHtml, false);
       const nextByKey = { ...aMap.byKey, ...sMap.byKey };
       const nextByName = { ...aMap.byName, ...sMap.byName };
-      const nowMs = Date.now();
-      cache.memberPhotosByKey = new Map(Object.entries(nextByKey));
-      cache.memberPhotosByName = new Map(Object.entries(nextByName));
-      cache.memberPhotosTimestamp = nowMs;
-      storage.setCache('twh-member-photos', {
-        cachedAt: new Date(nowMs).toISOString(),
-        byKey: nextByKey,
-        byName: nextByName,
-      }).catch(() => {});
+      const totalFound = Object.keys(nextByKey).length + Object.keys(nextByName).length;
+      if (totalFound > 0) {
+        const nowMs = Date.now();
+        cache.memberPhotosByKey = new Map(Object.entries(nextByKey));
+        cache.memberPhotosByName = new Map(Object.entries(nextByName));
+        cache.memberPhotosTimestamp = nowMs;
+        storage.setCache('twh-member-photos', {
+          cachedAt: new Date(nowMs).toISOString(),
+          byKey: nextByKey,
+          byName: nextByName,
+        }).catch(() => {});
+      } else {
+        console.warn('[Member Photos] Scrape returned 0 photos; preserving existing cache and skipping empty persist.');
+      }
     } catch (err) {
       console.warn('[Member Photos] Refresh skipped:', err?.message || err);
     } finally {
@@ -8831,9 +8836,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
     const [profilesDoc, appSettings] = await Promise.all([
       readMemberProfiles().catch(() => ({ members: {} })),
       getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
-      !cache.memberPhotosTimestamp || forceRefresh
-        ? getMemberPhotosMap({ forceRefresh }).catch(() => null)
-        : Promise.resolve(null),
+      getMemberPhotosMap({ forceRefresh }).catch(() => null),
     ]);
 
     const summary = cache.rosterSummary;
@@ -15966,7 +15969,11 @@ async function sendWebPushToUser({ memberId = '', userId = '', title, body, url 
   const errors = [];
   for (const sub of targets) {
     try {
-      await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload, { TTL: 86400 });
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: sub.keys },
+        payload,
+        { TTL: 86400, urgency: 'high' },
+      );
       sent += 1;
     } catch (err) {
       const status = err?.statusCode || err?.status || null;
