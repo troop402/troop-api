@@ -262,6 +262,7 @@
       <button type="button" class="troop-tab-btn" data-tab="roster" role="tab">👥 Roster</button>
       <button type="button" class="troop-tab-btn" data-tab="audit" role="tab">📜 Audit Logs</button>
       <button type="button" class="troop-tab-btn" data-tab="reminders" role="tab">📨 Reminders</button>
+      <button type="button" class="troop-tab-btn" data-tab="notifications" role="tab">🔔 Notifications</button>
       <button type="button" class="troop-tab-btn" data-tab="storage" role="tab">📦 Storage &amp; Sync</button>
     </div>
 
@@ -862,35 +863,6 @@
             </div>
 
             <div class="admin-section-actions">
-            <div class="admin-settings-row" style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid var(--troop-border);">
-              <strong style="font-size:0.9rem;display:block;margin-bottom:0.45rem;">🔔 PWA &amp; Notification Policy</strong>
-              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:0.65rem;">
-                <div>
-                  <label class="troop-label" for="settingNotifAdoptionPreset">Adoption Preset</label>
-                  <select id="settingNotifAdoptionPreset" class="troop-input">
-                    <option value="conservative">Conservative (fewer emails)</option>
-                    <option value="standard">Standard</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="troop-label" for="settingNotifDigestCadence">Digest Cadence</label>
-                  <select id="settingNotifDigestCadence" class="troop-input">
-                    <option value="daily">Daily</option>
-                    <option value="weekly">Weekly</option>
-                    <option value="off">Off</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="troop-label" for="settingNotifNearTermDays">Near-Term Window (Days)</label>
-                  <input type="number" id="settingNotifNearTermDays" class="troop-input" min="1" max="30" value="7">
-                </div>
-                <div>
-                  <label class="troop-label" for="settingNotifPromptCooldownDays">Alerts Prompt Cooldown (Days)</label>
-                  <input type="number" id="settingNotifPromptCooldownDays" class="troop-input" min="0" max="90" value="7">
-                </div>
-              </div>
-            </div>
-            <div style="margin-top:0.85rem;">
               <button type="button" class="troop-btn troop-btn-positive" data-save-section="email">💾 Save Email &amp; SMTP</button>
               <button type="button" class="troop-btn troop-btn-secondary" id="testAdminEmailConnBtn">🔌 Test Email Connection</button>
               <span class="admin-section-status" data-section-status="email" aria-live="polite"></span>
@@ -1053,6 +1025,69 @@
       </div>
     </section>
 
+    <!-- TAB 8: Notification Rules & PWA Policy (Site Admins) -->
+    <section class="admin-tab-panel" id="tab-notifications">
+      <div class="troop-card">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">🔔 Notification Rules &amp; PWA Policy</h2>
+            <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">Configure global digest timing, alerts prompt cooldown, and per-type delivery methods, urgency, and passive compliance footers.</p>
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="troop-btn troop-btn-secondary" id="previewNotifBtn">🔍 Preview Due Alerts</button>
+            <button type="button" class="troop-btn troop-btn-positive" id="saveNotifRulesBtn">💾 Save Notification Rules</button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.75rem;margin-bottom:1.1rem;padding-bottom:1rem;border-bottom:1px solid var(--troop-border);">
+          <div>
+            <label class="troop-label" for="settingNotifAdoptionPreset">Adoption Preset</label>
+            <select id="settingNotifAdoptionPreset" class="troop-input">
+              <option value="conservative">Conservative (fewer emails)</option>
+              <option value="standard">Standard</option>
+            </select>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifDigestCadence">Digest Cadence</label>
+            <select id="settingNotifDigestCadence" class="troop-input">
+              <option value="daily">Daily</option>
+              <option value="weekly">Weekly</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifDigestTime">Digest Time (PT)</label>
+            <input type="time" id="settingNotifDigestTime" class="troop-input" value="05:00">
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifNearTermDays">Near-Term Window (Days)</label>
+            <input type="number" id="settingNotifNearTermDays" class="troop-input" min="1" max="30" value="7">
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifPromptCooldownDays">Alerts Prompt Cooldown (Days)</label>
+            <input type="number" id="settingNotifPromptCooldownDays" class="troop-input" min="0" max="90" value="7">
+          </div>
+        </div>
+        <div id="notifPreviewBox" style="display:none;margin-bottom:1rem;padding:0.75rem 0.9rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.84rem;"></div>
+
+        <div style="overflow-x:auto;">
+          <table class="troop-table" style="width:100%;border-collapse:collapse;font-size:0.86rem;">
+            <thead>
+              <tr style="border-bottom:2px solid var(--troop-border);text-align:left;">
+                <th style="padding:0.55rem 0.5rem;">Notification Type</th>
+                <th style="padding:0.55rem 0.4rem;text-align:center;">Enabled</th>
+                <th style="padding:0.55rem 0.5rem;">Delivery / Granularity</th>
+                <th style="padding:0.55rem 0.4rem;text-align:center;">Urgent</th>
+                <th style="padding:0.55rem 0.4rem;text-align:center;">Compliance Footer</th>
+              </tr>
+            </thead>
+            <tbody id="notifRulesTableBody"></tbody>
+          </table>
+        </div>
+        <div id="notifRulesSaveStatus" style="margin-top:0.75rem;font-size:0.84rem;color:var(--troop-muted);"></div>
+      </div>
+    </section>
+
     <!-- Coordinator/Admin Event Logistics Editor Modal -->
     <div id="adminLogisticsModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:200;align-items:center;justify-content:center;padding:1rem;">
       <div class="troop-card" style="max-width:540px;width:100%;max-height:90vh;overflow-y:auto;">
@@ -1118,7 +1153,7 @@
 
       function applyRoleScoping(isAdmin) {
         consoleIsAdmin = Boolean(isAdmin);
-        ['settings', 'storage'].forEach((tab) => {
+        ['settings', 'storage', 'notifications'].forEach((tab) => {
           document.querySelectorAll(`#adminTabBar [data-tab="${tab}"]`).forEach((b) => { b.style.display = consoleIsAdmin ? '' : 'none'; });
           const panel = document.getElementById(`tab-${tab}`);
           if (panel) panel.style.display = consoleIsAdmin ? '' : 'none';
@@ -1231,7 +1266,7 @@
 
       // Tabs
       function activateAdminTab(target) {
-        if (!consoleIsAdmin && (target === 'settings' || target === 'storage')) target = 'events';
+        if (!consoleIsAdmin && (target === 'settings' || target === 'storage' || target === 'notifications')) target = 'events';
         if (!target || !document.getElementById(`tab-${target}`)) return;
         document.querySelectorAll('#adminTabBar .troop-tab-btn').forEach((b) => {
           b.classList.toggle('active', b.getAttribute('data-tab') === target);
@@ -1240,8 +1275,11 @@
           p.classList.toggle('active', p.id === `tab-${target}`);
         });
         if (target === 'audit') loadAuditLog();
-        if (target === 'settings' && consoleIsAdmin && !overviewData?.appSettings) loadSettings();
-        if (target === 'reminders') loadRemindersPreview();
+        if ((target === 'settings' || target === 'notifications') && consoleIsAdmin && !overviewData?.appSettings) loadSettings();
+        if (target === 'reminders') {
+          loadRemindersPreview();
+          loadUnsubscribedMembers();
+        }
       }
 
       document.querySelectorAll('#adminTabBar .troop-tab-btn').forEach((btn) => {
@@ -1635,8 +1673,10 @@
         setVal('settingClientAutoRefreshMinutes', settings.clientAutoRefreshMinutes ?? 5);
         setVal('settingNotifAdoptionPreset', settings.notifAdoptionPreset || 'conservative');
         setVal('settingNotifDigestCadence', settings.notifDigestCadence || 'daily');
+        setVal('settingNotifDigestTime', settings.notifDigestTime || '05:00');
         setVal('settingNotifNearTermDays', settings.notifNearTermDays ?? 7);
         setVal('settingNotifPromptCooldownDays', settings.notifPromptCooldownDays ?? 7);
+        renderNotifRulesTable(settings.notifTypePolicies || {});
         setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
         setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
         setVal('settingAdultTrainingCacheTtlMinutes', settings.adultTrainingCacheTtlMinutes ?? 120);
@@ -2488,6 +2528,126 @@
           listEl.innerHTML = `<div class="troop-banner danger">Failed to load unsubscribed list: ${esc(err.message || err)}</div>`;
         }
       }
+      const NOTIF_TYPE_META = [
+        { key: 'security', label: 'Security / Login OTP / Setup', desc: 'Mandatory sign-in verification codes (locked on).', locked: true },
+        { key: 'ride_assignment', label: 'Ride assignment confirmation', desc: 'Scout added to a driver vehicle.' },
+        { key: 'rider_moved', label: 'Rider moved / removed / reassigned', desc: 'Changes to an existing carpool assignment.' },
+        { key: 'driver_conflict', label: 'Driver conflict / duplicate claim', desc: 'Alerts for coordinators to resolve.' },
+        { key: 'seat_request', label: 'Open-seat request', desc: 'New request, accepted, or declined.' },
+        { key: 'travel_plan', label: 'Unanswered scout travel plan', desc: 'Scout marked attending without a travel plan.' },
+        { key: 'departure_day', label: 'Departure-day reminder', desc: 'Morning-of heads-up for drivers & riders.' },
+        { key: 'signup_deadline', label: 'Sign-up deadline approaching', desc: '48h / 24h warning before TWH closes sign-up.' },
+        { key: 'carpool_shortfall', label: 'Carpool shortfall (needs drivers)', desc: 'Fewer open seats than attending scouts.' },
+        { key: 'logistics_change', label: 'Logistics changed', desc: 'Time, meeting place, address, or new document.' },
+        { key: 'compliance', label: 'Compliance items', desc: 'BSA, Med Forms, SYT, AB-506, Live Scan.' },
+        { key: 'venmo', label: 'Venmo gas reimbursement', desc: 'Dismissable opt-in prompt for riders.' },
+        { key: 'announcement', label: 'Troop announcements', desc: 'General notices (e.g., CA AB 435).' },
+      ];
+      const NOTIF_MODE_OPTIONS = [
+        ['always_all', 'Always Push + Email'],
+        ['always_email', 'Always Email'],
+        ['push_first', 'Push First (Email fallback)'],
+        ['daily_digest', 'Daily Digest'],
+        ['digest_near', 'Digest Far-Out / Instant Near'],
+        ['digest_only', 'Digest Only'],
+        ['push_only', 'Push Only'],
+        ['banner_only', 'Home Banner Only'],
+        ['footer_and_manual', 'Email Footer & Manual Only'],
+      ];
+
+      function renderNotifRulesTable(policies) {
+        const tbody = document.getElementById('notifRulesTableBody');
+        if (!tbody) return;
+        tbody.innerHTML = NOTIF_TYPE_META.map((meta) => {
+          const raw = policies?.[meta.key];
+          const rule = (raw && typeof raw === 'object')
+            ? raw
+            : { enabled: true, mode: typeof raw === 'string' ? raw : 'digest_only', urgent: false, includeComplianceFooter: false };
+          const dis = meta.locked ? 'disabled' : '';
+          return `
+            <tr data-notif-key="${esc(meta.key)}" style="border-bottom:1px solid var(--troop-border);">
+              <td style="padding:0.55rem 0.5rem;">
+                <div style="font-weight:700;color:var(--troop-text);">${esc(meta.label)}</div>
+                <div style="font-size:0.75rem;color:var(--troop-muted);">${esc(meta.desc)}</div>
+              </td>
+              <td style="padding:0.55rem 0.4rem;text-align:center;">
+                <input type="checkbox" data-nr-enabled ${rule.enabled !== false ? 'checked' : ''} ${dis} aria-label="Enable ${esc(meta.label)}">
+              </td>
+              <td style="padding:0.55rem 0.5rem;min-width:195px;">
+                <select class="troop-input" data-nr-mode ${dis} style="font-size:0.82rem;padding:0.35rem 0.5rem;">
+                  ${NOTIF_MODE_OPTIONS.map(([val, lbl]) => `<option value="${val}" ${rule.mode === val ? 'selected' : ''}>${lbl}</option>`).join('')}
+                </select>
+              </td>
+              <td style="padding:0.55rem 0.4rem;text-align:center;">
+                <input type="checkbox" data-nr-urgent ${rule.urgent ? 'checked' : ''} ${dis} aria-label="Urgent ${esc(meta.label)}">
+              </td>
+              <td style="padding:0.55rem 0.4rem;text-align:center;">
+                <input type="checkbox" data-nr-footer ${rule.includeComplianceFooter ? 'checked' : ''} ${dis} aria-label="Include compliance footer for ${esc(meta.label)}">
+              </td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      document.getElementById('saveNotifRulesBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('saveNotifRulesBtn');
+        const statusEl = document.getElementById('notifRulesSaveStatus');
+        const policies = {};
+        document.querySelectorAll('#notifRulesTableBody tr[data-notif-key]').forEach((tr) => {
+          const key = tr.getAttribute('data-notif-key');
+          policies[key] = {
+            enabled: Boolean(tr.querySelector('[data-nr-enabled]')?.checked),
+            mode: tr.querySelector('[data-nr-mode]')?.value || 'digest_only',
+            urgent: Boolean(tr.querySelector('[data-nr-urgent]')?.checked),
+            includeComplianceFooter: Boolean(tr.querySelector('[data-nr-footer]')?.checked),
+          };
+        });
+        btn.disabled = true;
+        if (statusEl) statusEl.textContent = 'Saving…';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              settings: {
+                notifAdoptionPreset: document.getElementById('settingNotifAdoptionPreset')?.value || 'conservative',
+                notifDigestCadence: document.getElementById('settingNotifDigestCadence')?.value || 'daily',
+                notifDigestTime: document.getElementById('settingNotifDigestTime')?.value || '05:00',
+                notifNearTermDays: Number(document.getElementById('settingNotifNearTermDays')?.value ?? 7),
+                notifPromptCooldownDays: Number(document.getElementById('settingNotifPromptCooldownDays')?.value ?? 7),
+                notifTypePolicies: policies,
+              },
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          if (statusEl) statusEl.textContent = '✓ Saved notification rules.';
+          showAlert('success', 'Saved notification rules.');
+        } catch (err) {
+          if (statusEl) statusEl.textContent = `Save failed: ${err.message || err}`;
+          showAlert('danger', `Save failed: ${esc(err.message || err)}`);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('previewNotifBtn')?.addEventListener('click', async () => {
+        const box = document.getElementById('notifPreviewBox');
+        if (!box) return;
+        box.style.display = 'block';
+        box.textContent = 'Evaluating current due & queued alerts (dry run)…';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/notifications/preview');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          const rows = (data.items || []).map((it) => `<li><strong>${esc(it.eventTitle)}</strong> · <code>${esc(it.type)}</code> (${esc(it.mode)}): ${esc(it.summary)} — <em>${esc(it.timing)}</em></li>`).join('');
+          box.innerHTML = `<div><strong>Dry-run preview</strong> (Digest: <strong>${esc(data.digestTime)} PT</strong> ${esc(data.digestCadence)}, Near-term: ≤${esc(data.nearTermDays)}d, Unsubscribed: ${esc(data.optOutCount)}, Queued digest items: ${esc(data.queuedDigestCount)})</div>`
+            + (rows ? `<ul style="margin:0.45rem 0 0 1.2rem;padding:0;">${rows}</ul>` : '<div style="margin-top:0.35rem;color:var(--troop-muted);">No cached upcoming events currently trigger alerts. Nothing was sent.</div>');
+        } catch (err) {
+          box.innerHTML = `<span style="color:#b91c1c;">Preview failed: ${esc(err.message || err)}</span>`;
+        }
+      });
+
       document.getElementById('refreshUnsubListBtn')?.addEventListener('click', loadUnsubscribedMembers);
       document.getElementById('sendRemindersBtn')?.addEventListener('click', async () => {
         if (!confirm('Send queued due compliance & deadline reminder emails right now? Each notification enforces a 7-day cooldown.')) return;

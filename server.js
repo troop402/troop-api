@@ -593,22 +593,23 @@ const DEFAULT_APP_SETTINGS = {
   notifPromptCooldownDays: 7,
   notifNearTermDays: 7,
   notifDigestCadence: 'daily',
+  notifDigestTime: '05:00',
   notifWeeklyDigestDay: 0,
   notifAdoptionPreset: 'conservative',
   notifTypePolicies: {
-    security: 'always_email',
-    ride_assignment: 'always_all',
-    rider_moved: 'always_all',
-    driver_conflict: 'always_all',
-    seat_request: 'push_first',
-    travel_plan: 'daily_digest',
-    departure_day: 'push_only',
-    signup_deadline: 'push_first',
-    carpool_shortfall: 'digest_near',
-    logistics_change: 'digest_near',
-    compliance: 'footer_and_manual',
-    venmo: 'banner_only',
-    announcement: 'digest_only',
+    security: { enabled: true, mode: 'always_email', urgent: true, includeComplianceFooter: false },
+    ride_assignment: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: true },
+    rider_moved: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: true },
+    driver_conflict: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: false },
+    seat_request: { enabled: true, mode: 'push_first', urgent: true, includeComplianceFooter: true },
+    travel_plan: { enabled: true, mode: 'daily_digest', urgent: false, includeComplianceFooter: true },
+    departure_day: { enabled: true, mode: 'push_only', urgent: true, includeComplianceFooter: false },
+    signup_deadline: { enabled: true, mode: 'push_first', urgent: false, includeComplianceFooter: true },
+    carpool_shortfall: { enabled: true, mode: 'digest_near', urgent: false, includeComplianceFooter: false },
+    logistics_change: { enabled: true, mode: 'digest_near', urgent: false, includeComplianceFooter: false },
+    compliance: { enabled: true, mode: 'footer_and_manual', urgent: false, includeComplianceFooter: false },
+    venmo: { enabled: true, mode: 'banner_only', urgent: false, includeComplianceFooter: false },
+    announcement: { enabled: true, mode: 'digest_only', urgent: false, includeComplianceFooter: false },
   },
 };
 
@@ -948,20 +949,36 @@ function normalizeAppSettings(raw = {}) {
     notifDigestCadence: ['off', 'daily', 'weekly'].includes(String(src.notifDigestCadence || '').toLowerCase())
       ? String(src.notifDigestCadence).toLowerCase()
       : DEFAULT_APP_SETTINGS.notifDigestCadence,
+    notifDigestTime: /^\d{2}:\d{2}$/.test(String(src.notifDigestTime || '').trim())
+      && Number(String(src.notifDigestTime).slice(0, 2)) >= 0
+      && Number(String(src.notifDigestTime).slice(0, 2)) <= 23
+      && Number(String(src.notifDigestTime).slice(3, 5)) >= 0
+      && Number(String(src.notifDigestTime).slice(3, 5)) <= 59
+      ? String(src.notifDigestTime).trim()
+      : DEFAULT_APP_SETTINGS.notifDigestTime,
     notifWeeklyDigestDay: clampIntSetting(src.notifWeeklyDigestDay, DEFAULT_APP_SETTINGS.notifWeeklyDigestDay, 0, 6),
     notifAdoptionPreset: ['conservative', 'standard'].includes(String(src.notifAdoptionPreset || '').toLowerCase())
       ? String(src.notifAdoptionPreset).toLowerCase()
       : DEFAULT_APP_SETTINGS.notifAdoptionPreset,
     notifTypePolicies: (() => {
       const allowedModes = new Set(['always_all', 'always_email', 'push_first', 'daily_digest', 'digest_near', 'digest_only', 'push_only', 'banner_only', 'footer_and_manual']);
-      const base = { ...DEFAULT_APP_SETTINGS.notifTypePolicies };
+      const base = {};
+      for (const [k, def] of Object.entries(DEFAULT_APP_SETTINGS.notifTypePolicies)) {
+        base[k] = { ...def };
+      }
       const raw = src.notifTypePolicies && typeof src.notifTypePolicies === 'object' ? src.notifTypePolicies : {};
       for (const [k, v] of Object.entries(raw)) {
-        if (Object.prototype.hasOwnProperty.call(base, k) && allowedModes.has(String(v))) {
-          base[k] = String(v);
+        if (!Object.prototype.hasOwnProperty.call(base, k)) continue;
+        if (typeof v === 'string' && allowedModes.has(v)) {
+          base[k].mode = v;
+        } else if (v && typeof v === 'object') {
+          if (v.enabled !== undefined) base[k].enabled = Boolean(v.enabled);
+          if (allowedModes.has(String(v.mode || ''))) base[k].mode = String(v.mode);
+          if (v.urgent !== undefined) base[k].urgent = Boolean(v.urgent);
+          if (v.includeComplianceFooter !== undefined) base[k].includeComplianceFooter = Boolean(v.includeComplianceFooter);
         }
       }
-      base.security = 'always_email';
+      base.security = { enabled: true, mode: 'always_email', urgent: true, includeComplianceFooter: false };
       return base;
     })(),
   };
@@ -12689,6 +12706,24 @@ app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
         threadTopic: `${branding.displayName} — ${evTitle}`,
       }).catch(() => null);
     }
+    // Best-effort unified Web Push / policy dispatch to the driver (never blocks request creation)
+    dispatchNotification({
+      type: 'seat_request',
+      recipient: {
+        memberId: driverRoster?.memberId || driverCanonicalKey,
+        twhMemberId: driverRoster?.twhMemberId || '',
+        userId: driverRoster?.userId || '',
+        name: driverName,
+        displayName: driverDisplay,
+        email: '',
+      },
+      title: `Seat Request: ${scoutDisplay}`,
+      body: `${actorDisplay} requested a ${legsLabel} seat for ${evTitle}.`,
+      url: `/driver.html?id=${encodeURIComponent(eventId)}`,
+      tag: `seat-req:${existing.id}`,
+      req,
+      suppressEmail: driverEmails.length > 0,
+    }).catch(() => {});
 
     return res.status(200).json({
       ok: true,
@@ -13007,6 +13042,26 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
         threadKey: `event-${eventId}`,
         threadTopic: `${branding.displayName} — ${evTitle}`,
       }).catch(() => null);
+    }
+    if (action === 'accept' || action === 'decline') {
+      dispatchNotification({
+        type: action === 'accept' ? 'ride_assignment' : 'seat_request',
+        recipient: {
+          memberId: reqObj.requestedByMemberId || '',
+          userId: reqObj.requestedByUserId || '',
+          name: reqObj.requestedByName || '',
+          displayName: reqObj.requestedByName || '',
+          email: '',
+        },
+        title: action === 'accept' ? `Ride Confirmed: ${scoutDisplay}` : `Seat Request Declined: ${scoutDisplay}`,
+        body: action === 'accept'
+          ? `${driverDisplay} accepted ${scoutDisplay} (${legsLabel}) for ${reqResolveEvTitle || `Event #${eventId}`}.`
+          : `${driverDisplay} declined the seat request for ${scoutDisplay} (${legsLabel}).`,
+        url: `/carpool.html?id=${encodeURIComponent(eventId)}`,
+        tag: `seat-req-res:${reqObj.id}`,
+        req,
+        suppressEmail: true,
+      }).catch(() => {});
     }
 
     return res.status(200).json({
@@ -15934,7 +15989,11 @@ async function dispatchNotification({
   suppressEmail = false,
 } = {}) {
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-  const policy = appSettings.notifTypePolicies?.[type] || 'digest_only';
+  const rawRule = appSettings.notifTypePolicies?.[type];
+  const rule = (rawRule && typeof rawRule === 'object')
+    ? rawRule
+    : { enabled: true, mode: typeof rawRule === 'string' ? rawRule : 'digest_only', urgent: false, includeComplianceFooter: false };
+  const policy = rule.mode || 'digest_only';
   const profilesDoc = await readMemberProfiles().catch(() => ({ members: {} }));
   const profile = getMemberProfileEntry(profilesDoc, {
     memberId: recipient.memberId,
@@ -15944,9 +16003,14 @@ async function dispatchNotification({
   });
   const emailOptOut = Boolean(profile?.notificationPrefs?.emailOptOut);
   const isSecurity = type === 'security';
+  const outcome = { type, policy, enabled: Boolean(rule.enabled), urgent: Boolean(rule.urgent), isNearTerm: true, emailOptOut, push: null, email: null, digestQueued: false, sms: { skipped: true, reason: 'Phase 4 SMS adapter stub' } };
+  if (!isSecurity && rule.enabled === false) {
+    return outcome;
+  }
   const nearTermDays = Number(appSettings.notifNearTermDays || 7);
   const evDt = eventStartDate ? (eventStartDate instanceof Date ? eventStartDate : parseEventDate(eventStartDate)) : null;
   const isNearTerm = !evDt || ((evDt.getTime() - Date.now()) / 86400000) <= nearTermDays;
+  outcome.isNearTerm = isNearTerm;
 
   const wantPush = ['always_all', 'push_first', 'push_only'].includes(policy)
     || (policy === 'digest_near' && isNearTerm);
@@ -15955,8 +16019,6 @@ async function dispatchNotification({
   const wantDigest = policy === 'daily_digest'
     || policy === 'digest_only'
     || (policy === 'digest_near' && !isNearTerm);
-
-  const outcome = { type, policy, isNearTerm, emailOptOut, push: null, email: null, digestQueued: false, sms: { skipped: true, reason: 'Phase 4 SMS adapter stub' } };
 
   let pushSucceeded = false;
   if (wantPush && !isTestEnvironment) {
@@ -15967,7 +16029,7 @@ async function dispatchNotification({
       body,
       url,
       tag: tag || `${type}:${recipient.memberId || ''}`,
-      renotify: policy === 'always_all',
+      renotify: Boolean(rule.urgent || policy === 'always_all'),
     }).catch(() => ({ sent: 0, failed: 1, removed: 0, hasSubscription: false }));
     pushSucceeded = Boolean(outcome.push?.sent > 0);
   } else if (wantPush) {
@@ -15978,7 +16040,7 @@ async function dispatchNotification({
   const shouldSendEmail = !suppressEmail && recipient.email && (isSecurity || (!emailOptOut && (wantEmailRaw || emailFallbackNeeded)));
 
   if (shouldSendEmail) {
-    const compFooter = (!isSecurity && compliance) ? buildComplianceFooterForMember(recipient.displayName || recipient.name, compliance) : { text: '', html: '' };
+    const compFooter = (!isSecurity && rule.includeComplianceFooter !== false && compliance) ? buildComplianceFooterForMember(recipient.displayName || recipient.name, compliance) : { text: '', html: '' };
     const unsub = isSecurity
       ? { headers: {}, textFooter: '', htmlFooter: '' }
       : buildUnsubscribeHeadersAndFooter({ memberId: recipient.memberId || '', email: recipient.email, displayName: recipient.displayName || recipient.name || '', req, appSettings });
@@ -16260,6 +16322,78 @@ app.post('/api/admin/notifications/override-optout', requireCoordinatorAuth, asy
     return res.json({ ok: true, memberId, emailOptOut });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to override email preference.' });
+  }
+});
+
+// Dry-run Preview of currently due / queued notifications under current policy (never sends)
+app.get('/api/admin/notifications/preview', requireCoordinatorAuth, async (_req, res) => {
+  try {
+    const [appSettings, digestDoc, profilesDoc] = await Promise.all([
+      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+      storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] })),
+      readMemberProfiles().catch(() => ({ members: {} })),
+    ]);
+    const policies = appSettings.notifTypePolicies || DEFAULT_APP_SETTINGS.notifTypePolicies;
+    const nearTermDays = Number(appSettings.notifNearTermDays || 7);
+    const events = Array.isArray(cache.events) ? cache.events : [];
+    const now = Date.now();
+    const items = [];
+
+    for (const ev of events) {
+      const evDt = parseEventDate(ev.start);
+      if (!evDt) continue;
+      const daysUntil = (evDt.getTime() - now) / 86400000;
+      if (daysUntil < -1 || daysUntil > 45) continue;
+      const evId = String(ev.id);
+      const cached = cache.carpoolByEventId.get(evId)?.data;
+      if (!cached) continue;
+      const isNear = daysUntil <= nearTermDays;
+      const stats = cached.stats || {};
+      if ((stats.unassignedScoutsCount || 0) > 0 && (stats.seatBalance ?? 0) < 0) {
+        const r = policies.carpool_shortfall || {};
+        if (r.enabled !== false) {
+          items.push({
+            type: 'carpool_shortfall',
+            eventId: evId,
+            eventTitle: ev.title || `Event #${evId}`,
+            mode: r.mode || 'digest_near',
+            urgent: Boolean(r.urgent),
+            timing: isNear ? 'Immediate (near-term)' : `Queued for ${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
+            summary: `Shortfall of ${Math.abs(stats.seatBalance)} seat(s) (${stats.unassignedScoutsCount} scout(s) waiting)`,
+          });
+        }
+      }
+      const unanswered = (cached.scouts || []).filter((s) => s.attending !== 'N' && !s.assignedDriverTo && !s.assignedDriverFrom && !s.travelPlan?.answered);
+      if (unanswered.length > 0 && policies.travel_plan?.enabled !== false) {
+        items.push({
+          type: 'travel_plan',
+          eventId: evId,
+          eventTitle: ev.title || `Event #${evId}`,
+          mode: policies.travel_plan?.mode || 'daily_digest',
+          urgent: Boolean(policies.travel_plan?.urgent),
+          timing: `${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
+          summary: `${unanswered.length} attending scout(s) without a travel plan`,
+        });
+      }
+    }
+
+    const queuedDigestItems = Array.isArray(digestDoc?.items) ? digestDoc.items : [];
+    const optOutCount = Object.values(profilesDoc.members || {}).filter((m) => Boolean(m?.notificationPrefs?.emailOptOut)).length;
+
+    return res.json({
+      ok: true,
+      digestTime: appSettings.notifDigestTime || '05:00',
+      digestCadence: appSettings.notifDigestCadence || 'daily',
+      nearTermDays,
+      adoptionPreset: appSettings.notifAdoptionPreset || 'conservative',
+      optOutCount,
+      queuedDigestCount: queuedDigestItems.length,
+      dueCount: items.length,
+      items,
+      queuedDigestItems: queuedDigestItems.slice(-20).reverse(),
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to build notifications preview.' });
   }
 });
 
