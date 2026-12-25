@@ -4065,6 +4065,57 @@ a {
   color: var(--troop-primary-dark);
 }
 
+/* Proactive PWA Install / Enable Alerts Toast & Notifications Page */
+.troop-pwa-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 1rem;
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 24px));
+  z-index: 940;
+  background: #0f172a;
+  color: #f8fafc;
+  border: 1px solid #334155;
+  border-radius: 14px;
+  padding: 0.72rem 0.85rem;
+  box-shadow: 0 14px 34px rgba(15, 23, 42, 0.35);
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  font-size: 0.85rem;
+}
+
+.troop-pwa-toast-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.troop-pwa-toast .troop-btn-ghost {
+  color: #cbd5e1;
+}
+
+.troop-pwa-toast .troop-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.troop-notif-status-card {
+  border-left: 4px solid var(--troop-primary);
+}
+
+.troop-unsub-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+@media print {
+  .troop-pwa-toast {
+    display: none !important;
+  }
+}
+
 .troop-photo-avatar img {
   position: absolute;
   inset: 0;

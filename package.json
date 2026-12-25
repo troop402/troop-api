@@ -19,7 +19,8 @@
     "express": "^4.19.2",
     "got-scraping": "^4.0.5",
     "nodemailer": "^10.6.2",
-    "tough-cookie": "^4.1.4"
+    "tough-cookie": "^4.1.4",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@redocly/cli": "^2.53.3",

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Email Preferences — Troop Data</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--troop-bg); color: var(--troop-text); }
+    .unsub-wrap { max-width: 480px; margin: 4rem auto; padding: 0 1rem; }
+  </style>
+</head>
+<body>
+  <main class="unsub-wrap">
+    <div class="troop-card">
+      <div class="troop-card-body" style="text-align:center;padding:1.5rem;">
+        <div id="unsubIcon" style="font-size:2.4rem;margin-bottom:0.5rem;">✉️</div>
+        <h1 id="unsubTitle" style="margin:0 0 0.5rem;font-size:1.3rem;">Updating email preferences…</h1>
+        <p id="unsubMsg" style="margin:0 0 1.1rem;font-size:0.9rem;color:var(--troop-muted);">Please wait a moment.</p>
+        <div style="display:flex;flex-direction:column;gap:0.55rem;align-items:center;">
+          <button type="button" id="undoBtn" class="troop-btn troop-btn-positive" style="display:none;">↺ Undo — Resubscribe</button>
+          <a href="/" class="troop-btn troop-btn-secondary">Go to Home</a>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script>
+    (function () {
+      const token = new URLSearchParams(window.location.search).get('token') || '';
+      const iconEl = document.getElementById('unsubIcon');
+      const titleEl = document.getElementById('unsubTitle');
+      const msgEl = document.getElementById('unsubMsg');
+      const undoBtn = document.getElementById('undoBtn');
+
+      if (!token) {
+        iconEl.textContent = '⚠️';
+        titleEl.textContent = 'Missing unsubscribe link';
+        msgEl.textContent = 'Open the unsubscribe link directly from your email, or manage alerts inside the app.';
+        return;
+      }
+
+      fetch(`/api/notifications/unsubscribe?token=${encodeURIComponent(token)}`)
+        .then(async (r) => ({ ok: r.ok, data: await r.json().catch(() => ({})) }))
+        .then(({ ok, data }) => {
+          if (!ok) throw new Error(data.error || 'Invalid unsubscribe link.');
+          iconEl.textContent = '✓';
+          titleEl.textContent = 'Unsubscribed';
+          msgEl.textContent = 'You will no longer receive non-security troop emails. Security login codes are still sent if you sign in.';
+          undoBtn.style.display = '';
+        })
+        .catch((err) => {
+          iconEl.textContent = '⚠️';
+          titleEl.textContent = 'Could not update preferences';
+          msgEl.textContent = err.message || 'Please try again.';
+        });
+
+      undoBtn.addEventListener('click', async () => {
+        undoBtn.disabled = true;
+        try {
+          const res = await fetch('/api/notifications/unsubscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token, action: 'resubscribe' }),
+          });
+          if (!res.ok) throw new Error('Could not resubscribe.');
+          iconEl.textContent = '🎉';
+          titleEl.textContent = 'Resubscribed!';
+          msgEl.textContent = 'You are back on troop carpool and event emails.';
+          undoBtn.style.display = 'none';
+        } catch (err) {
+          msgEl.textContent = err.message || 'Failed to resubscribe.';
+          undoBtn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

@@ -304,6 +304,7 @@
               ${demoPill}
             </div>
             ${adminPreviewSectionHtml}
+            <a href="/notifications.html" class="troop-nav-link" style="display:block;color:#0f172a;padding:0.48rem 0.65rem;margin-bottom:0.45rem;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;text-decoration:none;font-size:0.84rem;font-weight:700;">🔔 Alerts &amp; App Setup</a>
             <button type="button" class="troop-logout-btn" id="troopLogoutBtn">Log Out / Switch Account</button>
           </div>
         </div>
@@ -920,6 +921,55 @@
     };
   }
 
+  let deferredInstallPrompt = null;
+  if (typeof window !== 'undefined') {
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      window.dispatchEvent(new CustomEvent('troop-install-available'));
+    });
+  }
+
+  function registerServiceWorkerSafe() {
+    try {
+      if (window.isSecureContext && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+    } catch {}
+  }
+
+  function maybeShowPwaPromptToast() {
+    try {
+      const p = window.location.pathname || '';
+      if (p === '/login' || p === '/login.html' || p === '/notifications.html' || p === '/unsubscribe.html' || p === '/setup') return;
+      if (!window.isSecureContext) return;
+      const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+      if (perm === 'granted') return;
+      const cooldownDays = Number(currentClientConfig?.notifPromptCooldownDays ?? 7);
+      if (cooldownDays > 0) {
+        const dismissedAt = Number(localStorage.getItem('troop_pwa_prompt_dismissed_at') || 0);
+        if (dismissedAt && Date.now() - dismissedAt < cooldownDays * 86400000) return;
+      }
+      if (document.getElementById('troopPwaToast')) return;
+      const toast = document.createElement('div');
+      toast.id = 'troopPwaToast';
+      toast.className = 'troop-pwa-toast';
+      toast.setAttribute('role', 'region');
+      toast.setAttribute('aria-label', 'App alerts setup');
+      toast.innerHTML = `
+        <span aria-hidden="true" style="font-size:1.15rem;">🔔</span>
+        <div class="troop-pwa-toast-text">Get timely carpool alerts on this device.</div>
+        <a href="/notifications.html" class="troop-btn troop-btn-primary troop-btn-xs" style="white-space:nowrap;">Show me how</a>
+        <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="troopPwaToastClose" aria-label="Dismiss">✕</button>
+      `;
+      document.body.appendChild(toast);
+      toast.querySelector('#troopPwaToastClose')?.addEventListener('click', () => {
+        try { localStorage.setItem('troop_pwa_prompt_dismissed_at', String(Date.now())); } catch {}
+        toast.remove();
+      });
+    } catch {}
+  }
+
   global.TroopAuth = {
     ready,
     getUser: () => currentUser,
@@ -932,15 +982,25 @@
     trackSync,
     registerAutoRefresh,
     initInfoTooltips,
+    canPromptInstall: () => Boolean(deferredInstallPrompt),
+    promptInstall: async () => {
+      if (!deferredInstallPrompt) return false;
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice.catch(() => null);
+      deferredInstallPrompt = null;
+      return choice?.outcome === 'accepted';
+    },
   };
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {
       initInfoTooltips();
-      ready();
+      registerServiceWorkerSafe();
+      ready().then((u) => { if (u) maybeShowPwaPromptToast(); });
     });
   } else {
     initInfoTooltips();
-    ready();
+    registerServiceWorkerSafe();
+    ready().then((u) => { if (u) maybeShowPwaPromptToast(); });
   }
 })(window);

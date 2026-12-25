@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import * as webpush from 'web-push';
 import * as cheerio from 'cheerio';
 import { gotScraping } from 'got-scraping';
 import { CookieJar } from 'tough-cookie';
@@ -463,6 +464,7 @@ async function globalPageAuthMiddleware(req, res, next) {
       || p === '/favicon.svg'
       || p === '/apple-touch-icon.png'
       || p === '/manifest.webmanifest'
+      || p === '/sw.js'
       || p.startsWith('/icons/')
       || p.startsWith('/shared/')
     ) {
@@ -496,9 +498,12 @@ async function globalPageAuthMiddleware(req, res, next) {
     if (
       p === '/login'
       || p === '/login.html'
+      || p === '/unsubscribe'
+      || p === '/unsubscribe.html'
       || p === '/api/setup/status'
       || p.startsWith('/api/setup/')
       || p.startsWith('/api/auth/')
+      || p === '/api/notifications/unsubscribe'
     ) {
       return next();
     }
@@ -584,6 +589,27 @@ const DEFAULT_APP_SETTINGS = {
   enablePhoneLogin: false,
   sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
   setupCompletedAt: null,
+  // Notification & PWA Policy Settings
+  notifPromptCooldownDays: 7,
+  notifNearTermDays: 7,
+  notifDigestCadence: 'daily',
+  notifWeeklyDigestDay: 0,
+  notifAdoptionPreset: 'conservative',
+  notifTypePolicies: {
+    security: 'always_email',
+    ride_assignment: 'always_all',
+    rider_moved: 'always_all',
+    driver_conflict: 'always_all',
+    seat_request: 'push_first',
+    travel_plan: 'daily_digest',
+    departure_day: 'push_only',
+    signup_deadline: 'push_first',
+    carpool_shortfall: 'digest_near',
+    logistics_change: 'digest_near',
+    compliance: 'footer_and_manual',
+    venmo: 'banner_only',
+    announcement: 'digest_only',
+  },
 };
 
 let runtimePastEventGraceDays = DEFAULT_APP_SETTINGS.pastEventGraceDays;
@@ -917,6 +943,27 @@ function normalizeAppSettings(raw = {}) {
     enablePhoneLogin: Boolean(src.enablePhoneLogin === true || String(src.enablePhoneLogin).toLowerCase() === 'true'),
     sessionMaxAgeDays: clampIntSetting(src.sessionMaxAgeDays, DEFAULT_APP_SETTINGS.sessionMaxAgeDays, 1, 365),
     setupCompletedAt: src.setupCompletedAt ? String(src.setupCompletedAt).trim().slice(0, 64) : null,
+    notifPromptCooldownDays: clampIntSetting(src.notifPromptCooldownDays, DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 0, 90),
+    notifNearTermDays: clampIntSetting(src.notifNearTermDays, DEFAULT_APP_SETTINGS.notifNearTermDays, 1, 30),
+    notifDigestCadence: ['off', 'daily', 'weekly'].includes(String(src.notifDigestCadence || '').toLowerCase())
+      ? String(src.notifDigestCadence).toLowerCase()
+      : DEFAULT_APP_SETTINGS.notifDigestCadence,
+    notifWeeklyDigestDay: clampIntSetting(src.notifWeeklyDigestDay, DEFAULT_APP_SETTINGS.notifWeeklyDigestDay, 0, 6),
+    notifAdoptionPreset: ['conservative', 'standard'].includes(String(src.notifAdoptionPreset || '').toLowerCase())
+      ? String(src.notifAdoptionPreset).toLowerCase()
+      : DEFAULT_APP_SETTINGS.notifAdoptionPreset,
+    notifTypePolicies: (() => {
+      const allowedModes = new Set(['always_all', 'always_email', 'push_first', 'daily_digest', 'digest_near', 'digest_only', 'push_only', 'banner_only', 'footer_and_manual']);
+      const base = { ...DEFAULT_APP_SETTINGS.notifTypePolicies };
+      const raw = src.notifTypePolicies && typeof src.notifTypePolicies === 'object' ? src.notifTypePolicies : {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (Object.prototype.hasOwnProperty.call(base, k) && allowedModes.has(String(v))) {
+          base[k] = String(v);
+        }
+      }
+      base.security = 'always_email';
+      return base;
+    })(),
   };
 }
 
@@ -3153,6 +3200,7 @@ function getMemberProfileEntry(profilesDoc, memberRef) {
       venmoHandle: '',
       boosterStatus: '',
       dismissedNotifications: {},
+      notificationPrefs: {},
       updatedAt: null,
     };
   }
@@ -3167,6 +3215,9 @@ function getMemberProfileEntry(profilesDoc, memberRef) {
     boosterStatus: ['needs_booster', 'passes_5step'].includes(raw.boosterStatus) ? raw.boosterStatus : '',
     dismissedNotifications: (raw.dismissedNotifications && typeof raw.dismissedNotifications === 'object')
       ? raw.dismissedNotifications
+      : {},
+    notificationPrefs: (raw.notificationPrefs && typeof raw.notificationPrefs === 'object')
+      ? raw.notificationPrefs
       : {},
     updatedAt: raw.updatedAt || null,
   };
@@ -3202,6 +3253,9 @@ async function updateMemberProfileEntry({
   const nextDismissed = (patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object')
     ? { ...prev.dismissedNotifications, ...patch.dismissedNotifications }
     : prev.dismissedNotifications;
+  const nextNotifPrefs = (patch.notificationPrefs && typeof patch.notificationPrefs === 'object')
+    ? { ...(prev.notificationPrefs || {}), ...patch.notificationPrefs }
+    : (prev.notificationPrefs || {});
 
   const consentChanged = nextConsent !== prev.venmoShareConsent;
   const handleChanged = nextHandle !== prev.venmoHandle;
@@ -3210,9 +3264,13 @@ async function updateMemberProfileEntry({
     patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object'
     && Object.keys(patch.dismissedNotifications).some((dk) => prev.dismissedNotifications[dk] !== nextDismissed[dk]),
   );
+  const notifChanged = Boolean(
+    patch.notificationPrefs && typeof patch.notificationPrefs === 'object'
+    && JSON.stringify(prev.notificationPrefs || {}) !== JSON.stringify(nextNotifPrefs),
+  );
 
   const needsMigration = Boolean(existingKey && preferredKey && existingKey !== preferredKey);
-  if (existingKey && !needsMigration && !consentChanged && !handleChanged && !boosterChanged && !dismissedChanged) {
+  if (existingKey && !needsMigration && !consentChanged && !handleChanged && !boosterChanged && !dismissedChanged && !notifChanged) {
     return prev;
   }
 
@@ -3225,6 +3283,7 @@ async function updateMemberProfileEntry({
     venmoHandle: nextHandle,
     boosterStatus: nextBooster,
     dismissedNotifications: nextDismissed,
+    notificationPrefs: nextNotifPrefs,
     updatedAt: nowIso,
     updatedBy: {
       userId: actor?.userId || null,
@@ -8156,6 +8215,8 @@ app.get('/api/auth/me', async (req, res) => {
     branding: getAppBranding(appSettings),
     clientConfig: {
       autoRefreshMinutes: appSettings.clientAutoRefreshMinutes,
+      notifPromptCooldownDays: appSettings.notifPromptCooldownDays,
+      notifAdoptionPreset: appSettings.notifAdoptionPreset,
     },
     user: {
       userId: payload.userId || null,
@@ -15648,6 +15709,560 @@ app.get('/coordinator/:id', (req, res) => {
   return res.redirect(`/coordinator.html?id=${encodeURIComponent(eventId)}`);
 });
 
+app.get('/unsubscribe', (req, res) => {
+  const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+  return res.redirect(302, `/unsubscribe.html${qs}`);
+});
+
+app.get('/notifications', (_req, res) => res.redirect(302, '/notifications.html'));
+
+// ============================================================
+// PWA Web Push (VAPID), Unsubscribe/Resubscribe, Compliance Footer,
+// Notification Audit Log & Unified Policy-Driven Dispatcher
+// ============================================================
+const PUSH_SUBSCRIPTIONS_PATH = 'users/push-subscriptions.json';
+const VAPID_KEYS_PATH = 'config/vapid-keys.json';
+const DIGEST_QUEUE_PATH = 'notifications/digest-queue.json';
+const NOTIF_AUDIT_KEY = 'notifications';
+
+function getUnsubscribeSecret() {
+  return String(getActiveSessionSecret() || 'troop-notif-fallback');
+}
+
+function createUnsubscribeToken({ memberId = '', email = '', displayName = '' } = {}) {
+  const payload = {
+    kind: 'unsub',
+    memberId: String(memberId || '').trim(),
+    email: String(email || '').trim().toLowerCase(),
+    displayName: String(displayName || '').trim().slice(0, 120),
+    iat: Math.floor(Date.now() / 1000),
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getUnsubscribeSecret()).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+function verifyUnsubscribeToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto.createHmac('sha256', getUnsubscribeSecret()).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!parsed || parsed.kind !== 'unsub' || (!parsed.memberId && !parsed.email)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function appendNotificationAudit(entry) {
+  try {
+    await storage.appendAuditEntry(NOTIF_AUDIT_KEY, {
+      eventId: 'notifications',
+      entryType: 'notification_pref',
+      timestamp: new Date().toISOString(),
+      ...entry,
+    });
+  } catch {
+    // Never break user flow on audit write failure
+  }
+}
+
+async function readPushSubscriptions() {
+  try {
+    const data = await storage.readJson(PUSH_SUBSCRIPTIONS_PATH);
+    return (data && typeof data === 'object' && Array.isArray(data.items)) ? data : { items: [], updatedAt: null };
+  } catch {
+    return { items: [], updatedAt: null };
+  }
+}
+
+async function writePushSubscriptions(doc) {
+  const payload = { items: Array.isArray(doc?.items) ? doc.items : [], updatedAt: new Date().toISOString() };
+  await storage.writeJson(PUSH_SUBSCRIPTIONS_PATH, payload);
+  return payload;
+}
+
+function hashPushEndpoint(endpoint) {
+  return crypto.createHash('sha256').update(String(endpoint || '')).digest('hex').slice(0, 24);
+}
+
+let cachedVapidKeys = null;
+async function getOrCreateVapidKeys() {
+  if (cachedVapidKeys && cachedVapidKeys.publicKey && cachedVapidKeys.privateKey) {
+    return cachedVapidKeys;
+  }
+  const envPub = String(process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = String(process.env.VAPID_PRIVATE_KEY || '').trim();
+  if (envPub && envPriv) {
+    cachedVapidKeys = { publicKey: envPub, privateKey: envPriv };
+    return cachedVapidKeys;
+  }
+  try {
+    const saved = await storage.readJson(VAPID_KEYS_PATH);
+    if (saved && saved.publicKey && saved.privateKey) {
+      cachedVapidKeys = { publicKey: saved.publicKey, privateKey: saved.privateKey };
+      return cachedVapidKeys;
+    }
+  } catch {}
+  const generated = webpush.generateVAPIDKeys();
+  cachedVapidKeys = generated;
+  await storage.writeJson(VAPID_KEYS_PATH, { ...generated, createdAt: new Date().toISOString() }).catch(() => {});
+  return generated;
+}
+
+function buildVapidSubject(appSettings) {
+  const coordList = String(appSettings?.coordinatorNotifyEmails || '').split(/[,;\s]+/).find((e) => e.includes('@'));
+  if (coordList) return `mailto:${coordList}`;
+  const pubUrl = String(appSettings?.publicBaseUrl || '').trim();
+  if (/^https:\/\//i.test(pubUrl)) return pubUrl;
+  return 'mailto:admin@troop402.org';
+}
+
+function buildComplianceFooterForMember(displayName, compliance) {
+  if (!compliance || typeof compliance !== 'object') return { text: '', html: '' };
+  const items = [];
+  if (compliance.bsa?.status === 'expired' || compliance.bsa?.status === 'missing') {
+    items.push(`BSA registration ${compliance.bsa.status}${compliance.bsa.expiresAt ? ` (${compliance.bsa.expiresAt})` : ''}`);
+  }
+  if (compliance.medical?.overall === 'expired' || compliance.medical?.overall === 'missing') {
+    items.push(`Medical Forms A/B ${compliance.medical.overall}`);
+  }
+  if (compliance.training?.syt?.status === 'expired' || compliance.training?.syt?.status === 'missing') {
+    items.push(`SYT training ${compliance.training.syt.status}`);
+  }
+  if (compliance.training?.ab506?.status === 'expired' || compliance.training?.ab506?.status === 'missing') {
+    items.push(`CA AB-506 training ${compliance.training.ab506.status}`);
+  }
+  if (compliance.training?.liveScan?.status === 'expired' || compliance.training?.liveScan?.status === 'missing') {
+    items.push(`DOJ Live Scan ${compliance.training.liveScan.status}`);
+  }
+  if (!items.length) return { text: '', html: '' };
+  const label = displayName ? `Items needing attention for ${displayName}:` : 'Items needing attention:';
+  return {
+    text: `\n---\n${label}\n${items.map((x) => `- ${x}`).join('\n')}\n`,
+    html: `<div style="margin-top:16px;padding:10px 12px;border-radius:8px;background:#fffbeb;border:1px solid #fde68a;font-size:13px;color:#92400e;"><strong>${escapeHtml(label)}</strong><ul style="margin:6px 0 0 18px;padding:0;">${items.map((x) => `<li>${escapeHtml(x)}</li>`).join('')}</ul></div>`,
+  };
+}
+
+function buildUnsubscribeHeadersAndFooter({ memberId = '', email = '', displayName = '', req = null, appSettings = DEFAULT_APP_SETTINGS } = {}) {
+  const token = createUnsubscribeToken({ memberId, email, displayName });
+  const baseUrl = getRequestBaseUrl(req, appSettings) || 'https://app.troop402.org';
+  const unsubUrl = `${baseUrl.replace(/\/$/, '')}/unsubscribe.html?token=${encodeURIComponent(token)}`;
+  const oneClickUrl = `${baseUrl.replace(/\/$/, '')}/api/notifications/unsubscribe?token=${encodeURIComponent(token)}`;
+  return {
+    token,
+    unsubscribeUrl: unsubUrl,
+    headers: {
+      'List-Unsubscribe': `<${oneClickUrl}>, <${unsubUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+    textFooter: `\n---\nStop receiving non-security troop emails: ${unsubUrl}\n`,
+    htmlFooter: `<div style="margin-top:16px;padding-top:10px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">To stop receiving non-security troop emails, <a href="${escapeHtml(unsubUrl)}" style="color:#475569;text-decoration:underline;">unsubscribe here</a>. Security login codes will still be sent.</div>`,
+  };
+}
+
+async function sendWebPushToUser({ memberId = '', userId = '', title, body, url = '/', tag = '', renotify = false, resolveTags = [] } = {}) {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const subDoc = await readPushSubscriptions();
+  const targets = subDoc.items.filter((s) => (
+    (memberId && s.memberId && String(s.memberId) === String(memberId))
+    || (userId && s.userId && String(s.userId).toLowerCase() === String(userId).toLowerCase())
+  ));
+  if (!targets.length) return { sent: 0, failed: 0, removed: 0, hasSubscription: false };
+
+  const keys = await getOrCreateVapidKeys();
+  webpush.setVapidDetails(buildVapidSubject(appSettings), keys.publicKey, keys.privateKey);
+  const payload = JSON.stringify({
+    title: String(title || 'Troop Data'),
+    body: String(body || ''),
+    url: String(url || '/'),
+    tag: String(tag || ''),
+    renotify: Boolean(renotify),
+    resolveTags: Array.isArray(resolveTags) ? resolveTags : [],
+    icon: '/icons/icon-192.png',
+    badge: '/icons/favicon-32x32.png',
+    ts: Date.now(),
+  });
+
+  let sent = 0;
+  let failed = 0;
+  const deadIds = new Set();
+  for (const sub of targets) {
+    try {
+      await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload, { TTL: 86400 });
+      sent += 1;
+    } catch (err) {
+      const status = err?.statusCode || err?.status;
+      if (status === 404 || status === 410) {
+        deadIds.add(sub.id);
+      } else {
+        failed += 1;
+      }
+    }
+  }
+  if (deadIds.size > 0) {
+    await writePushSubscriptions({ items: subDoc.items.filter((s) => !deadIds.has(s.id)) });
+  }
+  return { sent, failed, removed: deadIds.size, hasSubscription: true };
+}
+
+async function queueDigestItem(item) {
+  try {
+    const doc = await storage.readJson(DIGEST_QUEUE_PATH).catch(() => null);
+    const items = Array.isArray(doc?.items) ? doc.items : [];
+    items.push({ ...item, queuedAt: new Date().toISOString() });
+    await storage.writeJson(DIGEST_QUEUE_PATH, { items: items.slice(-500), updatedAt: new Date().toISOString() });
+  } catch {}
+}
+
+async function dispatchNotification({
+  type = 'announcement',
+  recipient = {},
+  title = '',
+  body = '',
+  url = '/',
+  tag = '',
+  eventStartDate = null,
+  compliance = null,
+  req = null,
+  suppressEmail = false,
+} = {}) {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const policy = appSettings.notifTypePolicies?.[type] || 'digest_only';
+  const profilesDoc = await readMemberProfiles().catch(() => ({ members: {} }));
+  const profile = getMemberProfileEntry(profilesDoc, {
+    memberId: recipient.memberId,
+    twhMemberId: recipient.twhMemberId,
+    userId: recipient.userId,
+    name: recipient.name,
+  });
+  const emailOptOut = Boolean(profile?.notificationPrefs?.emailOptOut);
+  const isSecurity = type === 'security';
+  const nearTermDays = Number(appSettings.notifNearTermDays || 7);
+  const evDt = eventStartDate ? (eventStartDate instanceof Date ? eventStartDate : parseEventDate(eventStartDate)) : null;
+  const isNearTerm = !evDt || ((evDt.getTime() - Date.now()) / 86400000) <= nearTermDays;
+
+  const wantPush = ['always_all', 'push_first', 'push_only'].includes(policy)
+    || (policy === 'digest_near' && isNearTerm);
+  const wantEmailRaw = ['always_all', 'always_email'].includes(policy)
+    || (policy === 'digest_near' && isNearTerm);
+  const wantDigest = policy === 'daily_digest'
+    || policy === 'digest_only'
+    || (policy === 'digest_near' && !isNearTerm);
+
+  const outcome = { type, policy, isNearTerm, emailOptOut, push: null, email: null, digestQueued: false, sms: { skipped: true, reason: 'Phase 4 SMS adapter stub' } };
+
+  let pushSucceeded = false;
+  if (wantPush && !isTestEnvironment) {
+    outcome.push = await sendWebPushToUser({
+      memberId: recipient.memberId || '',
+      userId: recipient.userId || '',
+      title,
+      body,
+      url,
+      tag: tag || `${type}:${recipient.memberId || ''}`,
+      renotify: policy === 'always_all',
+    }).catch(() => ({ sent: 0, failed: 1, removed: 0, hasSubscription: false }));
+    pushSucceeded = Boolean(outcome.push?.sent > 0);
+  } else if (wantPush) {
+    outcome.push = { sent: 0, skipped: true, reason: 'test' };
+  }
+
+  const emailFallbackNeeded = policy === 'push_first' && !pushSucceeded;
+  const shouldSendEmail = !suppressEmail && recipient.email && (isSecurity || (!emailOptOut && (wantEmailRaw || emailFallbackNeeded)));
+
+  if (shouldSendEmail) {
+    const compFooter = (!isSecurity && compliance) ? buildComplianceFooterForMember(recipient.displayName || recipient.name, compliance) : { text: '', html: '' };
+    const unsub = isSecurity
+      ? { headers: {}, textFooter: '', htmlFooter: '' }
+      : buildUnsubscribeHeadersAndFooter({ memberId: recipient.memberId || '', email: recipient.email, displayName: recipient.displayName || recipient.name || '', req, appSettings });
+    const baseUrl = getRequestBaseUrl(req, appSettings) || 'https://app.troop402.org';
+    const fullLink = /^https?:\/\//i.test(url) ? url : `${baseUrl.replace(/\/$/, '')}${url.startsWith('/') ? '' : '/'}${url}`;
+    outcome.email = await notifier.sendEmail({
+      to: [recipient.email],
+      subject: `[${getAppBranding(appSettings).displayName}] ${title}`,
+      text: `${body}\n\nOpen: ${fullLink}${compFooter.text}${unsub.textFooter}`,
+      html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:540px;"><h2 style="margin:0 0 8px;color:#1e3a8a;">${escapeHtml(title)}</h2><p style="margin:0 0 12px;">${escapeHtml(body)}</p><p style="margin:0 0 12px;"><a href="${escapeHtml(fullLink)}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Open in App</a></p>${compFooter.html}${unsub.htmlFooter}</div>`,
+      headers: unsub.headers,
+    });
+  } else if (wantDigest && !emailOptOut) {
+    await queueDigestItem({ type, memberId: recipient.memberId || '', email: recipient.email || '', title, body, url });
+    outcome.digestQueued = true;
+  }
+
+  return outcome;
+}
+
+// Public 1-click Unsubscribe (GET link / RFC 8058 POST) & immediate Undo
+app.get('/api/notifications/unsubscribe', async (req, res) => {
+  const token = String(req.query.token || '').trim();
+  const payload = verifyUnsubscribeToken(token);
+  if (!payload) {
+    return res.status(400).json({ error: 'Invalid or corrupted unsubscribe link.' });
+  }
+  const targetId = payload.memberId || payload.email;
+  await updateMemberProfileEntry({
+    memberId: targetId,
+    memberName: payload.displayName || '',
+    patch: {
+      notificationPrefs: {
+        emailOptOut: true,
+        emailUnsubscribedAt: new Date().toISOString(),
+        emailUnsubscribedReason: '1-click email link',
+        email: payload.email || null,
+      },
+    },
+    actor: { displayName: payload.displayName || payload.email || targetId },
+  });
+  await appendNotificationAudit({
+    action: 'email_unsubscribe',
+    source: 'email_link',
+    target: { memberId: payload.memberId || null, email: payload.email || null, displayName: payload.displayName || null },
+    summary: `${payload.displayName || payload.email || targetId} unsubscribed from non-security emails via email link`,
+  });
+  return res.json({ ok: true, emailOptOut: true, displayName: payload.displayName || '', email: payload.email || '' });
+});
+
+app.post('/api/notifications/unsubscribe', async (req, res) => {
+  const token = String(req.body?.token || req.query.token || '').trim();
+  const action = String(req.body?.action || 'unsubscribe').toLowerCase() === 'resubscribe' ? 'resubscribe' : 'unsubscribe';
+  const payload = verifyUnsubscribeToken(token);
+  if (!payload) {
+    return res.status(400).json({ error: 'Invalid or corrupted unsubscribe token.' });
+  }
+  const targetId = payload.memberId || payload.email;
+  const optOut = action !== 'resubscribe';
+  await updateMemberProfileEntry({
+    memberId: targetId,
+    memberName: payload.displayName || '',
+    patch: {
+      notificationPrefs: {
+        emailOptOut: optOut,
+        emailUnsubscribedAt: optOut ? new Date().toISOString() : null,
+        emailUnsubscribedReason: optOut ? '1-click unsubscribe (POST)' : null,
+        email: payload.email || null,
+      },
+    },
+    actor: { displayName: payload.displayName || payload.email || targetId },
+  });
+  await appendNotificationAudit({
+    action: optOut ? 'email_unsubscribe' : 'email_resubscribe_undo',
+    source: optOut ? 'rfc8058_one_click' : 'undo_button',
+    target: { memberId: payload.memberId || null, email: payload.email || null, displayName: payload.displayName || null },
+    summary: optOut
+      ? `${payload.displayName || payload.email || targetId} unsubscribed (one-click)`
+      : `${payload.displayName || payload.email || targetId} resubscribed via Undo`,
+  });
+  return res.json({ ok: true, emailOptOut: optOut });
+});
+
+// Self-service notification preferences
+app.get('/api/notifications/preferences', requireUserAuth, async (req, res) => {
+  try {
+    const user = req.user || {};
+    const [profilesDoc, subDoc, appSettings] = await Promise.all([
+      readMemberProfiles().catch(() => ({ members: {} })),
+      readPushSubscriptions(),
+      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+    ]);
+    const memberKey = user.twhMemberId || user.memberId || user.userId || user.name;
+    const profile = getMemberProfileEntry(profilesDoc, {
+      memberId: user.memberId || memberKey,
+      twhMemberId: user.twhMemberId,
+      userId: user.userId,
+      name: user.name,
+    });
+    const np = profile?.notificationPrefs || {};
+    const devices = subDoc.items
+      .filter((s) => (user.userId && String(s.userId || '').toLowerCase() === String(user.userId).toLowerCase()) || (memberKey && String(s.memberId || '') === String(memberKey)))
+      .map((s) => ({ id: s.id, deviceLabel: s.deviceLabel || 'Browser', createdAt: s.createdAt, lastSeenAt: s.lastSeenAt }));
+    return res.json({
+      emailOptOut: Boolean(np.emailOptOut),
+      emailUnsubscribedAt: np.emailUnsubscribedAt || null,
+      emailUnsubscribedReason: np.emailUnsubscribedReason || null,
+      smsConsent: np.smsConsent || { optedIn: false, optedInAt: null, source: null },
+      devices,
+      policy: {
+        promptCooldownDays: appSettings.notifPromptCooldownDays,
+        nearTermDays: appSettings.notifNearTermDays,
+        digestCadence: appSettings.notifDigestCadence,
+        adoptionPreset: appSettings.notifAdoptionPreset,
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load notification preferences.' });
+  }
+});
+
+app.post('/api/notifications/preferences', requireUserAuth, async (req, res) => {
+  try {
+    const user = req.user || {};
+    const memberKey = user.twhMemberId || user.memberId || user.userId || user.name;
+    const emailOptOut = Boolean(req.body?.emailOptOut);
+    await updateMemberProfileEntry({
+      memberId: memberKey,
+      twhMemberId: user.twhMemberId,
+      userId: user.userId,
+      memberName: user.name,
+      patch: {
+        notificationPrefs: {
+          emailOptOut,
+          emailUnsubscribedAt: emailOptOut ? new Date().toISOString() : null,
+          emailUnsubscribedReason: emailOptOut ? 'self-service toggle' : null,
+        },
+      },
+      actor: { userId: user.userId || null, displayName: user.displayName || user.name || 'Member' },
+    });
+    await appendNotificationAudit({
+      action: emailOptOut ? 'email_unsubscribe' : 'email_resubscribe',
+      source: 'self_service',
+      actor: { userId: user.userId || null, displayName: user.displayName || user.name || 'Member' },
+      target: { memberId: memberKey || null, displayName: user.displayName || user.name || null },
+      summary: `${user.displayName || user.name || memberKey} ${emailOptOut ? 'opted out of' : 'opted back into'} non-security emails`,
+    });
+    return res.json({ ok: true, emailOptOut });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to save notification preferences.' });
+  }
+});
+
+// VAPID Web Push endpoints
+app.get('/api/notifications/vapid-public-key', requireUserAuth, async (_req, res) => {
+  try {
+    const keys = await getOrCreateVapidKeys();
+    return res.json({ publicKey: keys.publicKey });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load VAPID public key.' });
+  }
+});
+
+app.post('/api/notifications/push-subscription', requireUserAuth, async (req, res) => {
+  try {
+    const user = req.user || {};
+    const sub = req.body?.subscription || req.body;
+    if (!sub || !sub.endpoint || !sub.keys?.p256dh || !sub.keys?.auth) {
+      return res.status(400).json({ error: 'Valid push subscription object is required.' });
+    }
+    const id = hashPushEndpoint(sub.endpoint);
+    const nowIso = new Date().toISOString();
+    const deviceLabel = String(req.body?.deviceLabel || req.headers['user-agent'] || 'Browser').slice(0, 80);
+    const doc = await readPushSubscriptions();
+    const filtered = doc.items.filter((x) => x.id !== id);
+    filtered.push({
+      id,
+      userId: user.userId || null,
+      memberId: user.twhMemberId || user.memberId || user.userId || null,
+      endpoint: sub.endpoint,
+      keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+      deviceLabel,
+      createdAt: nowIso,
+      lastSeenAt: nowIso,
+    });
+    await writePushSubscriptions({ items: filtered });
+    return res.json({ ok: true, id, deviceCount: filtered.filter((x) => x.userId === (user.userId || null)).length });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to save push subscription.' });
+  }
+});
+
+app.delete('/api/notifications/push-subscription', requireUserAuth, async (req, res) => {
+  try {
+    const endpoint = String(req.body?.endpoint || '').trim();
+    const id = String(req.body?.id || (endpoint ? hashPushEndpoint(endpoint) : '')).trim();
+    if (!id) return res.status(400).json({ error: 'Subscription id or endpoint is required.' });
+    const doc = await readPushSubscriptions();
+    const next = doc.items.filter((x) => x.id !== id);
+    await writePushSubscriptions({ items: next });
+    return res.json({ ok: true, removed: doc.items.length - next.length });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to remove push subscription.' });
+  }
+});
+
+app.post('/api/notifications/test', requireUserAuth, async (req, res) => {
+  try {
+    const user = req.user || {};
+    const result = await sendWebPushToUser({
+      memberId: user.twhMemberId || user.memberId || user.userId || '',
+      userId: user.userId || '',
+      title: '🔔 Troop Data Test Alert',
+      body: 'Push notifications are working on this device!',
+      url: '/notifications.html',
+      tag: 'troop-test-alert',
+      renotify: true,
+    });
+    return res.json({ ok: true, ...result });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to send test alert.' });
+  }
+});
+
+// Coordinator & Site Admin Unsubscribed Members Review + Audited Override
+app.get('/api/admin/notifications/unsubscribed', requireCoordinatorAuth, async (_req, res) => {
+  try {
+    const profilesDoc = await readMemberProfiles().catch(() => ({ members: {} }));
+    const unsubscribed = Object.entries(profilesDoc.members || {})
+      .filter(([, entry]) => Boolean(entry?.notificationPrefs?.emailOptOut))
+      .map(([key, entry]) => ({
+        memberId: key,
+        displayName: entry.displayName || entry.name || key,
+        email: entry.email || null,
+        emailUnsubscribedAt: entry.notificationPrefs?.emailUnsubscribedAt || null,
+        emailUnsubscribedReason: entry.notificationPrefs?.emailUnsubscribedReason || 'unknown',
+      }));
+    let auditEntries = [];
+    try {
+      const raw = await storage.readText(`audit/audit-${NOTIF_AUDIT_KEY}.jsonl`);
+      if (raw) {
+        auditEntries = raw.split(/\r?\n/).filter(Boolean).slice(-50).reverse().map((line) => {
+          try { return JSON.parse(line); } catch { return null; }
+        }).filter(Boolean);
+      }
+    } catch {}
+    return res.json({ ok: true, count: unsubscribed.length, unsubscribed, auditEntries });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to load unsubscribed members.' });
+  }
+});
+
+app.post('/api/admin/notifications/override-optout', requireCoordinatorAuth, async (req, res) => {
+  try {
+    const actor = req.user || {};
+    const memberId = String(req.body?.memberId || '').trim();
+    if (!memberId) return res.status(400).json({ error: 'memberId is required.' });
+    const emailOptOut = Boolean(req.body?.emailOptOut);
+    const note = String(req.body?.note || '').trim().slice(0, 200);
+    await updateMemberProfileEntry({
+      memberId,
+      patch: {
+        notificationPrefs: {
+          emailOptOut,
+          emailUnsubscribedAt: emailOptOut ? new Date().toISOString() : null,
+          emailUnsubscribedReason: emailOptOut ? (note || 'coordinator override') : null,
+        },
+      },
+      actor: { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' },
+    });
+    await appendNotificationAudit({
+      action: emailOptOut ? 'coord_override_optout' : 'coord_override_resubscribe',
+      source: 'admin_panel',
+      actor: { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' },
+      target: { memberId },
+      note: note || null,
+      summary: `${actor.displayName || actor.name || 'Coordinator'} ${emailOptOut ? 'opted out' : 're-enabled emails for'} ${memberId}${note ? ` (${note})` : ''}`,
+    });
+    return res.json({ ok: true, memberId, emailOptOut });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to override email preference.' });
+  }
+});
+
 export {
   app,
   storage,
@@ -15741,6 +16356,12 @@ export {
   applyFamilyAttendanceToEasyFormHtml,
   buildEventMySummary,
   DEFAULT_APP_SETTINGS,
+  normalizeAppSettings,
+  createUnsubscribeToken,
+  verifyUnsubscribeToken,
+  buildComplianceFooterForMember,
+  buildUnsubscribeHeadersAndFooter,
+  dispatchNotification,
   cache,
 };
 

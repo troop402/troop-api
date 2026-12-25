@@ -299,13 +299,16 @@ export function createNotifier(env = process.env, deps = {}) {
     };
   }
 
-  async function sendEmail({ to, subject, text, html, threadKey, threadTopic, replyTo }) {
+  async function sendEmail({ to, subject, text, html, threadKey, threadTopic, replyTo, headers }) {
     const cfg = resolveConfig();
     const recipients = Array.isArray(to) ? to.filter((e) => e && e.includes('@')) : parseEmailList(to);
     const effectiveReplyTo = replyTo !== undefined
       ? dedupeEmailsPreserveOrder(normalizeEmailList(replyTo))
       : cfg.replyToEmails;
     const thread = buildThreadHeaders({ threadKey, threadTopic, from: cfg.from });
+    const extraHeaders = (headers && typeof headers === 'object') ? headers : {};
+    const mergedHeaders = { ...(thread?.headers || {}), ...extraHeaders };
+    const hasMergedHeaders = Object.keys(mergedHeaders).length > 0;
 
     if (suppressLiveInTest) {
       lastDelivery = {
@@ -355,7 +358,7 @@ export function createNotifier(env = process.env, deps = {}) {
             subject,
             text,
             html,
-            ...(thread ? { headers: thread.headers } : {}),
+            ...(hasMergedHeaders ? { headers: mergedHeaders } : {}),
           }),
           signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
         });
@@ -398,7 +401,11 @@ export function createNotifier(env = process.env, deps = {}) {
         ...(thread ? {
           inReplyTo: thread.anchorId,
           references: thread.anchorId,
-          ...(thread.headers['Thread-Topic'] ? { headers: { 'Thread-Topic': thread.headers['Thread-Topic'] } } : {}),
+        } : {}),
+        ...(hasMergedHeaders ? {
+          headers: Object.fromEntries(
+            Object.entries(mergedHeaders).filter(([k]) => k !== 'Message-ID' && k !== 'In-Reply-To' && k !== 'References'),
+          ),
         } : {}),
       });
 
