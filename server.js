@@ -2206,41 +2206,122 @@ async function fetchRosterFromTroopWebHost(config) {
   }
 }
 
-function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, membersByName) {
+function getOrderedNameLookupKeys(rawName) {
+  if (!rawName) return [];
+  const trimmed = String(rawName).trim();
+  if (!trimmed) return [];
+  const out = [];
+  const seen = new Set();
+  const add = (k) => {
+    const clean = String(k || '').trim();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  };
+
+  // 1. Exact raw string
+  add(trimmed.toLowerCase());
+
+  // 2. Quoted nicknames before unquoted legal name (e.g. 'Diaz, Isabel "Izzy"' -> prefer 'Diaz, Izzy')
+  const commaIdx = trimmed.indexOf(',');
+  const firstQ = trimmed.indexOf('"');
+  const lastQ = trimmed.lastIndexOf('"');
+  if (commaIdx !== -1 && firstQ > commaIdx && lastQ > firstQ) {
+    const lastPart = trimmed.slice(0, commaIdx).trim();
+    const lastLower = lastPart.toLowerCase();
+    const nickTokens = trimmed.slice(firstQ + 1, lastQ).split(/["\s]+/).map((t) => t.trim()).filter(Boolean);
+    for (const nt of nickTokens) {
+      add(`${lastLower}, ${nt.toLowerCase()}`);
+      add(normalizeFullName(`${lastPart} ${nt}`));
+      add(normalizeFullName(`${nt} ${lastPart}`));
+    }
+  }
+
+  // 3. Remaining normalized/dictionary variations
+  for (const v of getNameVariations(trimmed)) {
+    add(v);
+  }
+  return out;
+}
+
+function buildRoleAwareNameIndex(membersByName, membersList = null) {
+  const adults = new Map();
+  const scouts = new Map();
+  const all = new Map();
+  const unique = Array.isArray(membersList)
+    ? membersList
+    : (membersByName instanceof Map ? Array.from(new Set(membersByName.values())) : []);
+
+  const put = (m, rawKey) => {
+    const key = String(rawKey || '').trim();
+    if (!key) return;
+    if (m.isAdult !== false && !adults.has(key)) adults.set(key, m);
+    if (m.isAdult !== true && !scouts.has(key)) scouts.set(key, m);
+    if (!all.has(key)) all.set(key, m);
+  };
+
+  // Pass 1: exact canonical roster name
+  for (const m of unique) {
+    if (m?.name) put(m, String(m.name).trim().toLowerCase());
+  }
+  // Pass 2: variations derived from m.name
+  for (const m of unique) {
+    if (!m?.name) continue;
+    for (const v of getNameVariations(m.name)) put(m, v);
+  }
+  // Pass 3: variations derived from legal firstName + lastName
+  for (const m of unique) {
+    if (!m?.firstName || !m?.lastName) continue;
+    for (const v of getNameVariations(`${m.lastName}, ${m.firstName}`)) put(m, v);
+    for (const v of getNameVariations(`${m.firstName} ${m.lastName}`)) put(m, v);
+  }
+
+  return { adults, scouts, all };
+}
+
+function lookupMemberInRoleIndex(roleIndex, rawName, expectedIsAdult = null, fallbackMembersByName = null) {
+  if (!rawName) return null;
+  const keys = getOrderedNameLookupKeys(rawName);
+  const targetMap = expectedIsAdult === true
+    ? roleIndex.adults
+    : (expectedIsAdult === false ? roleIndex.scouts : roleIndex.all);
+
+  for (const k of keys) {
+    if (targetMap.has(k)) return targetMap.get(k);
+  }
+  if (fallbackMembersByName instanceof Map) {
+    for (const k of keys) {
+      if (!fallbackMembersByName.has(k)) continue;
+      const hit = fallbackMembersByName.get(k);
+      if (expectedIsAdult === null || hit?.isAdult == null || Boolean(hit.isAdult) === expectedIsAdult) {
+        return hit;
+      }
+    }
+  }
+  return null;
+}
+
+function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, membersByName, membersList = null) {
   const scoutToParents = new Map();
   const adultToScouts = new Map();
+  const roleIndex = buildRoleAwareNameIndex(membersByName, membersList);
 
   function addLink(scoutName, parentName, relationship, parentPhone = '', parentEmail = '') {
     if (!scoutName || !parentName) return;
     const sVars = getNameVariations(scoutName);
     const aVars = getNameVariations(parentName);
 
-    let sInfo = membersByName?.get(scoutName.toLowerCase()) || null;
-    if (!sInfo && membersByName) {
-      for (const sv of sVars) {
-        if (membersByName.has(sv)) {
-          sInfo = membersByName.get(sv);
-          break;
-        }
-      }
-    }
-
-    let aInfo = membersByName?.get(parentName.toLowerCase()) || null;
-    if (!aInfo && membersByName) {
-      for (const av of aVars) {
-        if (membersByName.has(av)) {
-          aInfo = membersByName.get(av);
-          break;
-        }
-      }
-    }
+    const sInfo = lookupMemberInRoleIndex(roleIndex, scoutName, false, membersByName);
+    const aInfo = lookupMemberInRoleIndex(roleIndex, parentName, true, membersByName);
 
     const pCell = cleanAndDedupePhones(aInfo?.cellPhone || '');
     const pHome = cleanAndDedupePhones(aInfo?.homePhone || '');
     const pWork = cleanAndDedupePhones(aInfo?.workPhone || '');
     const pPhone = cleanAndDedupePhones(aInfo?.phone || pCell || pHome || parentPhone || '');
-    const pEmail = aInfo?.email || parentEmail || '';
-    const pEmail2 = aInfo?.email2 || '';
+    const pEmail = String(aInfo?.email || parentEmail || '').trim();
+    const pEmail2Raw = String(aInfo?.email2 || '').trim();
+    const pEmail2 = (pEmail2Raw && pEmail && pEmail2Raw.toLowerCase() === pEmail.toLowerCase()) ? '' : pEmail2Raw;
 
     // Add to scoutToParents
     for (const sv of sVars) {
@@ -2341,13 +2422,15 @@ function extract10DigitPhones(...values) {
  *  - Menu_Item_ID=45973 (User Permissions Report CSV: User Name, User ID, Role, Role Description)
  *  - Menu_Item_ID=46073 (Task Role Report CSV: Authorized Task, Task Description, Role, Role Description)
  */
-function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersByName) {
+function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersByName, membersList = null) {
   const rolesByTask = new Map();
   const tasksByRole = new Map();
   const usersByUserId = new Map();
   const usersByName = new Map();
+  const usersByRoleName = new Map();
   const usersByPhone = new Map();
   const usersByEmail = new Map();
+  const roleIndex = buildRoleAwareNameIndex(membersByName, membersList);
 
   // 1. Parse 46073 (Task Role Report)
   if (taskRole46073Buffer) {
@@ -2396,30 +2479,34 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
       }
     }
 
+    const builtUserRecords = [];
     for (const [uidKey, entry] of grouped.entries()) {
-      // Link to authoritative roster member via exact name or quoted-nickname variations
-      let member = membersByName?.get(entry.rawName.toLowerCase()) || null;
-      if (!member && membersByName && entry.rawName) {
-        const vars = getNameVariations(entry.rawName);
-        for (const v of vars) {
-          if (membersByName.has(v)) {
-            member = membersByName.get(v);
-            break;
-          }
-        }
-      }
+      // Link to authoritative roster member using role-aware lookup (note: Scouts can hold Site Administrator)
+      const hasAdultRole = entry.roles.some((r) => /^(Adult|Adult Leader|ASM Leader)$/i.test(r));
+      const hasScoutRole = entry.roles.some((r) => /^(Scout|Scout Leader)$/i.test(r));
+      const expectedIsAdult = (hasScoutRole && !hasAdultRole)
+        ? false
+        : (hasAdultRole && !hasScoutRole ? true : null);
+      const member = lookupMemberInRoleIndex(roleIndex, entry.rawName, expectedIsAdult, membersByName);
 
       const canonicalName = member?.name || entry.rawName;
       const isAdult = member
         ? Boolean(member.isAdult)
-        : entry.roles.some((r) => /^(Adult|Adult Leader|ASM Leader|Event Planner|Site Administrator)$/i.test(r));
+        : (hasScoutRole && !hasAdultRole
+          ? false
+          : entry.roles.some((r) => /^(Adult|Adult Leader|ASM Leader|Event Planner|Site Administrator)$/i.test(r)));
       const phones = member
         ? extract10DigitPhones(member.cellPhone, member.homePhone, member.workPhone, member.phone)
         : [];
 
+      const memberEmail = String(member?.email || '').trim();
+      const memberEmail2Raw = String(member?.email2 || '').trim();
+      const memberEmail2 = (memberEmail2Raw && memberEmail && memberEmail2Raw.toLowerCase() === memberEmail.toLowerCase())
+        ? ''
+        : memberEmail2Raw;
       const memberEmails = member
         ? Array.from(new Set(
-          [member.email, member.email2]
+          [memberEmail, memberEmail2]
             .filter(Boolean)
             .flatMap((v) => String(v).split(/[,;\s]+/))
             .map((e) => e.trim().toLowerCase())
@@ -2434,8 +2521,8 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
         displayName: member?.displayName || toDisplayName(canonicalName),
         isAdult,
         roles: entry.roles,
-        email: member?.email || '',
-        email2: member?.email2 || '',
+        email: memberEmail,
+        email2: memberEmail2,
         emails: memberEmails,
         phone: member?.phone || '',
         phones,
@@ -2445,18 +2532,7 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
       };
 
       usersByUserId.set(uidKey, userRecord);
-
-      // Index by canonical name and all variations
-      const nameKeys = new Set([
-        canonicalName.toLowerCase(),
-        ...getNameVariations(canonicalName),
-        ...getNameVariations(entry.rawName),
-      ]);
-      for (const nk of nameKeys) {
-        if (nk && !usersByName.has(nk)) {
-          usersByName.set(nk, userRecord);
-        }
-      }
+      builtUserRecords.push(userRecord);
 
       // Index by normalized 10-digit phone numbers (supporting shared phones)
       for (const num of phones) {
@@ -2476,6 +2552,31 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
         usersByEmail.set(em, list);
       }
     }
+
+    // Pass 1: index canonical name keys first (preserving entry order so primary accounts win)
+    for (const userRecord of builtUserRecords) {
+      const roleKey = userRecord.isAdult ? 'adult' : 'scout';
+      const primaryKeys = new Set([
+        String(userRecord.name || '').toLowerCase(),
+        ...getNameVariations(userRecord.name),
+      ]);
+      for (const nk of primaryKeys) {
+        if (!nk) continue;
+        if (!usersByName.has(nk)) usersByName.set(nk, userRecord);
+        const rnk = `${roleKey}:${nk}`;
+        if (!usersByRoleName.has(rnk)) usersByRoleName.set(rnk, userRecord);
+      }
+    }
+    // Pass 2: index secondary rawUserName variations without shadowing canonical names
+    for (const userRecord of builtUserRecords) {
+      const roleKey = userRecord.isAdult ? 'adult' : 'scout';
+      for (const nk of getNameVariations(userRecord.rawUserName)) {
+        if (!nk) continue;
+        if (!usersByName.has(nk)) usersByName.set(nk, userRecord);
+        const rnk = `${roleKey}:${nk}`;
+        if (!usersByRoleName.has(rnk)) usersByRoleName.set(rnk, userRecord);
+      }
+    }
   }
 
   return {
@@ -2483,6 +2584,7 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
     tasksByRole,
     usersByUserId,
     usersByName,
+    usersByRoleName,
     usersByPhone,
     usersByEmail,
   };
@@ -2534,6 +2636,7 @@ function computeRosterSummary(
 
   let adultsCount = 0;
   let scoutsCount = 0;
+  const members = [];
   const membersByName = new Map();
 
   for (const row of records) {
@@ -2561,8 +2664,9 @@ function computeRosterSummary(
       const rawCell = row['Cell Phone'] || '';
       const rawHome = row['Home Phone'] || '';
       const rawWork = row['Business Phone'] || row['Work Phone'] || '';
-      const rawEmail = row.Email || '';
-      const rawEmail2 = row['Email #2'] || '';
+      const rawEmail = String(row.Email || '').trim();
+      const rawEmail2Raw = String(row['Email #2'] || '').trim();
+      const rawEmail2 = (rawEmail2Raw && rawEmail && rawEmail2Raw.toLowerCase() === rawEmail.toLowerCase()) ? '' : rawEmail2Raw;
       const rawAddress = row.Address || '';
       const rawMailing = row['Mailing Address Line 1'] || '';
       const rawCity = row.City || '';
@@ -2616,29 +2720,50 @@ function computeRosterSummary(
         medicalPartC: row['Medical Part C'] || '',
       };
 
-      membersByName.set(name.toLowerCase(), memberObj);
-      const allVars = new Set([
-        ...getNameVariations(name),
-        ...getNameVariations(`${rawLastName}, ${rawFirstName}`),
-        ...getNameVariations(`${rawFirstName} ${rawLastName}`),
-      ]);
-      for (const v of allVars) {
-        if (!membersByName.has(v)) {
-          membersByName.set(v, memberObj);
-        }
+      members.push(memberObj);
+    }
+  }
+
+  // Populate membersByName in 3 prioritized passes so exact canonical names are never partially overwritten
+  for (const memberObj of members) {
+    const exactKey = memberObj.name.toLowerCase();
+    if (!membersByName.has(exactKey)) {
+      membersByName.set(exactKey, memberObj);
+    }
+  }
+  for (const memberObj of members) {
+    for (const v of getNameVariations(memberObj.name)) {
+      if (!membersByName.has(v)) {
+        membersByName.set(v, memberObj);
+      }
+    }
+  }
+  for (const memberObj of members) {
+    if (!memberObj.firstName || !memberObj.lastName) continue;
+    const legalVars = new Set([
+      ...getNameVariations(`${memberObj.lastName}, ${memberObj.firstName}`),
+      ...getNameVariations(`${memberObj.firstName} ${memberObj.lastName}`),
+    ]);
+    for (const v of legalVars) {
+      if (!membersByName.has(v)) {
+        membersByName.set(v, memberObj);
       }
     }
   }
 
-  const crossRef = computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, membersByName);
-  const security = computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersByName);
+  const crossRef = computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, membersByName, members);
+  const security = computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersByName, members);
 
   const membersById = new Map();
   const membersByUserId = new Map();
-  const uniqueMembers = Array.from(new Set(membersByName.values()));
-  for (const memberObj of uniqueMembers) {
+  for (const memberObj of members) {
     if (!memberObj) continue;
-    const secUser = security?.usersByName?.get(String(memberObj.name || '').toLowerCase()) || null;
+    const roleKey = memberObj.isAdult ? 'adult' : 'scout';
+    const nameLower = String(memberObj.name || '').toLowerCase();
+    const rawSecUser = security?.usersByRoleName?.get(`${roleKey}:${nameLower}`)
+      || security?.usersByName?.get(nameLower)
+      || null;
+    const secUser = (rawSecUser && Boolean(rawSecUser.isAdult) === Boolean(memberObj.isAdult)) ? rawSecUser : null;
     if (secUser?.userId) {
       memberObj.userId = secUser.userId;
       membersByUserId.set(String(secUser.userId).trim().toLowerCase(), memberObj);
@@ -2656,6 +2781,7 @@ function computeRosterSummary(
     totalMembers: scoutsCount + adultsCount,
     scoutsCount,
     adultsCount,
+    members,
     membersByName,
     membersById,
     membersByUserId,
@@ -2750,7 +2876,9 @@ function attachTwhMemberIdsToRosterSummary(summary) {
   if (!(summary.membersById instanceof Map)) summary.membersById = new Map();
   if (!(summary.membersByUserId instanceof Map)) summary.membersByUserId = new Map();
 
-  const uniqueMembers = Array.from(new Set(summary.membersByName.values()));
+  const uniqueMembers = Array.isArray(summary.members)
+    ? summary.members
+    : Array.from(new Set(summary.membersByName.values()));
   for (const memberObj of uniqueMembers) {
     if (!memberObj || !memberObj.name) continue;
     const entry = lookupTwhMemberIdEntry(cache.twhMemberIdMap, memberObj.name, Boolean(memberObj.isAdult));
@@ -2783,7 +2911,7 @@ function attachTwhMemberIdsToRosterSummary(summary) {
 
   const enrichLinkTarget = (item, isAdultTarget) => {
     if (!item || !item.name) return;
-    const m = resolveRosterMemberByIdentity(summary, item.name);
+    const m = resolveRosterMemberByIdentity(summary, item.name, { isAdult: Boolean(isAdultTarget) });
     if (m && Boolean(m.isAdult) === Boolean(isAdultTarget)) {
       if (m.memberId) item.memberId = m.memberId;
       if (m.twhMemberId) item.twhMemberId = m.twhMemberId;
@@ -2804,15 +2932,29 @@ function attachTwhMemberIdsToRosterSummary(summary) {
   return summary;
 }
 
-function resolveRosterMemberByIdentity(rosterSummary, ref) {
+function resolveRosterMemberByIdentity(rosterSummary, ref, { isAdult = null } = {}) {
   if (!rosterSummary || !ref) return null;
   const lookupByName = (candidateName) => {
     const membersByName = rosterSummary.membersByName;
-    if (!(membersByName instanceof Map) || !candidateName) return null;
-    const direct = membersByName.get(String(candidateName).toLowerCase());
-    if (direct) return direct;
-    for (const v of getNameVariations(candidateName)) {
-      if (membersByName.has(v)) return membersByName.get(v);
+    if (!candidateName) return null;
+    const keys = getOrderedNameLookupKeys(candidateName);
+    if (isAdult !== null) {
+      if (membersByName instanceof Map) {
+        for (const k of keys) {
+          if (!membersByName.has(k)) continue;
+          const hit = membersByName.get(k);
+          if (hit && Boolean(hit.isAdult) === Boolean(isAdult)) return hit;
+        }
+      }
+      const uniqueList = Array.isArray(rosterSummary.members)
+        ? rosterSummary.members
+        : (membersByName instanceof Map ? Array.from(new Set(membersByName.values())) : []);
+      const roleIndex = buildRoleAwareNameIndex(membersByName, uniqueList);
+      return lookupMemberInRoleIndex(roleIndex, candidateName, Boolean(isAdult), membersByName);
+    }
+    if (!(membersByName instanceof Map)) return null;
+    for (const k of keys) {
+      if (membersByName.has(k)) return membersByName.get(k);
     }
     return null;
   };
@@ -7083,7 +7225,9 @@ async function fetchEventCarpoolDetails({
       const rosterData = await getRosterData(false);
       rosterSummary = rosterData.summary;
       membersMap = rosterData.summary.membersByName;
-      rosterMembers = Array.from(new Set(rosterData.summary.membersByName.values()));
+      rosterMembers = Array.isArray(rosterData.summary.members)
+        ? rosterData.summary.members
+        : Array.from(new Set(rosterData.summary.membersByName.values()));
       if (rosterData.summary.crossRef) {
         crossRefMaps = rosterData.summary.crossRef;
       }
@@ -8844,9 +8988,11 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
     ]);
 
     const summary = cache.rosterSummary;
-    const uniqueMembers = summary?.membersByName instanceof Map
-      ? Array.from(new Set(summary.membersByName.values()))
-      : [];
+    const uniqueMembers = Array.isArray(summary?.members)
+      ? summary.members
+      : (summary?.membersByName instanceof Map
+        ? Array.from(new Set(summary.membersByName.values()))
+        : []);
     const crossRef = summary?.crossRef || { adultToScouts: new Map(), scoutToParents: new Map() };
     const trainingMap = (canSeeGroupComp && cache.adultTrainingMap instanceof Map) ? cache.adultTrainingMap : new Map();
 
@@ -8924,7 +9070,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
             }
           }
           base.relatedScouts = relScouts.map((sc) => {
-            const scRoster = resolveRosterMemberByIdentity(summary, sc) || sc;
+            const scRoster = resolveRosterMemberByIdentity(summary, sc, { isAdult: false }) || sc;
             return {
               memberId: scRoster.memberId || null,
               twhMemberId: scRoster.twhMemberId || null,
@@ -8946,13 +9092,16 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
             }
           }
           base.parents = rawParents.map((p) => {
-            const pRoster = resolveRosterMemberByIdentity(summary, p) || {};
+            const pRoster = resolveRosterMemberByIdentity(summary, p, { isAdult: true }) || {};
             const pPhotos = resolveMemberPhotoUrls({
               twhMemberId: p.twhMemberId || pRoster.twhMemberId,
               memberId: p.memberId || pRoster.memberId,
               name: p.name,
               isAdult: true,
             });
+            const pEmail = String(p.email || pRoster.email || '').trim();
+            const pEmail2Raw = String(p.email2 || pRoster.email2 || '').trim();
+            const pEmail2 = (pEmail2Raw && pEmail && pEmail2Raw.toLowerCase() === pEmail.toLowerCase()) ? '' : pEmail2Raw;
             return {
               memberId: p.memberId || pRoster.memberId || null,
               twhMemberId: p.twhMemberId || pRoster.twhMemberId || null,
@@ -8962,8 +9111,8 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               cellPhone: p.cellPhone || pRoster.cellPhone || '',
               homePhone: p.homePhone || pRoster.homePhone || '',
               workPhone: p.workPhone || pRoster.workPhone || '',
-              email: p.email || pRoster.email || '',
-              email2: p.email2 || pRoster.email2 || '',
+              email: pEmail,
+              email2: pEmail2,
               photoThumbUrl: pPhotos.photoThumbUrl,
             };
           });
@@ -13430,9 +13579,11 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
     }
 
     const summary = cache.rosterSummary;
-    const uniqueMembers = summary?.membersByName instanceof Map
-      ? Array.from(new Set(summary.membersByName.values()))
-      : [];
+    const uniqueMembers = Array.isArray(summary?.members)
+      ? summary.members
+      : (summary?.membersByName instanceof Map
+        ? Array.from(new Set(summary.membersByName.values()))
+        : []);
     const roleCounts = { admin: 0, coordinator: 0, driver: 0, viewer: 0 };
     let missingPhone = 0;
     let missingEmail = 0;
@@ -13440,7 +13591,12 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
     const missingContactMembers = [];
 
     for (const m of uniqueMembers) {
-      const secUser = summary?.security?.usersByName?.get(String(m.name || '').toLowerCase()) || null;
+      const roleKey = m.isAdult ? 'adult' : 'scout';
+      const nameLower = String(m.name || '').toLowerCase();
+      const rawSecUser = summary?.security?.usersByRoleName?.get(`${roleKey}:${nameLower}`)
+        || summary?.security?.usersByName?.get(nameLower)
+        || null;
+      const secUser = (rawSecUser && Boolean(rawSecUser.isAdult) === Boolean(m.isAdult)) ? rawSecUser : null;
       const caps = secUser
         ? resolveUserCapabilities(secUser, summary?.security)
         : { canView: true, canDrive: false, canCoordinate: false, canAdmin: false };
@@ -13985,9 +14141,11 @@ function buildDueReminders({
   jobsState = { sentKeys: {} },
   nowDate = new Date(),
 } = {}) {
-  const uniqueMembers = rosterSummary?.membersByName instanceof Map
-    ? Array.from(new Set(rosterSummary.membersByName.values()))
-    : [];
+  const uniqueMembers = Array.isArray(rosterSummary?.members)
+    ? rosterSummary.members
+    : (rosterSummary?.membersByName instanceof Map
+      ? Array.from(new Set(rosterSummary.membersByName.values()))
+      : []);
   const crossRef = rosterSummary?.crossRef || { scoutToParents: new Map() };
   const trainingMap = adultTrainingMap instanceof Map ? adultTrainingMap : new Map();
   const sentKeys = (jobsState && jobsState.sentKeys && typeof jobsState.sentKeys === 'object') ? jobsState.sentKeys : {};

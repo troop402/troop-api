@@ -65,13 +65,17 @@ export async function buildCarpoolWorkbook(carpoolData, rosterSummary = null, cu
   let allRosterScouts = [];
   let allRosterAdults = [];
 
-  if (rosterSummary && rosterSummary.membersByName) {
-    for (const [_, m] of rosterSummary.membersByName.entries()) {
-      if (m.isAdult) {
-        allRosterAdults.push(m);
-      } else {
-        allRosterScouts.push(m);
-      }
+  const uniqueRosterMembers = Array.isArray(rosterSummary?.members)
+    ? rosterSummary.members
+    : (rosterSummary?.membersByName instanceof Map
+      ? Array.from(new Set(rosterSummary.membersByName.values()))
+      : []);
+  for (const m of uniqueRosterMembers) {
+    if (!m) continue;
+    if (m.isAdult) {
+      allRosterAdults.push(m);
+    } else {
+      allRosterScouts.push(m);
     }
   }
 
@@ -1042,11 +1046,14 @@ export async function buildTabularWorkbook(
 
   scouts.forEach(s => addScoutToIndex(s));
 
-  if (rosterSummary && rosterSummary.membersByName) {
-    for (const [, m] of rosterSummary.membersByName.entries()) {
-      if (!m.isAdult) {
-        addScoutToIndex(m);
-      }
+  const uniqueRosterMembers = Array.isArray(rosterSummary?.members)
+    ? rosterSummary.members
+    : (rosterSummary?.membersByName instanceof Map
+      ? Array.from(new Set(rosterSummary.membersByName.values()))
+      : []);
+  for (const m of uniqueRosterMembers) {
+    if (m && !m.isAdult) {
+      addScoutToIndex(m);
     }
   }
 

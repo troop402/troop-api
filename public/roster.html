@@ -324,8 +324,12 @@
       const state = {
         user: null,
         roster: null,
+        membersList: [],
+        memberIndexMap: new WeakMap(),
         membersById: new Map(),
         membersByName: new Map(),
+        membersByRoleId: new Map(),
+        membersByRoleName: new Map(),
         typeFilter: 'all',
         patrolFilter: '',
         sortBy: 'first',
@@ -429,17 +433,50 @@
         return d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       }
 
+      function dedupeEmails(list) {
+        const out = [];
+        const seen = new Set();
+        for (const raw of (list || [])) {
+          const clean = String(raw || '').trim();
+          if (!clean) continue;
+          const key = clean.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push(clean);
+        }
+        return out;
+      }
+
       function indexRoster(data) {
         state.roster = data;
+        state.membersList = Array.isArray(data?.members) ? data.members : [];
+        state.memberIndexMap = new WeakMap();
         state.membersById = new Map();
         state.membersByName = new Map();
+        state.membersByRoleId = new Map();
+        state.membersByRoleName = new Map();
         const patrols = new Set();
-        for (const m of (data?.members || [])) {
-          if (m.memberId) state.membersById.set(String(m.memberId), m);
-          if (m.twhMemberId) state.membersById.set(String(m.twhMemberId), m);
-          if (m.name) state.membersByName.set(String(m.name).trim().toLowerCase(), m);
+        state.membersList.forEach((m, i) => {
+          if (!m || typeof m !== 'object') return;
+          state.memberIndexMap.set(m, i);
+          const rk = m.isAdult ? 'adult' : 'scout';
+          if (m.memberId) {
+            const idKey = String(m.memberId);
+            if (!state.membersById.has(idKey)) state.membersById.set(idKey, m);
+            if (!state.membersByRoleId.has(`${rk}:${idKey}`)) state.membersByRoleId.set(`${rk}:${idKey}`, m);
+          }
+          if (m.twhMemberId) {
+            const twhKey = String(m.twhMemberId);
+            if (!state.membersById.has(twhKey)) state.membersById.set(twhKey, m);
+            if (!state.membersByRoleId.has(`${rk}:${twhKey}`)) state.membersByRoleId.set(`${rk}:${twhKey}`, m);
+          }
+          if (m.name) {
+            const nameKey = String(m.name).trim().toLowerCase();
+            if (!state.membersByName.has(nameKey)) state.membersByName.set(nameKey, m);
+            if (!state.membersByRoleName.has(`${rk}:${nameKey}`)) state.membersByRoleName.set(`${rk}:${nameKey}`, m);
+          }
           if (!m.isAdult && m.patrol) patrols.add(String(m.patrol).trim());
-        }
+        });
         const prevPatrol = state.patrolFilter;
         const sortedPatrols = Array.from(patrols).sort((a, b) => a.localeCompare(b));
         patrolSel.innerHTML = '<option value="">All patrols</option>'
@@ -704,11 +741,13 @@
             ? `<div class="roster-badges">${relBadges.join('')}${compHtml}</div>`
             : '';
 
-          return `<article class="troop-roster-card ${isSelected ? 'is-selected' : ''}" data-open-member="${esc(m.memberId || m.name)}">
+          const rawIdx = state.memberIndexMap.get(m);
+          const idxAttr = rawIdx != null ? String(rawIdx) : '';
+          return `<article class="troop-roster-card ${isSelected ? 'is-selected' : ''}" data-open-member="${esc(m.memberId || m.name)}" data-member-idx="${esc(idxAttr)}">
             ${renderAvatar(disp, m.photoThumbUrl)}
             <div class="troop-roster-card-body">
               <div class="roster-card-head">
-                <button type="button" class="roster-name-btn" data-open-member="${esc(m.memberId || m.name)}">
+                <button type="button" class="roster-name-btn" data-open-member="${esc(m.memberId || m.name)}" data-member-idx="${esc(idxAttr)}">
                   <h2 class="troop-roster-name">${esc(disp)}</h2>
                 </button>
                 <span class="troop-pill" style="font-size:0.67rem;">${m.isAdult ? 'Adult' : 'Scout'}</span>
@@ -735,17 +774,26 @@
         gridEl.querySelectorAll('article[data-open-member]').forEach((card) => {
           card.addEventListener('click', (e) => {
             if (e.target.closest('a, input, label')) return;
-            const key = card.getAttribute('data-open-member');
-            const m = findMember(key);
+            const rawIdx = card.getAttribute('data-member-idx');
+            const parsedIdx = rawIdx !== null && rawIdx !== '' ? Number(rawIdx) : NaN;
+            const m = (Number.isInteger(parsedIdx) && parsedIdx >= 0 && state.membersList[parsedIdx])
+              ? state.membersList[parsedIdx]
+              : findMember(card.getAttribute('data-open-member'));
             if (m) openMemberDetail(m);
           });
         });
       }
 
-      function findMember(key) {
+      function findMember(key, expectedRole = '') {
         if (!key) return null;
         const k = String(key).trim();
-        return state.membersById.get(k) || state.membersByName.get(k.toLowerCase()) || null;
+        const kLower = k.toLowerCase();
+        if (expectedRole === 'adult' || expectedRole === 'scout') {
+          const roleHit = state.membersByRoleId.get(`${expectedRole}:${k}`)
+            || state.membersByRoleName.get(`${expectedRole}:${kLower}`);
+          if (roleHit) return roleHit;
+        }
+        return state.membersById.get(k) || state.membersByName.get(kLower) || null;
       }
 
       function renderComplianceDetailHtml(m) {
@@ -800,7 +848,7 @@
 
         const sections = [];
         const phones = extractPhones(m);
-        const emails = [m.email, m.email2].filter(Boolean);
+        const emails = dedupeEmails([m.email, m.email2]);
         if (phones.length || emails.length || m.venmoHandle) {
           const lines = [];
           if (phones.length) lines.push(renderPhoneLinesHtml(phones));
@@ -832,15 +880,14 @@
                 <div style="display:flex;align-items:center;gap:0.55rem;margin-bottom:0.32rem;">
                   ${renderAvatar(pDisp, p.photoThumbUrl, 'sm')}
                   <div style="min-width:0;flex:1 1 auto;">
-                    <button type="button" class="roster-name-btn" data-jump-member="${esc(targetKey)}">
+                    <button type="button" class="roster-name-btn" data-jump-member="${esc(targetKey)}" data-jump-role="adult">
                       <span class="troop-pop-parent-name">${esc(pDisp)}</span>
                     </button>
                     <div class="troop-pop-rel">${esc(p.relationship || 'Parent')}</div>
                   </div>
                 </div>
                 ${renderPhoneLinesHtml(pPhones)}
-                ${p.email ? `<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(p.email)}" class="troop-phone-link">${esc(p.email)}</a></div>` : ''}
-                ${p.email2 ? `<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(p.email2)}" class="troop-phone-link">${esc(p.email2)}</a></div>` : ''}
+                ${dedupeEmails([p.email, p.email2]).map((em) => `<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(em)}" class="troop-phone-link">${esc(em)}</a></div>`).join('')}
               </div>`;
             }).join('')}
           </section>`);
@@ -852,9 +899,10 @@
             <div style="display:flex;flex-direction:column;gap:0.4rem;">
               ${m.relatedScouts.map((sc) => {
                 const scDisp = sc.displayName || sc.name;
+                const scPatrol = formatScoutPatrol(sc.patrol);
                 const targetKey = sc.memberId || sc.name;
-                return `<button type="button" class="roster-rel-btn" data-jump-member="${esc(targetKey)}">
-                  <span>${esc(scDisp)} ${sc.patrol ? `<span class="troop-pop-rel">· ${esc(sc.patrol)}</span>` : ''}</span>
+                return `<button type="button" class="roster-rel-btn" data-jump-member="${esc(targetKey)}" data-jump-role="scout">
+                  <span>${esc(scDisp)} ${scPatrol ? `<span class="troop-pop-rel">· ${esc(scPatrol)}</span>` : ''}</span>
                   <span class="troop-pop-rel">${esc(sc.relationship || 'Scout')} →</span>
                 </button>`;
               }).join('')}
@@ -868,7 +916,7 @@
         detailBody.innerHTML = sections.join('') || '<div class="troop-pop-muted">No additional details available.</div>';
         detailBody.querySelectorAll('[data-jump-member]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            const target = findMember(btn.getAttribute('data-jump-member'));
+            const target = findMember(btn.getAttribute('data-jump-member'), btn.getAttribute('data-jump-role') || '');
             if (target) openMemberDetail(target);
           });
         });
