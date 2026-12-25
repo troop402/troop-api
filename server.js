@@ -2653,7 +2653,7 @@ function computeRosterSummary(
   }
 
   return {
-    totalMembers: records.length,
+    totalMembers: scoutsCount + adultsCount,
     scoutsCount,
     adultsCount,
     membersByName,
