@@ -1035,6 +1035,8 @@
           </div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
             <button type="button" class="troop-btn troop-btn-secondary" id="previewNotifBtn">🔍 Preview Due Alerts</button>
+            <button type="button" class="troop-btn troop-btn-secondary" id="sendTestSelfNotifBtn">🧪 Test to Me</button>
+            <button type="button" class="troop-btn troop-btn-secondary" id="sendEarlyDigestBtn">📨 Send Early Digest</button>
             <button type="button" class="troop-btn troop-btn-positive" id="saveNotifRulesBtn">💾 Save Notification Rules</button>
           </div>
         </div>
@@ -1066,6 +1068,18 @@
           <div>
             <label class="troop-label" for="settingNotifPromptCooldownDays">Alerts Prompt Cooldown (Days)</label>
             <input type="number" id="settingNotifPromptCooldownDays" class="troop-input" min="0" max="90" value="7">
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifRolloutScope">Rollout Audience</label>
+            <select id="settingNotifRolloutScope" class="troop-input">
+              <option value="admins_coordinators">Admins &amp; Coordinators only</option>
+              <option value="allowlist">Allowlist only</option>
+              <option value="all_members">All active members</option>
+            </select>
+          </div>
+          <div style="grid-column:1 / -1;">
+            <label class="troop-label" for="settingNotifRolloutAllowlist">Allowlist (comma-separated emails or member IDs)</label>
+            <input type="text" id="settingNotifRolloutAllowlist" class="troop-input" placeholder="e.g., parent@example.com, adult:123">
           </div>
         </div>
         <div id="notifPreviewBox" style="display:none;margin-bottom:1rem;padding:0.75rem 0.9rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.84rem;"></div>
@@ -1676,6 +1690,8 @@
         setVal('settingNotifDigestTime', settings.notifDigestTime || '05:00');
         setVal('settingNotifNearTermDays', settings.notifNearTermDays ?? 7);
         setVal('settingNotifPromptCooldownDays', settings.notifPromptCooldownDays ?? 7);
+        setVal('settingNotifRolloutScope', settings.notifRolloutScope || 'admins_coordinators');
+        setVal('settingNotifRolloutAllowlist', settings.notifRolloutAllowlist || '');
         renderNotifRulesTable(settings.notifTypePolicies || {});
         setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
         setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
@@ -2615,6 +2631,8 @@
                 notifDigestTime: document.getElementById('settingNotifDigestTime')?.value || '05:00',
                 notifNearTermDays: Number(document.getElementById('settingNotifNearTermDays')?.value ?? 7),
                 notifPromptCooldownDays: Number(document.getElementById('settingNotifPromptCooldownDays')?.value ?? 7),
+                notifRolloutScope: document.getElementById('settingNotifRolloutScope')?.value || 'admins_coordinators',
+                notifRolloutAllowlist: document.getElementById('settingNotifRolloutAllowlist')?.value || '',
                 notifTypePolicies: policies,
               },
             }),
@@ -2645,6 +2663,55 @@
             + (rows ? `<ul style="margin:0.45rem 0 0 1.2rem;padding:0;">${rows}</ul>` : '<div style="margin-top:0.35rem;color:var(--troop-muted);">No cached upcoming events currently trigger alerts. Nothing was sent.</div>');
         } catch (err) {
           box.innerHTML = `<span style="color:#b91c1c;">Preview failed: ${esc(err.message || err)}</span>`;
+        }
+      });
+
+      document.getElementById('sendTestSelfNotifBtn')?.addEventListener('click', async () => {
+        const box = document.getElementById('notifPreviewBox');
+        if (box) { box.style.display = 'block'; box.textContent = 'Sending test notification to you…'; }
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/notifications/trigger', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'test_self' }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          const pushSent = data.outcome?.push?.sent ?? 0;
+          const emailDel = Boolean(data.outcome?.email?.delivered);
+          if (box) box.innerHTML = `✓ Sent test notification to you (Push devices: <strong>${pushSent}</strong>, Email delivered: <strong>${emailDel ? 'Yes' : 'No/Skipped'}</strong>).`;
+        } catch (err) {
+          if (box) box.innerHTML = `<span style="color:#b91c1c;">Test send failed: ${esc(err.message || err)}</span>`;
+        }
+      });
+
+      document.getElementById('sendEarlyDigestBtn')?.addEventListener('click', async () => {
+        const box = document.getElementById('notifPreviewBox');
+        if (box) { box.style.display = 'block'; box.textContent = 'Checking digest queue…'; }
+        try {
+          const prevRes = await window.TroopAuth.apiFetch('/api/admin/notifications/preview');
+          const prev = await prevRes.json().catch(() => ({}));
+          const qCount = Number(prev.queuedDigestCount || 0);
+          if (qCount === 0) {
+            if (box) box.innerHTML = 'ℹ️ Digest queue is currently empty — nothing was sent.';
+            return;
+          }
+          if (!confirm(`Send ${qCount} queued digest item(s) now (early, instead of waiting for ${prev.digestTime || '05:00'} PT) to everyone in the queue?`)) {
+            if (box) box.innerHTML = 'Cancelled — nothing was sent.';
+            return;
+          }
+          const res = await window.TroopAuth.apiFetch('/api/admin/notifications/trigger', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'early_digest' }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          if (box) box.innerHTML = data.sentCount > 0
+            ? `✓ Early digest sent (${data.itemCount || 0} item(s) to ${data.sentCount} recipient(s)).`
+            : `ℹ️ ${esc(data.message || 'Digest queue is currently empty.')}`;
+        } catch (err) {
+          if (box) box.innerHTML = `<span style="color:#b91c1c;">Early digest failed: ${esc(err.message || err)}</span>`;
         }
       });
 

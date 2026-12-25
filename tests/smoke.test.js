@@ -7761,16 +7761,54 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       for (const cls of ['troop-pwa-toast', 'troop-notif-status-card', 'troop-unsub-list']) {
         assert.ok(styleGuide.includes(cls), `style-guide.html must document .${cls}`);
       }
-      assert.ok(fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8').includes("register('/sw.js')"));
+      const authJsSrc = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
+      assert.ok(authJsSrc.includes("register('/sw.js')"));
+      // Both desktop Account popover and mobile drawer must link back to /notifications.html
+      const notifLinkMatches = authJsSrc.match(/href="\/notifications\.html"/g) || [];
+      assert.ok(notifLinkMatches.length >= 2, 'auth.js must link to /notifications.html in both desktop and mobile drawer menus');
+
       const prevRes = await fetch(`${portBase}/api/admin/notifications/preview`, { headers: { Cookie: coordCookie } });
       assert.equal(prevRes.status, 200);
       const prevJson = await prevRes.json();
       assert.equal(prevJson.digestTime, '05:00');
       assert.equal(typeof prevJson.dueCount, 'number');
 
-      assert.ok(fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8').includes('settingNotifPromptCooldownDays'));
-      assert.ok(fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8').includes('settingNotifDigestTime'));
-      assert.ok(fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8').includes('previewNotifBtn'));
+      // Default rollout scope skips non-coordinator recipients on non-security notifications
+      const scopedOut = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:888', email: 'regular@example.com', displayName: 'Regular Parent' },
+        title: 'Ride Confirmed',
+        body: 'Test rollout gate',
+      });
+      assert.equal(scopedOut.skippedRollout, true);
+      assert.equal(scopedOut.email, null);
+      assert.equal(scopedOut.push, null);
+
+      // Admin test_self trigger returns matchedPreviewCount and respects admin/coord check
+      const adminCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'admin1',
+        name: 'Admin, Alex',
+        displayName: 'Alex Admin',
+        email: 'admin@example.com',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+      }))}`;
+      const testSelfRes = await fetch(`${portBase}/api/admin/notifications/trigger`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'test_self' }),
+      });
+      assert.equal(testSelfRes.status, 200);
+      const testSelfJson = await testSelfRes.json();
+      assert.equal(typeof testSelfJson.matchedPreviewCount, 'number');
+
+      const adminHtml = fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8');
+      assert.ok(adminHtml.includes('settingNotifPromptCooldownDays'));
+      assert.ok(adminHtml.includes('settingNotifDigestTime'));
+      assert.ok(adminHtml.includes('settingNotifRolloutScope'));
+      assert.ok(adminHtml.includes('settingNotifRolloutAllowlist'));
+      assert.ok(adminHtml.includes('previewNotifBtn'));
     } finally {
       storage.readJson = origReadJson;
       storage.writeJson = origWriteJson;
