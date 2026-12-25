@@ -7810,9 +7810,47 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       assert.ok(adminHtml.includes('settingNotifRolloutScope'));
       assert.ok(adminHtml.includes('value="admins_only"'));
       assert.ok(adminHtml.includes('settingNotifRolloutAllowlist'));
+      assert.ok(adminHtml.includes('devNotifAudienceBox'));
+      assert.ok(adminHtml.includes('settingDevNotifAllowlist'));
+      assert.ok(adminHtml.includes('settingDevNotifRedirectToOwner'));
       assert.ok(adminHtml.includes('previewNotifBtn'));
 
-      // Admins-only rollout scope blocks coordinator-only recipients and allows admins
+      // Verify GET /api/admin/settings exposes isProduction boolean for dev-only UI visibility
+      const getSettingsRes = await fetch(`${portBase}/api/admin/settings`, { headers: { Cookie: adminCookie } });
+      assert.equal(getSettingsRes.status, 200);
+      const getSettingsJson = await getSettingsRes.json();
+      assert.equal(typeof getSettingsJson.isProduction, 'boolean');
+      assert.equal(getSettingsJson.settings.devNotifAllowlist, '');
+      assert.equal(getSettingsJson.settings.devNotifRedirectToOwner, false);
+
+      // Dev Tester Allowlist overrides prod all_members while in non-production
+      const devCfgRes = await fetch(`${portBase}/api/admin/settings`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifRolloutScope: 'all_members', devNotifAllowlist: 'tester@example.com' }),
+      });
+      assert.equal(devCfgRes.status, 200);
+      const nonTester = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:891', email: 'family@example.com', displayName: 'Real Family' },
+        title: 'Test',
+        body: 'Should skip non-tester in dev even with all_members',
+      });
+      assert.equal(nonTester.skippedRollout, true);
+      const testerAllowed = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:892', email: 'tester@example.com', displayName: 'Dev Tester' },
+        title: 'Test',
+        body: 'Should allow tester in dev',
+      });
+      assert.equal(testerAllowed.skippedRollout, false);
+
+      // Reset devNotifAllowlist and verify admins_only blocks coordinator-only recipients and allows admins
+      await fetch(`${portBase}/api/admin/settings`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifRolloutScope: 'admins_only', devNotifAllowlist: '' }),
+      });
       const prevSettings = await fetch(`${portBase}/api/admin/settings`, {
         method: 'POST',
         headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },

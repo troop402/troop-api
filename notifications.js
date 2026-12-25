@@ -301,7 +301,10 @@ export function createNotifier(env = process.env, deps = {}) {
 
   async function sendEmail({ to, subject, text, html, threadKey, threadTopic, replyTo, headers }) {
     const cfg = resolveConfig();
-    const recipients = Array.isArray(to) ? to.filter((e) => e && e.includes('@')) : parseEmailList(to);
+    let recipients = Array.isArray(to) ? to.filter((e) => e && e.includes('@')) : parseEmailList(to);
+    let effectiveSubject = subject;
+    let effectiveText = text;
+    let effectiveHtml = html;
     const effectiveReplyTo = replyTo !== undefined
       ? dedupeEmailsPreserveOrder(normalizeEmailList(replyTo))
       : cfg.replyToEmails;
@@ -309,6 +312,33 @@ export function createNotifier(env = process.env, deps = {}) {
     const extraHeaders = (headers && typeof headers === 'object') ? headers : {};
     const mergedHeaders = { ...(thread?.headers || {}), ...extraHeaders };
     const hasMergedHeaders = Object.keys(mergedHeaders).length > 0;
+
+    if (typeof deps.filterEmailPayload === 'function' && recipients.length > 0) {
+      const filtered = deps.filterEmailPayload({
+        to: recipients,
+        subject: effectiveSubject,
+        text: effectiveText,
+        html: effectiveHtml,
+        threadKey,
+        headers: mergedHeaders,
+      });
+      if (filtered && typeof filtered === 'object') {
+        if (filtered.skip) {
+          lastDelivery = {
+            at: new Date().toISOString(),
+            provider: cfg.provider,
+            delivered: false,
+            recipients: [],
+            skippedReason: filtered.reason || 'Filtered by notification audience guardrail.',
+          };
+          return lastDelivery;
+        }
+        if (Array.isArray(filtered.to)) recipients = filtered.to;
+        if (typeof filtered.subject === 'string') effectiveSubject = filtered.subject;
+        if (typeof filtered.text === 'string') effectiveText = filtered.text;
+        if (typeof filtered.html === 'string') effectiveHtml = filtered.html;
+      }
+    }
 
     if (suppressLiveInTest) {
       lastDelivery = {
@@ -355,9 +385,9 @@ export function createNotifier(env = process.env, deps = {}) {
             from: cfg.from,
             to: recipients,
             ...(effectiveReplyTo.length ? { reply_to: effectiveReplyTo } : {}),
-            subject,
-            text,
-            html,
+            subject: effectiveSubject,
+            text: effectiveText,
+            html: effectiveHtml,
             ...(hasMergedHeaders ? { headers: mergedHeaders } : {}),
           }),
           signal: AbortSignal.timeout(RESEND_TIMEOUT_MS),
@@ -395,9 +425,9 @@ export function createNotifier(env = process.env, deps = {}) {
         from: cfg.from,
         to: recipients.join(', '),
         ...(effectiveReplyTo.length ? { replyTo: effectiveReplyTo } : {}),
-        subject,
-        text,
-        html,
+        subject: effectiveSubject,
+        text: effectiveText,
+        html: effectiveHtml,
         ...(thread ? {
           inReplyTo: thread.anchorId,
           references: thread.anchorId,
