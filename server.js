@@ -81,6 +81,7 @@ const storage = createStorage({
 const secretsVault = createSecretsVault(storage, process.env);
 const notifier = createNotifier(process.env, {
   resolveEnvSecret: (_varName, rawVal) => inspectEncryptedEnvVar(rawVal, getRawMasterKey(process.env), { strict: true }),
+  filterEmailPayload: (payload) => applyDevEmailGuard(payload),
 });
 
 function getDocsBaseUrl() {
@@ -598,6 +599,8 @@ const DEFAULT_APP_SETTINGS = {
   notifAdoptionPreset: 'conservative',
   notifRolloutScope: 'admins_coordinators',
   notifRolloutAllowlist: '',
+  devNotifAllowlist: '',
+  devNotifRedirectToOwner: false,
   notifTypePolicies: {
     security: { enabled: true, mode: 'always_email', urgent: true, includeComplianceFooter: false },
     ride_assignment: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: true },
@@ -966,6 +969,10 @@ function normalizeAppSettings(raw = {}) {
       ? String(src.notifRolloutScope).toLowerCase()
       : DEFAULT_APP_SETTINGS.notifRolloutScope,
     notifRolloutAllowlist: String(src.notifRolloutAllowlist ?? DEFAULT_APP_SETTINGS.notifRolloutAllowlist).trim().slice(0, 1000),
+    devNotifAllowlist: String(src.devNotifAllowlist ?? DEFAULT_APP_SETTINGS.devNotifAllowlist).trim().slice(0, 1000),
+    devNotifRedirectToOwner: src.devNotifRedirectToOwner === undefined
+      ? DEFAULT_APP_SETTINGS.devNotifRedirectToOwner
+      : Boolean(src.devNotifRedirectToOwner),
     notifTypePolicies: (() => {
       const allowedModes = new Set(['always_all', 'always_email', 'push_first', 'daily_digest', 'digest_near', 'digest_only', 'push_only', 'banner_only', 'footer_and_manual']);
       const base = {};
@@ -13566,6 +13573,7 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
     };
 
     if (isSiteAdmin) {
+      payload.isProduction = isProductionRuntime();
       payload.storage = storage.getStatus();
       payload.hostEnvSummary = buildHostEnvSummary();
       payload.secretsStatus = secretsStatus;
@@ -13713,6 +13721,7 @@ app.get('/api/admin/settings', requireAdminAuth, async (req, res) => {
     return res.json({
       settings,
       defaults: DEFAULT_APP_SETTINGS,
+      isProduction: isProductionRuntime(),
       storage: storage.getStatus(),
       docsBaseUrl: getDocsBaseUrl(),
       hostEnvSummary: buildHostEnvSummary(),
@@ -15993,17 +16002,67 @@ async function queueDigestItem(item) {
   } catch {}
 }
 
+function parseNotifAllowlistEntries(raw) {
+  return String(raw || '')
+    .split(/[,;\s\n]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+function applyDevEmailGuard({ to, subject, text, html, threadKey }) {
+  if (isProductionRuntime()) return null;
+  if (threadKey === 'otp') return null; // Never break sign-in OTP codes in dev
+  const settings = cachedAppSettings || DEFAULT_APP_SETTINGS;
+  const allowEntries = parseNotifAllowlistEntries(settings.devNotifAllowlist);
+  const ownerEmail = getOwnerEmail();
+  const allowedSet = new Set(allowEntries.length ? allowEntries : (ownerEmail ? [ownerEmail] : []));
+
+  const allowedTo = [];
+  const blockedTo = [];
+  for (const addr of to) {
+    const norm = String(addr || '').trim().toLowerCase();
+    if (norm && allowedSet.has(norm)) allowedTo.push(addr);
+    else if (norm) blockedTo.push(addr);
+  }
+  if (blockedTo.length === 0) return null;
+
+  if (settings.devNotifRedirectToOwner && ownerEmail) {
+    const mergedTo = Array.from(new Set([...allowedTo, ownerEmail]));
+    const note = `Originally addressed to: ${blockedTo.join(', ')}`;
+    return {
+      to: mergedTo,
+      subject: String(subject || '').startsWith('[DEV]') ? subject : `[DEV] ${subject || ''}`,
+      text: `[DEV REDIRECT — ${note}]\n\n${text || ''}`,
+      html: `<div style="margin-bottom:12px;padding:8px 10px;border-radius:6px;background:#fef3c7;border:1px solid #fcd34d;font-size:12px;color:#92400e;"><strong>DEV REDIRECT:</strong> ${escapeHtml(note)}</div>${html || ''}`,
+    };
+  }
+  if (allowedTo.length === 0) {
+    return { skip: true, reason: `Dev audience guardrail skipped ${blockedTo.join(', ')} (not on Dev Tester Allowlist).` };
+  }
+  return { to: allowedTo };
+}
+
 function isRecipientInRolloutScope(recipient, appSettings) {
-  const scope = appSettings?.notifRolloutScope || 'admins_coordinators';
-  if (scope === 'all_members') return true;
   const email = String(recipient?.email || '').trim().toLowerCase();
   const memberId = String(recipient?.memberId || recipient?.twhMemberId || '').trim().toLowerCase();
   const userId = String(recipient?.userId || '').trim().toLowerCase();
+
+  // In non-production environments, enforce the dedicated Dev Tester Allowlist
+  // (never risk hitting all_members even if prod settings are copied/synced).
+  if (!isProductionRuntime()) {
+    const devEntries = parseNotifAllowlistEntries(appSettings?.devNotifAllowlist);
+    if (devEntries.length > 0) {
+      return devEntries.some((e) => (email && e === email) || (memberId && e === memberId) || (userId && e === userId));
+    }
+    if (recipient?.isAdmin) return true;
+    const ownerEmail = getOwnerEmail();
+    return Boolean(ownerEmail && email && email === ownerEmail);
+  }
+
+  const scope = appSettings?.notifRolloutScope || 'admins_coordinators';
+  if (scope === 'all_members') return true;
   if (scope === 'allowlist') {
-    const entries = String(appSettings?.notifRolloutAllowlist || '')
-      .split(/[,;\s\n]+/)
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
+    const entries = parseNotifAllowlistEntries(appSettings?.notifRolloutAllowlist);
     return entries.some((e) => (email && e === email) || (memberId && e === memberId) || (userId && e === userId));
   }
   if (scope === 'admins_only') {

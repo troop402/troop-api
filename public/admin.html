@@ -1082,6 +1082,16 @@
             <label class="troop-label" for="settingNotifRolloutAllowlist">Allowlist (comma-separated emails or member IDs)</label>
             <input type="text" id="settingNotifRolloutAllowlist" class="troop-input" placeholder="e.g., parent@example.com, adult:123">
           </div>
+          <div id="devNotifAudienceBox" style="display:none;grid-column:1 / -1;padding:0.75rem 0.9rem;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;">
+            <div style="font-weight:800;font-size:0.86rem;color:#92400e;margin-bottom:0.35rem;">🧪 Dev Environment Only — Tester Audience Guardrail</div>
+            <div style="font-size:0.78rem;color:#78350f;margin-bottom:0.55rem;">While running in dev, this list overrides the prod Rollout Audience above so dev never sends duplicates to real families (if empty, only Owner / Admins receive alerts). Ignored in production.</div>
+            <label class="troop-label" for="settingDevNotifAllowlist">Dev Tester Allowlist (comma-separated emails or member IDs)</label>
+            <input type="text" id="settingDevNotifAllowlist" class="troop-input" placeholder="e.g., you@example.com, tester@example.com" style="margin-bottom:0.55rem;">
+            <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.82rem;color:#78350f;cursor:pointer;">
+              <input type="checkbox" id="settingDevNotifRedirectToOwner">
+              <span>Redirect non-tester emails to Owner inbox with <code>[DEV]</code> prefix instead of skipping</span>
+            </label>
+          </div>
         </div>
         <div id="notifPreviewBox" style="display:none;margin-bottom:1rem;padding:0.75rem 0.9rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.84rem;"></div>
 
@@ -1475,7 +1485,7 @@
           updateDocsLinks(data.docsBaseUrl);
           renderHostEnvSummary(data.hostEnvSummary, data.docsBaseUrl);
           if (data.appSettings) {
-            populateSettingsForm(data.appSettings, data.secretsStatus, nf);
+            populateSettingsForm(data.appSettings, data.secretsStatus, nf, data.isProduction);
             populateBrandingFields(data.appSettings);
           }
         }
@@ -1611,7 +1621,7 @@
         else el.textContent = defaultLabel;
       }
 
-      function populateSettingsForm(settings = {}, secretsStatus = null, emailStatus = null) {
+      function populateSettingsForm(settings = {}, secretsStatus = null, emailStatus = null, isProduction = undefined) {
         const setVal = (id, val) => {
           const el = document.getElementById(id);
           if (el && val !== undefined && val !== null) el.value = String(val);
@@ -1693,6 +1703,11 @@
         setVal('settingNotifPromptCooldownDays', settings.notifPromptCooldownDays ?? 7);
         setVal('settingNotifRolloutScope', settings.notifRolloutScope || 'admins_coordinators');
         setVal('settingNotifRolloutAllowlist', settings.notifRolloutAllowlist || '');
+        setVal('settingDevNotifAllowlist', settings.devNotifAllowlist || '');
+        const devRedirEl = document.getElementById('settingDevNotifRedirectToOwner');
+        if (devRedirEl) devRedirEl.checked = Boolean(settings.devNotifRedirectToOwner);
+        const devBoxEl = document.getElementById('devNotifAudienceBox');
+        if (devBoxEl && isProduction !== undefined) devBoxEl.style.display = isProduction === false ? 'block' : 'none';
         renderNotifRulesTable(settings.notifTypePolicies || {});
         setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
         setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
@@ -1871,7 +1886,7 @@
             renderHostEnvSummary(data.hostEnvSummary, data.docsBaseUrl);
           }
           if (data?.settings) {
-            populateSettingsForm(data.settings, data.secretsStatus, data.emailStatus);
+            populateSettingsForm(data.settings, data.secretsStatus, data.emailStatus, data.isProduction);
             populateBrandingFields(data.settings);
           }
         } catch {}
@@ -2385,7 +2400,7 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           clearSectionSecretInputs(payloadSpec.secretMap);
-          if (data.settings) populateSettingsForm(data.settings, data.secretsStatus, data.emailStatus);
+          if (data.settings) populateSettingsForm(data.settings, data.secretsStatus, data.emailStatus, data.isProduction);
           if (statusEl) {
             statusEl.className = 'admin-section-status ok';
             statusEl.textContent = '✓ Saved and applied immediately.';
@@ -2634,6 +2649,8 @@
                 notifPromptCooldownDays: Number(document.getElementById('settingNotifPromptCooldownDays')?.value ?? 7),
                 notifRolloutScope: document.getElementById('settingNotifRolloutScope')?.value || 'admins_coordinators',
                 notifRolloutAllowlist: document.getElementById('settingNotifRolloutAllowlist')?.value || '',
+                devNotifAllowlist: document.getElementById('settingDevNotifAllowlist')?.value || '',
+                devNotifRedirectToOwner: Boolean(document.getElementById('settingDevNotifRedirectToOwner')?.checked),
                 notifTypePolicies: policies,
               },
             }),
