@@ -246,11 +246,27 @@
           }
           const reg = await navigator.serviceWorker.ready;
           const keyRes = await window.TroopAuth.apiFetch('/api/notifications/vapid-public-key');
+          if (!keyRes.ok) throw new Error(`Could not load push key (HTTP ${keyRes.status}).`);
           const { publicKey } = await keyRes.json();
-          const sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(publicKey),
-          });
+          const appKeyBytes = urlBase64ToUint8Array(publicKey);
+          let sub;
+          try {
+            sub = await reg.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: appKeyBytes,
+            });
+          } catch (subErr) {
+            if (subErr && subErr.name === 'InvalidStateError') {
+              const oldSub = await reg.pushManager.getSubscription();
+              if (oldSub) await oldSub.unsubscribe().catch(() => {});
+              sub = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: appKeyBytes,
+              });
+            } else {
+              throw subErr;
+            }
+          }
           const saveRes = await window.TroopAuth.apiFetch('/api/notifications/push-subscription', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -270,8 +286,16 @@
         try {
           const res = await window.TroopAuth.apiFetch('/api/notifications/test', { method: 'POST' });
           const data = await res.json();
-          if (data.sent > 0) pushFeedback.textContent = `Sent to ${data.sent} device(s)!`;
-          else pushFeedback.textContent = 'No active push subscription found on the server — tap Re-sync Device.';
+          if (data.sent > 0) {
+            const extra = data.failed > 0 ? ` (${data.failed} failed${data.lastError ? `: ${data.lastError}` : ''})` : '';
+            pushFeedback.textContent = `Sent to ${data.sent} device(s)!${extra}`;
+          } else if (data.failed > 0) {
+            pushFeedback.textContent = `Push delivery failed (${data.failed})${data.lastError ? `: ${data.lastError}` : ''}. Try Re-sync Device.`;
+          } else if (data.removed > 0) {
+            pushFeedback.textContent = `Saved push subscription expired and was removed (${data.removed}). Tap Re-sync Device.`;
+          } else {
+            pushFeedback.textContent = 'No active push subscription found on the server — tap Re-sync Device.';
+          }
         } catch (err) {
           pushFeedback.textContent = `Test failed: ${err.message || err}`;
         }

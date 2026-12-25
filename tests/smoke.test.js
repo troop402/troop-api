@@ -7662,7 +7662,7 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       memFiles.set(p, JSON.parse(JSON.stringify(data)));
     };
     storage.readText = async (p) => {
-      if (p === 'audit/audit-notifications.jsonl') return memAudits.map((e) => JSON.stringify(e)).join('\n');
+      if (p === 'audit/audit-event-notifications.jsonl') return memAudits.map((e) => JSON.stringify(e)).join('\n');
       return origReadText.call(storage, p);
     };
     storage.appendAuditEntry = async (key, entry) => {
@@ -7763,9 +7763,10 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       }
       const authJsSrc = fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8');
       assert.ok(authJsSrc.includes("register('/sw.js')"));
-      // Both desktop Account popover and mobile drawer must link back to /notifications.html
-      const notifLinkMatches = authJsSrc.match(/href="\/notifications\.html"/g) || [];
-      assert.ok(notifLinkMatches.length >= 2, 'auth.js must link to /notifications.html in both desktop and mobile drawer menus');
+      // Both desktop Account popover and mobile drawer must link back to /notifications.html with matching button styling
+      const notifLinkMatches = authJsSrc.match(/href="\/notifications\.html" class="troop-account-action-btn"/g) || [];
+      assert.ok(notifLinkMatches.length >= 2, 'auth.js must link to /notifications.html using .troop-account-action-btn in both desktop and mobile drawer menus');
+      assert.ok(fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8').includes('.troop-account-action-btn'));
 
       const prevRes = await fetch(`${portBase}/api/admin/notifications/preview`, { headers: { Cookie: coordCookie } });
       assert.equal(prevRes.status, 200);
