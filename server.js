@@ -15954,23 +15954,34 @@ async function sendWebPushToUser({ memberId = '', userId = '', title, body, url 
   let sent = 0;
   let failed = 0;
   const deadIds = new Set();
+  const errors = [];
   for (const sub of targets) {
     try {
       await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload, { TTL: 86400 });
       sent += 1;
     } catch (err) {
-      const status = err?.statusCode || err?.status;
+      const status = err?.statusCode || err?.status || null;
+      const msg = String(err?.body || err?.message || err || 'Push failed').slice(0, 180);
       if (status === 404 || status === 410) {
         deadIds.add(sub.id);
+        console.warn(`[WebPush] Removing expired subscription ${sub.id} (HTTP ${status})`);
       } else {
         failed += 1;
+        errors.push({ id: sub.id, status, message: msg });
+        console.warn(`[WebPush] Send failed for ${sub.id} (HTTP ${status || 'err'}): ${msg}`);
       }
     }
   }
   if (deadIds.size > 0) {
     await writePushSubscriptions({ items: subDoc.items.filter((s) => !deadIds.has(s.id)) });
   }
-  return { sent, failed, removed: deadIds.size, hasSubscription: true };
+  return {
+    sent,
+    failed,
+    removed: deadIds.size,
+    hasSubscription: true,
+    ...(errors.length ? { errors, lastError: errors[0].status ? `HTTP ${errors[0].status}: ${errors[0].message}` : errors[0].message } : {}),
+  };
 }
 
 async function queueDigestItem(item) {
@@ -16127,7 +16138,13 @@ async function dispatchNotification({
       url,
       tag: tag || `${type}:${recipient.memberId || ''}`,
       renotify: Boolean(rule.urgent || policy === 'always_all'),
-    }).catch(() => ({ sent: 0, failed: 1, removed: 0, hasSubscription: false }));
+    }).catch((err) => ({
+      sent: 0,
+      failed: 1,
+      removed: 0,
+      hasSubscription: false,
+      lastError: String(err?.message || err || 'Push dispatch failed').slice(0, 180),
+    }));
     pushSucceeded = Boolean(outcome.push?.sent > 0);
   } else if (wantPush) {
     outcome.push = { sent: 0, skipped: true, reason: 'test' };
@@ -16377,7 +16394,7 @@ app.get('/api/admin/notifications/unsubscribed', requireCoordinatorAuth, async (
       }));
     let auditEntries = [];
     try {
-      const raw = await storage.readText(`audit/audit-${NOTIF_AUDIT_KEY}.jsonl`);
+      const raw = await storage.readText(`audit/audit-event-${NOTIF_AUDIT_KEY}.jsonl`);
       if (raw) {
         auditEntries = raw.split(/\r?\n/).filter(Boolean).slice(-50).reverse().map((line) => {
           try { return JSON.parse(line); } catch { return null; }
@@ -16472,7 +16489,7 @@ app.post('/api/admin/notifications/trigger', requireCoordinatorAuth, async (req,
         action: 'admin_test_notification',
         source: 'admin_panel',
         actor: { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' },
-        summary: `${actor.displayName || actor.name || 'Admin'} sent a test notification to self (${previewLines.length ? `${preview.dueCount} preview item(s)` : 'sample test'}; push: ${outcome.push?.sent || 0}, email: ${Boolean(outcome.email?.delivered)})`,
+        summary: `${actor.displayName || actor.name || 'Admin'} sent a test notification to self (${previewLines.length ? `${preview.dueCount} preview item(s)` : 'sample test'}; push: ${outcome.push?.sent || 0} sent${outcome.push?.failed ? `, ${outcome.push.failed} failed` : ''}, email: ${Boolean(outcome.email?.delivered)})`,
       });
       return res.json({ ok: true, mode: 'test_self', matchedPreviewCount: preview.dueCount, title, outcome });
     }

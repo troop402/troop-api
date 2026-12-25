@@ -2678,8 +2678,16 @@
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           const pushSent = data.outcome?.push?.sent ?? 0;
+          const pushFailed = data.outcome?.push?.failed ?? 0;
+          const pushRemoved = data.outcome?.push?.removed ?? 0;
+          const pushErr = data.outcome?.push?.lastError || '';
           const emailDel = Boolean(data.outcome?.email?.delivered);
-          if (box) box.innerHTML = `✓ Sent test notification to you (Push devices: <strong>${pushSent}</strong>, Email delivered: <strong>${emailDel ? 'Yes' : 'No/Skipped'}</strong>).`;
+          const pushDetail = pushFailed > 0
+            ? `<strong style="color:#b91c1c;">${pushSent} sent, ${pushFailed} failed</strong>${pushErr ? ` (${esc(pushErr)})` : ''}`
+            : pushRemoved > 0
+              ? `<strong>${pushSent}</strong> (${pushRemoved} expired removed)`
+              : `<strong>${pushSent}</strong>`;
+          if (box) box.innerHTML = `✓ Sent test notification to you (Push devices: ${pushDetail}, Email delivered: <strong>${emailDel ? 'Yes' : 'No/Skipped'}</strong>).`;
         } catch (err) {
           if (box) box.innerHTML = `<span style="color:#b91c1c;">Test send failed: ${esc(err.message || err)}</span>`;
         }
