@@ -7613,15 +7613,18 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
     assert.equal(DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 7);
     assert.equal(DEFAULT_APP_SETTINGS.notifNearTermDays, 7);
     assert.equal(DEFAULT_APP_SETTINGS.notifDigestCadence, 'daily');
+    assert.equal(DEFAULT_APP_SETTINGS.notifDigestTime, '05:00');
     assert.equal(DEFAULT_APP_SETTINGS.notifAdoptionPreset, 'conservative');
-    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.ride_assignment, 'always_all');
-    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.travel_plan, 'daily_digest');
-    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.compliance, 'footer_and_manual');
-    const clamped = normalizeAppSettings({ notifPromptCooldownDays: 999, notifNearTermDays: 0, notifDigestCadence: 'hourly', notifTypePolicies: { security: 'banner_only' } });
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.ride_assignment.mode, 'always_all');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.travel_plan.mode, 'daily_digest');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.compliance.mode, 'footer_and_manual');
+    const clamped = normalizeAppSettings({ notifPromptCooldownDays: 999, notifNearTermDays: 0, notifDigestCadence: 'hourly', notifTypePolicies: { security: 'banner_only', ride_assignment: { enabled: false, urgent: false } } });
     assert.equal(clamped.notifPromptCooldownDays, 90);
     assert.equal(clamped.notifNearTermDays, 1);
     assert.equal(clamped.notifDigestCadence, 'daily');
-    assert.equal(clamped.notifTypePolicies.security, 'always_email');
+    assert.equal(clamped.notifTypePolicies.security.mode, 'always_email');
+    assert.equal(clamped.notifTypePolicies.security.enabled, true);
+    assert.equal(clamped.notifTypePolicies.ride_assignment.enabled, false);
 
     // 2. Signed unsubscribe tokens & tamper rejection
     const tok = createUnsubscribeToken({ memberId: 'adult:777', email: 'parent@example.com', displayName: 'Pat Parent' });
@@ -7759,7 +7762,15 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
         assert.ok(styleGuide.includes(cls), `style-guide.html must document .${cls}`);
       }
       assert.ok(fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8').includes("register('/sw.js')"));
+      const prevRes = await fetch(`${portBase}/api/admin/notifications/preview`, { headers: { Cookie: coordCookie } });
+      assert.equal(prevRes.status, 200);
+      const prevJson = await prevRes.json();
+      assert.equal(prevJson.digestTime, '05:00');
+      assert.equal(typeof prevJson.dueCount, 'number');
+
       assert.ok(fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8').includes('settingNotifPromptCooldownDays'));
+      assert.ok(fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8').includes('settingNotifDigestTime'));
+      assert.ok(fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8').includes('previewNotifBtn'));
     } finally {
       storage.readJson = origReadJson;
       storage.writeJson = origWriteJson;
