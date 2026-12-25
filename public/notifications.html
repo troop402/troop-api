@@ -145,7 +145,12 @@
         if (env.perm === 'granted' && env.hasPush) {
           envPill.textContent = env.isStandalone ? 'Installed · Alerts On' : 'Alerts Enabled';
           envPill.className = 'troop-pill troop-pill-ok';
-          envGuidance.textContent = 'Push notifications are enabled on this device. Use "Send Test Alert" to confirm delivery.';
+          const bannerTip = env.isAndroid
+            ? '<div style="margin-top:0.55rem;padding:0.55rem 0.7rem;border-radius:9px;background:#f1f5f9;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;"><strong>Want pop-up banners?</strong> Long-press the app icon → <strong>App info (ⓘ)</strong> → <strong>Notifications</strong> → <strong>General</strong> → turn on <strong>Pop on screen</strong> (and <strong>Vibration</strong> if desired).</div>'
+            : env.isIOS
+              ? '<div style="margin-top:0.55rem;padding:0.55rem 0.7rem;border-radius:9px;background:#f1f5f9;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;"><strong>Want pop-up banners?</strong> Open iPhone/iPad <strong>Settings → Notifications → Troop Data</strong> and enable <strong>Banners</strong>.</div>'
+              : '';
+          envGuidance.innerHTML = 'Push notifications are enabled on this device. Use "Send Test Alert" to confirm delivery.' + bannerTip;
           testPushBtn.classList.remove('hidden');
           enablePushBtn.textContent = '↻ Re-sync Device';
           enablePushBtn.classList.remove('hidden');
