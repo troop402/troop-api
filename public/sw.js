@@ -58,23 +58,25 @@ self.addEventListener('push', (event) => {
     });
 
     // 3. Collapse into a single summary digest when 3+ distinct notifications stack up
-    const active = await self.registration.getNotifications();
-    const nonDigest = active.filter((n) => n.tag !== DIGEST_TAG);
-    if (nonDigest.length >= COLLAPSE_THRESHOLD) {
-      const total = nonDigest.length;
-      for (const n of nonDigest) n.close();
-      await self.registration.showNotification(`${total} Troop updates`, {
-        body: 'Tap to review your latest carpool and event alerts.',
-        tag: DIGEST_TAG,
-        renotify: true,
-        icon: '/icons/icon-192.png',
-        badge: '/icons/favicon-32x32.png',
-        data: { url: '/', ts: Date.now() },
-      });
-      await updateBadge(total);
-    } else {
-      await updateBadge(active.length);
-    }
+    try {
+      const active = await self.registration.getNotifications();
+      const nonDigest = active.filter((n) => n.tag !== DIGEST_TAG);
+      if (nonDigest.length >= COLLAPSE_THRESHOLD) {
+        const total = nonDigest.length;
+        for (const n of nonDigest) n.close();
+        await self.registration.showNotification(`${total} Troop updates`, {
+          body: 'Tap to review your latest carpool and event alerts.',
+          tag: DIGEST_TAG,
+          renotify: true,
+          icon: '/icons/icon-192.png',
+          badge: '/icons/favicon-32x32.png',
+          data: { url: '/', ts: Date.now() },
+        });
+        await updateBadge(total);
+      } else {
+        await updateBadge(active.length);
+      }
+    } catch {}
   })());
 });
 
