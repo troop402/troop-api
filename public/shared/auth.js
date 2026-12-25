@@ -347,6 +347,7 @@
                 ${demoPill}
               </div>
               ${adminPreviewSectionHtml}
+              <a href="/notifications.html" class="troop-nav-link" style="display:block;color:#f8fafc;padding:0.55rem 0.75rem;margin-bottom:0.45rem;border-radius:8px;border:1px solid #334155;background:#0f172a;text-decoration:none;font-size:0.86rem;font-weight:700;">🔔 Alerts &amp; App Setup</a>
               <button type="button" class="troop-logout-btn" id="troopDrawerLogoutBtn">Log Out / Switch Account</button>
             </div>
           </div>

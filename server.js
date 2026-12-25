@@ -596,6 +596,8 @@ const DEFAULT_APP_SETTINGS = {
   notifDigestTime: '05:00',
   notifWeeklyDigestDay: 0,
   notifAdoptionPreset: 'conservative',
+  notifRolloutScope: 'admins_coordinators',
+  notifRolloutAllowlist: '',
   notifTypePolicies: {
     security: { enabled: true, mode: 'always_email', urgent: true, includeComplianceFooter: false },
     ride_assignment: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: true },
@@ -960,6 +962,10 @@ function normalizeAppSettings(raw = {}) {
     notifAdoptionPreset: ['conservative', 'standard'].includes(String(src.notifAdoptionPreset || '').toLowerCase())
       ? String(src.notifAdoptionPreset).toLowerCase()
       : DEFAULT_APP_SETTINGS.notifAdoptionPreset,
+    notifRolloutScope: ['admins_coordinators', 'allowlist', 'all_members'].includes(String(src.notifRolloutScope || '').toLowerCase())
+      ? String(src.notifRolloutScope).toLowerCase()
+      : DEFAULT_APP_SETTINGS.notifRolloutScope,
+    notifRolloutAllowlist: String(src.notifRolloutAllowlist ?? DEFAULT_APP_SETTINGS.notifRolloutAllowlist).trim().slice(0, 1000),
     notifTypePolicies: (() => {
       const allowedModes = new Set(['always_all', 'always_email', 'push_first', 'daily_digest', 'digest_near', 'digest_only', 'push_only', 'banner_only', 'footer_and_manual']);
       const base = {};
@@ -15976,6 +15982,93 @@ async function queueDigestItem(item) {
   } catch {}
 }
 
+function isRecipientInRolloutScope(recipient, appSettings) {
+  const scope = appSettings?.notifRolloutScope || 'admins_coordinators';
+  if (scope === 'all_members') return true;
+  const email = String(recipient?.email || '').trim().toLowerCase();
+  const memberId = String(recipient?.memberId || recipient?.twhMemberId || '').trim().toLowerCase();
+  const userId = String(recipient?.userId || '').trim().toLowerCase();
+  if (scope === 'allowlist') {
+    const entries = String(appSettings?.notifRolloutAllowlist || '')
+      .split(/[,;\s\n]+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    return entries.some((e) => (email && e === email) || (memberId && e === memberId) || (userId && e === userId));
+  }
+  // admins_coordinators: allow if explicitly flagged coordinator/admin OR matches coordinatorNotifyEmails
+  if (recipient?.isCoordinatorOrAdmin) return true;
+  const coordEmails = String(appSettings?.coordinatorNotifyEmails || '')
+    .split(/[,;\s]+/)
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return Boolean(email && coordEmails.includes(email));
+}
+
+async function buildNotificationPreviewData(appSettings) {
+  const [digestDoc, profilesDoc] = await Promise.all([
+    storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] })),
+    readMemberProfiles().catch(() => ({ members: {} })),
+  ]);
+  const policies = appSettings.notifTypePolicies || DEFAULT_APP_SETTINGS.notifTypePolicies;
+  const nearTermDays = Number(appSettings.notifNearTermDays || 7);
+  const events = Array.isArray(cache.events) ? cache.events : [];
+  const now = Date.now();
+  const items = [];
+
+  for (const ev of events) {
+    const evDt = parseEventDate(ev.start);
+    if (!evDt) continue;
+    const daysUntil = (evDt.getTime() - now) / 86400000;
+    if (daysUntil < -1 || daysUntil > 45) continue;
+    const evId = String(ev.id);
+    const cached = cache.carpoolByEventId.get(evId)?.data;
+    if (!cached) continue;
+    const isNear = daysUntil <= nearTermDays;
+    const stats = cached.stats || {};
+    if ((stats.unassignedScoutsCount || 0) > 0 && (stats.seatBalance ?? 0) < 0) {
+      const r = policies.carpool_shortfall || {};
+      if (r.enabled !== false) {
+        items.push({
+          type: 'carpool_shortfall',
+          eventId: evId,
+          eventTitle: ev.title || `Event #${evId}`,
+          mode: r.mode || 'digest_near',
+          urgent: Boolean(r.urgent),
+          timing: isNear ? 'Immediate (near-term)' : `Queued for ${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
+          summary: `Shortfall of ${Math.abs(stats.seatBalance)} seat(s) (${stats.unassignedScoutsCount} scout(s) waiting)`,
+        });
+      }
+    }
+    const unanswered = (cached.scouts || []).filter((s) => s.attending !== 'N' && !s.assignedDriverTo && !s.assignedDriverFrom && !s.travelPlan?.answered);
+    if (unanswered.length > 0 && policies.travel_plan?.enabled !== false) {
+      items.push({
+        type: 'travel_plan',
+        eventId: evId,
+        eventTitle: ev.title || `Event #${evId}`,
+        mode: policies.travel_plan?.mode || 'daily_digest',
+        urgent: Boolean(policies.travel_plan?.urgent),
+        timing: `${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
+        summary: `${unanswered.length} attending scout(s) without a travel plan`,
+      });
+    }
+  }
+
+  const queuedDigestItems = Array.isArray(digestDoc?.items) ? digestDoc.items : [];
+  const optOutCount = Object.values(profilesDoc.members || {}).filter((m) => Boolean(m?.notificationPrefs?.emailOptOut)).length;
+  return {
+    digestTime: appSettings.notifDigestTime || '05:00',
+    digestCadence: appSettings.notifDigestCadence || 'daily',
+    nearTermDays,
+    adoptionPreset: appSettings.notifAdoptionPreset || 'conservative',
+    rolloutScope: appSettings.notifRolloutScope || 'admins_coordinators',
+    optOutCount,
+    queuedDigestCount: queuedDigestItems.length,
+    dueCount: items.length,
+    items,
+    queuedDigestItems: queuedDigestItems.slice(-20).reverse(),
+  };
+}
+
 async function dispatchNotification({
   type = 'announcement',
   recipient = {},
@@ -16003,8 +16096,12 @@ async function dispatchNotification({
   });
   const emailOptOut = Boolean(profile?.notificationPrefs?.emailOptOut);
   const isSecurity = type === 'security';
-  const outcome = { type, policy, enabled: Boolean(rule.enabled), urgent: Boolean(rule.urgent), isNearTerm: true, emailOptOut, push: null, email: null, digestQueued: false, sms: { skipped: true, reason: 'Phase 4 SMS adapter stub' } };
+  const outcome = { type, policy, enabled: Boolean(rule.enabled), urgent: Boolean(rule.urgent), isNearTerm: true, emailOptOut, skippedRollout: false, push: null, email: null, digestQueued: false, sms: { skipped: true, reason: 'Phase 4 SMS adapter stub' } };
   if (!isSecurity && rule.enabled === false) {
+    return outcome;
+  }
+  if (!isSecurity && !recipient.bypassRollout && !isRecipientInRolloutScope(recipient, appSettings)) {
+    outcome.skippedRollout = true;
     return outcome;
   }
   const nearTermDays = Number(appSettings.notifNearTermDays || 7);
@@ -16328,72 +16425,98 @@ app.post('/api/admin/notifications/override-optout', requireCoordinatorAuth, asy
 // Dry-run Preview of currently due / queued notifications under current policy (never sends)
 app.get('/api/admin/notifications/preview', requireCoordinatorAuth, async (_req, res) => {
   try {
-    const [appSettings, digestDoc, profilesDoc] = await Promise.all([
-      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
-      storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] })),
-      readMemberProfiles().catch(() => ({ members: {} })),
-    ]);
-    const policies = appSettings.notifTypePolicies || DEFAULT_APP_SETTINGS.notifTypePolicies;
-    const nearTermDays = Number(appSettings.notifNearTermDays || 7);
-    const events = Array.isArray(cache.events) ? cache.events : [];
-    const now = Date.now();
-    const items = [];
-
-    for (const ev of events) {
-      const evDt = parseEventDate(ev.start);
-      if (!evDt) continue;
-      const daysUntil = (evDt.getTime() - now) / 86400000;
-      if (daysUntil < -1 || daysUntil > 45) continue;
-      const evId = String(ev.id);
-      const cached = cache.carpoolByEventId.get(evId)?.data;
-      if (!cached) continue;
-      const isNear = daysUntil <= nearTermDays;
-      const stats = cached.stats || {};
-      if ((stats.unassignedScoutsCount || 0) > 0 && (stats.seatBalance ?? 0) < 0) {
-        const r = policies.carpool_shortfall || {};
-        if (r.enabled !== false) {
-          items.push({
-            type: 'carpool_shortfall',
-            eventId: evId,
-            eventTitle: ev.title || `Event #${evId}`,
-            mode: r.mode || 'digest_near',
-            urgent: Boolean(r.urgent),
-            timing: isNear ? 'Immediate (near-term)' : `Queued for ${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
-            summary: `Shortfall of ${Math.abs(stats.seatBalance)} seat(s) (${stats.unassignedScoutsCount} scout(s) waiting)`,
-          });
-        }
-      }
-      const unanswered = (cached.scouts || []).filter((s) => s.attending !== 'N' && !s.assignedDriverTo && !s.assignedDriverFrom && !s.travelPlan?.answered);
-      if (unanswered.length > 0 && policies.travel_plan?.enabled !== false) {
-        items.push({
-          type: 'travel_plan',
-          eventId: evId,
-          eventTitle: ev.title || `Event #${evId}`,
-          mode: policies.travel_plan?.mode || 'daily_digest',
-          urgent: Boolean(policies.travel_plan?.urgent),
-          timing: `${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
-          summary: `${unanswered.length} attending scout(s) without a travel plan`,
-        });
-      }
-    }
-
-    const queuedDigestItems = Array.isArray(digestDoc?.items) ? digestDoc.items : [];
-    const optOutCount = Object.values(profilesDoc.members || {}).filter((m) => Boolean(m?.notificationPrefs?.emailOptOut)).length;
-
-    return res.json({
-      ok: true,
-      digestTime: appSettings.notifDigestTime || '05:00',
-      digestCadence: appSettings.notifDigestCadence || 'daily',
-      nearTermDays,
-      adoptionPreset: appSettings.notifAdoptionPreset || 'conservative',
-      optOutCount,
-      queuedDigestCount: queuedDigestItems.length,
-      dueCount: items.length,
-      items,
-      queuedDigestItems: queuedDigestItems.slice(-20).reverse(),
-    });
+    const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const preview = await buildNotificationPreviewData(appSettings);
+    return res.json({ ok: true, ...preview });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to build notifications preview.' });
+  }
+});
+
+// Admin/Coordinator manual trigger: test notification to self (matches preview) OR early digest flush
+app.post('/api/admin/notifications/trigger', requireCoordinatorAuth, async (req, res) => {
+  try {
+    const actor = req.user || {};
+    const mode = String(req.body?.mode || 'test_self').trim().toLowerCase();
+    const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+
+    if (mode === 'test_self') {
+      const targetEmail = String(actor.verifiedEmail || actor.email || '').trim();
+      const preview = await buildNotificationPreviewData(appSettings);
+      const previewLines = (preview.items || []).slice(0, 6).map((it) => `• ${it.eventTitle}: ${it.summary}`);
+      const title = previewLines.length > 0
+        ? `Preview: ${preview.dueCount} Due Troop Alert${preview.dueCount === 1 ? '' : 's'}`
+        : 'Admin Test Notification';
+      const body = previewLines.length > 0
+        ? previewLines.join('\n')
+        : `No upcoming cached alerts currently qualify. Push & email test from Tools & Settings (Digest time: ${appSettings.notifDigestTime || '05:00'} PT).`;
+      const outcome = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: {
+          memberId: actor.twhMemberId || actor.memberId || actor.userId || '',
+          twhMemberId: actor.twhMemberId || '',
+          userId: actor.userId || '',
+          name: actor.name || '',
+          displayName: actor.displayName || actor.name || 'Admin',
+          email: targetEmail,
+          isCoordinatorOrAdmin: true,
+          bypassRollout: true,
+        },
+        title,
+        body,
+        url: '/notifications.html',
+        tag: `admin-test:${actor.userId || 'self'}`,
+        req,
+      });
+      await appendNotificationAudit({
+        action: 'admin_test_notification',
+        source: 'admin_panel',
+        actor: { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' },
+        summary: `${actor.displayName || actor.name || 'Admin'} sent a test notification to self (${previewLines.length ? `${preview.dueCount} preview item(s)` : 'sample test'}; push: ${outcome.push?.sent || 0}, email: ${Boolean(outcome.email?.delivered)})`,
+      });
+      return res.json({ ok: true, mode: 'test_self', matchedPreviewCount: preview.dueCount, title, outcome });
+    }
+
+    if (mode === 'early_digest') {
+      const doc = await storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] }));
+      const items = Array.isArray(doc?.items) ? doc.items : [];
+      if (!items.length) {
+        return res.json({ ok: true, mode: 'early_digest', sentCount: 0, message: 'Digest queue is currently empty.' });
+      }
+      const byRecipient = new Map();
+      for (const it of items) {
+        const key = String(it.memberId || it.email || '').trim();
+        if (!key) continue;
+        if (!byRecipient.has(key)) byRecipient.set(key, { memberId: it.memberId || '', email: it.email || '', items: [] });
+        byRecipient.get(key).items.push(it);
+      }
+      let sentCount = 0;
+      for (const group of byRecipient.values()) {
+        const lines = group.items.map((x) => `• ${x.title}: ${x.body}`).join('\n');
+        await dispatchNotification({
+          type: 'announcement',
+          recipient: { memberId: group.memberId, email: group.email, displayName: '' },
+          title: `${group.items.length} Troop update${group.items.length === 1 ? '' : 's'}`,
+          body: lines,
+          url: '/',
+          tag: 'troop-early-digest',
+          req,
+        }).catch(() => null);
+        sentCount += 1;
+      }
+      await storage.writeJson(DIGEST_QUEUE_PATH, { items: [], updatedAt: new Date().toISOString() });
+      await appendNotificationAudit({
+        action: 'admin_early_digest',
+        source: 'admin_panel',
+        actor: { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' },
+        summary: `${actor.displayName || actor.name || 'Admin'} sent early digest (${items.length} item(s) to ${sentCount} recipient(s))`,
+      });
+      return res.json({ ok: true, mode: 'early_digest', sentCount, itemCount: items.length });
+    }
+
+    return res.status(400).json({ error: 'Invalid mode. Use test_self or early_digest.' });
+  } catch (err) {
+    return res.status(500).json({ error: err.message || 'Failed to trigger notification.' });
   }
 });
 
