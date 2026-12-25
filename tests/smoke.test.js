@@ -7808,8 +7808,31 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       assert.ok(adminHtml.includes('settingNotifPromptCooldownDays'));
       assert.ok(adminHtml.includes('settingNotifDigestTime'));
       assert.ok(adminHtml.includes('settingNotifRolloutScope'));
+      assert.ok(adminHtml.includes('value="admins_only"'));
       assert.ok(adminHtml.includes('settingNotifRolloutAllowlist'));
       assert.ok(adminHtml.includes('previewNotifBtn'));
+
+      // Admins-only rollout scope blocks coordinator-only recipients and allows admins
+      const prevSettings = await fetch(`${portBase}/api/admin/settings`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifRolloutScope: 'admins_only' }),
+      });
+      assert.equal(prevSettings.status, 200);
+      const coordBlocked = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:889', email: 'coord@example.com', displayName: 'Coord Only', isCoordinatorOrAdmin: true, isAdmin: false },
+        title: 'Test',
+        body: 'Should skip coord-only under admins_only',
+      });
+      assert.equal(coordBlocked.skippedRollout, true);
+      const adminAllowed = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:890', email: 'admin@example.com', displayName: 'Admin User', isAdmin: true },
+        title: 'Test',
+        body: 'Should allow admin under admins_only',
+      });
+      assert.equal(adminAllowed.skippedRollout, false);
     } finally {
       storage.readJson = origReadJson;
       storage.writeJson = origWriteJson;
