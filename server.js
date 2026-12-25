@@ -2537,6 +2537,10 @@ function computeRosterSummary(
   const membersByName = new Map();
 
   for (const row of records) {
+    // Skip inactive / former members who have a Left Unit date populated in TWH
+    const leftUnit = String(row['Left Unit'] || '').trim();
+    if (leftUnit) continue;
+
     const isAdult = String(row.Adult || '').trim().toUpperCase() === 'Y';
     if (isAdult) {
       adultsCount++;
