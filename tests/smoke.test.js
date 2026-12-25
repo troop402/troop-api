@@ -1880,6 +1880,132 @@ describe('Scout and roster enrichment unit test', () => {
     assert.equal(tessaParents[0].phone, '(925) 555-0114');
   });
 
+  it('excludes Left Unit rows, keeps role-aware parent/scout links and security mappings, dedupes Email #2, and avoids duplicate Excel roster rows', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const { computeRosterSummary, resolveRosterMemberByIdentity } = await import('../server.js');
+    const { buildCarpoolWorkbook } = await import('../excel-export.js');
+
+    const rosterCsv = [
+      'Adult,Name,FIrst Name,Preferred Name,Last Name,Left Unit,Patrol,BSA ID,Cell Phone,Home Phone,Email,Email #2',
+      'Y,"Shafer, Cindy",Cindy,,Shafer,5/01/2023,,,(510) 555-0100,,old@example.com,',
+      'Y,"Shafer, Cindy",Cynthia,Cindy,Shafer,,Great Horned Owl,14297843,(510) 555-0199,,cmshafer@example.com,cmshafer@example.com',
+      'N,"Wolinski, Claire",Claire,,Wolinski,10/01/2025,Owlet Patrol (F),140000001,,,former@example.com,',
+      'Y,"Diaz, Isabel",Isabel,,Diaz,,,141907868,(619) 555-0101,,family@example.com,FAMILY@example.com',
+      'N,"Diaz, Izzy",Isabel,Izzy,Diaz,,Tiki (F),141907869,(619) 555-0102,,izzy@example.com,',
+      'Y,"Schonfeld, Stuart",Stuart,,Schonfeld,,,14197091,,(310) 555-0103,schstu@example.com,schstu@example.com',
+      'N,"Skillern, Anna W",Anna,,Skillern,,Athena Patrol (F),141999999,(925) 555-0104,,anna@example.com,alt@example.com',
+    ].join('\n');
+
+    const crossRef52053 = [
+      'Scout,Parent/Guardian,Relationship,"Parent\'s Phone","Parent\'s E-Mail"',
+      '"Diaz, Isabel ""Izzy""","Diaz, Isabel",Parent,"C: (619) 555-0101",family@example.com',
+    ].join('\n');
+
+    const crossRef52055 = [
+      'Parent/Guardian,Scout,Relationship',
+      '"Diaz, Isabel","Diaz, Isabel ""Izzy""",Parent',
+    ].join('\n');
+
+    const userPerm45973 = [
+      'User Name,User ID,Role,Role Description',
+      '"Diaz, Isabel ""Izzy""",IDiaz,Scout,A Boy Scout',
+      '"Diaz, Isabel",IDiaz776,Adult,A parent or adult leader',
+      '"Skillern, Anna W",awei,Scout,A Boy Scout',
+      '"Skillern, Anna W",awei,Scout Leader,Leader of scouts in their patrols',
+      '"Skillern, Anna W",awei,Site Administrator,Admin',
+    ].join('\n');
+
+    const taskRole46073 = [
+      'Authorized Task,Task Description,Role,Role Description',
+      'Maintain Events,Edit events,Site Administrator,Admin',
+    ].join('\n');
+
+    const summary = computeRosterSummary(
+      Buffer.from(rosterCsv, 'utf8'),
+      Buffer.from(crossRef52053, 'utf8'),
+      Buffer.from(crossRef52055, 'utf8'),
+      Buffer.from(userPerm45973, 'utf8'),
+      Buffer.from(taskRole46073, 'utf8'),
+    );
+
+    // 1. Left Unit rows excluded and explicit members array matches counts
+    assert.equal(summary.totalMembers, 5);
+    assert.equal(summary.adultsCount, 3);
+    assert.equal(summary.scoutsCount, 2);
+    assert.equal(summary.members.length, 5);
+    assert.equal(summary.members.some((m) => m.name === 'Wolinski, Claire'), false);
+    const activeCindy = summary.members.find((m) => m.name === 'Shafer, Cindy');
+    assert.ok(activeCindy);
+    assert.equal(activeCindy.bsaId, '14297843');
+    assert.equal(activeCindy.email2, '');
+    assert.equal(summary.membersByName.get('cindy shafer'), activeCindy);
+
+    // 2. Role-aware Diaz mother/daughter collision (no self-scouts, no crossed logins)
+    const isabelMom = summary.members.find((m) => m.name === 'Diaz, Isabel');
+    const izzyScout = summary.members.find((m) => m.name === 'Diaz, Izzy');
+    assert.ok(isabelMom && izzyScout);
+    assert.equal(isabelMom.isAdult, true);
+    assert.equal(izzyScout.isAdult, false);
+    assert.equal(isabelMom.userId, 'IDiaz776');
+    assert.equal(izzyScout.userId, 'IDiaz');
+    assert.equal(summary.security.usersByUserId.get('idiaz')?.name, 'Diaz, Izzy');
+    assert.equal(summary.security.usersByUserId.get('idiaz')?.isAdult, false);
+    assert.equal(summary.security.usersByUserId.get('idiaz776')?.name, 'Diaz, Isabel');
+    assert.equal(summary.security.usersByUserId.get('idiaz776')?.isAdult, true);
+
+    const momScouts = summary.crossRef.adultToScouts.get('isabel diaz');
+    assert.ok(momScouts && momScouts.length === 1);
+    assert.equal(momScouts[0].name, 'Diaz, Izzy');
+    assert.equal(momScouts[0].patrol, 'Tiki (F)');
+    const izzyParents = summary.crossRef.scoutToParents.get('izzy diaz');
+    assert.ok(izzyParents && izzyParents.length === 1);
+    assert.equal(izzyParents[0].name, 'Diaz, Isabel');
+    assert.equal(izzyParents[0].email2, '');
+
+    // Role-aware identity lookup separates mother and daughter cleanly
+    assert.equal(resolveRosterMemberByIdentity(summary, 'Diaz, Isabel "Izzy"', { isAdult: false }), izzyScout);
+    assert.equal(resolveRosterMemberByIdentity(summary, 'Diaz, Isabel', { isAdult: true }), isabelMom);
+
+    // 3. Scout holding Site Administrator remains isAdult: false
+    const anna = summary.members.find((m) => m.name === 'Skillern, Anna W');
+    assert.ok(anna);
+    assert.equal(anna.isAdult, false);
+    assert.equal(anna.userId, 'awei');
+    assert.equal(summary.security.usersByUserId.get('awei')?.isAdult, false);
+    assert.equal(anna.email2, 'alt@example.com'); // distinct email2 preserved
+
+    // 4. Case-insensitive Email #2 deduplication
+    const stuart = summary.members.find((m) => m.name === 'Schonfeld, Stuart');
+    assert.equal(stuart.email, 'schstu@example.com');
+    assert.equal(stuart.email2, '');
+    assert.equal(isabelMom.email2, '');
+
+    // 5. buildCarpoolWorkbook emits unique rows (header + unique members only)
+    const wb = await buildCarpoolWorkbook({
+      eventId: '9999',
+      title: 'Dedupe Test Trip',
+      date: '2026-12-31',
+      drivers: [],
+      scouts: [],
+      adults: [],
+    }, summary);
+    const scoutSheet = wb.getWorksheet('Scout roster');
+    const adultSheet = wb.getWorksheet('Adult roster');
+    assert.equal(scoutSheet.rowCount, 1 + summary.scoutsCount);
+    assert.equal(adultSheet.rowCount, 1 + summary.adultsCount);
+
+    // 6. public/roster.html inline script compiles and strips patrol gender suffixes in Scouts in Troop
+    const rosterHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'roster.html'), 'utf8');
+    const scriptMatches = [...rosterHtml.matchAll(/<script(?:\s+[^>]*)?>([\s\S]*?)<\/script>/gi)];
+    const inlineScript = scriptMatches.map((m) => m[1]).find((s) => s.trim().length > 0);
+    assert.ok(inlineScript, 'Expected inline script in public/roster.html');
+    assert.doesNotThrow(() => new Function(inlineScript));
+    assert.ok(inlineScript.includes('formatScoutPatrol(sc.patrol)'));
+    assert.ok(inlineScript.includes('dedupeEmails([m.email, m.email2])'));
+    assert.ok(inlineScript.includes('dedupeEmails([p.email, p.email2])'));
+  });
+
   it('safely deduplicates contact info and emergency contacts without erroneous merges', async () => {
     const { cleanAndDedupePhones, areExactSamePersonName } = await import('../server.js');
 
