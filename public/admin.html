@@ -862,6 +862,35 @@
             </div>
 
             <div class="admin-section-actions">
+            <div class="admin-settings-row" style="margin-top:0.85rem;padding-top:0.85rem;border-top:1px solid var(--troop-border);">
+              <strong style="font-size:0.9rem;display:block;margin-bottom:0.45rem;">🔔 PWA &amp; Notification Policy</strong>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:0.65rem;">
+                <div>
+                  <label class="troop-label" for="settingNotifAdoptionPreset">Adoption Preset</label>
+                  <select id="settingNotifAdoptionPreset" class="troop-input">
+                    <option value="conservative">Conservative (fewer emails)</option>
+                    <option value="standard">Standard</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="troop-label" for="settingNotifDigestCadence">Digest Cadence</label>
+                  <select id="settingNotifDigestCadence" class="troop-input">
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Weekly</option>
+                    <option value="off">Off</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="troop-label" for="settingNotifNearTermDays">Near-Term Window (Days)</label>
+                  <input type="number" id="settingNotifNearTermDays" class="troop-input" min="1" max="30" value="7">
+                </div>
+                <div>
+                  <label class="troop-label" for="settingNotifPromptCooldownDays">Alerts Prompt Cooldown (Days)</label>
+                  <input type="number" id="settingNotifPromptCooldownDays" class="troop-input" min="0" max="90" value="7">
+                </div>
+              </div>
+            </div>
+            <div style="margin-top:0.85rem;">
               <button type="button" class="troop-btn troop-btn-positive" data-save-section="email">💾 Save Email &amp; SMTP</button>
               <button type="button" class="troop-btn troop-btn-secondary" id="testAdminEmailConnBtn">🔌 Test Email Connection</button>
               <span class="admin-section-status" data-section-status="email" aria-live="polite"></span>
@@ -1009,6 +1038,18 @@
         </div>
         <div id="remindersMetaBanner" class="troop-banner info" style="margin-bottom:0.85rem;">Click Refresh Preview to evaluate due reminders.</div>
         <div id="remindersPreviewList" style="display:flex;flex-direction:column;gap:0.55rem;"></div>
+      </div>
+
+      <div class="troop-card" style="margin-top:1rem;">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">🔕 Unsubscribed Members &amp; Audit Log</h2>
+            <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">Members who opted out of non-security emails. Coordinators and Site Admins can review why and override/re-enable if needed.</p>
+          </div>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="refreshUnsubListBtn">↻ Refresh List</button>
+        </div>
+        <div id="unsubMembersList" class="troop-unsub-list" style="font-size:0.86rem;color:var(--troop-muted);">Click Refresh List to load unsubscribed members.</div>
+        <div id="unsubAuditList" style="margin-top:0.85rem;font-size:0.8rem;color:var(--troop-muted);"></div>
       </div>
     </section>
 
@@ -1592,6 +1633,10 @@
         };
 
         setVal('settingClientAutoRefreshMinutes', settings.clientAutoRefreshMinutes ?? 5);
+        setVal('settingNotifAdoptionPreset', settings.notifAdoptionPreset || 'conservative');
+        setVal('settingNotifDigestCadence', settings.notifDigestCadence || 'daily');
+        setVal('settingNotifNearTermDays', settings.notifNearTermDays ?? 7);
+        setVal('settingNotifPromptCooldownDays', settings.notifPromptCooldownDays ?? 7);
         setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
         setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
         setVal('settingAdultTrainingCacheTtlMinutes', settings.adultTrainingCacheTtlMinutes ?? 120);
@@ -1712,6 +1757,10 @@
           return {
             settings: {
               clientAutoRefreshMinutes: Number(document.getElementById('settingClientAutoRefreshMinutes').value),
+              notifAdoptionPreset: document.getElementById('settingNotifAdoptionPreset')?.value || 'conservative',
+              notifDigestCadence: document.getElementById('settingNotifDigestCadence')?.value || 'daily',
+              notifNearTermDays: Number(document.getElementById('settingNotifNearTermDays')?.value ?? 7),
+              notifPromptCooldownDays: Number(document.getElementById('settingNotifPromptCooldownDays')?.value ?? 7),
               eventsCacheTtlMinutes: Number(document.getElementById('settingEventsCacheTtlMinutes').value),
               rosterCacheTtlHours: Number(document.getElementById('settingRosterCacheTtlHours').value),
               adultTrainingCacheTtlMinutes: Number(document.getElementById('settingAdultTrainingCacheTtlMinutes').value),
@@ -2391,6 +2440,55 @@
       }
 
       document.getElementById('refreshRemindersBtn')?.addEventListener('click', loadRemindersPreview);
+
+      async function loadUnsubscribedMembers() {
+        const listEl = document.getElementById('unsubMembersList');
+        const auditEl = document.getElementById('unsubAuditList');
+        if (!listEl) return;
+        listEl.textContent = 'Loading…';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/notifications/unsubscribed');
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          const items = Array.isArray(data.unsubscribed) ? data.unsubscribed : [];
+          if (!items.length) {
+            listEl.innerHTML = '<div style="font-style:italic;">No members are currently unsubscribed.</div>';
+          } else {
+            listEl.innerHTML = items.map((u) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:0.6rem;flex-wrap:wrap;padding:0.55rem 0.75rem;border:1px solid var(--troop-border);border-radius:10px;background:#f8fafc;">
+                <div>
+                  <strong style="color:var(--troop-text);">${esc(u.displayName || u.memberId)}</strong>
+                  ${u.email ? ` <span style="font-size:0.78rem;">(${esc(u.email)})</span>` : ''}
+                  <div style="font-size:0.76rem;">Reason: ${esc(u.emailUnsubscribedReason || 'unknown')}${u.emailUnsubscribedAt ? ` · ${new Date(u.emailUnsubscribedAt).toLocaleString()}` : ''}</div>
+                </div>
+                <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" data-override-resub="${esc(u.memberId)}">↺ Re-enable Emails</button>
+              </div>
+            `).join('');
+            listEl.querySelectorAll('[data-override-resub]').forEach((btn) => {
+              btn.addEventListener('click', async () => {
+                const mId = btn.getAttribute('data-override-resub');
+                if (!confirm(`Re-enable non-security emails for ${mId}? This action will be recorded in the audit log.`)) return;
+                const r = await window.TroopAuth.apiFetch('/api/admin/notifications/override-optout', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ memberId: mId, emailOptOut: false, note: 'Coordinator/Admin override' }),
+                });
+                if (!r.ok) { alert('Override failed.'); return; }
+                loadUnsubscribedMembers();
+              });
+            });
+          }
+          const audits = Array.isArray(data.auditEntries) ? data.auditEntries.slice(0, 10) : [];
+          if (auditEl) {
+            auditEl.innerHTML = audits.length
+              ? `<strong>Recent Notification Audit:</strong><ul style="margin:0.3rem 0 0 1.2rem;padding:0;">${audits.map((a) => `<li>${esc(a.summary || a.action)} <span style="opacity:0.7;">(${a.timestamp ? new Date(a.timestamp).toLocaleString() : ''})</span></li>`).join('')}</ul>`
+              : '';
+          }
+        } catch (err) {
+          listEl.innerHTML = `<div class="troop-banner danger">Failed to load unsubscribed list: ${esc(err.message || err)}</div>`;
+        }
+      }
+      document.getElementById('refreshUnsubListBtn')?.addEventListener('click', loadUnsubscribedMembers);
       document.getElementById('sendRemindersBtn')?.addEventListener('click', async () => {
         if (!confirm('Send queued due compliance & deadline reminder emails right now? Each notification enforces a 7-day cooldown.')) return;
         const btn = document.getElementById('sendRemindersBtn');

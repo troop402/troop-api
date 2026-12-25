@@ -2850,7 +2850,7 @@ describe('Style Guide & Section 12 Contract Guardrails', () => {
   const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
   const styleGuideHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
   const allHtmlFiles = fs.readdirSync(publicDir).filter((f) => f.endsWith('.html'));
-  const authenticatedHtmlFiles = allHtmlFiles.filter((f) => f !== 'login.html' && f !== 'setup.html');
+  const authenticatedHtmlFiles = allHtmlFiles.filter((f) => f !== 'login.html' && f !== 'setup.html' && f !== 'unsubscribe.html');
 
   it('requires every authenticated HTML page to load the shared shell and contain zero hardcoded app keys', () => {
     for (const file of authenticatedHtmlFiles) {
@@ -4293,6 +4293,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       'index.html',
       'events.html',
       'roster.html',
+      'notifications.html',
       'faq.html',
       'seatbelt-law.html',
       'login.html',
@@ -6958,7 +6959,11 @@ describe('Home Alert Sidecar Merge & PWA Auto-Refresh', () => {
       assert.equal(sevenSet.settings.clientAutoRefreshMinutes, 7);
 
       const meRes = await (await fetch(`${base}/api/auth/me`, { headers: { Cookie: parentCookie } })).json();
-      assert.deepEqual(meRes.clientConfig, { autoRefreshMinutes: 7 });
+      assert.deepEqual(meRes.clientConfig, {
+        autoRefreshMinutes: 7,
+        notifPromptCooldownDays: 7,
+        notifAdoptionPreset: 'conservative',
+      });
     } finally {
       cache.carpoolByEventId.delete('4200');
       storage.readJson = origReadJson;
@@ -7585,6 +7590,181 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       cache.rosterTimestamp = prevRosterTs;
       cache.memberPhotosTimestamp = prevPhotosTs;
       cache.memberPhotosByKey = prevPhotosByKey;
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('supports PWA Web Push (VAPID), signed 1-click unsubscribe/Undo, audit log, Coordinator override, compliance footer, and notification policy', async () => {
+    const http = await import('node:http');
+    const {
+      storage,
+      DEFAULT_APP_SETTINGS,
+      normalizeAppSettings,
+      createUnsubscribeToken,
+      verifyUnsubscribeToken,
+      buildComplianceFooterForMember,
+      buildUnsubscribeHeadersAndFooter,
+      dispatchNotification,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+
+    // 1. Settings defaults & clamping
+    assert.equal(DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 7);
+    assert.equal(DEFAULT_APP_SETTINGS.notifNearTermDays, 7);
+    assert.equal(DEFAULT_APP_SETTINGS.notifDigestCadence, 'daily');
+    assert.equal(DEFAULT_APP_SETTINGS.notifAdoptionPreset, 'conservative');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.ride_assignment, 'always_all');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.travel_plan, 'daily_digest');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.compliance, 'footer_and_manual');
+    const clamped = normalizeAppSettings({ notifPromptCooldownDays: 999, notifNearTermDays: 0, notifDigestCadence: 'hourly', notifTypePolicies: { security: 'banner_only' } });
+    assert.equal(clamped.notifPromptCooldownDays, 90);
+    assert.equal(clamped.notifNearTermDays, 1);
+    assert.equal(clamped.notifDigestCadence, 'daily');
+    assert.equal(clamped.notifTypePolicies.security, 'always_email');
+
+    // 2. Signed unsubscribe tokens & tamper rejection
+    const tok = createUnsubscribeToken({ memberId: 'adult:777', email: 'parent@example.com', displayName: 'Pat Parent' });
+    const verified = verifyUnsubscribeToken(tok);
+    assert.equal(verified.memberId, 'adult:777');
+    assert.equal(verified.email, 'parent@example.com');
+    assert.equal(verifyUnsubscribeToken(`${tok}tamper`), null);
+
+    // 3. RFC 8058 headers & passive compliance footer
+    const unsubMeta = buildUnsubscribeHeadersAndFooter({ memberId: 'adult:777', email: 'parent@example.com', displayName: 'Pat Parent' });
+    assert.equal(unsubMeta.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.ok(unsubMeta.headers['List-Unsubscribe'].includes('/api/notifications/unsubscribe?token='));
+    const footer = buildComplianceFooterForMember('Pat Parent', { bsa: { status: 'expired', expiresAt: '12/31/2026' }, medical: { overall: 'missing' } });
+    assert.ok(footer.text.includes('BSA registration expired') && footer.html.includes('Medical Forms A/B missing'));
+
+    // 4. In-memory mocked HTTP tests for unsubscribe, Undo, audit, override, and push subscriptions
+    const memProfiles = { members: {}, updatedAt: null };
+    const memAudits = [];
+    const memFiles = new Map();
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origReadText = storage.readText;
+    const origAppendAudit = storage.appendAuditEntry;
+
+    storage.readJson = async (p) => {
+      if (p === 'users/member-profiles.json') return JSON.parse(JSON.stringify(memProfiles));
+      if (memFiles.has(p)) return JSON.parse(JSON.stringify(memFiles.get(p)));
+      return origReadJson.call(storage, p);
+    };
+    storage.writeJson = async (p, data) => {
+      if (p === 'users/member-profiles.json') {
+        Object.assign(memProfiles, JSON.parse(JSON.stringify(data)));
+        return;
+      }
+      memFiles.set(p, JSON.parse(JSON.stringify(data)));
+    };
+    storage.readText = async (p) => {
+      if (p === 'audit/audit-notifications.jsonl') return memAudits.map((e) => JSON.stringify(e)).join('\n');
+      return origReadText.call(storage, p);
+    };
+    storage.appendAuditEntry = async (key, entry) => {
+      if (key === 'notifications') { memAudits.push(entry); return; }
+      return origAppendAudit.call(storage, key, entry);
+    };
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const portBase = `http://127.0.0.1:${server.address().port}`;
+    try {
+      // Unauthenticated 1-click unsubscribe succeeds
+      const unsubRes = await fetch(`${portBase}/api/notifications/unsubscribe?token=${encodeURIComponent(tok)}`);
+      assert.equal(unsubRes.status, 200);
+      assert.equal((await unsubRes.json()).emailOptOut, true);
+      assert.equal(memAudits.length, 1);
+      assert.equal(memAudits[0].action, 'email_unsubscribe');
+
+      // Coordinator sees unsubscribed list & audit log
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coord, Sam',
+        displayName: 'Sam Coord',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+      const listRes = await fetch(`${portBase}/api/admin/notifications/unsubscribed`, { headers: { Cookie: coordCookie } });
+      assert.equal(listRes.status, 200);
+      const listJson = await listRes.json();
+      assert.equal(listJson.count, 1);
+      assert.equal(listJson.auditEntries.length, 1);
+
+      // dispatchNotification suppresses non-security email for opted-out user, queues nothing
+      const supOutcome = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:777', email: 'parent@example.com', displayName: 'Pat Parent' },
+        title: 'Ride Confirmed',
+        body: 'Test',
+      });
+      assert.equal(supOutcome.emailOptOut, true);
+      assert.equal(supOutcome.email, null);
+
+      // Coordinator override re-enables emails and logs audit entry
+      const ovRes = await fetch(`${portBase}/api/admin/notifications/override-optout`, {
+        method: 'POST',
+        headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId: 'adult:777', emailOptOut: false, note: 'Asked verbally' }),
+      });
+      assert.equal(ovRes.status, 200);
+      assert.equal(memAudits.some((a) => a.action === 'coord_override_resubscribe'), true);
+
+      // Immediate Undo endpoint works
+      await fetch(`${portBase}/api/notifications/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tok, action: 'unsubscribe' }),
+      });
+      const undoRes = await fetch(`${portBase}/api/notifications/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tok, action: 'resubscribe' }),
+      });
+      assert.equal((await undoRes.json()).emailOptOut, false);
+
+      // VAPID public key + push subscription CRUD
+      const vapidRes = await fetch(`${portBase}/api/notifications/vapid-public-key`, { headers: { Cookie: coordCookie } });
+      assert.equal(vapidRes.status, 200);
+      const { publicKey } = await vapidRes.json();
+      assert.ok(publicKey && publicKey.length > 20);
+
+      const subRes = await fetch(`${portBase}/api/notifications/push-subscription`, {
+        method: 'POST',
+        headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/test-123',
+          keys: { p256dh: 'test-p256dh', auth: 'test-auth' },
+          deviceLabel: 'Test Phone',
+        }),
+      });
+      assert.equal(subRes.status, 200);
+      const subJson = await subRes.json();
+      const delRes = await fetch(`${portBase}/api/notifications/push-subscription`, {
+        method: 'DELETE',
+        headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: subJson.id }),
+      });
+      assert.equal((await delRes.json()).removed, 1);
+
+      // Frontend & Style Guide parity markers
+      const publicDir = path.join(__dirname, '..', 'public');
+      assert.ok(fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8').includes('getNotifications'));
+      assert.ok(fs.readFileSync(path.join(publicDir, 'notifications.html'), 'utf8').includes('troop-notif-status-card'));
+      assert.ok(fs.readFileSync(path.join(publicDir, 'unsubscribe.html'), 'utf8').includes('/api/notifications/unsubscribe'));
+      const styleGuide = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
+      for (const cls of ['troop-pwa-toast', 'troop-notif-status-card', 'troop-unsub-list']) {
+        assert.ok(styleGuide.includes(cls), `style-guide.html must document .${cls}`);
+      }
+      assert.ok(fs.readFileSync(path.join(publicDir, 'shared', 'auth.js'), 'utf8').includes("register('/sw.js')"));
+      assert.ok(fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8').includes('settingNotifPromptCooldownDays'));
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.readText = origReadText;
+      storage.appendAuditEntry = origAppendAudit;
       resetAppSettingsCache();
       await new Promise((r) => server.close(r));
     }

@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Alerts &amp; App Setup — Troop Data</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--troop-bg);
+      color: var(--troop-text);
+      line-height: 1.5;
+    }
+    .notif-stack { display: flex; flex-direction: column; gap: 1rem; }
+    .notif-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+    .notif-device { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; padding: 0.55rem 0.75rem; border: 1px solid var(--troop-border); border-radius: 10px; background: #f8fafc; font-size: 0.84rem; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <main class="troop-container">
+    <div class="troop-page-hero">
+      <div class="troop-page-hero-row">
+        <div class="troop-page-hero-main">
+          <h1>Alerts &amp; App Setup</h1>
+          <p class="troop-page-lead">Install the app on your device and manage push &amp; email notification settings.</p>
+        </div>
+        <div class="troop-page-hero-actions">
+          <a href="/" class="troop-btn troop-btn-secondary">← Home</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="notif-stack">
+      <section class="troop-card troop-notif-status-card">
+        <div class="troop-card-body">
+          <div class="notif-row" style="margin-bottom:0.5rem;">
+            <strong style="font-size:1rem;">📲 This Device &amp; Browser</strong>
+            <span id="envPill" class="troop-pill">Detecting…</span>
+          </div>
+          <div id="envGuidance" style="font-size:0.9rem;color:#334155;margin-bottom:0.85rem;"></div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;">
+            <button type="button" id="installAppBtn" class="troop-btn troop-btn-primary hidden">📲 Install App</button>
+            <button type="button" id="enablePushBtn" class="troop-btn troop-btn-positive hidden">🔔 Enable Alerts</button>
+            <button type="button" id="testPushBtn" class="troop-btn troop-btn-secondary hidden">🧪 Send Test Alert</button>
+          </div>
+          <div id="pushFeedback" style="font-size:0.82rem;margin-top:0.55rem;color:var(--troop-muted);"></div>
+        </div>
+      </section>
+
+      <section class="troop-card">
+        <div class="troop-card-body">
+          <strong style="font-size:1rem;display:block;margin-bottom:0.4rem;">✉️ Email Alerts</strong>
+          <div id="emailPrefSummary" style="font-size:0.88rem;color:#334155;margin-bottom:0.75rem;">Loading preference…</div>
+          <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
+            <button type="button" id="toggleEmailOptOutBtn" class="troop-btn troop-btn-secondary" disabled>Loading…</button>
+            <span style="font-size:0.78rem;color:var(--troop-muted);">6-digit sign-in codes are always sent for security.</span>
+          </div>
+          <div id="emailFeedback" style="font-size:0.82rem;margin-top:0.45rem;color:var(--troop-muted);"></div>
+        </div>
+      </section>
+
+      <section class="troop-card">
+        <div class="troop-card-body">
+          <strong style="font-size:1rem;display:block;margin-bottom:0.4rem;">🔔 Connected Push Devices</strong>
+          <div id="devicesList" style="display:flex;flex-direction:column;gap:0.45rem;font-size:0.85rem;color:var(--troop-muted);">Loading…</div>
+        </div>
+      </section>
+
+      <section class="troop-card">
+        <div class="troop-card-body">
+          <strong style="font-size:1rem;display:block;margin-bottom:0.25rem;">💬 Text Messaging (Coming Later)</strong>
+          <div style="font-size:0.84rem;color:var(--troop-muted);">SMS notifications are not enabled yet. When available, texting will require a separate opt-in here.</div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script>
+    (function () {
+      const esc = (s) => (window.TroopUtils?.escapeHtml ? window.TroopUtils.escapeHtml(s) : String(s ?? ''));
+      const envPill = document.getElementById('envPill');
+      const envGuidance = document.getElementById('envGuidance');
+      const installBtn = document.getElementById('installAppBtn');
+      const enablePushBtn = document.getElementById('enablePushBtn');
+      const testPushBtn = document.getElementById('testPushBtn');
+      const pushFeedback = document.getElementById('pushFeedback');
+      const emailPrefSummary = document.getElementById('emailPrefSummary');
+      const toggleEmailBtn = document.getElementById('toggleEmailOptOutBtn');
+      const emailFeedback = document.getElementById('emailFeedback');
+      const devicesList = document.getElementById('devicesList');
+
+      let currentEmailOptOut = false;
+
+      function urlBase64ToUint8Array(base64String) {
+        const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+        const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+        const raw = atob(base64);
+        const out = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+        return out;
+      }
+
+      function detectEnv() {
+        const ua = navigator.userAgent || '';
+        const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        const isAndroid = /Android/i.test(ua);
+        const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+        const isChrome = /Chrome|CriOS/i.test(ua) && !/Edg/i.test(ua);
+        const isEdge = /Edg/i.test(ua);
+        const isSafari = /Safari/i.test(ua) && !/Chrome|CriOS|Edg|FxiOS/i.test(ua);
+        const hasPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+        const perm = 'Notification' in window ? Notification.permission : 'unsupported';
+        return { isIOS, isAndroid, isStandalone, isChrome, isEdge, isSafari, hasPush, perm, isSecure: window.isSecureContext };
+      }
+
+      function renderEnvStatus() {
+        const env = detectEnv();
+        installBtn.classList.add('hidden');
+        enablePushBtn.classList.add('hidden');
+        testPushBtn.classList.add('hidden');
+
+        if (!env.isSecure) {
+          envPill.textContent = 'HTTP (Dev)';
+          envPill.className = 'troop-pill troop-pill-warn';
+          envGuidance.innerHTML = 'Full standalone install and Web Push require <strong>HTTPS</strong> (like the live <code>app.troop402.org</code> site). You can still manage your email preferences below.';
+          return;
+        }
+
+        if (env.perm === 'granted' && env.hasPush) {
+          envPill.textContent = env.isStandalone ? 'Installed · Alerts On' : 'Alerts Enabled';
+          envPill.className = 'troop-pill troop-pill-ok';
+          envGuidance.textContent = 'Push notifications are enabled on this device. Use "Send Test Alert" to confirm delivery.';
+          testPushBtn.classList.remove('hidden');
+          enablePushBtn.textContent = '↻ Re-sync Device';
+          enablePushBtn.classList.remove('hidden');
+        } else if (env.perm === 'denied') {
+          envPill.textContent = 'Alerts Blocked';
+          envPill.className = 'troop-pill troop-pill-danger';
+          envGuidance.innerHTML = env.isIOS
+            ? 'Notifications are blocked. Open <strong>Settings → Notifications</strong> (or the site settings for this Home Screen app) and allow alerts.'
+            : 'Notifications are blocked in your browser. Tap the <strong>lock / tune icon</strong> in the address bar → <strong>Permissions / Notifications → Allow</strong>, then reload.';
+        } else if (env.isIOS && !env.isStandalone) {
+          envPill.textContent = 'Add to Home Screen';
+          envPill.className = 'troop-pill troop-pill-warn';
+          envGuidance.innerHTML = env.isSafari
+            ? 'On iPhone/iPad, tap <strong>Share (⎋)</strong> → <strong>Add to Home Screen</strong>, then open the new icon to enable push alerts.'
+            : 'On iPhone/iPad, open this page in <strong>Safari</strong>, tap <strong>Share (⎋) → Add to Home Screen</strong>, then reopen the icon to enable alerts.';
+        } else if (env.isAndroid && !env.isChrome && !env.isEdge && !env.isStandalone) {
+          envPill.textContent = 'Browser Note';
+          envPill.className = 'troop-pill troop-pill-warn';
+          envGuidance.innerHTML = 'For the most reliable Android install &amp; push alerts, open this page in <strong>Chrome</strong> or <strong>Edge</strong>. You can still try enabling alerts below if your browser supports it.';
+          if (env.hasPush) enablePushBtn.classList.remove('hidden');
+        } else {
+          envPill.textContent = env.isStandalone ? 'Installed · Alerts Off' : 'Ready to Enable';
+          envPill.className = 'troop-pill';
+          envGuidance.textContent = env.isStandalone
+            ? 'Tap Enable Alerts below to receive timely carpool and deadline updates on this device.'
+            : 'Install this app for quick Home Screen access and enable alerts for timely carpool updates.';
+          if (env.hasPush) enablePushBtn.classList.remove('hidden');
+        }
+
+        if (window.TroopAuth?.canPromptInstall?.() && !env.isStandalone) {
+          installBtn.classList.remove('hidden');
+        }
+      }
+
+      async function loadPrefs() {
+        const res = await window.TroopAuth.apiFetch('/api/notifications/preferences');
+        if (!res.ok) throw new Error('Unable to load notification preferences.');
+        const data = await res.json();
+        currentEmailOptOut = Boolean(data.emailOptOut);
+        toggleEmailBtn.disabled = false;
+        if (currentEmailOptOut) {
+          emailPrefSummary.innerHTML = 'Status: <strong style="color:#b91c1c;">Unsubscribed</strong> from non-security troop emails.';
+          toggleEmailBtn.textContent = '↺ Resubscribe to Emails';
+          toggleEmailBtn.className = 'troop-btn troop-btn-positive';
+        } else {
+          emailPrefSummary.innerHTML = 'Status: <strong style="color:#166534;">Subscribed</strong> to troop carpool and digest emails.';
+          toggleEmailBtn.textContent = 'Unsubscribe from Emails';
+          toggleEmailBtn.className = 'troop-btn troop-btn-secondary';
+        }
+
+        const devs = Array.isArray(data.devices) ? data.devices : [];
+        if (!devs.length) {
+          devicesList.innerHTML = '<div style="font-style:italic;">No push devices registered yet.</div>';
+        } else {
+          devicesList.innerHTML = devs.map((d) => `
+            <div class="notif-device">
+              <div style="min-width:0;">
+                <div style="font-weight:700;color:var(--troop-text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(d.deviceLabel || 'Browser')}</div>
+                <div style="font-size:0.74rem;color:var(--troop-muted);">Added ${d.createdAt ? new Date(d.createdAt).toLocaleDateString() : 'recently'}</div>
+              </div>
+              <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" data-remove-dev="${esc(d.id)}">Remove</button>
+            </div>
+          `).join('');
+          devicesList.querySelectorAll('[data-remove-dev]').forEach((btn) => {
+            btn.addEventListener('click', async () => {
+              const id = btn.getAttribute('data-remove-dev');
+              await window.TroopAuth.apiFetch('/api/notifications/push-subscription', {
+                method: 'DELETE',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id }),
+              });
+              loadPrefs();
+            });
+          });
+        }
+      }
+
+      installBtn.addEventListener('click', async () => {
+        if (window.TroopAuth?.promptInstall) {
+          await window.TroopAuth.promptInstall();
+          renderEnvStatus();
+        }
+      });
+
+      enablePushBtn.addEventListener('click', async () => {
+        pushFeedback.textContent = 'Enabling alerts…';
+        try {
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') {
+            pushFeedback.textContent = perm === 'denied' ? 'Permission blocked by browser.' : 'Permission dismissed.';
+            renderEnvStatus();
+            return;
+          }
+          const reg = await navigator.serviceWorker.ready;
+          const keyRes = await window.TroopAuth.apiFetch('/api/notifications/vapid-public-key');
+          const { publicKey } = await keyRes.json();
+          const sub = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(publicKey),
+          });
+          const saveRes = await window.TroopAuth.apiFetch('/api/notifications/push-subscription', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ subscription: sub, deviceLabel: navigator.userAgent.slice(0, 72) }),
+          });
+          if (!saveRes.ok) throw new Error('Could not save subscription.');
+          pushFeedback.textContent = 'Alerts enabled on this device!';
+          renderEnvStatus();
+          await loadPrefs();
+        } catch (err) {
+          pushFeedback.textContent = `Could not enable alerts: ${err.message || err}`;
+        }
+      });
+
+      testPushBtn.addEventListener('click', async () => {
+        pushFeedback.textContent = 'Sending test alert…';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/notifications/test', { method: 'POST' });
+          const data = await res.json();
+          if (data.sent > 0) pushFeedback.textContent = `Sent to ${data.sent} device(s)!`;
+          else pushFeedback.textContent = 'No active push subscription found on the server — tap Re-sync Device.';
+        } catch (err) {
+          pushFeedback.textContent = `Test failed: ${err.message || err}`;
+        }
+      });
+
+      toggleEmailBtn.addEventListener('click', async () => {
+        toggleEmailBtn.disabled = true;
+        emailFeedback.textContent = 'Saving…';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/notifications/preferences', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ emailOptOut: !currentEmailOptOut }),
+          });
+          if (!res.ok) throw new Error('Failed to save');
+          await loadPrefs();
+          emailFeedback.textContent = 'Saved.';
+        } catch (err) {
+          emailFeedback.textContent = `Save failed: ${err.message || err}`;
+          toggleEmailBtn.disabled = false;
+        }
+      });
+
+      window.addEventListener('troop-install-available', renderEnvStatus);
+
+      async function init() {
+        const user = await window.TroopAuth.ready();
+        if (!user) return;
+        const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
+        document.title = `Alerts & App Setup — ${brandName}`;
+        renderEnvStatus();
+        await loadPrefs();
+      }
+      init();
+    })();
+  </script>
+</body>
+</html>
