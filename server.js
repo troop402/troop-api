@@ -1420,13 +1420,18 @@ app.get('/manifest.webmanifest', async (_req, res) => {
   try {
     const settings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
     const branding = getAppBranding(settings);
+    const isDevManifest = !isProductionRuntime() && !isTestEnvironment;
+    const manifestName = isDevManifest ? `${branding.displayName} (Dev)` : branding.displayName;
+    const manifestShortName = isDevManifest
+      ? `${branding.shortName.replace(/^Troop\s+/i, 'T')} Dev`
+      : branding.shortName;
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache');
     return res.json({
       id: '/',
-      name: branding.displayName,
-      short_name: branding.shortName,
-      description: `${branding.displayName} — troop events, carpool coordination, compliance, and member logistics.`,
+      name: manifestName,
+      short_name: manifestShortName,
+      description: `${manifestName} — troop events, carpool coordination, compliance, and member logistics.`,
       start_url: '/',
       scope: '/',
       display: 'standalone',
