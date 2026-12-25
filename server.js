@@ -962,7 +962,7 @@ function normalizeAppSettings(raw = {}) {
     notifAdoptionPreset: ['conservative', 'standard'].includes(String(src.notifAdoptionPreset || '').toLowerCase())
       ? String(src.notifAdoptionPreset).toLowerCase()
       : DEFAULT_APP_SETTINGS.notifAdoptionPreset,
-    notifRolloutScope: ['admins_coordinators', 'allowlist', 'all_members'].includes(String(src.notifRolloutScope || '').toLowerCase())
+    notifRolloutScope: ['admins_only', 'admins_coordinators', 'allowlist', 'all_members'].includes(String(src.notifRolloutScope || '').toLowerCase())
       ? String(src.notifRolloutScope).toLowerCase()
       : DEFAULT_APP_SETTINGS.notifRolloutScope,
     notifRolloutAllowlist: String(src.notifRolloutAllowlist ?? DEFAULT_APP_SETTINGS.notifRolloutAllowlist).trim().slice(0, 1000),
@@ -16006,6 +16006,11 @@ function isRecipientInRolloutScope(recipient, appSettings) {
       .filter(Boolean);
     return entries.some((e) => (email && e === email) || (memberId && e === memberId) || (userId && e === userId));
   }
+  if (scope === 'admins_only') {
+    if (recipient?.isAdmin) return true;
+    const ownerEmail = getOwnerEmail();
+    return Boolean(ownerEmail && email && email === ownerEmail);
+  }
   // admins_coordinators: allow if explicitly flagged coordinator/admin OR matches coordinatorNotifyEmails
   if (recipient?.isCoordinatorOrAdmin) return true;
   const coordEmails = String(appSettings?.coordinatorNotifyEmails || '')
@@ -16476,6 +16481,7 @@ app.post('/api/admin/notifications/trigger', requireCoordinatorAuth, async (req,
           name: actor.name || '',
           displayName: actor.displayName || actor.name || 'Admin',
           email: targetEmail,
+          isAdmin: Boolean(actor.capabilities?.canAdmin || actor.isOwner),
           isCoordinatorOrAdmin: true,
           bypassRollout: true,
         },
