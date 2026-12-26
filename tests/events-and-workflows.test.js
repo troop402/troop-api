@@ -1560,13 +1560,14 @@ describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
       cache.adultTrainingTimestamp = Date.now();
       cache.adultTrainingMap = new Map();
       cache.eventsTimestamp = Date.now();
+      const ev4190Date = new Date(Date.now() + 14 * 86400000).toLocaleDateString('en-US');
       cache.events = [{
         id: '4190',
         title: 'Winter Climbing',
         location: 'Climbing Gym',
         eventType: 'Troop Outing',
-        start: 'Sat Dec 12 2026',
-        end: 'Sat Dec 12 2026',
+        start: ev4190Date,
+        end: ev4190Date,
         isCarpoolCandidate: true,
       }];
       eventStates.set('4190', {
@@ -2780,9 +2781,20 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
 
     // 1. Settings defaults & clamping
     assert.equal(DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 7);
-    assert.equal(DEFAULT_APP_SETTINGS.notifNearTermDays, 7);
+    assert.equal(DEFAULT_APP_SETTINGS.notifNearTermDays, 14);
+    assert.equal(DEFAULT_APP_SETTINGS.notifDefaultDeadlineDaysBefore, 14);
+    assert.equal(DEFAULT_APP_SETTINGS.notifDefaultInAppStartDays, 90);
+    assert.equal(DEFAULT_APP_SETTINGS.notifDefaultPushStartDays, 90);
+    assert.equal(DEFAULT_APP_SETTINGS.notifDefaultEmailStartDays, 60);
+    assert.equal(DEFAULT_APP_SETTINGS.notifFarTermCooldownDays, 7);
+    assert.equal(DEFAULT_APP_SETTINGS.notifNearTermCooldownDays, 2);
+    assert.equal(DEFAULT_APP_SETTINGS.notifDigestIntervalDays, 2);
+    assert.equal(DEFAULT_APP_SETTINGS.notifQuietHoursEnabled, true);
+    assert.equal(DEFAULT_APP_SETTINGS.notifQuietHoursStart, '22:00');
+    assert.equal(DEFAULT_APP_SETTINGS.notifQuietHoursEnd, '06:00');
     assert.equal(DEFAULT_APP_SETTINGS.notifDigestCadence, 'daily');
-    assert.equal(DEFAULT_APP_SETTINGS.notifDigestTime, '05:00');
+    assert.equal(DEFAULT_APP_SETTINGS.notifDigestTime, '06:00');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.logistics_change.enabled, false);
     assert.equal(DEFAULT_APP_SETTINGS.notifAdoptionPreset, 'conservative');
     assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.ride_assignment.mode, 'always_all');
     assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.travel_plan.mode, 'daily_digest');
@@ -2924,7 +2936,7 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       const prevRes = await fetch(`${portBase}/api/admin/notifications/preview`, { headers: { Cookie: coordCookie } });
       assert.equal(prevRes.status, 200);
       const prevJson = await prevRes.json();
-      assert.equal(prevJson.digestTime, '05:00');
+      assert.equal(prevJson.digestTime, '06:00');
       assert.equal(typeof prevJson.dueCount, 'number');
 
       // Default rollout scope skips non-coordinator recipients on non-security notifications
@@ -3021,5 +3033,141 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       resetAppSettingsCache();
       await new Promise((r) => server.close(r));
     }
+  });
+
+  it('evaluates per-channel lead windows (90d in-app / 60d push+email / 14d near-term), quiet hours, cooldowns, unified digest email, and UI markers', async () => {
+    const {
+      DEFAULT_APP_SETTINGS,
+      normalizeAppSettings,
+      evaluateNotificationEligibility,
+      isWithinQuietHoursPT,
+      canSendWithCooldown,
+      buildUnifiedDigestEmail,
+      runNotificationSweep,
+      cache,
+    } = await import('../server.js');
+
+    const now = new Date('2026-12-26T18:00:00Z'); // 10:00 AM PT
+    const daysFromNow = (d) => new Date(now.getTime() + d * 86400000);
+
+    // 180d Summer Camp: silent on all 3 channels
+    const r180InApp = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(180), now, channel: 'inApp' });
+    const r180Push = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(180), now, channel: 'push' });
+    const r180Email = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(180), now, channel: 'email' });
+    assert.equal(r180InApp.eligible, false);
+    assert.equal(r180InApp.reason, 'too_early');
+    assert.equal(r180Push.eligible, false);
+    assert.equal(r180Email.eligible, false);
+
+    // 85d event: In-App & Push eligible (90d default), Email still quiet (60d default)
+    const r85InApp = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(85), now, channel: 'inApp' });
+    const r85Push = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(85), now, channel: 'push' });
+    const r85Email = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(85), now, channel: 'email' });
+    assert.equal(r85InApp.eligible, true);
+    assert.equal(r85Push.eligible, true);
+    assert.equal(r85Email.eligible, false);
+    assert.equal(r85Email.reason, 'too_early');
+
+    // 55d event: Push & Email eligible (far-term, isNearTerm=false)
+    const r55Email = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(55), now, channel: 'email' });
+    assert.equal(r55Email.eligible, true);
+    assert.equal(r55Email.isNearTerm, false);
+
+    // 12d event: near-term (<=14d)
+    const r12Push = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(12), now, channel: 'push' });
+    assert.equal(r12Push.eligible, true);
+    assert.equal(r12Push.isNearTerm, true);
+
+    // Past cutoff (-5d for travel_plan where stopAfterDays=0)
+    const rPast = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(-5), now, channel: 'inApp' });
+    assert.equal(rPast.eligible, false);
+    assert.equal(rPast.reason, 'past_cutoff');
+
+    // signup_deadline anchor evaluated against deadline date, not event start
+    const rDeadline = evaluateNotificationEligibility({
+      type: 'signup_deadline',
+      appSettings: DEFAULT_APP_SETTINGS,
+      eventStartDate: daysFromNow(40),
+      signupDeadlineDate: daysFromNow(10),
+      now,
+      channel: 'email',
+    });
+    assert.equal(rDeadline.eligible, true);
+    assert.equal(rDeadline.isNearTerm, true);
+
+    // Quiet hours: 22:30 PT (06:30 UTC) IS quiet; 10:00 AM PT (18:00 UTC) is NOT quiet; inApp never quiet
+    assert.equal(isWithinQuietHoursPT(DEFAULT_APP_SETTINGS, new Date('2026-12-27T06:30:00Z')), true);
+    assert.equal(isWithinQuietHoursPT(DEFAULT_APP_SETTINGS, now), false);
+    const qhInApp = evaluateNotificationEligibility({ type: 'travel_plan', appSettings: DEFAULT_APP_SETTINGS, eventStartDate: daysFromNow(10), now: new Date('2026-12-27T06:30:00Z'), channel: 'inApp' });
+    assert.equal(qhInApp.inQuietHours, false);
+
+    // Cooldown ledger: 7d far-term, 2d near-term (no max-reminders blackout cap)
+    const ledger = { entries: { 'a:travel_plan:1': { lastSentAt: new Date(now.getTime() - 3 * 86400000).toISOString(), count: 2 }, 'a:travel_plan:2': { lastSentAt: new Date(now.getTime() - 30 * 86400000).toISOString(), count: 12 } } };
+    assert.equal(canSendWithCooldown(ledger, 'a:travel_plan:1', { isNearTerm: false, appSettings: DEFAULT_APP_SETTINGS, nowMs: now.getTime() }).allowed, false);
+    assert.equal(canSendWithCooldown(ledger, 'a:travel_plan:1', { isNearTerm: true, appSettings: DEFAULT_APP_SETTINGS, nowMs: now.getTime() }).allowed, true);
+    assert.equal(canSendWithCooldown(ledger, 'a:travel_plan:2', { isNearTerm: true, appSettings: DEFAULT_APP_SETTINGS, nowMs: now.getTime() }).allowed, true);
+
+    // Per-channel normalization preserves nested overrides and clamps bounds
+    const norm = normalizeAppSettings({
+      notifFarTermCooldownDays: 999,
+      notifQuietHoursStart: 'bad',
+      notifTypePolicies: { travel_plan: { inApp: { startDaysBefore: 120, dismissable: true }, push: { enabled: true, startDaysBefore: 45, mode: 'digest_near' } } },
+    });
+    assert.equal(norm.notifFarTermCooldownDays, 90);
+    assert.equal(norm.notifQuietHoursStart, '22:00');
+    assert.equal(norm.notifTypePolicies.travel_plan.inApp.startDaysBefore, 120);
+    assert.equal(norm.notifTypePolicies.travel_plan.inApp.dismissable, true);
+    assert.equal(norm.notifTypePolicies.travel_plan.push.startDaysBefore, 45);
+
+    // Unified multi-section HTML digest email
+    const digest = buildUnifiedDigestEmail({
+      recipient: { memberId: 'adult:1', email: 'p@example.com', displayName: 'Pat Parent' },
+      items: [
+        { type: 'travel_plan', title: 'Travel Plan Needed', body: 'Specify ride', url: '/carpool.html?id=1980' },
+        { type: 'carpool_shortfall', title: 'Shortfall', body: 'Need 3 seats', url: '/coordinator.html?id=1980' },
+        { type: 'announcement', title: 'AB 435', body: 'Booster guide', url: '/seatbelt-law.html' },
+      ],
+      compliance: { bsa: { status: 'expired', expiresAt: '12/31/2026' } },
+      appSettings: DEFAULT_APP_SETTINGS,
+    });
+    assert.ok(digest.html.includes('Upcoming Events &amp; Travel Plans'));
+    assert.ok(digest.html.includes('Driving &amp; Carpool Alerts'));
+    assert.ok(digest.html.includes('Troop Updates'));
+    assert.ok(digest.html.includes('BSA registration expired'));
+    assert.ok(digest.headers['List-Unsubscribe-Post'] === 'List-Unsubscribe=One-Click');
+    assert.equal(digest.sectionCounts.hasCompliance, true);
+
+    // runNotificationSweep dry-run evaluates events >45 days out (no hardcoded 45d cap) & returns runnerStatus
+    const origEvents = cache.events;
+    const origMap = new Map(cache.carpoolByEventId);
+    try {
+      const ev55Date = daysFromNow(55).toISOString().slice(0, 10);
+      const ev180Date = daysFromNow(180).toISOString().slice(0, 10);
+      cache.events = [
+        { id: 9901, title: 'Trip at 55d', start: ev55Date },
+        { id: 9902, title: 'Summer Camp 180d', start: ev180Date },
+      ];
+      cache.carpoolByEventId.set('9901', { data: { stats: { unassignedScoutsCount: 2, seatBalance: -2 }, scouts: [{ name: 'Kid, A', attending: 'Y', travelPlan: { answered: false } }], drivers: [] } });
+      cache.carpoolByEventId.set('9902', { data: { stats: { unassignedScoutsCount: 5, seatBalance: -5 }, scouts: [{ name: 'Kid, B', attending: 'Y', travelPlan: { answered: false } }], drivers: [] } });
+      const sweepPreview = await runNotificationSweep({ dryRun: true, now });
+      assert.ok(sweepPreview.runnerStatus);
+      assert.ok(sweepPreview.runnerStatus.maxLookaheadDays >= 90);
+      assert.ok(sweepPreview.items.some((x) => x.eventId === '9901' && x.type === 'travel_plan'));
+      assert.ok(sweepPreview.items.some((x) => x.eventId === '9901' && x.type === 'carpool_shortfall'));
+      assert.equal(sweepPreview.items.some((x) => x.eventId === '9902'), false, '180d Summer Camp must NOT trigger alerts yet');
+    } finally {
+      cache.events = origEvents;
+      cache.carpoolByEventId.clear();
+      for (const [k, v] of origMap.entries()) cache.carpoolByEventId.set(k, v);
+    }
+
+    // Frontend parity checks
+    const publicDir = path.join(__dirname, '..', 'public');
+    const adminHtml = fs.readFileSync(path.join(publicDir, 'admin.html'), 'utf8');
+    for (const marker of ['notifRunnerStatusStrip', 'settingNotifFarTermCooldownDays', 'settingNotifNearTermCooldownDays', 'settingNotifQuietHoursEnabled', 'settingNotifWeeklyDigestDay', 'settingNotifPushCollapseThreshold', 'data-nr-inapp-days', 'data-nr-push-mode', 'data-nr-email-mode']) {
+      assert.ok(adminHtml.includes(marker), `admin.html must include ${marker}`);
+    }
+    assert.ok(fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8').includes('collapseThreshold'));
+    assert.ok(fs.readFileSync(path.join(publicDir, 'setup.html'), 'utf8').includes('/healthz'));
   });
 });

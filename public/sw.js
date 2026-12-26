@@ -57,11 +57,12 @@ self.addEventListener('push', (event) => {
       data: { url, ts: payload.ts || Date.now() },
     });
 
-    // 3. Collapse into a single summary digest when 3+ distinct notifications stack up
+    // 3. Collapse into a single summary digest when threshold+ distinct notifications stack up
     try {
+      const collapseThreshold = Math.max(1, Number(payload.collapseThreshold) || COLLAPSE_THRESHOLD);
       const active = await self.registration.getNotifications();
       const nonDigest = active.filter((n) => n.tag !== DIGEST_TAG);
-      if (nonDigest.length >= COLLAPSE_THRESHOLD) {
+      if (nonDigest.length >= collapseThreshold) {
         const total = nonDigest.length;
         for (const n of nonDigest) n.close();
         await self.registration.showNotification(`${total} Troop updates`, {

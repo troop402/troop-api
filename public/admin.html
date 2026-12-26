@@ -1031,43 +1031,111 @@
         <div class="admin-toolbar">
           <div>
             <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">🔔 Notification Rules &amp; PWA Policy</h2>
-            <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">Configure global digest timing, alerts prompt cooldown, and per-type delivery methods, urgency, and passive compliance footers.</p>
+            <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">Mobile-first settings for In-App, Push, and Email lead windows, digest cadence, quiet hours, and per-type rules.</p>
           </div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
             <button type="button" class="troop-btn troop-btn-secondary" id="previewNotifBtn">🔍 Preview Due Alerts</button>
             <button type="button" class="troop-btn troop-btn-secondary" id="sendTestSelfNotifBtn">🧪 Test to Me</button>
             <button type="button" class="troop-btn troop-btn-secondary" id="sendEarlyDigestBtn">📨 Send Early Digest</button>
+            <button type="button" class="troop-btn troop-btn-secondary" id="resetNotifDefaultsBtn">↺ Reset Defaults</button>
             <button type="button" class="troop-btn troop-btn-positive" id="saveNotifRulesBtn">💾 Save Notification Rules</button>
           </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.75rem;margin-bottom:1.1rem;padding-bottom:1rem;border-bottom:1px solid var(--troop-border);">
+        <div id="notifRunnerStatusStrip" style="margin-bottom:0.9rem;padding:0.65rem 0.85rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;">
+          <strong>Runner status:</strong> Click <em>Preview Due Alerts</em> to inspect last sweep, next digest time (PT), and lookahead window. Digests run automatically on the first visit after digest time, or point any free uptime monitor at <code>GET /healthz</code> for exact timing (no secret required).
+        </div>
+
+        <div id="notifQuietHoursWarning" style="display:none;margin-bottom:0.9rem;padding:0.65rem 0.85rem;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;font-size:0.82rem;color:#92400e;"></div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.75rem;margin-bottom:1rem;padding-bottom:1rem;border-bottom:1px solid var(--troop-border);">
           <div>
             <label class="troop-label" for="settingNotifAdoptionPreset">Adoption Preset</label>
             <select id="settingNotifAdoptionPreset" class="troop-input">
               <option value="conservative">Conservative (fewer emails)</option>
               <option value="standard">Standard</option>
             </select>
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: Conservative</div>
           </div>
           <div>
-            <label class="troop-label" for="settingNotifDigestCadence">Digest Cadence</label>
-            <select id="settingNotifDigestCadence" class="troop-input">
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="off">Off</option>
-            </select>
+            <label class="troop-label" for="settingNotifDigestIntervalDays">Digest Interval (Days)</label>
+            <input type="number" id="settingNotifDigestIntervalDays" class="troop-input" min="0" max="30" value="2">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 2d (0 = Off, 7 = Weekly)</div>
           </div>
           <div>
             <label class="troop-label" for="settingNotifDigestTime">Digest Time (PT)</label>
-            <input type="time" id="settingNotifDigestTime" class="troop-input" value="05:00">
+            <input type="time" id="settingNotifDigestTime" class="troop-input" value="06:00">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 06:00 PT</div>
+          </div>
+          <div id="weeklyDigestDayWrap" style="display:none;">
+            <label class="troop-label" for="settingNotifWeeklyDigestDay">Weekly Digest Day</label>
+            <select id="settingNotifWeeklyDigestDay" class="troop-input">
+              <option value="0">Sunday</option>
+              <option value="1">Monday</option>
+              <option value="2">Tuesday</option>
+              <option value="3">Wednesday</option>
+              <option value="4">Thursday</option>
+              <option value="5">Friday</option>
+              <option value="6">Saturday</option>
+            </select>
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: Sunday (used when interval = 7 days)</div>
           </div>
           <div>
             <label class="troop-label" for="settingNotifNearTermDays">Near-Term Window (Days)</label>
-            <input type="number" id="settingNotifNearTermDays" class="troop-input" min="1" max="30" value="7">
+            <input type="number" id="settingNotifNearTermDays" class="troop-input" min="1" max="60" value="14">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 14d (escalation tier)</div>
           </div>
           <div>
-            <label class="troop-label" for="settingNotifPromptCooldownDays">Alerts Prompt Cooldown (Days)</label>
+            <label class="troop-label" for="settingNotifDefaultDeadlineDaysBefore">Fallback Deadline (Days)</label>
+            <input type="number" id="settingNotifDefaultDeadlineDaysBefore" class="troop-input" min="1" max="90" value="14">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 14d when TWH has none</div>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifFarTermCooldownDays">Far-Term Push Cooldown</label>
+            <input type="number" id="settingNotifFarTermCooldownDays" class="troop-input" min="1" max="90" value="7">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 7d (push only; never hides digests)</div>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifNearTermCooldownDays">Near-Term Push Cooldown</label>
+            <input type="number" id="settingNotifNearTermCooldownDays" class="troop-input" min="1" max="30" value="2">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 2d (push only; never hides digests)</div>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifComplianceCooldownDays">Compliance Email Cooldown</label>
+            <input type="number" id="settingNotifComplianceCooldownDays" class="troop-input" min="1" max="90" value="14">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 14d (standalone sweep)</div>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifPastEventCutoffDays">Past-Event Cutoff (Days)</label>
+            <input type="number" id="settingNotifPastEventCutoffDays" class="troop-input" min="0" max="30" value="3">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 3d after event start</div>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifSweepCheckMinutes">Sweep Check Throttle (Min)</label>
+            <input type="number" id="settingNotifSweepCheckMinutes" class="troop-input" min="1" max="1440" value="15">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 15 min</div>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifPushCollapseThreshold">Push Collapse Count</label>
+            <input type="number" id="settingNotifPushCollapseThreshold" class="troop-input" min="1" max="10" value="3">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 3 stacked pushes</div>
+          </div>
+          <div>
+            <label class="troop-label" for="settingNotifPromptCooldownDays">Alerts Banner Cooldown</label>
             <input type="number" id="settingNotifPromptCooldownDays" class="troop-input" min="0" max="90" value="7">
+            <div style="font-size:0.71rem;color:var(--troop-muted);margin-top:0.15rem;">Default: 7d</div>
+          </div>
+          <div style="display:flex;flex-direction:column;justify-content:flex-start;gap:0.25rem;">
+            <label style="display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;font-weight:700;cursor:pointer;">
+              <input type="checkbox" id="settingNotifQuietHoursEnabled" checked>
+              <span>Quiet Hours (Push/Email)</span>
+            </label>
+            <div style="display:flex;gap:0.35rem;align-items:center;">
+              <input type="time" id="settingNotifQuietHoursStart" class="troop-input" value="22:00" aria-label="Quiet hours start" style="padding:0.3rem 0.4rem;font-size:0.8rem;">
+              <span style="font-size:0.78rem;color:var(--troop-muted);">to</span>
+              <input type="time" id="settingNotifQuietHoursEnd" class="troop-input" value="06:00" aria-label="Quiet hours end" style="padding:0.3rem 0.4rem;font-size:0.8rem;">
+            </div>
+            <div style="font-size:0.71rem;color:var(--troop-muted);">Default: 22:00–06:00 PT (never In-App)</div>
           </div>
           <div>
             <label class="troop-label" for="settingNotifRolloutScope">Rollout Audience</label>
@@ -1095,20 +1163,31 @@
         </div>
         <div id="notifPreviewBox" style="display:none;margin-bottom:1rem;padding:0.75rem 0.9rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.84rem;"></div>
 
-        <div style="overflow-x:auto;">
-          <table class="troop-table" style="width:100%;border-collapse:collapse;font-size:0.86rem;">
-            <thead>
-              <tr style="border-bottom:2px solid var(--troop-border);text-align:left;">
-                <th style="padding:0.55rem 0.5rem;">Notification Type</th>
-                <th style="padding:0.55rem 0.4rem;text-align:center;">Enabled</th>
-                <th style="padding:0.55rem 0.5rem;">Delivery / Granularity</th>
-                <th style="padding:0.55rem 0.4rem;text-align:center;">Urgent</th>
-                <th style="padding:0.55rem 0.4rem;text-align:center;">Compliance Footer</th>
-              </tr>
-            </thead>
-            <tbody id="notifRulesTableBody"></tbody>
-          </table>
+        <div style="margin-bottom:0.9rem;padding:0.75rem 0.9rem;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;">
+          <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.4rem;margin-bottom:0.45rem;">
+            <strong style="font-size:0.9rem;color:#1e3a8a;">🌐 Default Far-Term Windows (days before anchor)</strong>
+            <span style="font-size:0.74rem;color:#334155;">Used as reference defaults across event-based rules below</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:0.6rem;">
+            <div>
+              <label class="troop-label" for="settingNotifDefaultInAppStartDays">In-App Default</label>
+              <input type="number" id="settingNotifDefaultInAppStartDays" class="troop-input" min="0" max="365" value="90">
+              <div style="font-size:0.7rem;color:#475569;">Default: 90d</div>
+            </div>
+            <div>
+              <label class="troop-label" for="settingNotifDefaultPushStartDays">App Push Default</label>
+              <input type="number" id="settingNotifDefaultPushStartDays" class="troop-input" min="0" max="365" value="90">
+              <div style="font-size:0.7rem;color:#475569;">Default: 90d</div>
+            </div>
+            <div>
+              <label class="troop-label" for="settingNotifDefaultEmailStartDays">Email Default</label>
+              <input type="number" id="settingNotifDefaultEmailStartDays" class="troop-input" min="0" max="365" value="60">
+              <div style="font-size:0.7rem;color:#475569;">Default: 60d</div>
+            </div>
+          </div>
         </div>
+
+        <div id="notifRulesTableBody" style="display:flex;flex-direction:column;gap:0.55rem;"></div>
         <div id="notifRulesSaveStatus" style="margin-top:0.75rem;font-size:0.84rem;color:var(--troop-muted);"></div>
       </div>
     </section>
@@ -1697,10 +1776,27 @@
 
         setVal('settingClientAutoRefreshMinutes', settings.clientAutoRefreshMinutes ?? 5);
         setVal('settingNotifAdoptionPreset', settings.notifAdoptionPreset || 'conservative');
-        setVal('settingNotifDigestCadence', settings.notifDigestCadence || 'daily');
-        setVal('settingNotifDigestTime', settings.notifDigestTime || '05:00');
-        setVal('settingNotifNearTermDays', settings.notifNearTermDays ?? 7);
+        setVal('settingNotifDigestIntervalDays', settings.notifDigestIntervalDays ?? 2);
+        setVal('settingNotifDigestTime', settings.notifDigestTime || '06:00');
+        setVal('settingNotifWeeklyDigestDay', settings.notifWeeklyDigestDay ?? 0);
+        setVal('settingNotifNearTermDays', settings.notifNearTermDays ?? 14);
+        setVal('settingNotifDefaultDeadlineDaysBefore', settings.notifDefaultDeadlineDaysBefore ?? 14);
+        setVal('settingNotifDefaultInAppStartDays', settings.notifDefaultInAppStartDays ?? 90);
+        setVal('settingNotifDefaultPushStartDays', settings.notifDefaultPushStartDays ?? 90);
+        setVal('settingNotifDefaultEmailStartDays', settings.notifDefaultEmailStartDays ?? 60);
+        setVal('settingNotifFarTermCooldownDays', settings.notifFarTermCooldownDays ?? 7);
+        setVal('settingNotifNearTermCooldownDays', settings.notifNearTermCooldownDays ?? 2);
+        setVal('settingNotifComplianceCooldownDays', settings.notifComplianceCooldownDays ?? 14);
+        setVal('settingNotifPastEventCutoffDays', settings.notifPastEventCutoffDays ?? 3);
+        setVal('settingNotifSweepCheckMinutes', settings.notifSweepCheckMinutes ?? 15);
+        setVal('settingNotifPushCollapseThreshold', settings.notifPushCollapseThreshold ?? 3);
         setVal('settingNotifPromptCooldownDays', settings.notifPromptCooldownDays ?? 7);
+        const qhEnabledEl = document.getElementById('settingNotifQuietHoursEnabled');
+        if (qhEnabledEl) qhEnabledEl.checked = settings.notifQuietHoursEnabled !== false;
+        setVal('settingNotifQuietHoursStart', settings.notifQuietHoursStart || '22:00');
+        setVal('settingNotifQuietHoursEnd', settings.notifQuietHoursEnd || '06:00');
+        syncWeeklyDigestDayVisibility();
+        checkDigestQuietHoursOverlap();
         setVal('settingNotifRolloutScope', settings.notifRolloutScope || 'admins_coordinators');
         setVal('settingNotifRolloutAllowlist', settings.notifRolloutAllowlist || '');
         setVal('settingDevNotifAllowlist', settings.devNotifAllowlist || '');
@@ -1829,10 +1925,6 @@
           return {
             settings: {
               clientAutoRefreshMinutes: Number(document.getElementById('settingClientAutoRefreshMinutes').value),
-              notifAdoptionPreset: document.getElementById('settingNotifAdoptionPreset')?.value || 'conservative',
-              notifDigestCadence: document.getElementById('settingNotifDigestCadence')?.value || 'daily',
-              notifNearTermDays: Number(document.getElementById('settingNotifNearTermDays')?.value ?? 7),
-              notifPromptCooldownDays: Number(document.getElementById('settingNotifPromptCooldownDays')?.value ?? 7),
               eventsCacheTtlMinutes: Number(document.getElementById('settingEventsCacheTtlMinutes').value),
               rosterCacheTtlHours: Number(document.getElementById('settingRosterCacheTtlHours').value),
               adultTrainingCacheTtlMinutes: Number(document.getElementById('settingAdultTrainingCacheTtlMinutes').value),
@@ -2561,77 +2653,296 @@
         }
       }
       const NOTIF_TYPE_META = [
-        { key: 'security', label: 'Security / Login OTP / Setup', desc: 'Mandatory sign-in verification codes (locked on).', locked: true },
-        { key: 'ride_assignment', label: 'Ride assignment confirmation', desc: 'Scout added to a driver vehicle.' },
-        { key: 'rider_moved', label: 'Rider moved / removed / reassigned', desc: 'Changes to an existing carpool assignment.' },
-        { key: 'driver_conflict', label: 'Driver conflict / duplicate claim', desc: 'Alerts for coordinators to resolve.' },
-        { key: 'seat_request', label: 'Open-seat request', desc: 'New request, accepted, or declined.' },
-        { key: 'travel_plan', label: 'Unanswered scout travel plan', desc: 'Scout marked attending without a travel plan.' },
-        { key: 'departure_day', label: 'Departure-day reminder', desc: 'Morning-of heads-up for drivers & riders.' },
-        { key: 'signup_deadline', label: 'Sign-up deadline approaching', desc: '48h / 24h warning before TWH closes sign-up.' },
-        { key: 'carpool_shortfall', label: 'Carpool shortfall (needs drivers)', desc: 'Fewer open seats than attending scouts.' },
-        { key: 'logistics_change', label: 'Logistics changed', desc: 'Time, meeting place, address, or new document.' },
-        { key: 'compliance', label: 'Compliance items', desc: 'BSA, Med Forms, SYT, AB-506, Live Scan.' },
-        { key: 'venmo', label: 'Venmo gas reimbursement', desc: 'Dismissable opt-in prompt for riders.' },
-        { key: 'announcement', label: 'Troop announcements', desc: 'General notices (e.g., CA AB 435).' },
+        { key: 'security', label: 'Security / Login OTP / Setup', desc: 'Mandatory sign-in verification codes (locked on).', status: 'Locked', locked: true },
+        { key: 'ride_assignment', label: 'Ride assignment confirmation', desc: 'Scout added to a driver vehicle.', status: 'Live' },
+        { key: 'rider_moved', label: 'Rider moved / removed / reassigned', desc: 'Changes to an existing carpool assignment.', status: 'Live' },
+        { key: 'driver_conflict', label: 'Driver conflict / duplicate claim', desc: 'Alerts for coordinators to resolve.', status: 'Live' },
+        { key: 'seat_request', label: 'Open-seat request', desc: 'New request, accepted, or declined.', status: 'Live' },
+        { key: 'travel_plan', label: 'Unanswered scout travel plan', desc: 'Scout marked attending without a travel plan.', status: 'Scheduled' },
+        { key: 'departure_day', label: 'Departure-day reminder', desc: 'Morning-of heads-up for drivers & riders.', status: 'Scheduled' },
+        { key: 'signup_deadline', label: 'Sign-up deadline approaching', desc: 'Warning before TWH closes sign-up.', status: 'Scheduled' },
+        { key: 'carpool_shortfall', label: 'Carpool shortfall (needs drivers)', desc: 'Fewer open seats than attending scouts.', status: 'Scheduled' },
+        { key: 'logistics_change', label: 'Logistics changed', desc: 'Mileage, gear, deadline, seat target, or notes.', status: 'Live' },
+        { key: 'compliance', label: 'Compliance items', desc: 'BSA, Med Forms, SYT, AB-506, Live Scan.', status: 'Footer/Manual' },
+        { key: 'venmo', label: 'Venmo gas reimbursement', desc: 'Dismissable opt-in prompt for riders.', status: 'Banner-Only' },
+        { key: 'announcement', label: 'Troop announcements', desc: 'General notices (e.g., CA AB 435).', status: 'Scheduled' },
       ];
-      const NOTIF_MODE_OPTIONS = [
-        ['always_all', 'Always Push + Email'],
-        ['always_email', 'Always Email'],
-        ['push_first', 'Push First (Email fallback)'],
-        ['daily_digest', 'Daily Digest'],
-        ['digest_near', 'Digest Far-Out / Instant Near'],
-        ['digest_only', 'Digest Only'],
-        ['push_only', 'Push Only'],
-        ['banner_only', 'Home Banner Only'],
-        ['footer_and_manual', 'Email Footer & Manual Only'],
+      const NOTIF_ANCHOR_OPTIONS = [
+        ['immediate', 'Immediate'],
+        ['event_start', 'Event start'],
+        ['signup_deadline', 'Sign-up deadline'],
+        ['event_end', 'Event end'],
+      ];
+      const NOTIF_PUSH_MODE_OPTIONS = [
+        ['off', 'Off'],
+        ['immediate', 'Immediate'],
+        ['digest_near', 'Digest Far / Instant Near'],
+        ['digest', 'Digest'],
+      ];
+      const NOTIF_EMAIL_MODE_OPTIONS = [
+        ['off', 'Off'],
+        ['immediate', 'Immediate'],
+        ['fallback', 'Push Fallback'],
+        ['digest', 'Digest'],
+        ['digest_near', 'Digest Far / Instant Near'],
+        ['footer_only', 'Footer / Manual Only'],
       ];
 
+      function renderRunnerStatusStrip(runnerStatus, queuedCount = 0) {
+        const el = document.getElementById('notifRunnerStatusStrip');
+        if (!el || !runnerStatus) return;
+        const fmt = (iso) => (iso ? new Date(iso).toLocaleString() : 'Never');
+        el.innerHTML = `<strong>Runner status:</strong> Last sweep: <strong>${esc(fmt(runnerStatus.lastSweepAt))}</strong> · Last digest: <strong>${esc(fmt(runnerStatus.lastDigestAt))}</strong> · Next digest: <strong>${esc(runnerStatus.nextDigestTimePT || '06:00 PT')}</strong> · Quiet hours: <strong>${esc(runnerStatus.quietHoursPT || 'Off')}</strong> · Queued: <strong>${esc(queuedCount)}</strong> · Lookahead: <strong>${esc(runnerStatus.maxLookaheadDays || 90)}d</strong>`
+          + `<div style="margin-top:0.25rem;color:var(--troop-muted);font-size:0.78rem;">Self-gated on any <code>GET</code> page load or uptime ping to <code>GET /healthz</code> (no secret required).${runnerStatus.lastSweepSummary ? ` Last: ${esc(runnerStatus.lastSweepSummary)}` : ''}</div>`;
+      }
+
+      function syncWeeklyDigestDayVisibility() {
+        const iv = Number(document.getElementById('settingNotifDigestIntervalDays')?.value ?? 2);
+        const wrap = document.getElementById('weeklyDigestDayWrap');
+        if (wrap) wrap.style.display = iv === 7 ? 'block' : 'none';
+      }
+
+      function checkDigestQuietHoursOverlap() {
+        const warnEl = document.getElementById('notifQuietHoursWarning');
+        if (!warnEl) return;
+        const enabled = Boolean(document.getElementById('settingNotifQuietHoursEnabled')?.checked);
+        const iv = Number(document.getElementById('settingNotifDigestIntervalDays')?.value ?? 2);
+        if (!enabled || iv === 0) { warnEl.style.display = 'none'; return; }
+        const toMin = (hhmm) => {
+          const m = String(hhmm || '').match(/^(\d{2}):(\d{2})$/);
+          return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+        };
+        const dMin = toMin(document.getElementById('settingNotifDigestTime')?.value || '06:00');
+        const sMin = toMin(document.getElementById('settingNotifQuietHoursStart')?.value || '22:00');
+        const eMin = toMin(document.getElementById('settingNotifQuietHoursEnd')?.value || '06:00');
+        if (dMin === null || sMin === null || eMin === null || sMin === eMin) { warnEl.style.display = 'none'; return; }
+        const inside = sMin > eMin ? (dMin >= sMin || dMin < eMin) : (dMin >= sMin && dMin < eMin);
+        if (inside) {
+          warnEl.style.display = 'block';
+          warnEl.innerHTML = `<strong>⚠️ Quiet Hours Overlap:</strong> Your digest time (<code>${esc(document.getElementById('settingNotifDigestTime')?.value)}</code> PT) falls inside quiet hours (<code>${esc(document.getElementById('settingNotifQuietHoursStart')?.value)}–${esc(document.getElementById('settingNotifQuietHoursEnd')?.value)}</code> PT). Scheduled morning digests still send at digest time, while non-urgent push alerts wait until quiet hours end.`;
+        } else {
+          warnEl.style.display = 'none';
+        }
+      }
+
+      ['settingNotifDigestIntervalDays', 'settingNotifDigestTime', 'settingNotifQuietHoursEnabled', 'settingNotifQuietHoursStart', 'settingNotifQuietHoursEnd'].forEach((id) => {
+        document.getElementById(id)?.addEventListener('change', () => {
+          syncWeeklyDigestDayVisibility();
+          checkDigestQuietHoursOverlap();
+        });
+      });
+
+      function renderChannelModeOptions(options, selectedVal, isImmediate, fallbackVal) {
+        const filtered = isImmediate ? options.filter(([v]) => v !== 'digest_near') : options;
+        const effVal = (isImmediate && selectedVal === 'digest_near') ? fallbackVal : selectedVal;
+        return filtered.map(([v, l]) => `<option value="${v}" ${effVal === v ? 'selected' : ''}>${l}</option>`).join('');
+      }
+
       function renderNotifRulesTable(policies) {
-        const tbody = document.getElementById('notifRulesTableBody');
-        if (!tbody) return;
-        tbody.innerHTML = NOTIF_TYPE_META.map((meta) => {
+        const container = document.getElementById('notifRulesTableBody');
+        if (!container) return;
+        const defInApp = Number(document.getElementById('settingNotifDefaultInAppStartDays')?.value ?? 90);
+        const defPush = Number(document.getElementById('settingNotifDefaultPushStartDays')?.value ?? 90);
+        const defEmail = Number(document.getElementById('settingNotifDefaultEmailStartDays')?.value ?? 60);
+        container.innerHTML = NOTIF_TYPE_META.map((meta) => {
           const raw = policies?.[meta.key];
-          const rule = (raw && typeof raw === 'object')
-            ? raw
-            : { enabled: true, mode: typeof raw === 'string' ? raw : 'digest_only', urgent: false, includeComplianceFooter: false };
+          const rule = (raw && typeof raw === 'object') ? raw : { enabled: true, mode: 'digest_only', urgent: false, includeComplianceFooter: false };
+          const anchor = rule.anchor || 'event_start';
+          const isImmediate = anchor === 'immediate';
+          const inApp = rule.inApp || { enabled: meta.key !== 'security', startDaysBefore: defInApp, dismissable: false };
+          const push = rule.push || { enabled: false, startDaysBefore: defPush, mode: 'off' };
+          const email = rule.email || { enabled: meta.key === 'security', startDaysBefore: defEmail, mode: 'digest', includeComplianceFooter: Boolean(rule.includeComplianceFooter) };
           const dis = meta.locked ? 'disabled' : '';
+          const badgeCls = meta.status === 'Live' ? 'troop-pill-ok' : (meta.status === 'Scheduled' ? 'troop-pill-warn' : '');
+          const summaryBits = [
+            rule.enabled === false ? 'OFF' : 'ON',
+            inApp.enabled ? `In-App${isImmediate ? '' : ` ${inApp.startDaysBefore ?? defInApp}d`}` : '',
+            push.enabled && push.mode !== 'off' ? `Push${isImmediate ? '' : ` ${push.startDaysBefore ?? defPush}d`}` : '',
+            email.enabled && email.mode !== 'off' ? `Email${isImmediate ? '' : ` ${email.startDaysBefore ?? defEmail}d`}` : '',
+          ].filter(Boolean).join(' · ');
+          const extraNote = meta.key === 'signup_deadline'
+            ? '<div style="font-size:0.72rem;color:#475569;margin-top:0.35rem;">Source of truth: TroopWebHost sign-up deadline (never overridden locally). Falls back to Fallback Deadline days before event start when unset.</div>'
+            : (meta.key === 'logistics_change'
+              ? '<div style="font-size:0.72rem;color:#475569;margin-top:0.35rem;">Off by default — current mileage, gas, gear, and driver deadline are already included inside event alerts.</div>'
+              : '');
           return `
-            <tr data-notif-key="${esc(meta.key)}" style="border-bottom:1px solid var(--troop-border);">
-              <td style="padding:0.55rem 0.5rem;">
-                <div style="font-weight:700;color:var(--troop-text);">${esc(meta.label)}</div>
-                <div style="font-size:0.75rem;color:var(--troop-muted);">${esc(meta.desc)}</div>
-              </td>
-              <td style="padding:0.55rem 0.4rem;text-align:center;">
-                <input type="checkbox" data-nr-enabled ${rule.enabled !== false ? 'checked' : ''} ${dis} aria-label="Enable ${esc(meta.label)}">
-              </td>
-              <td style="padding:0.55rem 0.5rem;min-width:195px;">
-                <select class="troop-input" data-nr-mode ${dis} style="font-size:0.82rem;padding:0.35rem 0.5rem;">
-                  ${NOTIF_MODE_OPTIONS.map(([val, lbl]) => `<option value="${val}" ${rule.mode === val ? 'selected' : ''}>${lbl}</option>`).join('')}
-                </select>
-              </td>
-              <td style="padding:0.55rem 0.4rem;text-align:center;">
-                <input type="checkbox" data-nr-urgent ${rule.urgent ? 'checked' : ''} ${dis} aria-label="Urgent ${esc(meta.label)}">
-              </td>
-              <td style="padding:0.55rem 0.4rem;text-align:center;">
-                <input type="checkbox" data-nr-footer ${rule.includeComplianceFooter ? 'checked' : ''} ${dis} aria-label="Include compliance footer for ${esc(meta.label)}">
-              </td>
-            </tr>
+            <details data-notif-key="${esc(meta.key)}" data-notif-legacy-mode="${esc(rule.mode || 'digest_only')}" style="border:1px solid var(--troop-border);border-radius:10px;background:#fff;overflow:hidden;">
+              <summary style="list-style:none;cursor:pointer;padding:0.7rem 0.85rem;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.45rem;background:#f8fafc;">
+                <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;min-width:0;">
+                  <strong style="font-size:0.88rem;color:var(--troop-text);">${esc(meta.label)}</strong>
+                  <span class="troop-pill ${badgeCls}" style="font-size:0.68rem;padding:0.1rem 0.45rem;">${esc(meta.status)}</span>
+                </div>
+                <span style="font-size:0.74rem;color:var(--troop-muted);">${esc(summaryBits)} ▾</span>
+              </summary>
+              <div style="padding:0.75rem 0.85rem;border-top:1px solid var(--troop-border);">
+                <div style="font-size:0.78rem;color:var(--troop-muted);margin-bottom:0.55rem;">${esc(meta.desc)}${extraNote}</div>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.85rem;margin-bottom:0.7rem;">
+                  <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.8rem;font-weight:700;">
+                    <input type="checkbox" data-nr-enabled ${rule.enabled !== false ? 'checked' : ''} ${dis} aria-label="Enable ${esc(meta.label)}"> Enabled
+                  </label>
+                  <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.8rem;">
+                    <input type="checkbox" data-nr-urgent ${rule.urgent ? 'checked' : ''} ${dis} aria-label="Urgent ${esc(meta.label)}"> Urgent (bypasses quiet hours)
+                  </label>
+                  <select class="troop-input" data-nr-anchor ${dis} aria-label="Anchor for ${esc(meta.label)}" style="font-size:0.78rem;padding:0.28rem 0.45rem;width:auto;">
+                    ${NOTIF_ANCHOR_OPTIONS.map(([v, l]) => `<option value="${v}" ${anchor === v ? 'selected' : ''}>Anchor: ${l}</option>`).join('')}
+                  </select>
+                </div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:0.6rem;">
+                  <div style="padding:0.55rem 0.65rem;border-radius:8px;background:#f8fafc;border:1px solid var(--troop-border);">
+                    <div style="font-weight:700;font-size:0.78rem;margin-bottom:0.35rem;">In-App Banner <span style="font-weight:400;color:var(--troop-muted);">(No quiet hrs)</span></div>
+                    <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.76rem;margin-bottom:0.3rem;">
+                      <input type="checkbox" data-nr-inapp-enabled ${inApp.enabled !== false ? 'checked' : ''} ${dis}> On
+                    </label>
+                    <div data-nr-days-wrap style="display:${isImmediate ? 'none' : 'flex'};align-items:center;gap:0.3rem;font-size:0.74rem;color:var(--troop-muted);margin-bottom:0.3rem;">
+                      <span>Start</span>
+                      <input type="number" class="troop-input" data-nr-inapp-days min="0" max="365" value="${esc(inApp.startDaysBefore ?? defInApp)}" ${dis} style="width:64px;padding:0.2rem 0.35rem;font-size:0.76rem;">
+                      <span>days before</span>
+                    </div>
+                    <div data-nr-imm-note style="display:${isImmediate ? 'block' : 'none'};font-size:0.72rem;color:var(--troop-muted);margin-bottom:0.3rem;">No lead wait (active immediately)</div>
+                    <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.74rem;">
+                      <input type="checkbox" data-nr-inapp-dismissable ${inApp.dismissable ? 'checked' : ''} ${dis}> Dismissable
+                    </label>
+                  </div>
+                  <div style="padding:0.55rem 0.65rem;border-radius:8px;background:#f8fafc;border:1px solid var(--troop-border);">
+                    <div style="font-weight:700;font-size:0.78rem;margin-bottom:0.35rem;">App Push</div>
+                    <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.76rem;margin-bottom:0.3rem;">
+                      <input type="checkbox" data-nr-push-enabled ${push.enabled ? 'checked' : ''} ${dis}> On
+                    </label>
+                    <div data-nr-days-wrap style="display:${isImmediate ? 'none' : 'flex'};align-items:center;gap:0.3rem;font-size:0.74rem;color:var(--troop-muted);margin-bottom:0.3rem;">
+                      <span>Start</span>
+                      <input type="number" class="troop-input" data-nr-push-days min="0" max="365" value="${esc(push.startDaysBefore ?? defPush)}" ${dis} style="width:64px;padding:0.2rem 0.35rem;font-size:0.76rem;">
+                      <span>days before</span>
+                    </div>
+                    <div data-nr-imm-note style="display:${isImmediate ? 'block' : 'none'};font-size:0.72rem;color:var(--troop-muted);margin-bottom:0.3rem;">No lead wait (sent as soon as triggered)</div>
+                    <div style="font-size:0.71rem;color:var(--troop-muted);margin-bottom:0.15rem;">Delivery mode</div>
+                    <select class="troop-input" data-nr-push-mode ${dis} style="font-size:0.75rem;padding:0.25rem 0.35rem;">
+                      ${renderChannelModeOptions(NOTIF_PUSH_MODE_OPTIONS, push.mode || 'off', isImmediate, 'immediate')}
+                    </select>
+                    <div style="font-size:0.69rem;color:var(--troop-muted);margin-top:0.22rem;">Unread pushes collapse on-device automatically at the collapse count.</div>
+                  </div>
+                  <div style="padding:0.55rem 0.65rem;border-radius:8px;background:#f8fafc;border:1px solid var(--troop-border);">
+                    <div style="font-weight:700;font-size:0.78rem;margin-bottom:0.35rem;">Email</div>
+                    <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.76rem;margin-bottom:0.3rem;">
+                      <input type="checkbox" data-nr-email-enabled ${email.enabled ? 'checked' : ''} ${dis}> On
+                    </label>
+                    <div data-nr-days-wrap style="display:${isImmediate ? 'none' : 'flex'};align-items:center;gap:0.3rem;font-size:0.74rem;color:var(--troop-muted);margin-bottom:0.3rem;">
+                      <span>Start</span>
+                      <input type="number" class="troop-input" data-nr-email-days min="0" max="365" value="${esc(email.startDaysBefore ?? defEmail)}" ${dis} style="width:64px;padding:0.2rem 0.35rem;font-size:0.76rem;">
+                      <span>days before</span>
+                    </div>
+                    <div data-nr-imm-note style="display:${isImmediate ? 'block' : 'none'};font-size:0.72rem;color:var(--troop-muted);margin-bottom:0.3rem;">No lead wait (sent as soon as triggered)</div>
+                    <div style="font-size:0.71rem;color:var(--troop-muted);margin-bottom:0.15rem;">Delivery mode</div>
+                    <select class="troop-input" data-nr-email-mode ${dis} style="font-size:0.75rem;padding:0.25rem 0.35rem;margin-bottom:0.3rem;">
+                      ${renderChannelModeOptions(NOTIF_EMAIL_MODE_OPTIONS, email.mode || 'off', isImmediate, 'immediate')}
+                    </select>
+                    <label style="display:flex;align-items:center;gap:0.3rem;font-size:0.74rem;">
+                      <input type="checkbox" data-nr-hide-footer ${!(email.includeComplianceFooter ?? rule.includeComplianceFooter ?? true) ? 'checked' : ''} ${dis}> Hide compliance footer
+                    </label>
+                  </div>
+                  <div style="padding:0.55rem 0.65rem;border-radius:8px;background:#f8fafc;border:1px solid var(--troop-border);color:var(--troop-muted);">
+                    <div style="font-weight:700;font-size:0.78rem;margin-bottom:0.35rem;">SMS (Future)</div>
+                    <span class="troop-pill" style="font-size:0.68rem;">Coming later</span>
+                  </div>
+                </div>
+              </div>
+            </details>
           `;
         }).join('');
+        container.querySelectorAll('details[data-notif-key]').forEach((card) => {
+          const anchorSel = card.querySelector('[data-nr-anchor]');
+          anchorSel?.addEventListener('change', () => {
+            const imm = anchorSel.value === 'immediate';
+            card.querySelectorAll('[data-nr-days-wrap]').forEach((el) => { el.style.display = imm ? 'none' : 'flex'; });
+            card.querySelectorAll('[data-nr-imm-note]').forEach((el) => { el.style.display = imm ? 'block' : 'none'; });
+            const pSel = card.querySelector('[data-nr-push-mode]');
+            const eSel = card.querySelector('[data-nr-email-mode]');
+            if (pSel) pSel.innerHTML = renderChannelModeOptions(NOTIF_PUSH_MODE_OPTIONS, pSel.value, imm, 'immediate');
+            if (eSel) eSel.innerHTML = renderChannelModeOptions(NOTIF_EMAIL_MODE_OPTIONS, eSel.value, imm, 'immediate');
+          });
+        });
       }
+
+      document.getElementById('resetNotifDefaultsBtn')?.addEventListener('click', async () => {
+        if (!confirm('Reset all Notification Rules and timing settings back to recommended defaults?')) return;
+        const statusEl = document.getElementById('notifRulesSaveStatus');
+        if (statusEl) statusEl.textContent = 'Resetting to defaults…';
+        try {
+          const curRes = await window.TroopAuth.apiFetch('/api/admin/settings');
+          const cur = await curRes.json().catch(() => ({}));
+          if (!curRes.ok || !cur.defaults) throw new Error(cur.error || 'Could not load defaults');
+          const defs = cur.defaults;
+          const patch = {
+            notifAdoptionPreset: defs.notifAdoptionPreset,
+            notifDigestIntervalDays: defs.notifDigestIntervalDays,
+            notifDigestTime: defs.notifDigestTime,
+            notifWeeklyDigestDay: defs.notifWeeklyDigestDay,
+            notifNearTermDays: defs.notifNearTermDays,
+            notifDefaultDeadlineDaysBefore: defs.notifDefaultDeadlineDaysBefore,
+            notifDefaultInAppStartDays: defs.notifDefaultInAppStartDays,
+            notifDefaultPushStartDays: defs.notifDefaultPushStartDays,
+            notifDefaultEmailStartDays: defs.notifDefaultEmailStartDays,
+            notifFarTermCooldownDays: defs.notifFarTermCooldownDays,
+            notifNearTermCooldownDays: defs.notifNearTermCooldownDays,
+            notifComplianceCooldownDays: defs.notifComplianceCooldownDays,
+            notifPastEventCutoffDays: defs.notifPastEventCutoffDays,
+            notifSweepCheckMinutes: defs.notifSweepCheckMinutes,
+            notifPushCollapseThreshold: defs.notifPushCollapseThreshold,
+            notifPromptCooldownDays: defs.notifPromptCooldownDays,
+            notifQuietHoursEnabled: defs.notifQuietHoursEnabled,
+            notifQuietHoursStart: defs.notifQuietHoursStart,
+            notifQuietHoursEnd: defs.notifQuietHoursEnd,
+            notifTypePolicies: defs.notifTypePolicies,
+          };
+          const saveRes = await window.TroopAuth.apiFetch('/api/admin/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ settings: patch }),
+          });
+          const saved = await saveRes.json().catch(() => ({}));
+          if (!saveRes.ok) throw new Error(saved.error || `HTTP ${saveRes.status}`);
+          if (saved.settings) populateSettingsForm(saved.settings, saved.secretsStatus, saved.emailStatus, saved.isProduction);
+          if (statusEl) statusEl.textContent = '✓ Reset notification settings to defaults.';
+          showAlert('success', 'Reset notification settings to defaults.');
+        } catch (err) {
+          if (statusEl) statusEl.textContent = `Reset failed: ${err.message || err}`;
+          showAlert('danger', `Reset failed: ${esc(err.message || err)}`);
+        }
+      });
 
       document.getElementById('saveNotifRulesBtn')?.addEventListener('click', async () => {
         const btn = document.getElementById('saveNotifRulesBtn');
         const statusEl = document.getElementById('notifRulesSaveStatus');
         const policies = {};
-        document.querySelectorAll('#notifRulesTableBody tr[data-notif-key]').forEach((tr) => {
+        document.querySelectorAll('#notifRulesTableBody [data-notif-key]').forEach((tr) => {
           const key = tr.getAttribute('data-notif-key');
+          const pushEnabled = Boolean(tr.querySelector('[data-nr-push-enabled]')?.checked);
+          const pushMode = tr.querySelector('[data-nr-push-mode]')?.value || 'off';
+          const emailEnabled = Boolean(tr.querySelector('[data-nr-email-enabled]')?.checked);
+          const emailMode = tr.querySelector('[data-nr-email-mode]')?.value || 'off';
+          const compFooter = !Boolean(tr.querySelector('[data-nr-hide-footer]')?.checked);
           policies[key] = {
             enabled: Boolean(tr.querySelector('[data-nr-enabled]')?.checked),
-            mode: tr.querySelector('[data-nr-mode]')?.value || 'digest_only',
+            mode: tr.getAttribute('data-notif-legacy-mode') || 'digest_only',
+            anchor: tr.querySelector('[data-nr-anchor]')?.value || 'event_start',
             urgent: Boolean(tr.querySelector('[data-nr-urgent]')?.checked),
-            includeComplianceFooter: Boolean(tr.querySelector('[data-nr-footer]')?.checked),
+            includeComplianceFooter: compFooter,
+            inApp: {
+              enabled: Boolean(tr.querySelector('[data-nr-inapp-enabled]')?.checked),
+              startDaysBefore: Number(tr.querySelector('[data-nr-inapp-days]')?.value ?? 90),
+              dismissable: Boolean(tr.querySelector('[data-nr-inapp-dismissable]')?.checked),
+            },
+            push: {
+              enabled: pushEnabled && pushMode !== 'off',
+              startDaysBefore: Number(tr.querySelector('[data-nr-push-days]')?.value ?? 90),
+              mode: pushEnabled ? pushMode : 'off',
+            },
+            email: {
+              enabled: emailEnabled && emailMode !== 'off',
+              startDaysBefore: Number(tr.querySelector('[data-nr-email-days]')?.value ?? 60),
+              mode: emailEnabled ? emailMode : 'off',
+              includeComplianceFooter: compFooter,
+            },
+            sms: { enabled: false, startDaysBefore: 14, mode: 'off' },
           };
         });
         btn.disabled = true;
@@ -2643,10 +2954,24 @@
             body: JSON.stringify({
               settings: {
                 notifAdoptionPreset: document.getElementById('settingNotifAdoptionPreset')?.value || 'conservative',
-                notifDigestCadence: document.getElementById('settingNotifDigestCadence')?.value || 'daily',
-                notifDigestTime: document.getElementById('settingNotifDigestTime')?.value || '05:00',
-                notifNearTermDays: Number(document.getElementById('settingNotifNearTermDays')?.value ?? 7),
+                notifDigestIntervalDays: Number(document.getElementById('settingNotifDigestIntervalDays')?.value ?? 2),
+                notifDigestTime: document.getElementById('settingNotifDigestTime')?.value || '06:00',
+                notifWeeklyDigestDay: Number(document.getElementById('settingNotifWeeklyDigestDay')?.value ?? 0),
+                notifNearTermDays: Number(document.getElementById('settingNotifNearTermDays')?.value ?? 14),
+                notifDefaultDeadlineDaysBefore: Number(document.getElementById('settingNotifDefaultDeadlineDaysBefore')?.value ?? 14),
+                notifDefaultInAppStartDays: Number(document.getElementById('settingNotifDefaultInAppStartDays')?.value ?? 90),
+                notifDefaultPushStartDays: Number(document.getElementById('settingNotifDefaultPushStartDays')?.value ?? 90),
+                notifDefaultEmailStartDays: Number(document.getElementById('settingNotifDefaultEmailStartDays')?.value ?? 60),
+                notifFarTermCooldownDays: Number(document.getElementById('settingNotifFarTermCooldownDays')?.value ?? 7),
+                notifNearTermCooldownDays: Number(document.getElementById('settingNotifNearTermCooldownDays')?.value ?? 2),
+                notifComplianceCooldownDays: Number(document.getElementById('settingNotifComplianceCooldownDays')?.value ?? 14),
+                notifPastEventCutoffDays: Number(document.getElementById('settingNotifPastEventCutoffDays')?.value ?? 3),
+                notifSweepCheckMinutes: Number(document.getElementById('settingNotifSweepCheckMinutes')?.value ?? 15),
+                notifPushCollapseThreshold: Number(document.getElementById('settingNotifPushCollapseThreshold')?.value ?? 3),
                 notifPromptCooldownDays: Number(document.getElementById('settingNotifPromptCooldownDays')?.value ?? 7),
+                notifQuietHoursEnabled: Boolean(document.getElementById('settingNotifQuietHoursEnabled')?.checked),
+                notifQuietHoursStart: document.getElementById('settingNotifQuietHoursStart')?.value || '22:00',
+                notifQuietHoursEnd: document.getElementById('settingNotifQuietHoursEnd')?.value || '06:00',
                 notifRolloutScope: document.getElementById('settingNotifRolloutScope')?.value || 'admins_coordinators',
                 notifRolloutAllowlist: document.getElementById('settingNotifRolloutAllowlist')?.value || '',
                 devNotifAllowlist: document.getElementById('settingDevNotifAllowlist')?.value || '',
@@ -2676,7 +3001,14 @@
           const res = await window.TroopAuth.apiFetch('/api/admin/notifications/preview');
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          const rows = (data.items || []).map((it) => `<li><strong>${esc(it.eventTitle)}</strong> · <code>${esc(it.type)}</code> (${esc(it.mode)}): ${esc(it.summary)} — <em>${esc(it.timing)}</em></li>`).join('');
+          if (data.runnerStatus) renderRunnerStatusStrip(data.runnerStatus, data.queuedDigestCount || 0);
+          const rows = (data.items || []).map((it) => {
+            const ce = it.channelEligibility || {};
+            const chTags = [ce.inApp ? 'In-App' : '', ce.push ? 'Push' : '', ce.email ? 'Email' : ''].filter(Boolean).join(', ') || 'None';
+            const cdNote = it.cooldownBlocked ? ` · <em>Cooldown${it.nextAllowedAt ? ` until ${esc(new Date(it.nextAllowedAt).toLocaleDateString())}` : ''}</em>` : '';
+            const dayNote = it.daysUntilAnchor !== undefined && it.daysUntilAnchor !== null ? ` (${it.daysUntilAnchor}d to anchor)` : '';
+            return `<li><strong>${esc(it.eventTitle)}</strong> · <code>${esc(it.type)}</code>${dayNote}: ${esc(it.summary)} — <strong>[${esc(chTags)}]</strong> <em>${esc(it.timing)}</em>${cdNote}</li>`;
+          }).join('');
           box.innerHTML = `<div><strong>Dry-run preview</strong> (Digest: <strong>${esc(data.digestTime)} PT</strong> ${esc(data.digestCadence)}, Near-term: ≤${esc(data.nearTermDays)}d, Unsubscribed: ${esc(data.optOutCount)}, Queued digest items: ${esc(data.queuedDigestCount)})</div>`
             + (rows ? `<ul style="margin:0.45rem 0 0 1.2rem;padding:0;">${rows}</ul>` : '<div style="margin-top:0.35rem;color:var(--troop-muted);">No cached upcoming events currently trigger alerts. Nothing was sent.</div>');
         } catch (err) {
@@ -2718,11 +3050,12 @@
           const prevRes = await window.TroopAuth.apiFetch('/api/admin/notifications/preview');
           const prev = await prevRes.json().catch(() => ({}));
           const qCount = Number(prev.queuedDigestCount || 0);
-          if (qCount === 0) {
-            if (box) box.innerHTML = 'ℹ️ Digest queue is currently empty — nothing was sent.';
+          const dCount = Number(prev.dueCount || 0);
+          if (qCount === 0 && dCount === 0) {
+            if (box) box.innerHTML = 'ℹ️ No queued or due digest items right now — nothing was sent.';
             return;
           }
-          if (!confirm(`Send ${qCount} queued digest item(s) now (early, instead of waiting for ${prev.digestTime || '05:00'} PT) to everyone in the queue?`)) {
+          if (!confirm(`Run early digest now (instead of waiting for ${prev.digestTime || '06:00'} PT) for ${qCount} queued item(s) and ${dCount} due event alert(s)?`)) {
             if (box) box.innerHTML = 'Cancelled — nothing was sent.';
             return;
           }

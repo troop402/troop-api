@@ -38,3 +38,12 @@
 | **Resend** | 3,000/mo free (**100/day**) | HTTPS (`443`) | None | Yes | Requires custom domain to email non-self addresses; 100/day tight for peaks. |
 
 For diagnostic testing during first-run setup, `/setup` Phase 2 includes **🔌 Test Email Connection** (`POST /api/setup/email/test`) backed by fail-fast 10-second SMTP timeouts.
+
+---
+
+## Scheduled Morning Digests (Host-Agnostic `/healthz` Ping)
+
+All notification scheduling, quiet hours, cooldowns, and daily/weekly digest timing live inside the app itself (configured under **Tools & Settings → 🔔 Notifications**), backed by a persisted dispatch ledger so digests never double-send.
+
+- **Zero setup:** Any incoming `GET` page load after the configured digest time (default `05:00 PT`) triggers the non-blocking background sweep automatically.
+- **Exact morning timing on scale-to-zero hosts (optional):** Point any free uptime pinger or cron (e.g., UptimeRobot, GitHub Actions schedule, home cron, or Google Cloud Scheduler) at `GET https://<your-site>/healthz` around your digest time. No secret token, extra endpoint, or vendor lock-in is required because `/healthz` only nudges the app to check its own clock.

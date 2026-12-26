@@ -2770,26 +2770,26 @@ paths:
   /api/admin/notifications/preview:
     get:
       operationId: previewNotificationAudience
-      summary: Preview notification rollout audience and eligible recipients (Admin only)
+      summary: Preview due alerts, per-channel eligibility, cooldowns, and runner status (Coordinator/Admin)
       responses:
         '200':
-          description: Rollout preview
+          description: Dry-run preview with per-channel eligibility, queued digest items, and runner status
         '401':
           description: Authentication required
         '403':
-          description: Site Administrator privileges required
+          description: Coordinator privileges required
 
   /api/admin/notifications/trigger:
     post:
       operationId: triggerNotificationSweep
-      summary: Trigger a notification dispatch sweep or preview-matched test (Admin only)
+      summary: Trigger unified digest preview test to self or early notification sweep (Coordinator/Admin)
       responses:
         '200':
           description: Dispatch result
         '401':
           description: Authentication required
         '403':
-          description: Site Administrator privileges required
+          description: Coordinator privileges required
 
 components:
   securitySchemes:

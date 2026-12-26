@@ -593,29 +593,121 @@ const DEFAULT_APP_SETTINGS = {
   setupCompletedAt: null,
   // Notification & PWA Policy Settings
   notifPromptCooldownDays: 7,
-  notifNearTermDays: 7,
+  notifNearTermDays: 14,
+  notifDefaultDeadlineDaysBefore: 14,
+  notifDefaultInAppStartDays: 90,
+  notifDefaultPushStartDays: 90,
+  notifDefaultEmailStartDays: 60,
+  notifFarTermCooldownDays: 7,
+  notifNearTermCooldownDays: 2,
+  notifDigestIntervalDays: 2,
   notifDigestCadence: 'daily',
-  notifDigestTime: '05:00',
+  notifDigestTime: '06:00',
   notifWeeklyDigestDay: 0,
+  notifQuietHoursEnabled: true,
+  notifQuietHoursStart: '22:00',
+  notifQuietHoursEnd: '06:00',
+  notifSweepCheckMinutes: 15,
+  notifComplianceCooldownDays: 14,
+  notifPushCollapseThreshold: 3,
+  notifPastEventCutoffDays: 3,
   notifAdoptionPreset: 'conservative',
   notifRolloutScope: 'admins_coordinators',
   notifRolloutAllowlist: '',
   devNotifAllowlist: '',
   devNotifRedirectToOwner: false,
   notifTypePolicies: {
-    security: { enabled: true, mode: 'always_email', urgent: true, includeComplianceFooter: false },
-    ride_assignment: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: true },
-    rider_moved: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: true },
-    driver_conflict: { enabled: true, mode: 'always_all', urgent: true, includeComplianceFooter: false },
-    seat_request: { enabled: true, mode: 'push_first', urgent: true, includeComplianceFooter: true },
-    travel_plan: { enabled: true, mode: 'daily_digest', urgent: false, includeComplianceFooter: true },
-    departure_day: { enabled: true, mode: 'push_only', urgent: true, includeComplianceFooter: false },
-    signup_deadline: { enabled: true, mode: 'push_first', urgent: false, includeComplianceFooter: true },
-    carpool_shortfall: { enabled: true, mode: 'digest_near', urgent: false, includeComplianceFooter: false },
-    logistics_change: { enabled: true, mode: 'digest_near', urgent: false, includeComplianceFooter: false },
-    compliance: { enabled: true, mode: 'footer_and_manual', urgent: false, includeComplianceFooter: false },
-    venmo: { enabled: true, mode: 'banner_only', urgent: false, includeComplianceFooter: false },
-    announcement: { enabled: true, mode: 'digest_only', urgent: false, includeComplianceFooter: false },
+    security: {
+      enabled: true, mode: 'always_email', anchor: 'immediate', stopAfterDays: null, urgent: true, includeComplianceFooter: false,
+      inApp: { enabled: false, startDaysBefore: 0, dismissable: false },
+      push: { enabled: false, startDaysBefore: 0, mode: 'off' },
+      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: false },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
+    ride_assignment: {
+      enabled: true, mode: 'always_all', anchor: 'immediate', stopAfterDays: null, urgent: true, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 0, dismissable: true },
+      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
+    rider_moved: {
+      enabled: true, mode: 'always_all', anchor: 'immediate', stopAfterDays: null, urgent: true, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 0, dismissable: true },
+      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
+    driver_conflict: {
+      enabled: true, mode: 'always_all', anchor: 'immediate', stopAfterDays: 0, urgent: true, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
+      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
+    seat_request: {
+      enabled: true, mode: 'push_first', anchor: 'immediate', stopAfterDays: 0, urgent: true, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
+      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 0, mode: 'fallback', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
+    travel_plan: {
+      enabled: true, mode: 'daily_digest', anchor: 'event_start', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 90, dismissable: false },
+      push: { enabled: true, startDaysBefore: 90, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 60, mode: 'digest', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 14, mode: 'off' },
+    },
+    departure_day: {
+      enabled: true, mode: 'push_only', anchor: 'event_start', stopAfterDays: 0, urgent: true, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 1, dismissable: true },
+      push: { enabled: true, startDaysBefore: 1, mode: 'immediate' },
+      email: { enabled: false, startDaysBefore: 1, mode: 'off', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 1, mode: 'off' },
+    },
+    signup_deadline: {
+      enabled: true, mode: 'push_first', anchor: 'signup_deadline', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 21, dismissable: false },
+      push: { enabled: true, startDaysBefore: 21, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 14, mode: 'digest', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 7, mode: 'off' },
+    },
+    carpool_shortfall: {
+      enabled: true, mode: 'digest_near', anchor: 'event_start', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 90, dismissable: false },
+      push: { enabled: true, startDaysBefore: 90, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 60, mode: 'digest_near', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 14, mode: 'off' },
+    },
+    logistics_change: {
+      enabled: false, mode: 'digest_near', anchor: 'event_start', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
+      inApp: { enabled: false, startDaysBefore: 90, dismissable: true },
+      push: { enabled: false, startDaysBefore: 90, mode: 'off' },
+      email: { enabled: false, startDaysBefore: 60, mode: 'off', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 14, mode: 'off' },
+    },
+    compliance: {
+      enabled: true, mode: 'footer_and_manual', anchor: 'immediate', stopAfterDays: null, urgent: false, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
+      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 0, mode: 'footer_only', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
+    venmo: {
+      enabled: true, mode: 'banner_only', anchor: 'immediate', stopAfterDays: 30, urgent: false, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 0, dismissable: true },
+      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
+      email: { enabled: false, startDaysBefore: 0, mode: 'off', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
+    announcement: {
+      enabled: true, mode: 'digest_only', anchor: 'immediate', stopAfterDays: null, urgent: false, includeComplianceFooter: true,
+      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
+      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
+      email: { enabled: true, startDaysBefore: 0, mode: 'digest', includeComplianceFooter: true },
+      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
+    },
   },
 };
 
@@ -951,10 +1043,32 @@ function normalizeAppSettings(raw = {}) {
     sessionMaxAgeDays: clampIntSetting(src.sessionMaxAgeDays, DEFAULT_APP_SETTINGS.sessionMaxAgeDays, 1, 365),
     setupCompletedAt: src.setupCompletedAt ? String(src.setupCompletedAt).trim().slice(0, 64) : null,
     notifPromptCooldownDays: clampIntSetting(src.notifPromptCooldownDays, DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 0, 90),
-    notifNearTermDays: clampIntSetting(src.notifNearTermDays, DEFAULT_APP_SETTINGS.notifNearTermDays, 1, 30),
-    notifDigestCadence: ['off', 'daily', 'weekly'].includes(String(src.notifDigestCadence || '').toLowerCase())
-      ? String(src.notifDigestCadence).toLowerCase()
-      : DEFAULT_APP_SETTINGS.notifDigestCadence,
+    notifNearTermDays: clampIntSetting(src.notifNearTermDays, DEFAULT_APP_SETTINGS.notifNearTermDays, 1, 60),
+    notifDefaultDeadlineDaysBefore: clampIntSetting(src.notifDefaultDeadlineDaysBefore, DEFAULT_APP_SETTINGS.notifDefaultDeadlineDaysBefore, 1, 90),
+    notifDefaultInAppStartDays: clampIntSetting(src.notifDefaultInAppStartDays, DEFAULT_APP_SETTINGS.notifDefaultInAppStartDays, 0, 365),
+    notifDefaultPushStartDays: clampIntSetting(src.notifDefaultPushStartDays, DEFAULT_APP_SETTINGS.notifDefaultPushStartDays, 0, 365),
+    notifDefaultEmailStartDays: clampIntSetting(src.notifDefaultEmailStartDays, DEFAULT_APP_SETTINGS.notifDefaultEmailStartDays, 0, 365),
+    notifFarTermCooldownDays: clampIntSetting(src.notifFarTermCooldownDays, DEFAULT_APP_SETTINGS.notifFarTermCooldownDays, 1, 90),
+    notifNearTermCooldownDays: clampIntSetting(src.notifNearTermCooldownDays, DEFAULT_APP_SETTINGS.notifNearTermCooldownDays, 1, 30),
+    notifDigestIntervalDays: (() => {
+      if (src.notifDigestIntervalDays !== undefined && src.notifDigestIntervalDays !== null && src.notifDigestIntervalDays !== '') {
+        return clampIntSetting(src.notifDigestIntervalDays, DEFAULT_APP_SETTINGS.notifDigestIntervalDays, 0, 30);
+      }
+      const leg = String(src.notifDigestCadence || '').toLowerCase();
+      if (leg === 'off') return 0;
+      if (leg === 'weekly') return 7;
+      if (leg === 'daily') return 1;
+      return DEFAULT_APP_SETTINGS.notifDigestIntervalDays;
+    })(),
+    notifDigestCadence: (() => {
+      if (src.notifDigestIntervalDays !== undefined && src.notifDigestIntervalDays !== null && src.notifDigestIntervalDays !== '') {
+        const iv = clampIntSetting(src.notifDigestIntervalDays, DEFAULT_APP_SETTINGS.notifDigestIntervalDays, 0, 30);
+        return iv === 0 ? 'off' : (iv === 7 ? 'weekly' : 'daily');
+      }
+      return ['off', 'daily', 'weekly'].includes(String(src.notifDigestCadence || '').toLowerCase())
+        ? String(src.notifDigestCadence).toLowerCase()
+        : DEFAULT_APP_SETTINGS.notifDigestCadence;
+    })(),
     notifDigestTime: /^\d{2}:\d{2}$/.test(String(src.notifDigestTime || '').trim())
       && Number(String(src.notifDigestTime).slice(0, 2)) >= 0
       && Number(String(src.notifDigestTime).slice(0, 2)) <= 23
@@ -963,6 +1077,27 @@ function normalizeAppSettings(raw = {}) {
       ? String(src.notifDigestTime).trim()
       : DEFAULT_APP_SETTINGS.notifDigestTime,
     notifWeeklyDigestDay: clampIntSetting(src.notifWeeklyDigestDay, DEFAULT_APP_SETTINGS.notifWeeklyDigestDay, 0, 6),
+    notifQuietHoursEnabled: src.notifQuietHoursEnabled === undefined
+      ? DEFAULT_APP_SETTINGS.notifQuietHoursEnabled
+      : Boolean(src.notifQuietHoursEnabled === true || String(src.notifQuietHoursEnabled).toLowerCase() === 'true'),
+    notifQuietHoursStart: /^\d{2}:\d{2}$/.test(String(src.notifQuietHoursStart || '').trim())
+      && Number(String(src.notifQuietHoursStart).slice(0, 2)) >= 0
+      && Number(String(src.notifQuietHoursStart).slice(0, 2)) <= 23
+      && Number(String(src.notifQuietHoursStart).slice(3, 5)) >= 0
+      && Number(String(src.notifQuietHoursStart).slice(3, 5)) <= 59
+      ? String(src.notifQuietHoursStart).trim()
+      : DEFAULT_APP_SETTINGS.notifQuietHoursStart,
+    notifQuietHoursEnd: /^\d{2}:\d{2}$/.test(String(src.notifQuietHoursEnd || '').trim())
+      && Number(String(src.notifQuietHoursEnd).slice(0, 2)) >= 0
+      && Number(String(src.notifQuietHoursEnd).slice(0, 2)) <= 23
+      && Number(String(src.notifQuietHoursEnd).slice(3, 5)) >= 0
+      && Number(String(src.notifQuietHoursEnd).slice(3, 5)) <= 59
+      ? String(src.notifQuietHoursEnd).trim()
+      : DEFAULT_APP_SETTINGS.notifQuietHoursEnd,
+    notifSweepCheckMinutes: clampIntSetting(src.notifSweepCheckMinutes, DEFAULT_APP_SETTINGS.notifSweepCheckMinutes, 1, 1440),
+    notifComplianceCooldownDays: clampIntSetting(src.notifComplianceCooldownDays, DEFAULT_APP_SETTINGS.notifComplianceCooldownDays, 1, 90),
+    notifPushCollapseThreshold: clampIntSetting(src.notifPushCollapseThreshold, DEFAULT_APP_SETTINGS.notifPushCollapseThreshold, 1, 10),
+    notifPastEventCutoffDays: clampIntSetting(src.notifPastEventCutoffDays, DEFAULT_APP_SETTINGS.notifPastEventCutoffDays, 0, 30),
     notifAdoptionPreset: ['conservative', 'standard'].includes(String(src.notifAdoptionPreset || '').toLowerCase())
       ? String(src.notifAdoptionPreset).toLowerCase()
       : DEFAULT_APP_SETTINGS.notifAdoptionPreset,
@@ -976,23 +1111,105 @@ function normalizeAppSettings(raw = {}) {
       : Boolean(src.devNotifRedirectToOwner),
     notifTypePolicies: (() => {
       const allowedModes = new Set(['always_all', 'always_email', 'push_first', 'daily_digest', 'digest_near', 'digest_only', 'push_only', 'banner_only', 'footer_and_manual']);
+      const allowedAnchors = new Set(['immediate', 'event_start', 'signup_deadline', 'event_end']);
+      const allowedPushModes = new Set(['off', 'immediate', 'digest', 'digest_near']);
+      const allowedEmailModes = new Set(['off', 'immediate', 'fallback', 'digest', 'digest_near', 'footer_only']);
+      const cloneRule = (def) => ({
+        enabled: def.enabled,
+        mode: def.mode,
+        anchor: def.anchor,
+        stopAfterDays: def.stopAfterDays,
+        urgent: def.urgent,
+        includeComplianceFooter: def.includeComplianceFooter,
+        inApp: { ...def.inApp },
+        push: { ...def.push },
+        email: { ...def.email },
+        sms: { ...def.sms },
+      });
+      const deriveChannelsFromLegacyMode = (target, legacyMode) => {
+        if (legacyMode === 'always_all') {
+          target.push.enabled = true; target.push.mode = 'immediate';
+          target.email.enabled = true; target.email.mode = 'immediate';
+        } else if (legacyMode === 'always_email') {
+          target.push.enabled = false; target.push.mode = 'off';
+          target.email.enabled = true; target.email.mode = 'immediate';
+        } else if (legacyMode === 'push_first') {
+          target.push.enabled = true; target.push.mode = 'immediate';
+          target.email.enabled = true; target.email.mode = 'fallback';
+        } else if (legacyMode === 'daily_digest' || legacyMode === 'digest_only') {
+          target.push.enabled = false; target.push.mode = 'off';
+          target.email.enabled = true; target.email.mode = 'digest';
+        } else if (legacyMode === 'digest_near') {
+          target.push.enabled = true; target.push.mode = 'digest_near';
+          target.email.enabled = true; target.email.mode = 'digest_near';
+        } else if (legacyMode === 'push_only') {
+          target.push.enabled = true; target.push.mode = 'immediate';
+          target.email.enabled = false; target.email.mode = 'off';
+        } else if (legacyMode === 'banner_only') {
+          target.inApp.enabled = true;
+          target.push.enabled = false; target.push.mode = 'off';
+          target.email.enabled = false; target.email.mode = 'off';
+        } else if (legacyMode === 'footer_and_manual') {
+          target.push.enabled = false; target.push.mode = 'off';
+          target.email.enabled = true; target.email.mode = 'footer_only';
+        }
+      };
       const base = {};
       for (const [k, def] of Object.entries(DEFAULT_APP_SETTINGS.notifTypePolicies)) {
-        base[k] = { ...def };
+        base[k] = cloneRule(def);
       }
       const raw = src.notifTypePolicies && typeof src.notifTypePolicies === 'object' ? src.notifTypePolicies : {};
       for (const [k, v] of Object.entries(raw)) {
         if (!Object.prototype.hasOwnProperty.call(base, k)) continue;
+        const target = base[k];
         if (typeof v === 'string' && allowedModes.has(v)) {
-          base[k].mode = v;
+          target.mode = v;
+          deriveChannelsFromLegacyMode(target, v);
         } else if (v && typeof v === 'object') {
-          if (v.enabled !== undefined) base[k].enabled = Boolean(v.enabled);
-          if (allowedModes.has(String(v.mode || ''))) base[k].mode = String(v.mode);
-          if (v.urgent !== undefined) base[k].urgent = Boolean(v.urgent);
-          if (v.includeComplianceFooter !== undefined) base[k].includeComplianceFooter = Boolean(v.includeComplianceFooter);
+          if (v.enabled !== undefined) target.enabled = Boolean(v.enabled);
+          if (allowedModes.has(String(v.mode || ''))) {
+            target.mode = String(v.mode);
+            if (!v.push && !v.email) deriveChannelsFromLegacyMode(target, target.mode);
+          }
+          if (allowedAnchors.has(String(v.anchor || ''))) target.anchor = String(v.anchor);
+          if (v.stopAfterDays === null || v.stopAfterDays === '') {
+            target.stopAfterDays = null;
+          } else if (v.stopAfterDays !== undefined && Number.isFinite(Number(v.stopAfterDays))) {
+            target.stopAfterDays = clampIntSetting(v.stopAfterDays, 0, 0, 365);
+          }
+          if (v.urgent !== undefined) target.urgent = Boolean(v.urgent);
+          if (v.includeComplianceFooter !== undefined) {
+            target.includeComplianceFooter = Boolean(v.includeComplianceFooter);
+            target.email.includeComplianceFooter = Boolean(v.includeComplianceFooter);
+          }
+          if (v.inApp && typeof v.inApp === 'object') {
+            if (v.inApp.enabled !== undefined) target.inApp.enabled = Boolean(v.inApp.enabled);
+            if (v.inApp.startDaysBefore !== undefined) target.inApp.startDaysBefore = clampIntSetting(v.inApp.startDaysBefore, target.inApp.startDaysBefore, 0, 365);
+            if (v.inApp.dismissable !== undefined) target.inApp.dismissable = Boolean(v.inApp.dismissable);
+          }
+          if (v.push && typeof v.push === 'object') {
+            if (v.push.enabled !== undefined) target.push.enabled = Boolean(v.push.enabled);
+            if (v.push.startDaysBefore !== undefined) target.push.startDaysBefore = clampIntSetting(v.push.startDaysBefore, target.push.startDaysBefore, 0, 365);
+            if (allowedPushModes.has(String(v.push.mode || ''))) target.push.mode = String(v.push.mode);
+            if (!target.push.enabled) target.push.mode = 'off';
+            else if (target.push.mode === 'off') target.push.enabled = false;
+          }
+          if (v.email && typeof v.email === 'object') {
+            if (v.email.enabled !== undefined) target.email.enabled = Boolean(v.email.enabled);
+            if (v.email.startDaysBefore !== undefined) target.email.startDaysBefore = clampIntSetting(v.email.startDaysBefore, target.email.startDaysBefore, 0, 365);
+            if (allowedEmailModes.has(String(v.email.mode || ''))) target.email.mode = String(v.email.mode);
+            if (v.email.includeComplianceFooter !== undefined) {
+              target.email.includeComplianceFooter = Boolean(v.email.includeComplianceFooter);
+              target.includeComplianceFooter = Boolean(v.email.includeComplianceFooter);
+            }
+            if (!target.email.enabled) target.email.mode = 'off';
+            else if (target.email.mode === 'off') target.email.enabled = false;
+          }
+          // SMS stays a disabled placeholder until Phase 4 SMS provider is configured
+          target.sms = { enabled: false, startDaysBefore: clampIntSetting(v.sms?.startDaysBefore, target.sms.startDaysBefore, 0, 365), mode: 'off' };
         }
       }
-      base.security = { enabled: true, mode: 'always_email', urgent: true, includeComplianceFooter: false };
+      base.security = cloneRule(DEFAULT_APP_SETTINGS.notifTypePolicies.security);
       return base;
     })(),
   };
@@ -1617,31 +1834,41 @@ app.use(express.static(path.join(__dirname, 'public'), {
   },
 }));
 
-app.get(['/healthz', '/api/health'], (_req, res) => {
+app.get(['/healthz', '/api/health'], (req, res) => {
+  maybeRunOpportunisticJobs(req);
   res.status(200).send('OK');
 });
 
-// Host-agnostic opportunistic background reminder hook (non-blocking; default OFF)
+// Host-agnostic opportunistic background notification & compliance sweep hook (non-blocking)
 let lastOpportunisticCheckMs = 0;
 let activeOpportunisticSweepPromise = null;
 
 function maybeRunOpportunisticJobs(req) {
   if (!req || req.method !== 'GET') return;
   const p = req.path || '';
-  if (p === '/healthz' || p === '/api/health' || p === '/manifest.webmanifest' || p.startsWith('/shared/') || p.startsWith('/icons/') || p.startsWith('/setup') || p.startsWith('/login')) {
+  if (p === '/manifest.webmanifest' || p.startsWith('/shared/') || p.startsWith('/icons/') || p.startsWith('/setup') || p.startsWith('/login')) {
     return;
   }
   if (isTestEnvironment && process.env.ALLOW_OPPORTUNISTIC_JOBS_IN_TEST !== 'true') {
     return;
   }
   const now = Date.now();
-  if (activeOpportunisticSweepPromise || now - lastOpportunisticCheckMs < 15 * 60 * 1000) {
+  const checkIntervalMs = clampIntSetting(
+    cachedAppSettings?.notifSweepCheckMinutes,
+    DEFAULT_APP_SETTINGS.notifSweepCheckMinutes,
+    1,
+    1440,
+  ) * 60 * 1000;
+  if (activeOpportunisticSweepPromise || now - lastOpportunisticCheckMs < checkIntervalMs) {
     return;
   }
   lastOpportunisticCheckMs = now;
   activeOpportunisticSweepPromise = (async () => {
     try {
       const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+      // 1. Unified notification & scheduled morning digest sweep (self-gated by digestTime PT + ledger)
+      await runNotificationSweep({ source: 'opportunistic', dryRun: false, req }).catch(() => null);
+      // 2. Legacy standalone compliance reminder email sweep (only when explicitly enabled)
       if (!appSettings.enableAutoReminderEmails) return;
       const jobsState = await readJobsState();
       const lastTs = jobsState.lastSweepAt ? Date.parse(jobsState.lastSweepAt) : 0;
@@ -12020,6 +12247,38 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
       console.warn('[Audit] Failed to append driver-update audit entry:', err.message);
     });
 
+    // Best-effort ride_assignment / rider_moved dispatch when coordinator comment changes riders
+    try {
+      const beforeRiders = cachedDrv
+        ? [...(cachedDrv.claimedScoutsTo || []), ...(cachedDrv.claimedScoutsFrom || [])].map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || ''))).filter(Boolean)
+        : [];
+      const afterMeta = cache.rosterSummary && updatedComment
+        ? parseDriverComments(
+          [{ name: targetDrvName, attending: 'Y', seats: passengerSeats ?? 0, drivingToFrom: drivingToFrom || 'Both', comment: updatedComment }],
+          [],
+          [],
+          Array.from(new Set(cache.rosterSummary.membersByName.values())),
+        )
+        : null;
+      const afterDrv = afterMeta?.enrichedDrivers?.[0];
+      const afterRiders = afterDrv
+        ? [...(afterDrv.claimedScoutsTo || []), ...(afterDrv.claimedScoutsFrom || [])].map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || ''))).filter(Boolean)
+        : [];
+      if (beforeRiders.length || afterRiders.length) {
+        const evMeta = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
+        notifyRiderAssignmentDiff({
+          eventId,
+          eventTitle: evMeta?.title || `Event #${eventId}`,
+          eventStartDate: evMeta?.start || null,
+          driverName: targetDrvName,
+          beforeRiders,
+          afterRiders,
+          actor: req.user || req.coordinator || {},
+          req,
+        }).catch(() => {});
+      }
+    } catch {}
+
     return res.json(result);
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to update driver in TroopWebHost.' });
@@ -12431,20 +12690,72 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
     await storage.saveEventState(eventId, nextState);
     cache.carpoolByEventId.delete(String(eventId));
 
-    // Dispatch conflict notification (non-blocking if email fails; receipt recorded in audit)
+    // Dispatch conflict notification via unified dispatchNotification() (non-blocking if email fails)
     let notification = null;
+    const evMetaForNotify = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
+    const evTitleForNotify = carpool?.meta?.title || evMetaForNotify?.title || `Event #${eventId}`;
+    const evStartForNotify = carpool?.meta?.start || evMetaForNotify?.start || null;
     if (conflicts.length > 0) {
       const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-      const appBaseUrl = getRequestBaseUrl(req, appSettings);
-      notification = await notifier.notifyConflict({
+      const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
+      const coordLink = appBaseUrl ? `${appBaseUrl}/coordinator.html?id=${encodeURIComponent(eventId)}` : `/coordinator.html?id=${encodeURIComponent(eventId)}`;
+      const conflictLines = conflicts.map((c) => `• ${c.scoutName} (${c.legs?.join(' & ') || 'Both'}) — already claimed by ${c.otherDriverName}`);
+      const coordEmails = Array.from(new Set(
+        String(appSettings.coordinatorNotifyEmails || '')
+          .split(/[,;\s]+/)
+          .map((e) => e.trim())
+          .filter((e) => e.includes('@')),
+      ));
+      const targets = coordEmails.length > 0 ? coordEmails : [''];
+      const outcomes = [];
+      for (const email of targets) {
+        const resOut = await dispatchNotification({
+          type: 'driver_conflict',
+          eventId: String(eventId),
+          eventStartDate: evStartForNotify,
+          recipient: {
+            email,
+            isCoordinatorOrAdmin: true,
+            displayName: 'Coordinator',
+          },
+          title: `⚠️ Carpool Conflict: ${evTitleForNotify}`,
+          body: `${toDisplayName(canonicalDriverName)} updated their carpool and claimed scout(s) already assigned to another driver:\n${conflictLines.join('\n')}`,
+          customHtml: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:560px;"><h2 style="color:#b91c1c;margin:0 0 10px;">⚠️ Carpool Reassignment Conflict</h2><p><strong>${escapeHtml(toDisplayName(canonicalDriverName))}</strong> updated their carpool for <strong>${escapeHtml(evTitleForNotify)}</strong> and claimed scout(s) already assigned to another driver:</p><ul>${conflicts.map((c) => `<li><strong>${escapeHtml(c.scoutName)}</strong> (${escapeHtml((c.legs || []).join(' & ') || 'Both')}) — already claimed by ${escapeHtml(c.otherDriverName)}</li>`).join('')}</ul><p><a href="${escapeHtml(coordLink)}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Review in Coordinator View &rarr;</a></p></div>`,
+          url: `/coordinator.html?id=${encodeURIComponent(eventId)}`,
+          tag: `driver-conflict:${eventId}:${canonicalDriverKey}`,
+          threadKey: `event-${eventId}`,
+          threadTopic: `${getAppBranding(appSettings).displayName} — ${evTitleForNotify}`,
+          skipCooldown: true,
+          req,
+        }).catch(() => null);
+        if (resOut) outcomes.push(resOut);
+      }
+      notification = outcomes.find((o) => o?.email?.delivered)?.email
+        || outcomes[0]?.email
+        || { delivered: false, skippedReason: 'No coordinator email configured or filtered by policy.', outcomes };
+    }
+
+    // Best-effort ride_assignment / rider_moved dispatch for scout rider changes
+    const prevSelfCarpoolDrv = existingDrivers.find((d) =>
+      (selfTwhId && d.twhMemberId === selfTwhId) ||
+      (selfDriverId && (d.memberId === selfDriverId || d.twhMemberId === selfDriverId)) ||
+      (normalizeAuditDriverKey(canonicalDriverName) && normalizeAuditDriverKey(d.name) === normalizeAuditDriverKey(canonicalDriverName)),
+    ) || null;
+    const beforeSelfRiders = prevDriverSidecar
+      ? [...(prevDriverSidecar.toRiders || []), ...(prevDriverSidecar.fromRiders || [])]
+      : (prevSelfCarpoolDrv ? [...(prevSelfCarpoolDrv.claimedScoutsTo || []), ...(prevSelfCarpoolDrv.claimedScoutsFrom || [])].map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || ''))).filter(Boolean) : []);
+    const afterSelfRiders = isNotDriving ? [] : [...cleanToRiders, ...cleanFromRiders];
+    if (beforeSelfRiders.length || afterSelfRiders.length) {
+      notifyRiderAssignmentDiff({
         eventId,
-        eventTitle: carpool?.meta?.title || '',
-        actor: user,
+        eventTitle: evTitleForNotify,
+        eventStartDate: evStartForNotify,
         driverName: canonicalDriverName,
-        conflicts,
-        extraRecipients: appSettings.coordinatorNotifyEmails || '',
-        appBaseUrl,
-      });
+        beforeRiders: beforeSelfRiders,
+        afterRiders: afterSelfRiders,
+        actor: user,
+        req,
+      }).catch(() => {});
     }
 
     // Append structured, actor-attributed change entry to audit/audit-event-<id>.jsonl
@@ -12967,71 +13278,93 @@ app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
       summary: `${actorDisplay} requested seat for ${scoutDisplay} (${legsLabel}) with ${driverDisplay}`,
     }).catch(() => {});
 
-    // Best-effort email to the driver (inherits coordinator Reply-To automatically)
+    // Unified dispatch (Web Push + Email via policy, rollout scope, dev guard, quiet hours, unsubscribe)
     let notification = null;
     const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
     const branding = getAppBranding(appSettings);
-    const evTitle = cachedCarpool?.meta?.title
-      || (Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId))?.title : '')
-      || `Event #${eventId}`;
+    const evMetaForReq = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
+    const evTitle = cachedCarpool?.meta?.title || evMetaForReq?.title || `Event #${eventId}`;
+    const evStartForReq = cachedCarpool?.meta?.start || evMetaForReq?.start || null;
     const driverEmails = Array.from(new Set(
       [driverRoster?.email, driverRoster?.email2, cachedDriver?.email]
         .map((e) => String(e || '').trim())
         .filter((e) => e.includes('@')),
     ));
-    if (driverEmails.length > 0) {
-      const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
-      const driverPortalUrl = `${appBaseUrl}/driver.html?id=${encodeURIComponent(eventId)}`;
-      const carpoolUrl = `${appBaseUrl}/carpool.html?id=${encodeURIComponent(eventId)}`;
-      const contactLine = [actorPhone ? `Phone: ${actorPhone}` : '', actorEmail ? `Email: ${actorEmail}` : ''].filter(Boolean).join(' • ');
-      const textLines = [
-        `Hi ${driverDisplay},`,
-        '',
-        `${actorDisplay} requested a carpool seat for ${scoutDisplay} on ${evTitle} (${legsLabel}).`,
-        ...(note ? [`Note: ${note}`] : []),
-        ...(contactLine ? [`Parent contact: ${contactLine}`] : []),
-        '',
-        `Accept or decline in one tap: ${driverPortalUrl}`,
-        `Or view the full Event Carpool page: ${carpoolUrl}`,
-      ];
-      const html = `
-        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
-          <h2 style="margin:0 0 10px;font-size:1.05rem;">🙋 Carpool Seat Request — ${escapeHtml(evTitle)}</h2>
-          <p><strong>${escapeHtml(actorDisplay)}</strong> requested a seat for <strong>${escapeHtml(scoutDisplay)}</strong> (<strong>${escapeHtml(legsLabel)}</strong>).</p>
-          ${note ? `<p style="background:#f8fafc;border-left:3px solid #2563eb;padding:8px 10px;"><strong>Note:</strong> ${escapeHtml(note)}</p>` : ''}
-          ${contactLine ? `<p style="font-size:0.9rem;color:#475569;">${escapeHtml(contactLine)}</p>` : ''}
-          <p style="margin-top:14px;">
-            <a href="${escapeHtml(driverPortalUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:9px 14px;border-radius:8px;font-weight:700;">Review &amp; Accept in My Car &rarr;</a>
-          </p>
-        </div>
-      `.trim();
-      notification = await notifier.sendEmail({
-        to: driverEmails,
-        subject: `[${branding.displayName}] Seat Request: ${scoutDisplay} (${legsLabel}) — ${evTitle}`,
-        text: textLines.join('\n'),
-        html,
-        threadKey: `event-${eventId}`,
-        threadTopic: `${branding.displayName} — ${evTitle}`,
-      }).catch(() => null);
-    }
-    // Best-effort unified Web Push / policy dispatch to the driver (never blocks request creation)
-    dispatchNotification({
+    const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
+    const driverPortalUrl = `${appBaseUrl}/driver.html?id=${encodeURIComponent(eventId)}`;
+    const carpoolUrl = `${appBaseUrl}/carpool.html?id=${encodeURIComponent(eventId)}`;
+    const contactLine = [actorPhone ? `Phone: ${actorPhone}` : '', actorEmail ? `Email: ${actorEmail}` : ''].filter(Boolean).join(' • ');
+    const textLines = [
+      `Hi ${driverDisplay},`,
+      '',
+      `${actorDisplay} requested a carpool seat for ${scoutDisplay} on ${evTitle} (${legsLabel}).`,
+      ...(note ? [`Note: ${note}`] : []),
+      ...(contactLine ? [`Parent contact: ${contactLine}`] : []),
+      '',
+      `Accept or decline in one tap: ${driverPortalUrl}`,
+      `Or view the full Event Carpool page: ${carpoolUrl}`,
+    ];
+    const reqHtml = `
+      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
+        <h2 style="margin:0 0 10px;font-size:1.05rem;">🙋 Carpool Seat Request — ${escapeHtml(evTitle)}</h2>
+        <p><strong>${escapeHtml(actorDisplay)}</strong> requested a seat for <strong>${escapeHtml(scoutDisplay)}</strong> (<strong>${escapeHtml(legsLabel)}</strong>).</p>
+        ${note ? `<p style="background:#f8fafc;border-left:3px solid #2563eb;padding:8px 10px;"><strong>Note:</strong> ${escapeHtml(note)}</p>` : ''}
+        ${contactLine ? `<p style="font-size:0.9rem;color:#475569;">${escapeHtml(contactLine)}</p>` : ''}
+        <p style="margin-top:14px;">
+          <a href="${escapeHtml(driverPortalUrl)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:9px 14px;border-radius:8px;font-weight:700;">Review &amp; Accept in My Car &rarr;</a>
+        </p>
+      </div>
+    `.trim();
+    const primaryDriverEmail = driverEmails[0] || '';
+    const dispatchOut = await dispatchNotification({
       type: 'seat_request',
+      eventId: String(eventId),
+      eventStartDate: evStartForReq,
       recipient: {
         memberId: driverRoster?.memberId || driverCanonicalKey,
         twhMemberId: driverRoster?.twhMemberId || '',
         userId: driverRoster?.userId || '',
         name: driverName,
         displayName: driverDisplay,
-        email: '',
+        email: primaryDriverEmail,
       },
       title: `Seat Request: ${scoutDisplay}`,
       body: `${actorDisplay} requested a ${legsLabel} seat for ${evTitle}.`,
+      customText: textLines.join('\n'),
+      customHtml: reqHtml,
       url: `/driver.html?id=${encodeURIComponent(eventId)}`,
       tag: `seat-req:${existing.id}`,
+      threadKey: `event-${eventId}`,
+      threadTopic: `${branding.displayName} — ${evTitle}`,
+      skipCooldown: true,
       req,
-      suppressEmail: driverEmails.length > 0,
-    }).catch(() => {});
+    }).catch(() => null);
+    notification = dispatchOut?.email || null;
+    // Also copy secondary driver email address if present
+    for (const extraEmail of driverEmails.slice(1)) {
+      dispatchNotification({
+        type: 'seat_request',
+        eventId: String(eventId),
+        eventStartDate: evStartForReq,
+        recipient: {
+          memberId: driverRoster?.memberId || driverCanonicalKey,
+          name: driverName,
+          displayName: driverDisplay,
+          email: extraEmail,
+        },
+        title: `Seat Request: ${scoutDisplay}`,
+        body: `${actorDisplay} requested a ${legsLabel} seat for ${evTitle}.`,
+        customText: textLines.join('\n'),
+        customHtml: reqHtml,
+        url: `/driver.html?id=${encodeURIComponent(eventId)}`,
+        tag: `seat-req:${existing.id}`,
+        threadKey: `event-${eventId}`,
+        threadTopic: `${branding.displayName} — ${evTitle}`,
+        skipCooldown: true,
+        suppressPush: true,
+        req,
+      }).catch(() => null);
+    }
 
     return res.status(200).json({
       ok: true,
@@ -13322,53 +13655,51 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
         : `${actorDisplay} ${action === 'accept' ? 'accepted' : 'declined'} seat request for ${scoutDisplay} (${legsLabel})`,
     }).catch(() => {});
 
-    // Best-effort status email to requester on accept or decline
-    if ((action === 'accept' || action === 'decline') && reqObj.requestedByEmail) {
+    // Best-effort unified notification to requester on accept or decline
+    if (action === 'accept' || action === 'decline') {
       const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
       const branding = getAppBranding(appSettings);
-      const evTitle = (Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId))?.title : '')
-        || `Event #${eventId}`;
+      const evMetaRes = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
+      const evTitle = evMetaRes?.title || reqResolveEvTitle || `Event #${eventId}`;
       const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
       const carpoolUrl = `${appBaseUrl}/carpool.html?id=${encodeURIComponent(eventId)}`;
       const verb = action === 'accept' ? 'accepted' : 'declined';
-      await notifier.sendEmail({
-        to: reqObj.requestedByEmail,
-        subject: `[${branding.displayName}] Seat Request ${action === 'accept' ? 'Accepted' : 'Update'}: ${scoutDisplay} — ${evTitle}`,
-        text: [
-          `${driverDisplay} ${verb} your carpool seat request for ${scoutDisplay} (${legsLabel}) on ${evTitle}.`,
-          ...(responseNote ? [`Note: ${responseNote}`] : []),
-          '',
-          `View Event Carpool: ${carpoolUrl}`,
-        ].join('\n'),
-        html: `
-          <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
-            <p><strong>${escapeHtml(driverDisplay)}</strong> ${verb} your carpool seat request for <strong>${escapeHtml(scoutDisplay)}</strong> (${escapeHtml(legsLabel)}) on <strong>${escapeHtml(evTitle)}</strong>.</p>
-            ${responseNote ? `<p><strong>Note:</strong> ${escapeHtml(responseNote)}</p>` : ''}
-            <p><a href="${escapeHtml(carpoolUrl)}">View Event Carpool &rarr;</a></p>
-          </div>
-        `.trim(),
-        threadKey: `event-${eventId}`,
-        threadTopic: `${branding.displayName} — ${evTitle}`,
-      }).catch(() => null);
-    }
-    if (action === 'accept' || action === 'decline') {
+      const customText = [
+        `${driverDisplay} ${verb} your carpool seat request for ${scoutDisplay} (${legsLabel}) on ${evTitle}.`,
+        ...(responseNote ? [`Note: ${responseNote}`] : []),
+        '',
+        `View Event Carpool: ${carpoolUrl}`,
+      ].join('\n');
+      const customHtml = `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
+          <p><strong>${escapeHtml(driverDisplay)}</strong> ${verb} your carpool seat request for <strong>${escapeHtml(scoutDisplay)}</strong> (${escapeHtml(legsLabel)}) on <strong>${escapeHtml(evTitle)}</strong>.</p>
+          ${responseNote ? `<p><strong>Note:</strong> ${escapeHtml(responseNote)}</p>` : ''}
+          <p><a href="${escapeHtml(carpoolUrl)}">View Event Carpool &rarr;</a></p>
+        </div>
+      `.trim();
       dispatchNotification({
         type: action === 'accept' ? 'ride_assignment' : 'seat_request',
+        eventId: String(eventId),
+        eventStartDate: evMetaRes?.start || null,
         recipient: {
           memberId: reqObj.requestedByMemberId || '',
           userId: reqObj.requestedByUserId || '',
           name: reqObj.requestedByName || '',
           displayName: reqObj.requestedByName || '',
-          email: '',
+          email: reqObj.requestedByEmail || '',
         },
         title: action === 'accept' ? `Ride Confirmed: ${scoutDisplay}` : `Seat Request Declined: ${scoutDisplay}`,
         body: action === 'accept'
-          ? `${driverDisplay} accepted ${scoutDisplay} (${legsLabel}) for ${reqResolveEvTitle || `Event #${eventId}`}.`
+          ? `${driverDisplay} accepted ${scoutDisplay} (${legsLabel}) for ${evTitle}.`
           : `${driverDisplay} declined the seat request for ${scoutDisplay} (${legsLabel}).`,
+        customText,
+        customHtml,
         url: `/carpool.html?id=${encodeURIComponent(eventId)}`,
         tag: `seat-req-res:${reqObj.id}`,
+        threadKey: `event-${eventId}`,
+        threadTopic: `${branding.displayName} — ${evTitle}`,
+        skipCooldown: true,
         req,
-        suppressEmail: true,
       }).catch(() => {});
     }
 
@@ -14288,7 +14619,7 @@ function buildDueReminders({
   const crossRef = rosterSummary?.crossRef || { scoutToParents: new Map() };
   const trainingMap = adultTrainingMap instanceof Map ? adultTrainingMap : new Map();
   const sentKeys = (jobsState && jobsState.sentKeys && typeof jobsState.sentKeys === 'object') ? jobsState.sentKeys : {};
-  const dedupeMs = 14 * 86400000;
+  const dedupeMs = clampIntSetting(appSettings?.notifComplianceCooldownDays, DEFAULT_APP_SETTINGS.notifComplianceCooldownDays, 1, 90) * 86400000;
   const nowMs = nowDate.getTime();
   const dueReminders = [];
   let skippedRecentlySentCount = 0;
@@ -14432,40 +14763,71 @@ async function runReminderSweep({ source = 'manual', keys = null, dryRun = false
   for (const rem of targetList) {
     const bulletLines = rem.reasons.map((r) => `  - ${r.label}`).join('\n');
     const htmlBullets = rem.reasons.map((r) => `<li>${escapeHtml(r.label)}</li>`).join('');
-    const sendRes = await notifier.sendEmail({
-      to: rem.recipients,
-      subject: `[${branding.displayName}] Compliance Update Needed for ${rem.displayName}`,
-      text: [
-        `Hello,`,
-        '',
-        `The following troop compliance items for ${rem.displayName} need attention:`,
-        bulletLines,
-        '',
-        `View your Compliance Hub and update details on ${branding.displayName}: ${homeLink}`,
-      ].join('\n'),
-      html: `
-        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:520px;">
-          <h2 style="margin:0 0 10px;color:#1e3a8a;">${escapeHtml(branding.displayName)} — Compliance Reminder</h2>
-          <p style="margin:0 0 10px;">The following compliance items for <strong>${escapeHtml(rem.displayName)}</strong> need attention:</p>
-          <ul>${htmlBullets}</ul>
-          ${baseUrl ? `<p style="margin-top:14px;"><a href="${escapeHtml(homeLink)}">Open Compliance Hub &rarr;</a></p>` : ''}
-        </div>
-      `.trim(),
-      threadKey: 'general',
-      threadTopic: `${branding.displayName} Compliance Reminders`,
-    });
-    if (sendRes?.delivered) {
+    const customText = [
+      `Hello,`,
+      '',
+      `The following troop compliance items for ${rem.displayName} need attention:`,
+      bulletLines,
+      '',
+      `View your Compliance Hub and update details on ${branding.displayName}: ${homeLink}`,
+    ].join('\n');
+    const customHtml = `
+      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:520px;">
+        <h2 style="margin:0 0 10px;color:#1e3a8a;">${escapeHtml(branding.displayName)} — Compliance Reminder</h2>
+        <p style="margin:0 0 10px;">The following compliance items for <strong>${escapeHtml(rem.displayName)}</strong> need attention:</p>
+        <ul>${htmlBullets}</ul>
+        ${baseUrl ? `<p style="margin-top:14px;"><a href="${escapeHtml(homeLink)}">Open Compliance Hub &rarr;</a></p>` : ''}
+      </div>
+    `.trim();
+    const recipList = Array.from(new Set(
+      (Array.isArray(rem.recipients) ? rem.recipients : [rem.recipients])
+        .map((e) => String(e || '').trim())
+        .filter(Boolean),
+    ));
+    let anyDelivered = false;
+    let lastSendRes = null;
+    let anySkippedRollout = false;
+    for (let idx = 0; idx < recipList.length; idx++) {
+      const out = await dispatchNotification({
+        type: 'compliance',
+        recipient: {
+          memberId: rem.memberId || '',
+          name: rem.memberName || '',
+          displayName: rem.displayName || rem.memberName || '',
+          email: recipList[idx],
+          bypassRollout: source === 'manual',
+        },
+        title: `Compliance Update Needed for ${rem.displayName}`,
+        body: bulletLines,
+        customText,
+        customHtml,
+        url: '/',
+        threadKey: 'general',
+        threadTopic: `${branding.displayName} Compliance Reminders`,
+        forceEmail: true,
+        suppressPush: idx > 0,
+        skipCooldown: true,
+        skipQuietHours: source === 'manual',
+        req,
+      });
+      if (out?.email) lastSendRes = out.email;
+      if (out?.email?.delivered) anyDelivered = true;
+      if (out?.skippedRollout) anySkippedRollout = true;
+    }
+    if (anyDelivered) {
       sentCount += 1;
       jobsState.sentKeys[rem.key] = {
         sentAt: nowIso,
         memberName: rem.memberName,
-        recipients: rem.recipients,
+        recipients: recipList,
         summary: rem.summary,
       };
     } else {
       failedCount += 1;
-      if (sendRes?.error || sendRes?.skippedReason) {
-        errors.push(`${rem.displayName}: ${sendRes.error || sendRes.skippedReason}`);
+      if (lastSendRes?.error || lastSendRes?.skippedReason) {
+        errors.push(`${rem.displayName}: ${lastSendRes.error || lastSendRes.skippedReason}`);
+      } else if (anySkippedRollout) {
+        errors.push(`${rem.displayName}: Skipped by notification rollout audience.`);
       }
     }
   }
@@ -14731,10 +15093,14 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     } catch {}
     let coldHydrateCount = 0;
 
+    const appSettingsNotifPolicies = appSettings.notifTypePolicies || DEFAULT_APP_SETTINGS.notifTypePolicies;
+    const complianceInAppOk = evaluateNotificationEligibility({ type: 'compliance', rule: appSettingsNotifPolicies.compliance, appSettings, channel: 'inApp' }).eligible;
+    const announcementInAppOk = evaluateNotificationEligibility({ type: 'announcement', rule: appSettingsNotifPolicies.announcement, appSettings, channel: 'inApp' }).eligible;
     const notifications = [];
     // Tier 1 (Sticky / Non-dismissable compliance & missing contact notifications)
     // Only emit gaps when the authoritative upstream source (roster / adult training) has actively loaded.
     for (const member of familyRecords) {
+      if (!complianceInAppOk) continue;
       const comp = member.compliance;
       const hasRoster = Boolean(member.dataLoaded?.roster);
       const hasTraining = Boolean(member.dataLoaded?.training);
@@ -14832,18 +15198,21 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     }
 
     // Non-dismissable troop announcement for California Child Seat Belt Law (AB 435)
-    notifications.push({
-      id: 'announce:ca-ab-435',
-      tier: 1,
-      type: 'announcement',
-      dismissable: false,
-      severity: 'announcement',
-      category: 'Announcement',
-      title: '🚗 California Child Seat Belt Law (AB 435)',
-      detail: 'Starting Jan 1, 2027, scouts ages 8–15 must pass the 5-Step Fit Test or use a booster seat.',
-      actionLabel: 'Review 5-Step Guide',
-      actionHref: '/seatbelt-law.html',
-    });
+    if (announcementInAppOk) {
+      const annRule = resolveNotificationRule('announcement', appSettings);
+      notifications.push({
+        id: 'announce:ca-ab-435',
+        tier: 1,
+        type: 'announcement',
+        dismissable: Boolean(annRule.inApp?.dismissable),
+        severity: 'announcement',
+        category: 'Announcement',
+        title: '🚗 California Child Seat Belt Law (AB 435)',
+        detail: 'Starting Jan 1, 2027, scouts ages 8–15 must pass the 5-Step Fit Test or use a booster seat.',
+        actionLabel: 'Review 5-Step Guide',
+        actionHref: '/seatbelt-law.html',
+      });
+    }
 
     // Tier 2 (Dismissable, Audited): Immediate Venmo prompt when Scout rides in an opted-in driver's car
     const dismissedMap = selfProfile.dismissedNotifications || {};
@@ -15025,6 +15394,18 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           }
           if (isSelfDriver) continue;
           const hasVenmo = Boolean(drvProf.venmoShareConsent && drvProf.venmoHandle);
+          const notifTypeKey = hasVenmo ? 'venmo' : 'ride_assignment';
+          const rideRule = resolveNotificationRule(notifTypeKey, appSettings);
+          const rideElig = evaluateNotificationEligibility({
+            type: notifTypeKey,
+            rule: rideRule,
+            appSettings,
+            eventStartDate: ev.start || null,
+            eventEndDate: ev.end || ev.start || null,
+            signupDeadlineDate: ev.signupDeadline || null,
+            channel: 'inApp',
+          });
+          if (!rideElig.eligible) continue;
           const notifKey = hasVenmo ? `venmo:${evId}:${drvIdKey}:${rIdKey}` : `ride:${evId}:${drvIdKey}:${rIdKey}`;
           const legacyDrvKey = normalizeFullName(resolvedDrvName);
           const legacyRiderKey = normalizeFullName(scoutRec ? scoutRec.name : resolvedRName);
@@ -15051,7 +15432,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           notifications.push({
             id: notifKey,
             tier: 2,
-            dismissable: true,
+            dismissable: rideRule.inApp?.dismissable !== false,
             type: hasVenmo ? 'venmo' : 'ride',
             severity: 'info',
             category: hasVenmo ? 'Gas Share' : 'Carpool Ride',
@@ -15141,10 +15522,22 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           continue;
         }
 
+        const travelPlanRule = resolveNotificationRule('travel_plan', appSettings);
+        const travelPlanElig = evaluateNotificationEligibility({
+          type: 'travel_plan',
+          rule: travelPlanRule,
+          appSettings,
+          eventStartDate: ev.start || null,
+          eventEndDate: ev.end || ev.start || null,
+          signupDeadlineDate: ev.signupDeadline || null,
+          channel: 'inApp',
+        });
+        if (!travelPlanElig.eligible) continue;
+
         notifications.push({
           id: `travel-plan:${evId}:${sCanonical}`,
           tier: 2,
-          dismissable: false,
+          dismissable: Boolean(travelPlanRule.inApp?.dismissable),
           type: 'travel_plan',
           severity: 'warning',
           category: 'Travel Plan',
@@ -15160,7 +15553,17 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       }
 
       // Notify driver about pending seat requests awaiting confirmation
-      const pendingDriverReqs = getPendingSeatRequestsForDriver(sidecarState?.seatRequests, selfRoster);
+      const seatReqRule = resolveNotificationRule('seat_request', appSettings);
+      const seatReqElig = evaluateNotificationEligibility({
+        type: 'seat_request',
+        rule: seatReqRule,
+        appSettings,
+        eventStartDate: ev.start || null,
+        eventEndDate: ev.end || ev.start || null,
+        signupDeadlineDate: ev.signupDeadline || null,
+        channel: 'inApp',
+      });
+      const pendingDriverReqs = seatReqElig.eligible ? getPendingSeatRequestsForDriver(sidecarState?.seatRequests, selfRoster) : [];
       for (const reqItem of pendingDriverReqs) {
         const sDisp = toDisplayName(reqItem.scoutName) || 'Scout';
         const rDisp = reqItem.requestedByName || 'Parent';
@@ -15168,7 +15571,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         notifications.push({
           id: `seat-req:${evId}:${reqItem.id}`,
           tier: 2,
-          dismissable: false,
+          dismissable: Boolean(seatReqRule.inApp?.dismissable),
           type: 'seat_request',
           severity: 'info',
           category: 'Seat Request',
@@ -15928,6 +16331,55 @@ app.post('/api/events/:id/logistics', requireCoordinatorAuth, async (req, res) =
       summary: `${actor.displayName} updated event #${eventId} logistics (${parts.join(' • ') || 'cleared'})`,
     }).catch(() => {});
 
+    // Best-effort logistics_change notification to event drivers & coordinators when meaningful fields change
+    try {
+      const prevLog = prevState?.logistics || {};
+      const changedFields = [];
+      if (String(prevLog.expectedMiles ?? '') !== String(nextLogistics.expectedMiles ?? '')) changedFields.push('mileage');
+      if (JSON.stringify(prevLog.gearRequirements || []) !== JSON.stringify(nextLogistics.gearRequirements || [])) changedFields.push('gear');
+      if (String(prevLog.driverDeadline || '') !== String(nextLogistics.driverDeadline || '')) changedFields.push('driver deadline');
+      if (String(prevLog.minExtraSeats ?? '') !== String(nextLogistics.minExtraSeats ?? '')) changedFields.push('seat target');
+      if (String(prevLog.notes || '').trim() !== String(nextLogistics.notes || '').trim()) changedFields.push('notes');
+      if (changedFields.length > 0) {
+        const evMetaLog = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
+        const evTitleLog = evMetaLog?.title || `Event #${eventId}`;
+        const recipients = new Map();
+        for (const em of String(appSettings.coordinatorNotifyEmails || '').split(/[,;\s]+/).map((s) => s.trim()).filter((s) => s.includes('@'))) {
+          recipients.set(em.toLowerCase(), { email: em, isCoordinatorOrAdmin: true, displayName: 'Coordinator' });
+        }
+        const summaryObj = cache.rosterSummary;
+        for (const dSide of Object.values(nextState.drivers || {})) {
+          if (!dSide || /not\s*driving/i.test(dSide.drivingToFrom || '')) continue;
+          const rRec = resolveRosterMemberByIdentity(summaryObj, { memberId: dSide.driverId, twhMemberId: dSide.twhMemberId, userId: dSide.userId, name: dSide.driverName });
+          const rEmail = String(rRec?.email || '').trim();
+          const rKey = (rRec?.memberId || rEmail || dSide.driverId || '').toLowerCase();
+          if (rKey && !recipients.has(rKey)) {
+            recipients.set(rKey, {
+              memberId: rRec?.memberId || dSide.driverId || '',
+              twhMemberId: rRec?.twhMemberId || dSide.twhMemberId || '',
+              userId: rRec?.userId || dSide.userId || '',
+              name: rRec?.name || dSide.driverName || '',
+              displayName: rRec?.displayName || toDisplayName(dSide.driverName || ''),
+              email: rEmail,
+            });
+          }
+        }
+        for (const recip of recipients.values()) {
+          dispatchNotification({
+            type: 'logistics_change',
+            eventId,
+            eventStartDate: evMetaLog?.start || null,
+            recipient: recip,
+            title: `Logistics Updated: ${evTitleLog}`,
+            body: `${actor.displayName} updated ${changedFields.join(', ')}${parts.length ? ` (${parts.join(' • ')})` : ''}.`,
+            url: `/carpool.html?id=${encodeURIComponent(eventId)}`,
+            tag: `logistics:${eventId}`,
+            req,
+          }).catch(() => {});
+        }
+      }
+    } catch {}
+
     return res.json({ ok: true, eventId, logistics: nextLogistics });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to save event logistics.' });
@@ -16120,7 +16572,233 @@ app.get('/notifications', (_req, res) => res.redirect(302, '/notifications.html'
 const PUSH_SUBSCRIPTIONS_PATH = 'users/push-subscriptions.json';
 const VAPID_KEYS_PATH = 'config/vapid-keys.json';
 const DIGEST_QUEUE_PATH = 'notifications/digest-queue.json';
+const DISPATCH_LEDGER_PATH = 'notifications/dispatch-ledger.json';
 const NOTIF_AUDIT_KEY = 'notifications';
+
+function parseHhMmToMinutes(hhmm, fallbackMinutes = 0) {
+  const m = String(hhmm || '').trim().match(/^(\d{2}):(\d{2})$/);
+  if (!m) return fallbackMinutes;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return fallbackMinutes;
+  return h * 60 + min;
+}
+
+function getZonedHourMinute(date = new Date(), timeZone = DEFAULT_TROOP_TIMEZONE) {
+  const d = date instanceof Date ? date : new Date(date);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      weekday: 'short',
+      hour12: false,
+    }).formatToParts(d);
+    const get = (t) => parts.find((p) => p.type === t)?.value || '';
+    const hourRaw = Number(get('hour'));
+    const hour = hourRaw === 24 ? 0 : (Number.isFinite(hourRaw) ? hourRaw : 0);
+    const minute = Number(get('minute')) || 0;
+    const wkMap = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    return {
+      hour,
+      minute,
+      minutesSinceMidnight: hour * 60 + minute,
+      ymd: `${get('year')}-${get('month')}-${get('day')}`,
+      dayOfWeek: wkMap[get('weekday')] ?? d.getDay(),
+    };
+  } catch {
+    return {
+      hour: d.getHours(),
+      minute: d.getMinutes(),
+      minutesSinceMidnight: d.getHours() * 60 + d.getMinutes(),
+      ymd: d.toISOString().slice(0, 10),
+      dayOfWeek: d.getDay(),
+    };
+  }
+}
+
+function isWithinQuietHoursPT(appSettings = DEFAULT_APP_SETTINGS, nowDate = new Date()) {
+  if (!appSettings?.notifQuietHoursEnabled) return false;
+  const startMin = parseHhMmToMinutes(appSettings.notifQuietHoursStart || '21:00', 21 * 60);
+  const endMin = parseHhMmToMinutes(appSettings.notifQuietHoursEnd || '07:00', 7 * 60);
+  if (startMin === endMin) return false;
+  const { minutesSinceMidnight } = getZonedHourMinute(nowDate, DEFAULT_TROOP_TIMEZONE);
+  if (startMin > endMin) {
+    return minutesSinceMidnight >= startMin || minutesSinceMidnight < endMin;
+  }
+  return minutesSinceMidnight >= startMin && minutesSinceMidnight < endMin;
+}
+
+function resolveNotificationRule(type, appSettings = DEFAULT_APP_SETTINGS) {
+  const def = DEFAULT_APP_SETTINGS.notifTypePolicies[type] || DEFAULT_APP_SETTINGS.notifTypePolicies.announcement;
+  const raw = appSettings?.notifTypePolicies?.[type];
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...def,
+      inApp: { ...def.inApp },
+      push: { ...def.push },
+      email: { ...def.email },
+      sms: { ...def.sms },
+    };
+  }
+  return {
+    ...def,
+    ...raw,
+    inApp: { ...def.inApp, ...(raw.inApp && typeof raw.inApp === 'object' ? raw.inApp : {}) },
+    push: { ...def.push, ...(raw.push && typeof raw.push === 'object' ? raw.push : {}) },
+    email: { ...def.email, ...(raw.email && typeof raw.email === 'object' ? raw.email : {}) },
+    sms: { ...def.sms, ...(raw.sms && typeof raw.sms === 'object' ? raw.sms : {}) },
+  };
+}
+
+function evaluateNotificationEligibility({
+  type = 'announcement',
+  rule = null,
+  appSettings = DEFAULT_APP_SETTINGS,
+  eventStartDate = null,
+  eventEndDate = null,
+  signupDeadlineDate = null,
+  now = new Date(),
+  channel = 'inApp',
+} = {}) {
+  const effRule = rule && typeof rule === 'object' && rule.inApp && rule.push && rule.email
+    ? rule
+    : resolveNotificationRule(type, { ...appSettings, notifTypePolicies: { ...(appSettings?.notifTypePolicies || {}), ...(rule ? { [type]: rule } : {}) } });
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = nowDate.getTime();
+  const nearTermDays = Number(appSettings?.notifNearTermDays || DEFAULT_APP_SETTINGS.notifNearTermDays || 14);
+  const inQuietHours = channel === 'inApp' ? false : isWithinQuietHoursPT(appSettings, nowDate);
+
+  const toDateObj = (val) => {
+    if (!val) return null;
+    if (val instanceof Date) return Number.isNaN(val.getTime()) ? null : val;
+    const parsed = parseEventDate(val);
+    if (parsed && !Number.isNaN(parsed.getTime())) return parsed;
+    const ms = Date.parse(String(val));
+    return Number.isFinite(ms) ? new Date(ms) : null;
+  };
+
+  if (type !== 'security' && effRule.enabled === false) {
+    return { eligible: false, isNearTerm: false, daysUntilAnchor: null, anchorDate: null, inQuietHours, reason: 'disabled' };
+  }
+
+  const chCfg = channel === 'push'
+    ? effRule.push
+    : (channel === 'email' ? effRule.email : (channel === 'sms' ? effRule.sms : effRule.inApp));
+  if (type !== 'security' && (!chCfg || chCfg.enabled === false || (channel !== 'inApp' && chCfg.mode === 'off'))) {
+    return { eligible: false, isNearTerm: false, daysUntilAnchor: null, anchorDate: null, inQuietHours, reason: 'channel_disabled' };
+  }
+
+  const evStart = toDateObj(eventStartDate);
+  const evEnd = toDateObj(eventEndDate) || evStart;
+  const deadlineDt = toDateObj(signupDeadlineDate);
+  const anchor = effRule.anchor || 'event_start';
+  let anchorDate = null;
+  if (anchor === 'signup_deadline') {
+    const defaultDlDays = Number(appSettings?.notifDefaultDeadlineDaysBefore ?? DEFAULT_APP_SETTINGS.notifDefaultDeadlineDaysBefore ?? 14);
+    anchorDate = deadlineDt || (evStart ? new Date(evStart.getTime() - defaultDlDays * 86400000) : null);
+  } else if (anchor === 'event_end') {
+    anchorDate = evEnd;
+  } else if (anchor === 'event_start') {
+    anchorDate = evStart;
+  } else {
+    anchorDate = evStart;
+  }
+
+  const daysUntilAnchor = anchorDate ? (anchorDate.getTime() - nowMs) / 86400000 : null;
+  const isNearTerm = daysUntilAnchor === null ? true : daysUntilAnchor <= nearTermDays;
+
+  // Past-event cutoff check (null = keep visible/active until resolved or dismissed)
+  const stopAfterRaw = effRule.stopAfterDays;
+  const stopAfterDays = stopAfterRaw === undefined
+    ? Number(appSettings?.notifPastEventCutoffDays ?? DEFAULT_APP_SETTINGS.notifPastEventCutoffDays)
+    : stopAfterRaw;
+  if (stopAfterDays !== null && stopAfterDays !== undefined) {
+    const cutoffRef = anchor === 'signup_deadline' ? anchorDate : (type === 'venmo' ? evEnd : evStart);
+    if (cutoffRef) {
+      const daysSinceCutoff = (nowMs - cutoffRef.getTime()) / 86400000;
+      if (daysSinceCutoff > Number(stopAfterDays) + 1) {
+        return { eligible: false, isNearTerm, daysUntilAnchor, anchorDate, inQuietHours, reason: 'past_cutoff' };
+      }
+    }
+  }
+
+  // Lead-time window check (only applies to date-anchored rules; 'immediate' shows right away)
+  const startDaysBefore = Number(chCfg?.startDaysBefore ?? 0);
+  if (type !== 'security' && anchor !== 'immediate' && anchorDate !== null && startDaysBefore > 0 && daysUntilAnchor > startDaysBefore) {
+    return { eligible: false, isNearTerm, daysUntilAnchor, anchorDate, inQuietHours, reason: 'too_early' };
+  }
+
+  return { eligible: true, isNearTerm, daysUntilAnchor, anchorDate, inQuietHours, reason: 'ok' };
+}
+
+async function readDispatchLedger() {
+  try {
+    const doc = await storage.readJson(DISPATCH_LEDGER_PATH);
+    if (doc && typeof doc === 'object') {
+      return {
+        entries: (doc.entries && typeof doc.entries === 'object') ? doc.entries : {},
+        lastSweepAt: doc.lastSweepAt || null,
+        lastDigestAt: doc.lastDigestAt || null,
+        lastDigestDatePT: doc.lastDigestDatePT || null,
+        lastSweepSummary: doc.lastSweepSummary || null,
+      };
+    }
+  } catch {}
+  return { entries: {}, lastSweepAt: null, lastDigestAt: null, lastDigestDatePT: null, lastSweepSummary: null };
+}
+
+async function writeDispatchLedger(doc) {
+  const payload = {
+    entries: (doc?.entries && typeof doc.entries === 'object') ? doc.entries : {},
+    lastSweepAt: doc?.lastSweepAt || null,
+    lastDigestAt: doc?.lastDigestAt || null,
+    lastDigestDatePT: doc?.lastDigestDatePT || null,
+    lastSweepSummary: doc?.lastSweepSummary || null,
+    updatedAt: new Date().toISOString(),
+  };
+  // Trim very old entries (>180 days) to keep storage compact
+  const cutoffMs = Date.now() - 180 * 86400000;
+  for (const [k, v] of Object.entries(payload.entries)) {
+    const ts = v?.lastSentAt ? Date.parse(v.lastSentAt) : 0;
+    if (ts && ts < cutoffMs) delete payload.entries[k];
+  }
+  await storage.writeJson(DISPATCH_LEDGER_PATH, payload);
+  return payload;
+}
+
+function canSendWithCooldown(ledger, key, { isNearTerm = false, appSettings = DEFAULT_APP_SETTINGS, nowMs = Date.now() } = {}) {
+  if (!key) return { allowed: true, reason: 'ok', count: 0, nextAllowedAt: null };
+  const entry = ledger?.entries?.[key];
+  if (!entry) return { allowed: true, reason: 'ok', count: 0, nextAllowedAt: null };
+  const count = Number(entry.count || 0);
+  const cooldownDays = Number(isNearTerm
+    ? (appSettings?.notifNearTermCooldownDays ?? DEFAULT_APP_SETTINGS.notifNearTermCooldownDays ?? 2)
+    : (appSettings?.notifFarTermCooldownDays ?? DEFAULT_APP_SETTINGS.notifFarTermCooldownDays ?? 7));
+  const lastMs = entry.lastSentAt ? Date.parse(entry.lastSentAt) : 0;
+  if (lastMs && nowMs - lastMs < cooldownDays * 86400000) {
+    return {
+      allowed: false,
+      reason: 'cooldown',
+      count,
+      nextAllowedAt: new Date(lastMs + cooldownDays * 86400000).toISOString(),
+    };
+  }
+  return { allowed: true, reason: 'ok', count, nextAllowedAt: null };
+}
+
+function recordLedgerDispatch(ledger, key, nowIso = new Date().toISOString()) {
+  if (!ledger || !key) return;
+  if (!ledger.entries || typeof ledger.entries !== 'object') ledger.entries = {};
+  const prev = ledger.entries[key];
+  ledger.entries[key] = {
+    lastSentAt: nowIso,
+    count: Number(prev?.count || 0) + 1,
+  };
+}
 
 function getUnsubscribeSecret() {
   return String(getActiveSessionSecret() || 'troop-notif-fallback');
@@ -16282,6 +16960,7 @@ async function sendWebPushToUser({ memberId = '', userId = '', title, body, url 
     tag: String(tag || ''),
     renotify: Boolean(renotify),
     resolveTags: Array.isArray(resolveTags) ? resolveTags : [],
+    collapseThreshold: clampIntSetting(appSettings?.notifPushCollapseThreshold, 3, 1, 10),
     icon: '/icons/icon-192.png',
     badge: '/icons/favicon-32x32.png',
     ts: Date.now(),
@@ -16410,69 +17089,570 @@ function isRecipientInRolloutScope(recipient, appSettings) {
   return Boolean(email && coordEmails.includes(email));
 }
 
-async function buildNotificationPreviewData(appSettings) {
-  const [digestDoc, profilesDoc] = await Promise.all([
-    storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] })),
-    readMemberProfiles().catch(() => ({ members: {} })),
-  ]);
-  const policies = appSettings.notifTypePolicies || DEFAULT_APP_SETTINGS.notifTypePolicies;
-  const nearTermDays = Number(appSettings.notifNearTermDays || 7);
-  const events = Array.isArray(cache.events) ? cache.events : [];
-  const now = Date.now();
-  const items = [];
+async function notifyRiderAssignmentDiff({
+  eventId,
+  eventTitle = '',
+  eventStartDate = null,
+  driverName = '',
+  beforeRiders = [],
+  afterRiders = [],
+  actor = {},
+  req = null,
+} = {}) {
+  const summary = cache.rosterSummary;
+  const crossRef = summary?.crossRef || { scoutToParents: new Map() };
+  const normKey = (name) => normalizeFullName(String(name || '').trim());
+  const beforeMap = new Map();
+  for (const r of (Array.isArray(beforeRiders) ? beforeRiders : [])) {
+    const k = normKey(r);
+    if (k && !beforeMap.has(k)) beforeMap.set(k, String(r).trim());
+  }
+  const afterMap = new Map();
+  for (const r of (Array.isArray(afterRiders) ? afterRiders : [])) {
+    const k = normKey(r);
+    if (k && !afterMap.has(k)) afterMap.set(k, String(r).trim());
+  }
+  const added = [...afterMap.entries()].filter(([k]) => !beforeMap.has(k)).map(([, v]) => v);
+  const removed = [...beforeMap.entries()].filter(([k]) => !afterMap.has(k)).map(([, v]) => v);
+  if (!added.length && !removed.length) return;
 
-  for (const ev of events) {
-    const evDt = parseEventDate(ev.start);
-    if (!evDt) continue;
-    const daysUntil = (evDt.getTime() - now) / 86400000;
-    if (daysUntil < -1 || daysUntil > 45) continue;
-    const evId = String(ev.id);
-    const cached = cache.carpoolByEventId.get(evId)?.data;
-    if (!cached) continue;
-    const isNear = daysUntil <= nearTermDays;
-    const stats = cached.stats || {};
-    if ((stats.unassignedScoutsCount || 0) > 0 && (stats.seatBalance ?? 0) < 0) {
-      const r = policies.carpool_shortfall || {};
-      if (r.enabled !== false) {
-        items.push({
-          type: 'carpool_shortfall',
-          eventId: evId,
-          eventTitle: ev.title || `Event #${evId}`,
-          mode: r.mode || 'digest_near',
-          urgent: Boolean(r.urgent),
-          timing: isNear ? 'Immediate (near-term)' : `Queued for ${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
-          summary: `Shortfall of ${Math.abs(stats.seatBalance)} seat(s) (${stats.unassignedScoutsCount} scout(s) waiting)`,
-        });
+  const evLabel = eventTitle || `Event #${eventId}`;
+  const drvDisp = toDisplayName(driverName) || driverName || 'Driver';
+  const actorUserId = String(actor?.userId || '').toLowerCase();
+
+  const notifyForScout = async (scoutRaw, type, verb) => {
+    const sRec = resolveRosterMemberByIdentity(summary, { name: scoutRaw });
+    const sDisp = sRec?.displayName || toDisplayName(scoutRaw) || scoutRaw;
+    const parentSet = new Map();
+    for (const v of getNameVariations(sRec?.name || scoutRaw)) {
+      const hits = crossRef.scoutToParents?.get(v) || [];
+      for (const p of hits) {
+        if (!p) continue;
+        const pKey = String(p.memberId || p.twhMemberId || p.email || p.name || '').toLowerCase();
+        if (pKey && !parentSet.has(pKey)) parentSet.set(pKey, p);
       }
     }
-    const unanswered = (cached.scouts || []).filter((s) => s.attending !== 'N' && !s.assignedDriverTo && !s.assignedDriverFrom && !s.travelPlan?.answered);
-    if (unanswered.length > 0 && policies.travel_plan?.enabled !== false) {
-      items.push({
-        type: 'travel_plan',
-        eventId: evId,
-        eventTitle: ev.title || `Event #${evId}`,
-        mode: policies.travel_plan?.mode || 'daily_digest',
-        urgent: Boolean(policies.travel_plan?.urgent),
-        timing: `${appSettings.notifDigestTime} ${appSettings.notifDigestCadence} digest`,
-        summary: `${unanswered.length} attending scout(s) without a travel plan`,
-      });
+    for (const parent of parentSet.values()) {
+      if (actorUserId && parent.userId && String(parent.userId).toLowerCase() === actorUserId) continue;
+      await dispatchNotification({
+        type,
+        eventId: String(eventId),
+        eventStartDate,
+        recipient: {
+          memberId: parent.memberId || '',
+          twhMemberId: parent.twhMemberId || '',
+          userId: parent.userId || '',
+          name: parent.name || '',
+          displayName: parent.displayName || toDisplayName(parent.name || ''),
+          email: parent.email || '',
+        },
+        title: type === 'ride_assignment'
+          ? `Ride Assigned: ${sDisp}`
+          : `Carpool Update: ${sDisp}`,
+        body: `${sDisp} was ${verb} ${drvDisp}'s car for ${evLabel}.`,
+        url: `/carpool.html?id=${encodeURIComponent(eventId)}`,
+        tag: `${type}:${eventId}:${sRec?.twhMemberId || sRec?.memberId || normKey(scoutRaw)}`,
+        skipCooldown: true,
+        req,
+      }).catch(() => {});
+    }
+  };
+
+  for (const s of added) await notifyForScout(s, 'ride_assignment', 'added to');
+  for (const s of removed) await notifyForScout(s, 'rider_moved', 'removed from');
+}
+
+function resolveDigestSectionForType(type) {
+  if (['travel_plan', 'signup_deadline', 'departure_day'].includes(type)) return 'events';
+  if (['carpool_shortfall', 'ride_assignment', 'rider_moved', 'driver_conflict', 'seat_request', 'logistics_change'].includes(type)) return 'driving';
+  if (type === 'compliance') return 'compliance';
+  return 'updates';
+}
+
+function buildUnifiedDigestEmail({
+  recipient = {},
+  items = [],
+  compliance = null,
+  appSettings = DEFAULT_APP_SETTINGS,
+  req = null,
+} = {}) {
+  const branding = getAppBranding(appSettings);
+  const baseUrl = (getRequestBaseUrl(req, appSettings) || appSettings?.publicBaseUrl || 'https://app.troop402.org').replace(/\/$/, '');
+  const toFullUrl = (u) => {
+    const raw = String(u || '/').trim() || '/';
+    return /^https?:\/\//i.test(raw) ? raw : `${baseUrl}${raw.startsWith('/') ? '' : '/'}${raw}`;
+  };
+  const sections = {
+    events: [],
+    driving: [],
+    updates: [],
+  };
+  let wantCompFooter = false;
+  for (const it of (Array.isArray(items) ? items : [])) {
+    const rule = resolveNotificationRule(it.type || 'announcement', appSettings);
+    if (rule.email?.includeComplianceFooter || rule.includeComplianceFooter) wantCompFooter = true;
+    const sec = it.section || resolveDigestSectionForType(it.type);
+    if (sec === 'events') sections.events.push(it);
+    else if (sec === 'driving') sections.driving.push(it);
+    else if (sec !== 'compliance') sections.updates.push(it);
+  }
+  const compFooter = (wantCompFooter || items.some((x) => x.type === 'compliance')) && compliance
+    ? buildComplianceFooterForMember(recipient.displayName || recipient.name || '', compliance)
+    : { text: '', html: '' };
+  const unsub = buildUnsubscribeHeadersAndFooter({
+    memberId: recipient.memberId || '',
+    email: recipient.email || '',
+    displayName: recipient.displayName || recipient.name || '',
+    req,
+    appSettings,
+  });
+
+  const sectionDefs = [
+    ['events', '📅 Upcoming Events & Travel Plans'],
+    ['driving', '🚗 Driving & Carpool Alerts'],
+    ['updates', '📢 Troop Updates'],
+  ];
+
+  const htmlSections = [];
+  const textSections = [];
+  for (const [key, heading] of sectionDefs) {
+    const list = sections[key];
+    if (!list.length) continue;
+    htmlSections.push(`
+      <div style="margin:14px 0 0;">
+        <h3 style="margin:0 0 8px;font-size:15px;color:#1e3a8a;border-bottom:1px solid #e2e8f0;padding-bottom:4px;">${escapeHtml(heading)}</h3>
+        ${list.map((it) => {
+          const link = toFullUrl(it.url);
+          return `<div style="padding:8px 10px;margin:0 0 8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;">
+            <div style="font-weight:700;color:#0f172a;font-size:14px;">${escapeHtml(it.title || it.eventTitle || 'Update')}</div>
+            <div style="color:#334155;font-size:13px;margin-top:2px;">${escapeHtml(it.body || it.summary || '')}</div>
+            <div style="margin-top:5px;"><a href="${escapeHtml(link)}" style="font-size:12px;font-weight:700;color:#2563eb;text-decoration:none;">Open in App &rarr;</a></div>
+          </div>`;
+        }).join('')}
+      </div>
+    `);
+    textSections.push(`${heading}\n${list.map((it) => `- ${it.title || it.eventTitle || 'Update'}: ${it.body || it.summary || ''} (${toFullUrl(it.url)})`).join('\n')}`);
+  }
+
+  const totalCount = sections.events.length + sections.driving.length + sections.updates.length;
+  const subject = `[${branding.displayName}] ${totalCount > 0 ? `${totalCount} Troop Update${totalCount === 1 ? '' : 's'}` : 'Troop Digest Summary'}`;
+  const greeting = recipient.displayName ? `Hi ${recipient.displayName},` : 'Hello,';
+  const html = `
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:580px;">
+      <h2 style="margin:0 0 6px;color:#0f172a;font-size:19px;">${escapeHtml(branding.displayName)} Digest</h2>
+      <p style="margin:0 0 10px;color:#475569;font-size:14px;">${escapeHtml(greeting)} Here is a summary of your unresolved carpool, event, and readiness items.</p>
+      ${htmlSections.join('') || '<p style="color:#64748b;font-size:13px;">No new unresolved event alerts right now.</p>'}
+      ${compFooter.html}
+      <p style="margin:16px 0 0;"><a href="${escapeHtml(baseUrl)}/" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#ffffff;text-decoration:none;border-radius:8px;font-weight:700;font-size:13px;">Open ${escapeHtml(branding.displayName)}</a></p>
+      ${unsub.htmlFooter}
+    </div>
+  `.trim();
+  const text = [
+    `${branding.displayName} Digest`,
+    '',
+    greeting,
+    '',
+    textSections.join('\n\n') || 'No new unresolved event alerts right now.',
+    compFooter.text || '',
+    `\nOpen app: ${baseUrl}/`,
+    unsub.textFooter || '',
+  ].filter(Boolean).join('\n');
+
+  return { subject, html, text, headers: unsub.headers, sectionCounts: { events: sections.events.length, driving: sections.driving.length, updates: sections.updates.length, hasCompliance: Boolean(compFooter.text) } };
+}
+
+async function runNotificationSweep({
+  source = 'opportunistic',
+  dryRun = false,
+  forceEarlyDigest = false,
+  actor = null,
+  req = null,
+  now = new Date(),
+} = {}) {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const [digestDoc, profilesDoc, ledger] = await Promise.all([
+    storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] })),
+    readMemberProfiles().catch(() => ({ members: {} })),
+    readDispatchLedger(),
+  ]);
+  const policies = appSettings.notifTypePolicies || DEFAULT_APP_SETTINGS.notifTypePolicies;
+  const nearTermDays = Number(appSettings.notifNearTermDays || DEFAULT_APP_SETTINGS.notifNearTermDays || 14);
+  const pastCutoffDays = Number(appSettings.notifPastEventCutoffDays ?? DEFAULT_APP_SETTINGS.notifPastEventCutoffDays ?? 3);
+  const nowDate = now instanceof Date ? now : new Date(now);
+  const nowMs = nowDate.getTime();
+  const nowIso = nowDate.toISOString();
+  const ptClock = getZonedHourMinute(nowDate, DEFAULT_TROOP_TIMEZONE);
+  const digestTargetMin = parseHhMmToMinutes(appSettings.notifDigestTime || '05:00', 5 * 60);
+
+  // Determine dynamic lookahead from all configured per-channel startDaysBefore (removes hardcoded 45d cap)
+  let maxLookaheadDays = 90;
+  for (const key of Object.keys(policies)) {
+    const r = resolveNotificationRule(key, appSettings);
+    maxLookaheadDays = Math.max(
+      maxLookaheadDays,
+      Number(r.inApp?.startDaysBefore || 0),
+      Number(r.push?.startDaysBefore || 0),
+      Number(r.email?.startDaysBefore || 0),
+    );
+  }
+
+  const events = Array.isArray(cache.events) ? cache.events : [];
+  const summary = cache.rosterSummary;
+  const crossRef = summary?.crossRef || { scoutToParents: new Map() };
+  const previewItems = [];
+  const scheduledRecipients = new Map(); // recipientKey -> { recipient, items: [], ledgerKeys: [] }
+  const pushTargets = [];
+
+  const addRecipientItem = (recip, item, ledgerKey, { canDigest = false, canPush = false } = {}) => {
+    const rKey = String(recip.memberId || recip.email || recip.userId || '').trim().toLowerCase();
+    if (!rKey) return;
+    if (canDigest) {
+      if (!scheduledRecipients.has(rKey)) {
+        scheduledRecipients.set(rKey, { recipient: recip, items: [], ledgerKeys: [] });
+      }
+      const bucket = scheduledRecipients.get(rKey);
+      if (!bucket.items.some((x) => x.dedupeId === item.dedupeId)) {
+        bucket.items.push(item);
+        if (ledgerKey) bucket.ledgerKeys.push(ledgerKey);
+      }
+    }
+    if (canPush) {
+      pushTargets.push({ recipient: recip, item, ledgerKey });
+    }
+  };
+
+  const evLogisticsCache = new Map();
+  const formatEvLogisticsSuffix = async (evId, cachedObj) => {
+    try {
+      if (!evLogisticsCache.has(evId)) {
+        const st = await storage.getEventState(evId).catch(() => null);
+        const log = normalizeEventLogistics(st?.logistics || cachedObj?.logistics || {}, appSettings.defaultGasCostPerMile);
+        const bits = [];
+        if (log.expectedMiles !== null) bits.push(`${log.expectedMiles} mi`);
+        if (log.computedGasCost !== null) bits.push(`~$${log.computedGasCost.toFixed(2)} gas`);
+        if (log.gearRequirements?.length) bits.push(`Gear: ${log.gearRequirements.join(', ')}`);
+        if (log.driverDeadline) bits.push(`Driver deadline: ${log.driverDeadline}`);
+        evLogisticsCache.set(evId, bits.length ? ` (${bits.join(' • ')})` : '');
+      }
+      return evLogisticsCache.get(evId) || '';
+    } catch { return ''; }
+  };
+
+  for (const ev of events) {
+    const evDt = parseEventDate(ev.start) || (ev.start && Number.isFinite(Date.parse(String(ev.start))) ? new Date(String(ev.start)) : null);
+    if (!evDt) continue;
+    const daysUntilStart = (evDt.getTime() - nowMs) / 86400000;
+    if (daysUntilStart < -(pastCutoffDays + 1) || daysUntilStart > maxLookaheadDays) continue;
+    const evId = String(ev.id);
+    const evTitle = ev.title || `Event #${evId}`;
+    const evEnd = ev.end || ev.start || null;
+    const evDeadline = ev.signupDeadline || null;
+    const cached = cache.carpoolByEventId.get(evId)?.data || null;
+    const logisticsSuffix = cached ? await formatEvLogisticsSuffix(evId, cached) : '';
+
+    // 1. carpool_shortfall (coordinators)
+    if (cached) {
+      const stats = cached.stats || {};
+      if ((stats.unassignedScoutsCount || 0) > 0 && (stats.seatBalance ?? 0) < 0) {
+        const r = resolveNotificationRule('carpool_shortfall', appSettings);
+        const inAppElig = evaluateNotificationEligibility({ type: 'carpool_shortfall', rule: r, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'inApp' });
+        const pushElig = evaluateNotificationEligibility({ type: 'carpool_shortfall', rule: r, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'push' });
+        const emailElig = evaluateNotificationEligibility({ type: 'carpool_shortfall', rule: r, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'email' });
+        if (inAppElig.eligible || pushElig.eligible || emailElig.eligible) {
+          const itemSummary = `Shortfall of ${Math.abs(stats.seatBalance)} seat(s) (${stats.unassignedScoutsCount} scout(s) waiting)${logisticsSuffix}`;
+          const intervalLabel = Number(appSettings.notifDigestIntervalDays ?? 2) === 0 ? 'off' : `every ${appSettings.notifDigestIntervalDays ?? 2}d`;
+          previewItems.push({
+            type: 'carpool_shortfall',
+            eventId: evId,
+            eventTitle: evTitle,
+            mode: r.mode,
+            urgent: Boolean(r.urgent),
+            daysUntilAnchor: Math.round((emailElig.daysUntilAnchor ?? pushElig.daysUntilAnchor ?? inAppElig.daysUntilAnchor ?? daysUntilStart) * 10) / 10,
+            channelEligibility: { inApp: inAppElig.eligible, push: pushElig.eligible, email: emailElig.eligible },
+            timing: (emailElig.isNearTerm || pushElig.isNearTerm)
+              ? `Near-term (≤${nearTermDays}d) — ${r.push?.mode === 'digest_near' || r.email?.mode === 'digest_near' ? 'Immediate' : `Digest (${intervalLabel})`}`
+              : (pushElig.eligible || emailElig.eligible ? `Included in ${appSettings.notifDigestTime} PT digest (${intervalLabel})` : `In-App only until ${Math.max(r.push?.startDaysBefore || 0, r.email?.startDaysBefore || 0)}d before event`),
+            summary: itemSummary,
+          });
+          if (!dryRun && (emailElig.eligible || pushElig.eligible)) {
+            const coordEmails = String(appSettings.coordinatorNotifyEmails || '').split(/[,;\s]+/).map((s) => s.trim()).filter((s) => s.includes('@'));
+            for (const em of coordEmails) {
+              const lKey = `${em.toLowerCase()}:carpool_shortfall:${evId}`;
+              const cd = canSendWithCooldown(ledger, lKey, { isNearTerm: emailElig.isNearTerm || pushElig.isNearTerm, appSettings, nowMs });
+              const wantDigestNow = emailElig.eligible && (r.email.mode === 'digest' || r.email.mode === 'immediate' || r.email.mode === 'digest_near');
+              const wantPushNow = cd.allowed && pushElig.eligible && (r.push.mode === 'immediate' || (r.push.mode === 'digest_near' && pushElig.isNearTerm));
+              addRecipientItem(
+                { email: em, isCoordinatorOrAdmin: true, displayName: 'Coordinator' },
+                { dedupeId: `shortfall:${evId}`, type: 'carpool_shortfall', section: 'driving', eventId: evId, title: `Carpool Shortfall: ${evTitle}`, body: itemSummary, url: `/coordinator.html?id=${encodeURIComponent(evId)}` },
+                lKey,
+                { canDigest: wantDigestNow, canPush: wantPushNow },
+              );
+            }
+          }
+        }
+      }
+
+      // 2. travel_plan (parents of unanswered attending scouts)
+      const unanswered = (cached.scouts || []).filter((s) => s.attending !== 'N' && !s.assignedDriverTo && !s.assignedDriverFrom && !s.travelPlan?.answered);
+      if (unanswered.length > 0) {
+        const r = resolveNotificationRule('travel_plan', appSettings);
+        const inAppElig = evaluateNotificationEligibility({ type: 'travel_plan', rule: r, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'inApp' });
+        const pushElig = evaluateNotificationEligibility({ type: 'travel_plan', rule: r, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'push' });
+        const emailElig = evaluateNotificationEligibility({ type: 'travel_plan', rule: r, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'email' });
+        if (inAppElig.eligible || pushElig.eligible || emailElig.eligible) {
+          const intervalLabel = Number(appSettings.notifDigestIntervalDays ?? 2) === 0 ? 'off' : `every ${appSettings.notifDigestIntervalDays ?? 2}d`;
+          previewItems.push({
+            type: 'travel_plan',
+            eventId: evId,
+            eventTitle: evTitle,
+            mode: r.mode,
+            urgent: Boolean(r.urgent),
+            daysUntilAnchor: Math.round((emailElig.daysUntilAnchor ?? pushElig.daysUntilAnchor ?? inAppElig.daysUntilAnchor ?? daysUntilStart) * 10) / 10,
+            channelEligibility: { inApp: inAppElig.eligible, push: pushElig.eligible, email: emailElig.eligible },
+            timing: (pushElig.eligible || emailElig.eligible)
+              ? `${appSettings.notifDigestTime} PT digest (${intervalLabel})`
+              : `In-App only until ${Math.max(r.push?.startDaysBefore || 0, r.email?.startDaysBefore || 0)}d before event`,
+            summary: `${unanswered.length} attending scout(s) without a travel plan${logisticsSuffix}`,
+          });
+          if (!dryRun && (emailElig.eligible || pushElig.eligible)) {
+            for (const sc of unanswered) {
+              const sName = sc.originalName || sc.name || '';
+              const sDisp = sc.displayName || toDisplayName(sName);
+              for (const v of getNameVariations(sName)) {
+                const parents = crossRef.scoutToParents?.get(v) || [];
+                for (const p of parents) {
+                  if (!p) continue;
+                  const lKey = `${String(p.memberId || p.email || '').toLowerCase()}:travel_plan:${evId}`;
+                  const cd = canSendWithCooldown(ledger, lKey, { isNearTerm: emailElig.isNearTerm || pushElig.isNearTerm, appSettings, nowMs });
+                  const wantPushNow = cd.allowed && pushElig.eligible && (r.push.mode === 'immediate' || (r.push.mode === 'digest_near' && pushElig.isNearTerm));
+                  const wantDigestNow = emailElig.eligible && r.email.mode !== 'off' && r.email.mode !== 'footer_only';
+                  addRecipientItem(
+                    { memberId: p.memberId || '', twhMemberId: p.twhMemberId || '', userId: p.userId || '', name: p.name || '', displayName: p.displayName || toDisplayName(p.name || ''), email: p.email || '' },
+                    { dedupeId: `travel:${evId}:${sName}`, type: 'travel_plan', section: 'events', eventId: evId, title: `Travel Plan Needed: ${sDisp} (${evTitle})`, body: `Let coordinators know if ${sDisp} needs a carpool seat or has their own ride.${logisticsSuffix}`, url: `/carpool.html?id=${encodeURIComponent(evId)}` },
+                    lKey,
+                    { canDigest: wantDigestNow, canPush: wantPushNow },
+                  );
+                }
+                if (parents.length > 0) break;
+              }
+            }
+          }
+        }
+      }
+
+      // 3. departure_day (drivers + riders' parents within departure window)
+      const depRule = resolveNotificationRule('departure_day', appSettings);
+      const depPushElig = evaluateNotificationEligibility({ type: 'departure_day', rule: depRule, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, now: nowDate, channel: 'push' });
+      const depEmailElig = evaluateNotificationEligibility({ type: 'departure_day', rule: depRule, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, now: nowDate, channel: 'email' });
+      if ((depPushElig.eligible || depEmailElig.eligible) && Array.isArray(cached.drivers) && cached.drivers.length > 0) {
+        previewItems.push({
+          type: 'departure_day',
+          eventId: evId,
+          eventTitle: evTitle,
+          mode: depRule.mode,
+          urgent: Boolean(depRule.urgent),
+          daysUntilAnchor: Math.round((depPushElig.daysUntilAnchor ?? daysUntilStart) * 10) / 10,
+          channelEligibility: { inApp: depRule.inApp?.enabled !== false, push: depPushElig.eligible, email: depEmailElig.eligible },
+          timing: 'Departure-day heads-up',
+          summary: `${cached.drivers.length} driver(s) scheduled to depart`,
+        });
+        if (!dryRun) {
+          for (const drv of cached.drivers) {
+            const dRec = resolveRosterMemberByIdentity(summary, { memberId: drv.memberId, twhMemberId: drv.twhMemberId, name: drv.name });
+            const lKey = `${String(dRec?.memberId || dRec?.email || drv.name || '').toLowerCase()}:departure_day:${evId}`;
+            const cd = canSendWithCooldown(ledger, lKey, { isNearTerm: true, appSettings, nowMs });
+            if (!cd.allowed) continue;
+            addRecipientItem(
+              { memberId: dRec?.memberId || drv.memberId || '', twhMemberId: dRec?.twhMemberId || drv.twhMemberId || '', userId: dRec?.userId || '', name: dRec?.name || drv.name, displayName: dRec?.displayName || toDisplayName(drv.name), email: dRec?.email || '' },
+              { dedupeId: `depart:${evId}:${drv.name}`, type: 'departure_day', section: 'events', eventId: evId, title: `Departure Heads-Up: ${evTitle}`, body: `Event departs soon. Check your carpool roster in the app.`, url: `/driver.html?id=${encodeURIComponent(evId)}` },
+              lKey,
+              { canDigest: depEmailElig.eligible && depRule.email.mode !== 'off', canPush: depPushElig.eligible && depRule.push.mode !== 'off' },
+            );
+          }
+        }
+      }
+    }
+
+    // 4. signup_deadline (events with an explicit TWH signup deadline)
+    if (evDeadline) {
+      const dlRule = resolveNotificationRule('signup_deadline', appSettings);
+      const dlInApp = evaluateNotificationEligibility({ type: 'signup_deadline', rule: dlRule, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'inApp' });
+      const dlPush = evaluateNotificationEligibility({ type: 'signup_deadline', rule: dlRule, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'push' });
+      const dlEmail = evaluateNotificationEligibility({ type: 'signup_deadline', rule: dlRule, appSettings, eventStartDate: ev.start, eventEndDate: evEnd, signupDeadlineDate: evDeadline, now: nowDate, channel: 'email' });
+      if (dlInApp.eligible || dlPush.eligible || dlEmail.eligible) {
+        previewItems.push({
+          type: 'signup_deadline',
+          eventId: evId,
+          eventTitle: evTitle,
+          mode: dlRule.mode,
+          urgent: Boolean(dlRule.urgent),
+          daysUntilAnchor: Math.round((dlEmail.daysUntilAnchor ?? dlPush.daysUntilAnchor ?? dlInApp.daysUntilAnchor ?? 0) * 10) / 10,
+          channelEligibility: { inApp: dlInApp.eligible, push: dlPush.eligible, email: dlEmail.eligible },
+          timing: `Sign-up deadline: ${evDeadline}`,
+          summary: `Sign-up closes ${evDeadline}`,
+        });
+        if (!dryRun && (dlEmail.eligible || dlPush.eligible)) {
+          const coordEmails = String(appSettings.coordinatorNotifyEmails || '').split(/[,;\s]+/).map((s) => s.trim()).filter((s) => s.includes('@'));
+          for (const em of coordEmails) {
+            const lKey = `${em.toLowerCase()}:signup_deadline:${evId}`;
+            const cd = canSendWithCooldown(ledger, lKey, { isNearTerm: dlEmail.isNearTerm || dlPush.isNearTerm, appSettings, nowMs });
+            if (!cd.allowed) continue;
+            addRecipientItem(
+              { email: em, isCoordinatorOrAdmin: true, displayName: 'Coordinator' },
+              { dedupeId: `deadline:${evId}`, type: 'signup_deadline', section: 'events', eventId: evId, title: `Sign-Up Deadline Approaching: ${evTitle}`, body: `TWH sign-up closes ${evDeadline}.`, url: `/carpool.html?id=${encodeURIComponent(evId)}` },
+              lKey,
+              { canDigest: dlEmail.eligible && dlRule.email.mode !== 'off', canPush: dlPush.eligible && (dlRule.push.mode === 'immediate' || (dlRule.push.mode === 'digest_near' && dlPush.isNearTerm)) },
+            );
+          }
+        }
+      }
     }
   }
 
+  // Fold in explicitly queued digest items (e.g., quiet-hours holds or announcements)
   const queuedDigestItems = Array.isArray(digestDoc?.items) ? digestDoc.items : [];
+  if (!dryRun) {
+    for (const q of queuedDigestItems) {
+      addRecipientItem(
+        { memberId: q.memberId || '', email: q.email || '', displayName: q.displayName || '' },
+        { dedupeId: q.dedupeId || `q:${q.type}:${q.eventId || ''}:${q.title}`, type: q.type || 'announcement', section: q.section || resolveDigestSectionForType(q.type), eventId: q.eventId || null, title: q.title || 'Update', body: q.body || '', url: q.url || '/' },
+        null,
+        { canDigest: true, canPush: false },
+      );
+    }
+  }
+
   const optOutCount = Object.values(profilesDoc.members || {}).filter((m) => Boolean(m?.notificationPrefs?.emailOptOut)).length;
-  return {
-    digestTime: appSettings.notifDigestTime || '05:00',
-    digestCadence: appSettings.notifDigestCadence || 'daily',
-    nearTermDays,
-    adoptionPreset: appSettings.notifAdoptionPreset || 'conservative',
-    rolloutScope: appSettings.notifRolloutScope || 'admins_coordinators',
-    optOutCount,
-    queuedDigestCount: queuedDigestItems.length,
-    dueCount: items.length,
-    items,
-    queuedDigestItems: queuedDigestItems.slice(-20).reverse(),
+  const digestIntervalDays = Number(appSettings.notifDigestIntervalDays ?? DEFAULT_APP_SETTINGS.notifDigestIntervalDays ?? 2);
+  const digestScheduleLabel = digestIntervalDays === 0 ? 'off' : (digestIntervalDays === 7 ? 'weekly' : `every ${digestIntervalDays}d`);
+  const runnerStatus = {
+    lastSweepAt: ledger.lastSweepAt || null,
+    lastDigestAt: ledger.lastDigestAt || null,
+    lastDigestDatePT: ledger.lastDigestDatePT || null,
+    nextDigestTimePT: `${appSettings.notifDigestTime || '06:00'} PT (${digestScheduleLabel})`,
+    quietHoursPT: appSettings.notifQuietHoursEnabled ? `${appSettings.notifQuietHoursStart || '22:00'}–${appSettings.notifQuietHoursEnd || '06:00'} PT` : 'Off',
+    sweepCheckMinutes: Number(appSettings.notifSweepCheckMinutes || 15),
+    maxLookaheadDays,
+    lastSweepSummary: ledger.lastSweepSummary || null,
   };
+
+  if (dryRun) {
+    return {
+      digestTime: appSettings.notifDigestTime || '06:00',
+      digestIntervalDays,
+      digestCadence: digestScheduleLabel,
+      nearTermDays,
+      adoptionPreset: appSettings.notifAdoptionPreset || 'conservative',
+      rolloutScope: appSettings.notifRolloutScope || 'admins_coordinators',
+      optOutCount,
+      queuedDigestCount: queuedDigestItems.length,
+      dueCount: previewItems.length,
+      items: previewItems,
+      queuedDigestItems: queuedDigestItems.slice(-20).reverse(),
+      runnerStatus,
+    };
+  }
+
+  const lastDigestMs = ledger.lastDigestAt ? Date.parse(ledger.lastDigestAt) : 0;
+  const minIntervalMs = Math.max(1, digestIntervalDays) * 86400000 - 3600000; // 1h grace so daily/2d runs hit the exact target morning slot
+  const intervalElapsed = !lastDigestMs || (nowMs - lastDigestMs >= minIntervalMs);
+  const weeklyOk = digestIntervalDays !== 7 || ptClock.dayOfWeek === Number(appSettings.notifWeeklyDigestDay || 0);
+  const digestDueNow = Boolean(
+    forceEarlyDigest
+    || (digestIntervalDays > 0 && weeklyOk && intervalElapsed && ptClock.minutesSinceMidnight >= digestTargetMin && ledger.lastDigestDatePT !== ptClock.ymd),
+  );
+
+  let pushesSent = 0;
+  let digestsSent = 0;
+  let itemsSent = 0;
+  const inQuiet = isWithinQuietHoursPT(appSettings, nowDate);
+
+  // Send immediate/near-term Push alerts (unless quiet hours apply to non-urgent alerts)
+  if (!isTestEnvironment) {
+    for (const pt of pushTargets) {
+      const rule = resolveNotificationRule(pt.item.type, appSettings);
+      if (inQuiet && !rule.urgent && !forceEarlyDigest) continue;
+      if (!isRecipientInRolloutScope(pt.recipient, appSettings)) continue;
+      const pRes = await sendWebPushToUser({
+        memberId: pt.recipient.memberId || '',
+        userId: pt.recipient.userId || '',
+        title: pt.item.title,
+        body: pt.item.body,
+        url: pt.item.url,
+        tag: `${pt.item.type}:${pt.item.eventId || 'gen'}`,
+        renotify: Boolean(rule.urgent),
+      }).catch(() => ({ sent: 0 }));
+      if (pRes?.sent > 0) {
+        pushesSent += pRes.sent;
+        if (pt.ledgerKey) recordLedgerDispatch(ledger, pt.ledgerKey, nowIso);
+      }
+    }
+  }
+
+  // Send unified multi-section HTML digest emails when digest is due (or forced early)
+  if (digestDueNow) {
+    for (const bucket of scheduledRecipients.values()) {
+      const recip = bucket.recipient;
+      if (!recip.email || !bucket.items.length) continue;
+      const prof = getMemberProfileEntry(profilesDoc, recip);
+      if (prof?.notificationPrefs?.emailOptOut) continue;
+      if (!isRecipientInRolloutScope(recip, appSettings)) continue;
+      const rMember = resolveRosterMemberByIdentity(summary, recip);
+      const comp = rMember
+        ? evaluateMemberCompliance(rMember, {
+          adultTrainingInfo: rMember.isAdult ? resolveAdultTrainingInfo(cache.adultTrainingMap || new Map(), rMember.name) : null,
+          targetDate: nowDate,
+          annualMedFormDeadline: appSettings.annualMedFormDeadline,
+        })
+        : null;
+      const built = buildUnifiedDigestEmail({ recipient: recip, items: bucket.items, compliance: comp, appSettings, req });
+      const sendRes = await notifier.sendEmail({
+        to: [recip.email],
+        subject: built.subject,
+        text: built.text,
+        html: built.html,
+        headers: built.headers,
+      }).catch(() => ({ delivered: false }));
+      if (sendRes?.delivered) {
+        digestsSent += 1;
+        itemsSent += bucket.items.length;
+        for (const lKey of bucket.ledgerKeys) recordLedgerDispatch(ledger, lKey, nowIso);
+      }
+    }
+    if (queuedDigestItems.length > 0) {
+      await storage.writeJson(DIGEST_QUEUE_PATH, { items: [], updatedAt: nowIso }).catch(() => {});
+    }
+    ledger.lastDigestAt = nowIso;
+    ledger.lastDigestDatePT = ptClock.ymd;
+  }
+
+  ledger.lastSweepAt = nowIso;
+  ledger.lastSweepSummary = `${source}: digestDue=${digestDueNow}, digestsSent=${digestsSent}, items=${itemsSent}, pushes=${pushesSent}`;
+  await writeDispatchLedger(ledger).catch(() => {});
+
+  if (digestsSent > 0 || pushesSent > 0 || forceEarlyDigest) {
+    await appendNotificationAudit({
+      action: forceEarlyDigest ? 'admin_early_digest' : 'scheduled_notification_sweep',
+      source,
+      actor: actor ? { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' } : null,
+      summary: `${source === 'admin_early_digest' ? `${actor?.displayName || 'Admin'} sent early digest` : 'Notification sweep'} (${digestsSent} digest email(s), ${itemsSent} item(s), ${pushesSent} push alert(s))`,
+    });
+  }
+
+  return {
+    ok: true,
+    digestDueNow,
+    digestsSent,
+    sentCount: digestsSent,
+    itemCount: itemsSent,
+    pushesSent,
+    queuedDigestCount: digestDueNow ? 0 : queuedDigestItems.length,
+    runnerStatus,
+  };
+}
+
+async function buildNotificationPreviewData(appSettings) {
+  return runNotificationSweep({ source: 'preview', dryRun: true, appSettings });
 }
 
 async function dispatchNotification({
@@ -16482,16 +17662,25 @@ async function dispatchNotification({
   body = '',
   url = '/',
   tag = '',
+  eventId = null,
   eventStartDate = null,
+  eventEndDate = null,
+  signupDeadlineDate = null,
+  section = '',
+  customHtml = '',
+  customText = '',
+  threadKey = '',
+  threadTopic = '',
   compliance = null,
   req = null,
   suppressEmail = false,
+  suppressPush = false,
+  forceEmail = false,
+  skipCooldown = false,
+  skipQuietHours = false,
 } = {}) {
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-  const rawRule = appSettings.notifTypePolicies?.[type];
-  const rule = (rawRule && typeof rawRule === 'object')
-    ? rawRule
-    : { enabled: true, mode: typeof rawRule === 'string' ? rawRule : 'digest_only', urgent: false, includeComplianceFooter: false };
+  const rule = resolveNotificationRule(type, appSettings);
   const policy = rule.mode || 'digest_only';
   const profilesDoc = await readMemberProfiles().catch(() => ({ members: {} }));
   const profile = getMemberProfileEntry(profilesDoc, {
@@ -16502,7 +17691,21 @@ async function dispatchNotification({
   });
   const emailOptOut = Boolean(profile?.notificationPrefs?.emailOptOut);
   const isSecurity = type === 'security';
-  const outcome = { type, policy, enabled: Boolean(rule.enabled), urgent: Boolean(rule.urgent), isNearTerm: true, emailOptOut, skippedRollout: false, push: null, email: null, digestQueued: false, sms: { skipped: true, reason: 'Phase 4 SMS adapter stub' } };
+  const outcome = {
+    type,
+    policy,
+    enabled: Boolean(rule.enabled),
+    urgent: Boolean(rule.urgent),
+    isNearTerm: true,
+    emailOptOut,
+    skippedRollout: false,
+    skippedCooldown: false,
+    heldForQuietHours: false,
+    push: null,
+    email: null,
+    digestQueued: false,
+    sms: { skipped: true, reason: 'Phase 4 SMS adapter stub' },
+  };
   if (!isSecurity && rule.enabled === false) {
     return outcome;
   }
@@ -16510,18 +17713,64 @@ async function dispatchNotification({
     outcome.skippedRollout = true;
     return outcome;
   }
-  const nearTermDays = Number(appSettings.notifNearTermDays || 7);
-  const evDt = eventStartDate ? (eventStartDate instanceof Date ? eventStartDate : parseEventDate(eventStartDate)) : null;
-  const isNearTerm = !evDt || ((evDt.getTime() - Date.now()) / 86400000) <= nearTermDays;
+
+  const pushElig = isSecurity
+    ? { eligible: false, isNearTerm: true, inQuietHours: false, reason: 'security_email_only' }
+    : evaluateNotificationEligibility({ type, rule, appSettings, eventStartDate, eventEndDate, signupDeadlineDate, channel: 'push' });
+  const emailElig = isSecurity
+    ? { eligible: true, isNearTerm: true, inQuietHours: false, reason: 'ok' }
+    : evaluateNotificationEligibility({ type, rule, appSettings, eventStartDate, eventEndDate, signupDeadlineDate, channel: 'email' });
+  const isNearTerm = emailElig.isNearTerm && pushElig.isNearTerm;
   outcome.isNearTerm = isNearTerm;
 
-  const wantPush = ['always_all', 'push_first', 'push_only'].includes(policy)
-    || (policy === 'digest_near' && isNearTerm);
-  const wantEmailRaw = ['always_all', 'always_email'].includes(policy)
-    || (policy === 'digest_near' && isNearTerm);
-  const wantDigest = policy === 'daily_digest'
-    || policy === 'digest_only'
-    || (policy === 'digest_near' && !isNearTerm);
+  const ledgerKey = eventId ? `${String(recipient.memberId || recipient.email || recipient.userId || '').toLowerCase()}:${type}:${eventId}` : '';
+  if (!isSecurity && !skipCooldown && !recipient.bypassRollout && ledgerKey) {
+    const ledger = await readDispatchLedger();
+    const cd = canSendWithCooldown(ledger, ledgerKey, { isNearTerm, appSettings });
+    if (!cd.allowed) {
+      outcome.skippedCooldown = true;
+      outcome.cooldownReason = cd.reason;
+      outcome.nextAllowedAt = cd.nextAllowedAt;
+      return outcome;
+    }
+  }
+
+  const pushMode = rule.push?.mode || 'off';
+  const emailMode = rule.email?.mode || 'off';
+  const wantPush = !suppressPush && !isSecurity && pushElig.eligible && (
+    pushMode === 'immediate'
+    || (pushMode === 'digest_near' && pushElig.isNearTerm)
+  );
+  const wantEmailRaw = forceEmail || isSecurity || (emailElig.eligible && (
+    emailMode === 'immediate'
+    || (emailMode === 'digest_near' && emailElig.isNearTerm)
+  ));
+  const wantDigest = !isSecurity && emailElig.eligible && (
+    emailMode === 'digest'
+    || (emailMode === 'digest_near' && !emailElig.isNearTerm)
+    || (pushMode === 'digest' && !wantPush)
+  );
+
+  const inQuiet = !isSecurity && !rule.urgent && !skipQuietHours && isWithinQuietHoursPT(appSettings);
+  if (inQuiet && (wantPush || wantEmailRaw)) {
+    outcome.heldForQuietHours = true;
+    if (!emailOptOut) {
+      await queueDigestItem({
+        type,
+        section: section || resolveDigestSectionForType(type),
+        eventId: eventId || null,
+        memberId: recipient.memberId || '',
+        email: recipient.email || '',
+        displayName: recipient.displayName || recipient.name || '',
+        title,
+        body,
+        url,
+        heldForQuietHours: true,
+      });
+      outcome.digestQueued = true;
+    }
+    return outcome;
+  }
 
   let pushSucceeded = false;
   if (wantPush && !isTestEnvironment) {
@@ -16545,26 +17794,49 @@ async function dispatchNotification({
     outcome.push = { sent: 0, skipped: true, reason: 'test' };
   }
 
-  const emailFallbackNeeded = policy === 'push_first' && !pushSucceeded;
+  const emailFallbackNeeded = !isSecurity && emailElig.eligible && emailMode === 'fallback' && !pushSucceeded;
   const shouldSendEmail = !suppressEmail && recipient.email && (isSecurity || (!emailOptOut && (wantEmailRaw || emailFallbackNeeded)));
 
   if (shouldSendEmail) {
-    const compFooter = (!isSecurity && rule.includeComplianceFooter !== false && compliance) ? buildComplianceFooterForMember(recipient.displayName || recipient.name, compliance) : { text: '', html: '' };
+    const useCompFooter = !isSecurity && (rule.email?.includeComplianceFooter !== false && rule.includeComplianceFooter !== false) && compliance;
+    const compFooter = useCompFooter ? buildComplianceFooterForMember(recipient.displayName || recipient.name, compliance) : { text: '', html: '' };
     const unsub = isSecurity
       ? { headers: {}, textFooter: '', htmlFooter: '' }
       : buildUnsubscribeHeadersAndFooter({ memberId: recipient.memberId || '', email: recipient.email, displayName: recipient.displayName || recipient.name || '', req, appSettings });
     const baseUrl = getRequestBaseUrl(req, appSettings) || 'https://app.troop402.org';
     const fullLink = /^https?:\/\//i.test(url) ? url : `${baseUrl.replace(/\/$/, '')}${url.startsWith('/') ? '' : '/'}${url}`;
+    const emailText = customText ? `${customText}${compFooter.text}${unsub.textFooter}` : `${body}\n\nOpen: ${fullLink}${compFooter.text}${unsub.textFooter}`;
+    const emailHtml = customHtml
+      ? `${customHtml}${compFooter.html}${unsub.htmlFooter}`
+      : `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:540px;"><h2 style="margin:0 0 8px;color:#1e3a8a;">${escapeHtml(title)}</h2><p style="margin:0 0 12px;">${escapeHtml(body)}</p><p style="margin:0 0 12px;"><a href="${escapeHtml(fullLink)}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Open in App</a></p>${compFooter.html}${unsub.htmlFooter}</div>`;
     outcome.email = await notifier.sendEmail({
       to: [recipient.email],
       subject: `[${getAppBranding(appSettings).displayName}] ${title}`,
-      text: `${body}\n\nOpen: ${fullLink}${compFooter.text}${unsub.textFooter}`,
-      html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:540px;"><h2 style="margin:0 0 8px;color:#1e3a8a;">${escapeHtml(title)}</h2><p style="margin:0 0 12px;">${escapeHtml(body)}</p><p style="margin:0 0 12px;"><a href="${escapeHtml(fullLink)}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Open in App</a></p>${compFooter.html}${unsub.htmlFooter}</div>`,
+      text: emailText,
+      html: emailHtml,
+      ...(threadKey ? { threadKey } : {}),
+      ...(threadTopic ? { threadTopic } : {}),
       headers: unsub.headers,
     });
   } else if (wantDigest && !emailOptOut) {
-    await queueDigestItem({ type, memberId: recipient.memberId || '', email: recipient.email || '', title, body, url });
+    await queueDigestItem({
+      type,
+      section: section || resolveDigestSectionForType(type),
+      eventId: eventId || null,
+      memberId: recipient.memberId || '',
+      email: recipient.email || '',
+      displayName: recipient.displayName || recipient.name || '',
+      title,
+      body,
+      url,
+    });
     outcome.digestQueued = true;
+  }
+
+  if (ledgerKey && !isSecurity && !skipCooldown && !recipient.bypassRollout && (pushSucceeded || outcome.email?.delivered)) {
+    const ledger = await readDispatchLedger();
+    recordLedgerDispatch(ledger, ledgerKey, new Date().toISOString());
+    await writeDispatchLedger(ledger).catch(() => {});
   }
 
   return outcome;
@@ -16855,76 +18127,90 @@ app.post('/api/admin/notifications/trigger', requireCoordinatorAuth, async (req,
     if (mode === 'test_self') {
       const targetEmail = String(actor.verifiedEmail || actor.email || '').trim();
       const preview = await buildNotificationPreviewData(appSettings);
-      const previewLines = (preview.items || []).slice(0, 6).map((it) => `• ${it.eventTitle}: ${it.summary}`);
-      const title = previewLines.length > 0
+      const previewItems = (preview.items || []).slice(0, 8).map((it) => ({
+        type: it.type,
+        section: resolveDigestSectionForType(it.type),
+        eventId: it.eventId,
+        title: it.eventTitle,
+        body: it.summary,
+        url: it.type === 'carpool_shortfall' ? `/coordinator.html?id=${encodeURIComponent(it.eventId)}` : `/carpool.html?id=${encodeURIComponent(it.eventId)}`,
+      }));
+      const rMember = resolveRosterMemberByIdentity(cache.rosterSummary, {
+        twhMemberId: actor.twhMemberId,
+        memberId: actor.memberId,
+        userId: actor.userId,
+        name: actor.name,
+      });
+      const selfComp = rMember
+        ? evaluateMemberCompliance(rMember, {
+          adultTrainingInfo: rMember.isAdult ? resolveAdultTrainingInfo(cache.adultTrainingMap || new Map(), rMember.name) : null,
+          targetDate: new Date(),
+          annualMedFormDeadline: appSettings.annualMedFormDeadline,
+        })
+        : null;
+      const recipientObj = {
+        memberId: actor.twhMemberId || actor.memberId || actor.userId || '',
+        twhMemberId: actor.twhMemberId || '',
+        userId: actor.userId || '',
+        name: actor.name || '',
+        displayName: actor.displayName || actor.name || 'Admin',
+        email: targetEmail,
+        isAdmin: Boolean(actor.capabilities?.canAdmin || actor.isOwner),
+        isCoordinatorOrAdmin: true,
+        bypassRollout: true,
+      };
+      const digestPreview = buildUnifiedDigestEmail({
+        recipient: recipientObj,
+        items: previewItems,
+        compliance: selfComp,
+        appSettings,
+        req,
+      });
+      const title = previewItems.length > 0
         ? `Preview: ${preview.dueCount} Due Troop Alert${preview.dueCount === 1 ? '' : 's'}`
         : 'Admin Test Notification';
-      const body = previewLines.length > 0
-        ? previewLines.join('\n')
+      const body = previewItems.length > 0
+        ? previewItems.map((it) => `• ${it.title}: ${it.body}`).join('\n')
         : `No upcoming cached alerts currently qualify. Push & email test from Tools & Settings (Digest time: ${appSettings.notifDigestTime || '05:00'} PT).`;
       const outcome = await dispatchNotification({
         type: 'ride_assignment',
-        recipient: {
-          memberId: actor.twhMemberId || actor.memberId || actor.userId || '',
-          twhMemberId: actor.twhMemberId || '',
-          userId: actor.userId || '',
-          name: actor.name || '',
-          displayName: actor.displayName || actor.name || 'Admin',
-          email: targetEmail,
-          isAdmin: Boolean(actor.capabilities?.canAdmin || actor.isOwner),
-          isCoordinatorOrAdmin: true,
-          bypassRollout: true,
-        },
+        recipient: recipientObj,
         title,
         body,
+        customHtml: digestPreview.html,
+        customText: digestPreview.text,
         url: '/notifications.html',
         tag: `admin-test:${actor.userId || 'self'}`,
+        skipCooldown: true,
+        skipQuietHours: true,
+        forceEmail: true,
         req,
       });
       await appendNotificationAudit({
         action: 'admin_test_notification',
         source: 'admin_panel',
         actor: { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' },
-        summary: `${actor.displayName || actor.name || 'Admin'} sent a test notification to self (${previewLines.length ? `${preview.dueCount} preview item(s)` : 'sample test'}; push: ${outcome.push?.sent || 0} sent${outcome.push?.failed ? `, ${outcome.push.failed} failed` : ''}, email: ${Boolean(outcome.email?.delivered)})`,
+        summary: `${actor.displayName || actor.name || 'Admin'} sent a test notification to self (${previewItems.length ? `${preview.dueCount} preview item(s)` : 'sample test'}; push: ${outcome.push?.sent || 0} sent${outcome.push?.failed ? `, ${outcome.push.failed} failed` : ''}, email: ${Boolean(outcome.email?.delivered)})`,
       });
       return res.json({ ok: true, mode: 'test_self', matchedPreviewCount: preview.dueCount, title, outcome });
     }
 
     if (mode === 'early_digest') {
-      const doc = await storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] }));
-      const items = Array.isArray(doc?.items) ? doc.items : [];
-      if (!items.length) {
-        return res.json({ ok: true, mode: 'early_digest', sentCount: 0, message: 'Digest queue is currently empty.' });
-      }
-      const byRecipient = new Map();
-      for (const it of items) {
-        const key = String(it.memberId || it.email || '').trim();
-        if (!key) continue;
-        if (!byRecipient.has(key)) byRecipient.set(key, { memberId: it.memberId || '', email: it.email || '', items: [] });
-        byRecipient.get(key).items.push(it);
-      }
-      let sentCount = 0;
-      for (const group of byRecipient.values()) {
-        const lines = group.items.map((x) => `• ${x.title}: ${x.body}`).join('\n');
-        await dispatchNotification({
-          type: 'announcement',
-          recipient: { memberId: group.memberId, email: group.email, displayName: '' },
-          title: `${group.items.length} Troop update${group.items.length === 1 ? '' : 's'}`,
-          body: lines,
-          url: '/',
-          tag: 'troop-early-digest',
-          req,
-        }).catch(() => null);
-        sentCount += 1;
-      }
-      await storage.writeJson(DIGEST_QUEUE_PATH, { items: [], updatedAt: new Date().toISOString() });
-      await appendNotificationAudit({
-        action: 'admin_early_digest',
-        source: 'admin_panel',
-        actor: { userId: actor.userId || null, displayName: actor.displayName || actor.name || 'Coordinator' },
-        summary: `${actor.displayName || actor.name || 'Admin'} sent early digest (${items.length} item(s) to ${sentCount} recipient(s))`,
+      const result = await runNotificationSweep({
+        source: 'admin_early_digest',
+        dryRun: false,
+        forceEarlyDigest: true,
+        actor,
+        req,
       });
-      return res.json({ ok: true, mode: 'early_digest', sentCount, itemCount: items.length });
+      return res.json({
+        ok: true,
+        mode: 'early_digest',
+        sentCount: result.sentCount,
+        itemCount: result.itemCount,
+        pushesSent: result.pushesSent,
+        message: result.sentCount === 0 ? 'No eligible queued or due digest items matched your current rollout audience and cooldowns.' : undefined,
+      });
     }
 
     return res.status(400).json({ error: 'Invalid mode. Use test_self or early_digest.' });
@@ -17031,6 +18317,11 @@ export {
   verifyUnsubscribeToken,
   buildComplianceFooterForMember,
   buildUnsubscribeHeadersAndFooter,
+  evaluateNotificationEligibility,
+  isWithinQuietHoursPT,
+  canSendWithCooldown,
+  buildUnifiedDigestEmail,
+  runNotificationSweep,
   dispatchNotification,
   cache,
 };
