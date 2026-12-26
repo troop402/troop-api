@@ -2676,8 +2676,8 @@
         console.warn('LocalStorage draft read error:', e);
       }
 
-      // 1. Instant Render from LocalStorage if available (Contract 10.1: 0ms Render)
-      if (!shouldForceRefresh) {
+      // 1. Instant Render from LocalStorage if available (even on F5 reload — Contract §10.1 + §10.15.2)
+      if (!(localDraft && (localDraft.toDrivers || localDraft.fromDrivers))) {
         try {
           const cachedCarpool = localStorage.getItem(carpoolStorageKey);
           if (cachedCarpool) {
@@ -3506,12 +3506,12 @@
       if (subEl) {
         let subHtml = `<span class="badge" style="background:#f1f5f9; color:#475569; font-size:0.75rem; font-weight:600;">${drivers.length} Drivers</span>`;
         if (oneWayInThisLeg.length > 0) {
-          subHtml += ` <span class="badge" style="background:#faf5ff; color:#6b21a8; border:1px solid #ddd6fe; font-size:0.75rem; font-weight:700;">🔄 ${oneWayInThisLeg.length} One-Way (${oneWayInThisLeg.map(d => toDisplayName(d.name) + ' – ' + (d.drivingToFrom || 'One-Way') + ' Only').join(', ')})</span>`;
+          subHtml += ` <span class="badge" style="background:#faf5ff; color:#6b21a8; border:1px solid #ddd6fe; font-size:0.75rem; font-weight:700;">🔄 ${oneWayInThisLeg.length} One-Way (${oneWayInThisLeg.map(d => escapeHtml(toDisplayName(d.name)) + ' – ' + escapeHtml(d.drivingToFrom || 'One-Way') + ' Only').join(', ')})</span>`;
         } else {
           subHtml += ` <span class="badge" style="background:#f8fafc; color:#64748b; font-size:0.75rem;">All To and From</span>`;
         }
         if (oneWayInOtherLegOnly.length > 0) {
-          subHtml += ` <span class="badge" style="background:#fffbeb; color:#92400e; border:1px solid #fde68a; font-size:0.75rem;">Note: ${oneWayInOtherLegOnly.map(d => toDisplayName(d.name)).join(', ')} is ${otherDir}-only</span>`;
+          subHtml += ` <span class="badge" style="background:#fffbeb; color:#92400e; border:1px solid #fde68a; font-size:0.75rem;">Note: ${oneWayInOtherLegOnly.map(d => escapeHtml(toDisplayName(d.name))).join(', ')} is ${escapeHtml(otherDir)}-only</span>`;
         }
         subEl.innerHTML = subHtml;
       }
@@ -6392,7 +6392,8 @@
     async function autoAdoptFreshServerData() {
       try {
         updateSyncBadge('saving', 'Updating from Website...');
-        const res = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/carpool?forceRefresh=true`);
+        // Reuse the fresh 3-CSV snapshot just populated by /twh-status instead of double-scraping TWH
+        const res = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/carpool`);
         if (!res.ok) return;
         const freshData = await res.json();
         carpoolBaseline = freshData;

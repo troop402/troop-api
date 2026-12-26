@@ -234,6 +234,18 @@ describe('Design, Contract & Security Guardrails', () => {
     assert.equal(renderMd('3. Third\n\n4. Fourth'), '<ol start="3"><li>Third</li><li>Fourth</li></ol>');
   });
 
+  it('rejects open-redirect returnTo tricks in login.html (protocol-relative, backslash, CRLF)', () => {
+    const loginHtml = fs.readFileSync(path.join(publicDir, 'login.html'), 'utf8');
+    const match = loginHtml.match(/const returnTo = \(([\s\S]*?)\) \? rawReturnTo : '\/';/);
+    assert.ok(match, 'login.html must validate returnTo before redirecting');
+    const evalReturnTo = new Function('rawReturnTo', `return (${match[1]}) ? rawReturnTo : '/';`);
+    assert.equal(evalReturnTo('/events.html?view=all'), '/events.html?view=all');
+    assert.equal(evalReturnTo('//evil.com'), '/');
+    assert.equal(evalReturnTo('/\\evil.com'), '/');
+    assert.equal(evalReturnTo('/ok\r\nSet-Cookie: x=1'), '/');
+    assert.equal(evalReturnTo('https://evil.com'), '/');
+  });
+
   it('prevents new undocumented /api/ routes from drifting past openapi/openapi.yaml (Contract §6.2 & §6.4)', () => {
     const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
     const openapiSrc = fs.readFileSync(path.join(rootDir, 'openapi/openapi.yaml'), 'utf8');

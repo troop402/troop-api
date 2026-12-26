@@ -1,13 +1,17 @@
 import fs from 'fs';
+import fsp from 'fs/promises';
 import path from 'path';
 
 const SYNC_META_FILE = '.sync-meta.json';
 
 function normalizeRelPath(relPath) {
-  return String(relPath || '')
-    .replace(/\\/g, '/')
-    .replace(/^\/+/, '')
-    .replace(/\.\.(\/|$)/g, '');
+  let clean = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = [];
+  for (const seg of clean.split('/')) {
+    if (!seg || seg === '.' || seg === '..') continue;
+    parts.push(seg);
+  }
+  return parts.join('/');
 }
 
 function isConfigPath(relPath) {
@@ -63,6 +67,8 @@ export function createStorage(options = {}) {
   // In-memory store (used for 'memory' mode AND as fast read-through cache for 'github' mode)
   const memFiles = new Map();
   const memFileTimestamps = new Map();
+  // mtime+size keyed cache for local disk reads in 'fs'/'hybrid' mode (avoids re-reading large JSON files like roster-bundle.json)
+  const fsReadCache = new Map();
   const githubCacheTtlMs = options.githubCacheTtlMs !== undefined ? Math.max(0, Number(options.githubCacheTtlMs) || 0) : 60 * 1000;
   const githubShaCache = new Map();
   const githubMissingCache = new Map();
@@ -74,7 +80,51 @@ export function createStorage(options = {}) {
 
   function resolveLocalPath(relPath) {
     const clean = normalizeRelPath(relPath);
-    return path.resolve(dataDir, clean);
+    const root = path.resolve(dataDir);
+    const resolved = path.resolve(root, clean);
+    if (resolved !== root && !resolved.startsWith(`${root}${path.sep}`)) {
+      throw new Error(`Invalid storage path outside DATA_DIR: ${relPath}`);
+    }
+    return resolved;
+  }
+
+  async function ensureLocalDirAsync(filePath) {
+    await fsp.mkdir(path.dirname(filePath), { recursive: true });
+  }
+
+  async function readLocalTextCached(cleanPath) {
+    const full = resolveLocalPath(cleanPath);
+    let stat;
+    try {
+      stat = await fsp.stat(full);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        fsReadCache.delete(cleanPath);
+        return null;
+      }
+      throw err;
+    }
+    if (!stat.isFile()) return null;
+    const cached = fsReadCache.get(cleanPath);
+    if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+      return cached.content;
+    }
+    const content = await fsp.readFile(full, 'utf8');
+    fsReadCache.set(cleanPath, { mtimeMs: stat.mtimeMs, size: stat.size, content });
+    return content;
+  }
+
+  async function writeLocalTextAtomic(cleanPath, contentStr) {
+    const full = resolveLocalPath(cleanPath);
+    await ensureLocalDirAsync(full);
+    await fsp.writeFile(full, contentStr, 'utf8');
+    try {
+      const stat = await fsp.stat(full);
+      fsReadCache.set(cleanPath, { mtimeMs: stat.mtimeMs, size: stat.size, content: contentStr });
+    } catch {
+      fsReadCache.delete(cleanPath);
+    }
+    return full;
   }
 
   function ensureLocalDir(filePath) {
@@ -226,15 +276,13 @@ export function createStorage(options = {}) {
     }
 
     if (mode === 'fs') {
-      const full = resolveLocalPath(clean);
-      if (!fs.existsSync(full)) return null;
-      return fs.readFileSync(full, 'utf8');
+      return readLocalTextCached(clean);
     }
 
     if (mode === 'hybrid') {
-      const full = resolveLocalPath(clean);
-      if (fs.existsSync(full)) {
-        return fs.readFileSync(full, 'utf8');
+      const localContent = await readLocalTextCached(clean);
+      if (localContent !== null) {
+        return localContent;
       }
       if (configLocalOnly && isConfigPath(clean)) {
         return null;
@@ -253,8 +301,7 @@ export function createStorage(options = {}) {
           if (clean === 'config/secrets.enc.json' && validateVaultContent && !validateVaultContent(remote.content)) {
             return null;
           }
-          ensureLocalDir(full);
-          fs.writeFileSync(full, remote.content, 'utf8');
+          await writeLocalTextAtomic(clean, remote.content);
           const meta = readSyncMeta();
           meta.files[clean] = { sha: remote.sha, syncedAt: new Date().toISOString() };
           writeSyncMeta(meta);
@@ -303,9 +350,7 @@ export function createStorage(options = {}) {
     }
 
     if (mode === 'fs' || mode === 'hybrid') {
-      const full = resolveLocalPath(clean);
-      ensureLocalDir(full);
-      fs.writeFileSync(full, text, 'utf8');
+      await writeLocalTextAtomic(clean, text);
       return { ok: true, mode };
     }
 
@@ -400,12 +445,17 @@ export function createStorage(options = {}) {
 
     if (mode === 'fs' || mode === 'hybrid') {
       const full = resolveLocalPath(relPath);
-      ensureLocalDir(full);
+      await ensureLocalDirAsync(full);
       // If hybrid and file doesn't exist locally yet, bootstrap from GitHub first so we don't lose history
-      if (mode === 'hybrid' && !fs.existsSync(full)) {
-        await readText(relPath);
+      if (mode === 'hybrid') {
+        try {
+          await fsp.access(full);
+        } catch {
+          await readText(relPath);
+        }
       }
-      fs.appendFileSync(full, `${line}\n`, 'utf8');
+      await fsp.appendFile(full, `${line}\n`, 'utf8');
+      fsReadCache.delete(relPath);
       return { ok: true, entry: enriched };
     }
 
@@ -532,9 +582,7 @@ export function createStorage(options = {}) {
         skipped.push({ path: relPath, reason: 'master_key_mismatch' });
         continue;
       }
-      const full = resolveLocalPath(relPath);
-      ensureLocalDir(full);
-      fs.writeFileSync(full, remote.content, 'utf8');
+      await writeLocalTextAtomic(relPath, remote.content);
       githubMissingCache.delete(relPath);
       meta.files[relPath] = { sha: remote.sha, syncedAt: new Date().toISOString() };
       pulled.push({ path: relPath, sha: remote.sha, bytes: remote.content.length });
@@ -559,12 +607,10 @@ export function createStorage(options = {}) {
         error: 'Config files (config/*) are local-only in development mode and cannot be pushed to production GitHub storage.',
       };
     }
-    const full = resolveLocalPath(clean);
-    if (!fs.existsSync(full)) {
+    const localContent = await readLocalTextCached(clean);
+    if (localContent === null) {
       return { ok: false, error: `Local file not found: ${clean}` };
     }
-
-    const localContent = fs.readFileSync(full, 'utf8');
     const meta = readSyncMeta();
     const expectedSha = meta.files[clean]?.sha || null;
 
@@ -610,20 +656,30 @@ export function createStorage(options = {}) {
     }
 
     if (hasFs) {
-      const targetDir = cleanDir ? resolveLocalPath(cleanDir) : dataDir;
-      if (fs.existsSync(targetDir) && fs.statSync(targetDir).isDirectory()) {
-        const entries = fs.readdirSync(targetDir, { withFileTypes: true });
-        for (const ent of entries) {
-          if (!ent.isFile() || ent.name.startsWith('.')) continue;
+      const targetDir = cleanDir ? resolveLocalPath(cleanDir) : path.resolve(dataDir);
+      let isDir = false;
+      try {
+        isDir = (await fsp.stat(targetDir)).isDirectory();
+      } catch {
+        isDir = false;
+      }
+      if (isDir) {
+        const entries = await fsp.readdir(targetDir, { withFileTypes: true });
+        await Promise.all(entries.map(async (ent) => {
+          if (!ent.isFile() || ent.name.startsWith('.')) return;
           const rel = cleanDir ? `${cleanDir}/${ent.name}` : ent.name;
-          const stat = fs.statSync(path.join(targetDir, ent.name));
-          results.set(rel, {
-            path: rel,
-            bytes: stat.size,
-            updatedAt: stat.mtime.toISOString(),
-            source: 'local',
-          });
-        }
+          try {
+            const stat = await fsp.stat(path.join(targetDir, ent.name));
+            results.set(rel, {
+              path: rel,
+              bytes: stat.size,
+              updatedAt: stat.mtime.toISOString(),
+              source: 'local',
+            });
+          } catch {
+            // Skip file removed mid-scan
+          }
+        }));
       }
     }
 
