@@ -10907,13 +10907,9 @@ async function updateEventDriverInTWH({
     throw new Error(`Driver "${driverName}" was not found in the TroopWebHost event sign-up table.`);
   }
 
-  // Dirty / Conflict check
-  const normLive = normalizeCommentForComparison(currentLiveComment);
-  const normProposed = normalizeCommentForComparison(updatedComment);
-  const normBaseline = normalizeCommentForComparison(baselineComment);
-
-  const isLiveMatchingProposed = normLive === normProposed;
-  const isLiveMatchingBaseline = normLive === normBaseline;
+  // Dirty / Conflict check (uses functional equivalence: ignores whitespace, initial periods, casing, trailing punctuation)
+  const isLiveMatchingProposed = areCommentsFunctionallyEquivalent(currentLiveComment, updatedComment);
+  const isLiveMatchingBaseline = areCommentsFunctionallyEquivalent(currentLiveComment, baselineComment);
 
   if (!force && baselineComment !== undefined && !isLiveMatchingProposed && !isLiveMatchingBaseline) {
     return {

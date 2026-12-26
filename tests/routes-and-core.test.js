@@ -1,0 +1,846 @@
+import './helpers/isolate-env.js';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { describe, it } from 'node:test';
+import {
+  app,
+  cache,
+  storage,
+  notifier,
+  createSignedToken,
+  resetAppSettingsCache,
+  parseCsv,
+  normalizeVenmoHandle,
+  diffNormalizedDriverStates,
+  downloadRosterExport,
+  invalidateTwhSession,
+  cachedEventForms,
+  getWarmedEventForm,
+} from '../server.js';
+import { buildThreadHeaders } from '../notifications.js';
+import {
+  formatLastFirst,
+  formatBoosterStatusLabel,
+  normalizeNameKey,
+  STANDARD_TABULAR_COLUMNS,
+  TABULAR_COLUMN_CATALOG,
+} from '../excel-export.js';
+import {
+  withTestServer,
+  withEnv,
+  withPatchedMethods,
+  createMemoryStorageStub,
+  makeSessionCookie,
+} from './helpers/harness.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.join(__dirname, '..');
+
+function loadPersonUtils(userAgent = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)') {
+  const code = fs.readFileSync(path.join(rootDir, 'public/shared/person-utils.js'), 'utf8');
+  const ctx = {
+    window: {},
+    navigator: { userAgent },
+    console,
+  };
+  ctx.global = ctx.window;
+  vm.createContext(ctx);
+  vm.runInContext(code, ctx, { filename: 'public/shared/person-utils.js' });
+  return ctx.window.TroopUtils;
+}
+
+describe('Uncovered Express Routes — Real Input/Output & RBAC', () => {
+  it('GET /driver/:id gates unauthenticated callers to /login, redirects numeric IDs, and rejects invalid IDs with 400', async () => {
+    await withTestServer(app, async (baseUrl) => {
+      const unauthRes = await fetch(`${baseUrl}/driver/1985`, { redirect: 'manual' });
+      assert.equal(unauthRes.status, 302);
+      assert.equal(unauthRes.headers.get('location'), '/login?returnTo=%2Fdriver%2F1985');
+
+      const driverCookie = makeSessionCookie(createSignedToken, { rolePreset: 'driver' });
+      const okRes = await fetch(`${baseUrl}/driver/1985`, {
+        redirect: 'manual',
+        headers: { Cookie: driverCookie },
+      });
+      assert.equal(okRes.status, 302);
+      assert.equal(okRes.headers.get('location'), '/driver.html?id=1985');
+
+      const badRes = await fetch(`${baseUrl}/driver/not-a-number`, {
+        redirect: 'manual',
+        headers: { Cookie: driverCookie },
+      });
+      assert.equal(badRes.status, 400);
+    });
+  });
+
+  it('GET /api/roster-summary reverse-proxy alias matches /api/roster/summary and enforces auth (Contract §10.22.1)', async () => {
+    const prevSummary = cache.rosterSummary;
+    const prevBuffer = cache.rosterBuffer;
+    const prevTs = cache.rosterTimestamp;
+    try {
+      cache.rosterBuffer = Buffer.from('Name\nScout, A\n');
+      cache.rosterSummary = {
+        totalMembers: 3,
+        scoutsCount: 2,
+        adultsCount: 1,
+        members: [],
+        membersByName: new Map(),
+      };
+      cache.rosterTimestamp = Date.now();
+
+      await withEnv({
+        TWH_TROOP_URL: 'https://www.troopwebhost.org/TestTroop/',
+        TWH_USERNAME: 'test-user',
+        TWH_PASSWORD: 'test-password',
+      }, async () => {
+        await withTestServer(app, async (baseUrl) => {
+          const unauth = await fetch(`${baseUrl}/api/roster-summary`);
+          assert.equal(unauth.status, 401);
+
+          const scoutCookie = makeSessionCookie(createSignedToken, { rolePreset: 'scout' });
+          const [resAlias, resPrimary] = await Promise.all([
+            fetch(`${baseUrl}/api/roster-summary`, { headers: { Cookie: scoutCookie } }),
+            fetch(`${baseUrl}/api/roster/summary`, { headers: { Cookie: scoutCookie } }),
+          ]);
+          assert.equal(resAlias.status, 200);
+          assert.equal(resPrimary.status, 200);
+          const aliasJson = await resAlias.json();
+          const primaryJson = await resPrimary.json();
+          assert.equal(aliasJson.totalMembers, 3);
+          assert.equal(aliasJson.scoutsCount, 2);
+          assert.equal(aliasJson.adultsCount, 1);
+          assert.deepEqual(
+            { total: aliasJson.totalMembers, scouts: aliasJson.scoutsCount, adults: aliasJson.adultsCount, cachedAt: aliasJson.cachedAt },
+            { total: primaryJson.totalMembers, scouts: primaryJson.scoutsCount, adults: primaryJson.adultsCount, cachedAt: primaryJson.cachedAt },
+          );
+        });
+      });
+    } finally {
+      cache.rosterSummary = prevSummary;
+      cache.rosterBuffer = prevBuffer;
+      cache.rosterTimestamp = prevTs;
+    }
+  });
+
+  it('POST /api/auth/login/twh validates required fields and missing TWH config cleanly', async () => {
+    await withEnv({ TWH_TROOP_URL: undefined, TWH_USERNAME: undefined, TWH_PASSWORD: undefined }, async () => {
+      await withTestServer(app, async (baseUrl) => {
+        const missingFields = await fetch(`${baseUrl}/api/auth/login/twh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: '' }),
+        });
+        assert.equal(missingFields.status, 400);
+
+        const missingConfig = await fetch(`${baseUrl}/api/auth/login/twh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username: 'jdoe', password: 'secret' }),
+        });
+        assert.equal(missingConfig.status, 500);
+        const errJson = await missingConfig.json();
+        assert.ok(errJson.error);
+      });
+    });
+  });
+
+  it('POST /api/auth/login/phone/select enforces enablePhoneLogin, validates ownership, and issues HttpOnly cookie', async () => {
+    const mem = createMemoryStorageStub();
+    const prevSummary = cache.rosterSummary;
+    const prevTs = cache.rosterTimestamp;
+    const userAlice = {
+      userId: 'alice1',
+      name: 'Parent, Alice',
+      displayName: 'Alice Parent',
+      isAdult: true,
+      roles: ['Adult Leader'],
+    };
+    const userBob = {
+      userId: 'bob1',
+      name: 'Scout, Bob',
+      displayName: 'Bob Scout',
+      isAdult: false,
+      roles: ['Scout'],
+    };
+    try {
+      cache.rosterTimestamp = Date.now();
+      cache.rosterSummary = {
+        totalMembers: 2,
+        scoutsCount: 1,
+        adultsCount: 1,
+        members: [],
+        membersByName: new Map(),
+        security: {
+          usersByUserId: new Map([['alice1', userAlice], ['bob1', userBob]]),
+          usersByPhone: new Map([['9255550100', [userAlice, userBob]]]),
+          rolesByTask: new Map(),
+        },
+        crossRef: { scoutsByParent: new Map(), parentsByScout: new Map() },
+      };
+
+      await withPatchedMethods(storage, mem.patches, async () => {
+        resetAppSettingsCache();
+        await withTestServer(app, async (baseUrl) => {
+          // Disabled by default -> 403
+          const disabledRes = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone: '(925) 555-0100', userId: 'alice1' }),
+          });
+          assert.equal(disabledRes.status, 403);
+
+          // Enable phone login in settings
+          await mem.patches.writeJson('config/app-settings.json', { enablePhoneLogin: true });
+          resetAppSettingsCache();
+
+          // Missing fields -> 400
+          const badReq = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone: '123', userId: '' }),
+          });
+          assert.equal(badReq.status, 400);
+
+          // User ID not associated with phone -> 403
+          const wrongUser = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone: '(925) 555-0100', userId: 'impostor' }),
+          });
+          assert.equal(wrongUser.status, 403);
+
+          // Valid selection -> 200 + HttpOnly twh_session cookie
+          const okRes = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ phone: '(925) 555-0100', userId: 'alice1' }),
+          });
+          assert.equal(okRes.status, 200);
+          const okJson = await okRes.json();
+          assert.equal(okJson.ok, true);
+          assert.equal(okJson.status, 'authenticated');
+          assert.equal(okJson.user.userId, 'alice1');
+          const setCookie = okRes.headers.get('set-cookie') || '';
+          assert.match(setCookie, /twh_session=/);
+          assert.match(setCookie, /HttpOnly/i);
+        });
+      });
+    } finally {
+      cache.rosterSummary = prevSummary;
+      cache.rosterTimestamp = prevTs;
+      resetAppSettingsCache();
+    }
+  });
+
+  it('POST /api/storage/pull and /api/storage/push enforce Site Admin RBAC and map result states accurately', async () => {
+    const coordCookie = makeSessionCookie(createSignedToken, { rolePreset: 'coordinator' });
+    const adminCookie = makeSessionCookie(createSignedToken, { rolePreset: 'admin' });
+    let nextPullResult = { ok: true, pulled: ['events/event-settings.json'] };
+    let lastPullPaths = null;
+    let nextPushResult = { ok: true, path: 'events/event-settings.json', sha: 'abc123' };
+    let lastPushArgs = null;
+
+    await withPatchedMethods(storage, {
+      async pullFromGithub(paths) {
+        lastPullPaths = paths;
+        return nextPullResult;
+      },
+      async pushToGithub(relPath, opts) {
+        lastPushArgs = { relPath, opts };
+        return nextPushResult;
+      },
+    }, async () => {
+      await withTestServer(app, async (baseUrl) => {
+        // Non-admin rejected
+        const pullCoord = await fetch(`${baseUrl}/api/storage/pull`, {
+          method: 'POST',
+          headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        assert.equal(pullCoord.status, 403);
+
+        const pushCoord = await fetch(`${baseUrl}/api/storage/push`, {
+          method: 'POST',
+          headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: 'events/event-settings.json' }),
+        });
+        assert.equal(pushCoord.status, 403);
+
+        // Pull mappings: 200 ok, 403 configLocalOnly, 400 failure
+        const pullOk = await fetch(`${baseUrl}/api/storage/pull`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paths: ['events/event-settings.json'] }),
+        });
+        assert.equal(pullOk.status, 200);
+        assert.deepEqual(lastPullPaths, ['events/event-settings.json']);
+
+        nextPullResult = { ok: false, configLocalOnly: true, error: 'local only' };
+        const pullLocalOnly = await fetch(`${baseUrl}/api/storage/pull`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        assert.equal(pullLocalOnly.status, 403);
+
+        nextPullResult = { ok: false, error: 'missing github config' };
+        const pullBad = await fetch(`${baseUrl}/api/storage/pull`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        assert.equal(pullBad.status, 400);
+
+        // Push mappings: 400 missing path, 200 ok, 409 conflict, 403 configLocalOnly, 400 error
+        const pushMissingPath = await fetch(`${baseUrl}/api/storage/push`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        assert.equal(pushMissingPath.status, 400);
+
+        const pushOk = await fetch(`${baseUrl}/api/storage/push`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: 'events/event-settings.json', force: true, message: 'sync' }),
+        });
+        assert.equal(pushOk.status, 200);
+        assert.deepEqual(lastPushArgs, {
+          relPath: 'events/event-settings.json',
+          opts: { force: true, message: 'sync' },
+        });
+
+        nextPushResult = { ok: false, conflict: true, remoteSha: 'xyz' };
+        const pushConflict = await fetch(`${baseUrl}/api/storage/push`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: 'events/event-settings.json' }),
+        });
+        assert.equal(pushConflict.status, 409);
+
+        nextPushResult = { ok: false, configLocalOnly: true };
+        const pushLocalOnly = await fetch(`${baseUrl}/api/storage/push`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: 'config/app-settings.json' }),
+        });
+        assert.equal(pushLocalOnly.status, 403);
+
+        nextPushResult = { ok: false, error: 'not found' };
+        const pushErr = await fetch(`${baseUrl}/api/storage/push`, {
+          method: 'POST',
+          headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: 'missing.json' }),
+        });
+        assert.equal(pushErr.status, 400);
+      });
+    });
+  });
+
+  it('POST /api/admin/twh/test and /api/admin/notifications/test enforce Site Admin RBAC and return structured results', async () => {
+    const coordCookie = makeSessionCookie(createSignedToken, { rolePreset: 'coordinator' });
+    const adminCookie = makeSessionCookie(createSignedToken, { rolePreset: 'admin' });
+    const sent = [];
+
+    await withEnv({ TWH_TROOP_URL: undefined, TWH_USERNAME: undefined, TWH_PASSWORD: undefined }, async () => {
+      await withPatchedMethods(notifier, {
+        async sendEmail(opts) {
+          sent.push(opts);
+          return { delivered: true, provider: 'stub', recipients: [opts.to] };
+        },
+      }, async () => {
+        await withTestServer(app, async (baseUrl) => {
+          assert.equal(
+            (await fetch(`${baseUrl}/api/admin/twh/test`, { method: 'POST', headers: { Cookie: coordCookie } })).status,
+            403,
+          );
+          assert.equal(
+            (await fetch(`${baseUrl}/api/admin/notifications/test`, { method: 'POST', headers: { Cookie: coordCookie } })).status,
+            403,
+          );
+
+          const twhFail = await fetch(`${baseUrl}/api/admin/twh/test`, {
+            method: 'POST',
+            headers: { Cookie: adminCookie },
+          });
+          assert.equal(twhFail.status, 400);
+          const twhJson = await twhFail.json();
+          assert.equal(twhJson.ok, false);
+          assert.ok(twhJson.error);
+
+          const notifOk = await fetch(`${baseUrl}/api/admin/notifications/test`, {
+            method: 'POST',
+            headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ to: 'admin@example.com' }),
+          });
+          assert.equal(notifOk.status, 200);
+          const notifJson = await notifOk.json();
+          assert.equal(notifJson.ok, true);
+          assert.equal(sent.length, 1);
+          assert.equal(sent[0].to, 'admin@example.com');
+          assert.equal(sent[0].threadKey, 'general');
+          assert.match(sent[0].subject, /Test Email Notification/);
+        });
+      });
+    });
+  });
+
+  it('GET/POST /api/notifications/preferences and POST /api/notifications/test enforce auth, persist opt-out, and audit changes', async () => {
+    const mem = createMemoryStorageStub();
+    const driverCookie = makeSessionCookie(createSignedToken, { rolePreset: 'driver' });
+
+    await withPatchedMethods(storage, mem.patches, async () => {
+      resetAppSettingsCache();
+      await withTestServer(app, async (baseUrl) => {
+        assert.equal((await fetch(`${baseUrl}/api/notifications/preferences`)).status, 401);
+        assert.equal((await fetch(`${baseUrl}/api/notifications/preferences`, { method: 'POST' })).status, 401);
+        assert.equal((await fetch(`${baseUrl}/api/notifications/test`, { method: 'POST' })).status, 401);
+
+        // Initial defaults
+        const initRes = await fetch(`${baseUrl}/api/notifications/preferences`, { headers: { Cookie: driverCookie } });
+        assert.equal(initRes.status, 200);
+        const initJson = await initRes.json();
+        assert.equal(initJson.emailOptOut, false);
+        assert.ok(Array.isArray(initJson.devices));
+        assert.ok(initJson.policy);
+
+        // Opt out -> persisted & audited
+        const optOutRes = await fetch(`${baseUrl}/api/notifications/preferences`, {
+          method: 'POST',
+          headers: { Cookie: driverCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailOptOut: true }),
+        });
+        assert.equal(optOutRes.status, 200);
+        assert.equal((await optOutRes.json()).emailOptOut, true);
+
+        const afterOut = await (await fetch(`${baseUrl}/api/notifications/preferences`, { headers: { Cookie: driverCookie } })).json();
+        assert.equal(afterOut.emailOptOut, true);
+        assert.ok(afterOut.emailUnsubscribedAt);
+        assert.equal(afterOut.emailUnsubscribedReason, 'self-service toggle');
+
+        // Opt back in -> clears timestamp/reason & audits resubscribe
+        const optInRes = await fetch(`${baseUrl}/api/notifications/preferences`, {
+          method: 'POST',
+          headers: { Cookie: driverCookie, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailOptOut: false }),
+        });
+        assert.equal(optInRes.status, 200);
+
+        const afterIn = await (await fetch(`${baseUrl}/api/notifications/preferences`, { headers: { Cookie: driverCookie } })).json();
+        assert.equal(afterIn.emailOptOut, false);
+        assert.equal(afterIn.emailUnsubscribedAt, null);
+
+        const notifAudits = mem.audits.get('notifications') || [];
+        assert.deepEqual(
+          notifAudits.map((a) => a.action),
+          ['email_unsubscribe', 'email_resubscribe'],
+        );
+
+        // Push test with zero devices returns clean ok response without throwing
+        const testPushRes = await fetch(`${baseUrl}/api/notifications/test`, {
+          method: 'POST',
+          headers: { Cookie: driverCookie },
+        });
+        assert.equal(testPushRes.status, 200);
+        const testPushJson = await testPushRes.json();
+        assert.equal(testPushJson.ok, true);
+      });
+    });
+    resetAppSettingsCache();
+  });
+});
+
+describe('Core Backend & Module Unit Behaviors', () => {
+  it('parseCsv handles UTF-8 BOM, quoted commas, escaped quotes, CRLF/LF, and trimming', () => {
+    const csv = '\uFEFFName,Notes,Phone\r\n"Smith, Jordan","Said ""hi"", ready", (925) 555-0101 \n"Lee, Alex",No quotes,925-555-0102\n';
+    const rows = parseCsv(csv);
+    assert.deepEqual(rows, [
+      { Name: 'Smith, Jordan', Notes: 'Said "hi", ready', Phone: '(925) 555-0101' },
+      { Name: 'Lee, Alex', Notes: 'No quotes', Phone: '925-555-0102' },
+    ]);
+    assert.deepEqual(parseCsv(''), []);
+  });
+
+  it('normalizeVenmoHandle cleans prefixes, strips invalid characters, caps length, and handles blanks', () => {
+    assert.equal(normalizeVenmoHandle('@@Jane-Doe_42!'), '@Jane-Doe_42');
+    assert.equal(normalizeVenmoHandle('   '), '');
+    assert.equal(normalizeVenmoHandle('!!!'), '');
+    const longHandle = normalizeVenmoHandle(`@${'a'.repeat(60)}`);
+    assert.equal(longHandle.length, 40); // '@' + 39 chars
+    assert.ok(longHandle.startsWith('@'));
+  });
+
+  it('buildThreadHeaders generates deterministic RFC 5322 threading headers per threadKey', () => {
+    const h1 = buildThreadHeaders({
+      threadKey: 'event:1985!',
+      threadTopic: 'Mt Lassen Carpool',
+      from: 'Troop Data <alerts@example.org>',
+    });
+    assert.equal(h1.anchorId, '<thread-event-1985@example.org>');
+    assert.deepEqual(h1.headers, {
+      'In-Reply-To': '<thread-event-1985@example.org>',
+      References: '<thread-event-1985@example.org>',
+      'Thread-Topic': 'Mt Lassen Carpool',
+    });
+
+    const hNoTopic = buildThreadHeaders({ threadKey: 'General' });
+    assert.equal(hNoTopic.anchorId, '<thread-general@troop-data.local>');
+    assert.deepEqual(hNoTopic.headers, {
+      'In-Reply-To': '<thread-general@troop-data.local>',
+      References: '<thread-general@troop-data.local>',
+    });
+
+    assert.equal(buildThreadHeaders({}), null);
+    assert.equal(buildThreadHeaders({ threadKey: '!!!' }), null);
+  });
+
+  it('diffNormalizedDriverStates accurately identifies added, removed, and modified drivers while ignoring Not Driving no-ops', () => {
+    const prev = new Map([
+      ['drv_same', { driverName: 'Same, Sam', displayName: 'Sam Same', attending: 'Y', drivingToFrom: 'Both', passengerSeats: 3, comment: 'ok', commentNorm: 'ok' }],
+      ['drv_edit', { driverName: 'Edit, Erin', displayName: 'Erin Edit', attending: 'Y', drivingToFrom: 'Both', passengerSeats: 3, comment: 'a', commentNorm: 'a' }],
+      ['drv_gone', { driverName: 'Gone, Greg', displayName: 'Greg Gone', attending: 'Y', drivingToFrom: 'To', passengerSeats: 2, comment: '', commentNorm: '' }],
+      ['drv_noop', { driverName: 'Noop, Nora', displayName: 'Nora Noop', attending: 'N', drivingToFrom: 'Not Driving', passengerSeats: 0, comment: '', commentNorm: '' }],
+    ]);
+    const next = new Map([
+      ['drv_same', { driverName: 'Same, Sam', displayName: 'Sam Same', attending: 'Y', drivingToFrom: 'Both', passengerSeats: 3, comment: 'ok', commentNorm: 'ok' }],
+      ['drv_edit', { driverName: 'Edit, Erin', displayName: 'Erin Edit', attending: 'Y', drivingToFrom: 'From', passengerSeats: 4, comment: 'b', commentNorm: 'b' }],
+      ['drv_new', { driverName: 'New, Nate', displayName: 'Nate New', attending: 'Y', drivingToFrom: 'Both', passengerSeats: 5, comment: '', commentNorm: '' }],
+    ]);
+
+    const diff = diffNormalizedDriverStates(prev, next);
+    assert.equal(diff.added.length, 1);
+    assert.equal(diff.added[0].driverKey, 'drv_new');
+    assert.equal(diff.removed.length, 1);
+    assert.equal(diff.removed[0].driverKey, 'drv_gone');
+    assert.equal(diff.updated.length, 1);
+    assert.equal(diff.updated[0].driverKey, 'drv_edit');
+    assert.deepEqual(
+      diff.updated[0].changes.map((c) => c.field),
+      ['drivingToFrom', 'seats', 'comment'],
+    );
+  });
+
+  it('excel-export helpers maintain catalog integrity and normalize names and booster labels', () => {
+    const catalogIds = new Set(TABULAR_COLUMN_CATALOG.map((c) => c.id));
+    assert.equal(catalogIds.size, TABULAR_COLUMN_CATALOG.length, 'TABULAR_COLUMN_CATALOG IDs must be unique');
+    for (const id of STANDARD_TABULAR_COLUMNS) {
+      assert.ok(catalogIds.has(id), `STANDARD_TABULAR_COLUMNS entry "${id}" must exist in TABULAR_COLUMN_CATALOG`);
+    }
+
+    assert.equal(formatLastFirst('Jordan Smith'), 'Smith, Jordan');
+    assert.equal(formatLastFirst('Morgan Di Silvestro'), 'Di Silvestro, Morgan');
+    assert.equal(formatLastFirst('Ana Van Buren'), 'Van Buren, Ana');
+    assert.equal(formatLastFirst('Smith, Jordan'), 'Smith, Jordan');
+    assert.equal(formatLastFirst(''), '');
+
+    assert.equal(formatBoosterStatusLabel('needs_booster'), 'Needs Booster');
+    assert.equal(formatBoosterStatusLabel('passes_5step'), 'Passes 5-Step Fit');
+    assert.equal(formatBoosterStatusLabel('unknown'), '');
+
+    assert.equal(normalizeNameKey('Parker, Riley'), 'riley parker');
+    assert.equal(normalizeNameKey('Riley Parker'), 'riley parker');
+    assert.equal(normalizeNameKey(''), '');
+  });
+});
+
+describe('Frontend Shared Utilities Runtime (public/shared/person-utils.js)', () => {
+  it('formats names, escapes HTML, and handles compound surnames', () => {
+    const u = loadPersonUtils();
+    assert.equal(u.escapeHtml('<script>"x" & \'y\'</script>'), '&lt;script&gt;&quot;x&quot; &amp; &#39;y&#39;&lt;/script&gt;');
+    assert.equal(u.toDisplayName('Rivera, Cynthia'), 'Cynthia Rivera');
+    assert.equal(u.normalizeName('Di Silvestro, Morgan'), 'morgan di silvestro');
+    assert.equal(u.formatLastFirst('Morgan Di Silvestro'), 'Di Silvestro, Morgan');
+    assert.equal(u.getInitials('Parker, Riley'), 'RP');
+    assert.equal(u.getInitials('Cher'), 'CH');
+    assert.equal(u.getInitials(''), '?');
+  });
+
+  it('extracts and deduplicates typed phones and builds platform-aware SMS URIs capped at 20 recipients', () => {
+    const ios = loadPersonUtils('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)');
+    const phones = ios.extractTypedPhones({
+      cellPhone: 'C: (925) 555-0101',
+      homePhone: 'H: 925-555-0101 / 925-555-0102',
+      workPhone: '',
+      phone: '1-925-555-0102',
+    });
+    assert.deepEqual(
+      JSON.parse(JSON.stringify(phones.map((p) => ({ type: p.type, key: p.key })))),
+      [
+        { type: 'cell', key: '9255550101' },
+        { type: 'home', key: '9255550102' },
+      ],
+    );
+
+    const iosUri = ios.buildSmsUri(['(925) 555-0101', '1-925-555-0101', '(925) 555-0102'], 'Depart 4pm');
+    assert.equal(iosUri, 'sms:9255550101,9255550102&body=Depart%204pm');
+
+    const android = loadPersonUtils('Mozilla/5.0 (Linux; Android 14; Pixel 8)');
+    const androidUri = android.buildSmsUri(['(925) 555-0101', '(925) 555-0102'], 'Hi');
+    assert.equal(androidUri, 'sms:9255550101;9255550102?body=Hi');
+
+    const twentyFive = Array.from({ length: 25 }, (_, i) => `(925) 555-${String(1000 + i).padStart(4, '0')}`);
+    const capped = ios.buildSmsUri(twentyFive, '');
+    assert.equal(capped.replace(/^sms:/, '').split(',').length, ios.SMS_MAX_RECIPIENTS);
+  });
+
+  it('renderAvatarHtml strictly allowlists TroopWebHost blob URLs and falls back to initials on untrusted URLs', () => {
+    const u = loadPersonUtils();
+    const safeHtml = u.renderAvatarHtml('Riley Parker', 'https://troopwebhost.blob.core.windows.net/photos/Thumbnails/1.jpg');
+    assert.match(safeHtml, /data-photo-zoom-url="https:\/\/troopwebhost\.blob\.core\.windows\.net\/photos\/1\.jpg"/);
+    assert.match(safeHtml, /<img src="https:\/\/troopwebhost\.blob\.core\.windows\.net\/photos\/Thumbnails\/1\.jpg"/);
+
+    const untrustedHtml = u.renderAvatarHtml('Riley Parker', 'javascript:alert(1)');
+    assert.ok(!untrustedHtml.includes('<img'), 'Untrusted URL must not render an <img> tag');
+    assert.ok(untrustedHtml.includes('<span>RP</span>'));
+  });
+});
+
+describe('Mocked-HTTP TWH Export Fallback, Driver Concurrency & Warmed Form Cache', () => {
+  it('downloadRosterExport returns CSV on first try and falls back to XLS when CSV is empty/HTML/500', async () => {
+    const requestedUrls = [];
+    const csvClient = {
+      async get(url) {
+        requestedUrls.push(url);
+        return {
+          statusCode: 200,
+          headers: { 'content-type': 'text/csv; charset=utf-8' },
+          body: Buffer.from('\uFEFFMember,Role\n"Smith, Jordan",Scout\n'),
+        };
+      },
+    };
+    const csvBuf = await downloadRosterExport({
+      client: csvClient,
+      rootUrl: 'https://twh.example.test/Troop',
+      loginUrl: 'https://twh.example.test/FormLandingPage.aspx',
+    });
+    assert.match(csvBuf.toString('utf8'), /Smith, Jordan/);
+    assert.equal(requestedUrls.length, 1);
+    assert.match(requestedUrls[0], /ReportFormat=CSV/);
+
+    // CSV returns HTML login bounce -> falls back to XLS
+    const fallbackUrls = [];
+    const fallbackClient = {
+      async get(url) {
+        fallbackUrls.push(url);
+        if (url.includes('ReportFormat=CSV')) {
+          return {
+            statusCode: 200,
+            headers: { 'content-type': 'text/html; charset=utf-8' },
+            body: Buffer.from('<html><body>Log On</body></html>'),
+          };
+        }
+        return {
+          statusCode: 200,
+          headers: { 'content-type': 'application/vnd.ms-excel' },
+          body: Buffer.from('Member,Role\n"Lee, Alex",Adult\n'),
+        };
+      },
+    };
+    const xlsBuf = await downloadRosterExport({
+      client: fallbackClient,
+      rootUrl: 'https://twh.example.test/Troop',
+      loginUrl: 'https://twh.example.test/FormLandingPage.aspx',
+    });
+    assert.match(xlsBuf.toString('utf8'), /Lee, Alex/);
+    assert.equal(fallbackUrls.length, 2);
+    assert.match(fallbackUrls[0], /ReportFormat=CSV/);
+    assert.match(fallbackUrls[1], /ReportFormat=XLS/);
+
+    // Both CSV and XLS fail -> throws descriptive error referencing Menu_Item_ID=45897
+    const failingClient = {
+      async get() {
+        return { statusCode: 500, headers: { 'content-type': 'text/plain' }, body: Buffer.alloc(0) };
+      },
+    };
+    await assert.rejects(
+      () => downloadRosterExport({
+        client: failingClient,
+        rootUrl: 'https://twh.example.test/Troop',
+        loginUrl: 'https://twh.example.test/FormLandingPage.aspx',
+      }),
+      /45897/,
+    );
+  });
+
+  it('POST /api/events/:id/driver-update detects 409 conflicts, ignores functionally equivalent comments, supports force override, and dedupes/reuses warmed forms', async () => {
+    let liveComment = 'BOTH (3): Sam P.';
+    let formGetCount = 0;
+    let failNextPost = false;
+    const savedBodies = [];
+
+    const makeEasyFormHtml = (commentVal) => `
+      <html><body>
+        <form id="easyform" action="/FormDetail.aspx?save=1">
+          <input type="hidden" name="__VIEWSTATE" value="vs1" />
+          <table>
+            <tr>
+              <td><span>Name</span><div>Driver, Dana</div></td>
+              <td>
+                <input type="text" name="CB1ROW1DATA73079" value="${commentVal.replace(/"/g, '&quot;')}" />
+                <input type="text" name="CB1ROW1DATA159284" value="4" />
+                <input type="text" name="CB1ROW1DATA159283" value="Both" />
+                <input type="checkbox" name="CB1ROW1DATA73081" value="Y" checked />
+              </td>
+            </tr>
+          </table>
+        </form>
+      </body></html>
+    `;
+
+    const twhServer = http.createServer((req, res) => {
+      if (req.url === '/MockTroop/Index.htm') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><form action="/MockTroop/login"><input type="text" name="txtUser" /><input type="password" name="txtPassword" /></form></body></html>');
+        return;
+      }
+      if (req.url === '/MockTroop/login' && req.method === 'POST') {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><a href="#">Log Off</a></body></html>');
+        return;
+      }
+      if (req.url.startsWith('/FormDetail.aspx') && req.method === 'GET') {
+        formGetCount += 1;
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end(makeEasyFormHtml(liveComment));
+        return;
+      }
+      if (req.url.startsWith('/FormDetail.aspx') && req.method === 'POST') {
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => {
+          savedBodies.push(body);
+          if (failNextPost) {
+            failNextPost = false;
+            res.writeHead(500, { 'Content-Type': 'text/html' });
+            res.end('<html><body>Initialization Error</body></html>');
+            return;
+          }
+          const params = new URLSearchParams(body);
+          if (params.has('CB1ROW1DATA73079')) liveComment = params.get('CB1ROW1DATA73079');
+          res.writeHead(302, { Location: '/FormDetail.aspx?Menu_Item_ID=45926&Form_ID=3707&FK=0&ID=7777&Stack=2' });
+          res.end('');
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+
+    await new Promise((resolve) => twhServer.listen(0, '127.0.0.1', resolve));
+    const twhBase = `http://127.0.0.1:${twhServer.address().port}/MockTroop`;
+    const coordCookie = makeSessionCookie(createSignedToken, { rolePreset: 'coordinator' });
+    const mem = createMemoryStorageStub();
+
+    invalidateTwhSession();
+    cachedEventForms.clear();
+    try {
+      await withPatchedMethods(storage, mem.patches, async () => {
+        await withEnv({
+          TWH_TROOP_URL: twhBase,
+          TWH_USERNAME: 'mock-svc',
+          TWH_PASSWORD: 'mock-password',
+        }, async () => {
+          // Concurrent warmup requests share one HTTP GET and subsequent calls hit cache
+          const [w1, w2] = await Promise.all([
+            getWarmedEventForm('7777'),
+            getWarmedEventForm('7777'),
+          ]);
+          assert.equal(w1.fromCache, false);
+          assert.equal(w2.fromCache, false);
+          assert.equal(formGetCount, 1);
+
+          const w3 = await getWarmedEventForm('7777');
+          assert.equal(w3.fromCache, true);
+          assert.equal(formGetCount, 1);
+
+          await withTestServer(app, async (baseUrl) => {
+            // 1. Stale baseline differing materially from liveComment -> 409 Conflict
+            const conflictRes = await fetch(`${baseUrl}/api/events/7777/driver-update`, {
+              method: 'POST',
+              headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                driverName: 'Driver, Dana',
+                updatedComment: 'BOTH (3): Sam P, Alex L.',
+                passengerSeats: 3,
+                drivingToFrom: 'Both',
+                isDriver: true,
+                baselineComment: 'Old unrelated note',
+              }),
+            });
+            assert.equal(conflictRes.status, 409);
+            const conflictJson = await conflictRes.json();
+            assert.equal(conflictJson.conflict, true);
+            assert.equal(conflictJson.liveComment, 'BOTH (3): Sam P.');
+            assert.equal(savedBodies.length, 0);
+
+            // 2. Functionally equivalent baseline (casing/period/spacing) -> NO 409, persists save
+            const equivRes = await fetch(`${baseUrl}/api/events/7777/driver-update`, {
+              method: 'POST',
+              headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                driverName: 'Driver, Dana',
+                updatedComment: 'BOTH (3): Sam P, Alex L.',
+                passengerSeats: 3,
+                drivingToFrom: 'Both',
+                isDriver: true,
+                baselineComment: 'both (3): sam p',
+              }),
+            });
+            assert.equal(equivRes.status, 200);
+            assert.equal(savedBodies.length, 1);
+            assert.equal(liveComment, 'BOTH (3): Sam P, Alex L.');
+
+            // 3. Force overwrite bypasses conflict check even with mismatched baseline
+            const forceRes = await fetch(`${baseUrl}/api/events/7777/driver-update`, {
+              method: 'POST',
+              headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                driverName: 'Driver, Dana',
+                updatedComment: 'BOTH (4): Sam P, Alex L.',
+                passengerSeats: 4,
+                drivingToFrom: 'Both',
+                isDriver: true,
+                baselineComment: 'completely stale',
+                force: true,
+              }),
+            });
+            assert.equal(forceRes.status, 200);
+            assert.equal(savedBodies.length, 2);
+            assert.equal(liveComment, 'BOTH (4): Sam P, Alex L.');
+
+            // 4. Stale cached form rejected with 500 -> auto-invalidates cache, re-scrapes fresh, and succeeds
+            await getWarmedEventForm('7777', true);
+            const getsBeforeRetry = formGetCount;
+            const postsBeforeRetry = savedBodies.length;
+            failNextPost = true;
+            const retryRes = await fetch(`${baseUrl}/api/events/7777/driver-update`, {
+              method: 'POST',
+              headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                driverName: 'Driver, Dana',
+                updatedComment: 'BOTH (4): Sam P.',
+                passengerSeats: 4,
+                drivingToFrom: 'Both',
+                isDriver: true,
+                baselineComment: 'BOTH (4): Sam P, Alex L.',
+              }),
+            });
+            assert.equal(retryRes.status, 200);
+            assert.equal(savedBodies.length, postsBeforeRetry + 2, 'Should submit once with cached form and retry once fresh');
+            assert.ok(formGetCount > getsBeforeRetry, 'Should re-scrape the form on cached-form rejection');
+            assert.equal(liveComment, 'BOTH (4): Sam P.');
+          });
+        });
+      });
+    } finally {
+      invalidateTwhSession();
+      cachedEventForms.clear();
+      twhServer.closeAllConnections?.();
+      await new Promise((resolve) => twhServer.close(resolve));
+    }
+  });
+});

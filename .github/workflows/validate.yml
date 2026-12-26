@@ -31,10 +31,17 @@ jobs:
         run: |
           mkdir -p test-results
           node --check server.js
-          node --test \
+          node --import ./tests/helpers/isolate-env.js --test \
             --test-reporter=junit \
             --test-reporter-destination=test-results/smoke.xml \
-            tests/smoke.test.js
+            tests/smoke.test.js \
+            tests/comment-parser.test.js \
+            tests/roster-and-excel.test.js \
+            tests/auth-and-admin.test.js \
+            tests/storage-and-vault.test.js \
+            tests/events-and-workflows.test.js \
+            tests/static-guardrails.test.js \
+            tests/routes-and-core.test.js
 
       - name: Validate OpenAPI contract
         run: npm run api:validate

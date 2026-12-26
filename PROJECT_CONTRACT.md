@@ -112,8 +112,8 @@ H.8 Requires Coordinator authorization Bearer token (`Authorization: Bearer <tok
 H.9 Returns HTTP 400 for missing or invalid parameters, HTTP 409 for concurrency conflicts, and HTTP 500 for TroopWebHost submission failures.
 
 ### I. GET /api/events/:id/twh-status
-I.1 Checks whether the backend's current TroopWebHost credentials have active permission to edit driver sign-up records on the event.
-I.2 Returns JSON with `authenticated: boolean`, `canEdit: boolean`, and edit URL details.
+I.1 Force-refreshes event carpool details to detect external changes made directly in TroopWebHost.
+I.2 Returns JSON with `eventId`, `driverCount`, `scoutCount`, `totalSeatsOffered`, `signature` (string digest of drivers/seats/directions/comments), and `timestamp`.
 I.3 Requires Tier 1 application key.
 I.4 Returns HTTP 400 for invalid event IDs and HTTP 500 if checking fails.
 
@@ -181,6 +181,10 @@ Q.3 Login/session routes: `POST /api/auth/login/twh`, `POST /api/auth/login/phon
   - Host env vars vs. Admin Settings / key rotation: `docs-site/src/content/docs/configuration/env-vs-settings.md` & `docs/ENV_AND_SETTINGS.md`
   - Conventions: Keep `/setup` and setup docs host-agnostic (avoid Render/Unraid-specific wording); keep email providers neutral; present storage as two composable options (**Private GitHub Repository** recommended for off-site backups and **Local Disk `DATA_DIR`**, usable alone or together, avoiding "Hybrid" UI mode labels); keep *"Why can't I change this?"* explainers inside Admin Settings and docs rather than `/setup`.
   - Verification when docs change: Run `cd docs-site && npm run build` (confirming `#app_secrets_master_key` and `#owner-email` anchors remain intact) and `npm test`.
+6.6 Automated Test Standards & Isolation Guardrails:
+  - Test Layout & Isolation: All offline suites (`tests/smoke.test.js`, `tests/comment-parser.test.js`, `tests/roster-and-excel.test.js`, `tests/auth-and-admin.test.js`, `tests/storage-and-vault.test.js`, `tests/events-and-workflows.test.js`, `tests/static-guardrails.test.js`, `tests/routes-and-core.test.js`) MUST import `./helpers/isolate-env.js` first (and run via `node --import ./tests/helpers/isolate-env.js`) so tests never read or mutate live `./data/` or configured GitHub repos. Prefer `tests/helpers/harness.js` (`withTestServer`, `withEnv`, `withPatchedMethods`, `createMemoryStorageStub`, `makeSessionCookie`) over manual `storage.*` monkey-patching and ad-hoc `app.listen()` setup.
+  - Behavior Over Fragile Internals: Prefer asserting real expected inputs/outputs, HTTP status codes, RBAC gating, persisted state, and audit logs. Reserve static `readFileSync` checks strictly for `tests/static-guardrails.test.js` (auto-discovered script compilation, Section 12 shared shell & Style-Guide-First exact-token parity, bare CSS rules, retired auth/PII scans, PWA assets, `targetMemberName` eradication, `faq.html` Markdown list rendering, Section 6.5 doc anchors, and the OpenAPI drift check). Do not assert brittle UI copy, emoji order, or raw CSS pixel values inside behavioral tests.
+  - New `/api/` Routes: Every new `/api/` endpoint MUST be documented in `openapi/openapi.yaml` and covered by at least one behavioral test (auth/RBAC + primary input/output) in the same change set. `LEGACY_UNDOCUMENTED_API_ROUTES` in `tests/static-guardrails.test.js` is now empty, so every `/api/` route stays strictly 1:1 with OpenAPI.
 
 ## 7. Future-facing promises
 7.1 The project may add more endpoints later for roster JSON, operational health checks, or future troop tools.
