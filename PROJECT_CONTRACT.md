@@ -112,8 +112,8 @@ H.8 Requires Coordinator authorization Bearer token (`Authorization: Bearer <tok
 H.9 Returns HTTP 400 for missing or invalid parameters, HTTP 409 for concurrency conflicts, and HTTP 500 for TroopWebHost submission failures.
 
 ### I. GET /api/events/:id/twh-status
-I.1 Checks whether the backend's current TroopWebHost credentials have active permission to edit driver sign-up records on the event.
-I.2 Returns JSON with `authenticated: boolean`, `canEdit: boolean`, and edit URL details.
+I.1 Force-refreshes event carpool details to detect external changes made directly in TroopWebHost.
+I.2 Returns JSON with `eventId`, `driverCount`, `scoutCount`, `totalSeatsOffered`, `signature` (string digest of drivers/seats/directions/comments), and `timestamp`.
 I.3 Requires Tier 1 application key.
 I.4 Returns HTTP 400 for invalid event IDs and HTTP 500 if checking fails.
 

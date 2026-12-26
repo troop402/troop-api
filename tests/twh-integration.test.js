@@ -129,8 +129,12 @@ describe('TroopWebHost integration', () => {
     });
     assert.equal(statusRes.status, 200);
     const statusJson = await statusRes.json();
-    assert.equal(typeof statusJson.authenticated, 'boolean');
-    assert.equal(typeof statusJson.canEdit, 'boolean');
+    assert.equal(statusJson.eventId, String(discoveredEventId));
+    assert.equal(typeof statusJson.driverCount, 'number');
+    assert.equal(typeof statusJson.scoutCount, 'number');
+    assert.equal(typeof statusJson.totalSeatsOffered, 'number');
+    assert.equal(typeof statusJson.signature, 'string');
+    assert.equal(typeof statusJson.timestamp, 'number');
 
     for (const exportPath of [`/api/events/${discoveredEventId}/carpool.xlsx`, `/api/events/${discoveredEventId}/tabular.xlsx`]) {
       const xlsxRes = await fetch(`${baseUrl}${exportPath}`, {
