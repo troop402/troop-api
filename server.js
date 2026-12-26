@@ -3746,6 +3746,7 @@ function evaluateMemberCompliance(member = {}, opts = {}) {
   const eventDurationHours = Number(opts.eventDurationHours) || 0;
   const annualMedFormDeadline = String(opts.annualMedFormDeadline || '').trim();
   const adultTrainingInfo = opts.adultTrainingInfo || null;
+  const trainingDataLoaded = opts.trainingDataLoaded !== false;
   const isAdult = Boolean(member?.isAdult);
 
   // 1. BSA Registration
@@ -3851,6 +3852,17 @@ function evaluateMemberCompliance(member = {}, opts = {}) {
           completedAt: String(courseObj?.completed || fallbackCompleted || '').trim(),
         };
       }
+      if (!trainingDataLoaded) {
+        return {
+          status: 'pending',
+          expiredBeforeTarget: false,
+          alreadyExpired: false,
+          expiresBeforeTarget: false,
+          daysRemaining: null,
+          expiresAt: '',
+          completedAt: '',
+        };
+      }
       return {
         status: 'missing',
         expiredBeforeTarget: true,
@@ -3875,7 +3887,9 @@ function evaluateMemberCompliance(member = {}, opts = {}) {
         ? 'missing'
         : allItems.some((x) => x.status === 'expiring_soon')
           ? 'expiring_soon'
-          : 'current';
+          : allItems.some((x) => x.status === 'pending')
+            ? 'pending'
+            : 'current';
 
     training = { syt, ab506, liveScan, overall: overallTraining };
   }
@@ -3959,7 +3973,7 @@ function evaluateMemberCompliance(member = {}, opts = {}) {
   }
 
   const medicalExpiredBeforeEnd = partA.status === 'expired' || partB.status === 'expired' || partA.status === 'missing' || partB.status === 'missing' || (partCRequired && (partC.status === 'expired' || partC.status === 'missing'));
-  const trainingExpiredBeforeEnd = Boolean(training && training.overall !== 'current' && training.overall !== 'expiring_soon');
+  const trainingExpiredBeforeEnd = Boolean(training && training.overall !== 'current' && training.overall !== 'expiring_soon' && training.overall !== 'pending');
   const bsaExpiredBeforeEnd = bsaEval.status === 'expired' || bsaEval.status === 'missing';
 
   return {
@@ -14535,19 +14549,22 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       }
     }
     const rosterSummary = cache.rosterSummary;
+    const rosterDataLoaded = Boolean(rosterSummary);
+    const trainingDataLoaded = Boolean(cache.adultTrainingMap instanceof Map && cache.adultTrainingMap.size > 0);
     const membersByName = rosterSummary?.membersByName || new Map();
-    const trainingMap = cache.adultTrainingMap || new Map();
+    const trainingMap = trainingDataLoaded ? cache.adultTrainingMap : new Map();
     const crossRef = rosterSummary?.crossRef || { adultToScouts: new Map(), scoutToParents: new Map() };
 
     const user = req.user || {};
     const myName = String(user.name || user.displayName || '').trim();
     const isAdult = Boolean(user.isAdult);
-    const selfRoster = resolveRosterMemberByIdentity(rosterSummary, {
+    const resolvedSelfRoster = resolveRosterMemberByIdentity(rosterSummary, {
       memberId: user.memberId,
       twhMemberId: user.twhMemberId,
       userId: user.userId,
       name: myName,
-    }) || {
+    });
+    const selfRoster = resolvedSelfRoster || {
       memberId: user.memberId || buildCanonicalMemberId({ userId: user.userId, name: myName }),
       twhMemberId: user.twhMemberId || null,
       userId: user.userId || null,
@@ -14556,6 +14573,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       isAdult,
       email: user.verifiedEmail || '',
     };
+    const selfFromRoster = Boolean(resolvedSelfRoster);
     const selfProfile = getMemberProfileEntry(profilesDoc, {
       memberId: selfRoster.memberId,
       twhMemberId: selfRoster.twhMemberId,
@@ -14564,7 +14582,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     });
 
     const familyRecords = [];
-    const buildMemberView = (mInfo, isSelf) => {
+    const buildMemberView = (mInfo, isSelf, fromRoster = true) => {
       const mId = mInfo.memberId || buildCanonicalMemberId(mInfo) || null;
       const mProf = isSelf
         ? selfProfile
@@ -14574,11 +14592,12 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           userId: mInfo.userId,
           name: mInfo.name,
         });
-      const tInfo = mInfo.isAdult ? resolveAdultTrainingInfo(trainingMap, mInfo.name) : null;
+      const tInfo = (mInfo.isAdult && trainingDataLoaded) ? resolveAdultTrainingInfo(trainingMap, mInfo.name) : null;
       const compliance = evaluateMemberCompliance(
         { ...mInfo, boosterStatus: mProf.boosterStatus || '' },
         {
           adultTrainingInfo: tInfo,
+          trainingDataLoaded,
           targetDate: new Date(),
           annualMedFormDeadline: appSettings.annualMedFormDeadline,
         },
@@ -14591,6 +14610,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         displayName: mInfo.displayName || toDisplayName(mInfo.name),
         isAdult: Boolean(mInfo.isAdult),
         isSelf,
+        dataLoaded: { roster: Boolean(fromRoster), training: trainingDataLoaded },
         patrol: mInfo.patrol || '',
         rank: mInfo.rank || '',
         age: mInfo.age || '',
@@ -14624,7 +14644,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       };
     };
 
-    familyRecords.push(buildMemberView({ ...selfRoster, isAdult }, true));
+    familyRecords.push(buildMemberView({ ...selfRoster, isAdult }, true, selfFromRoster));
 
     const scoutCanonicalSet = new Set();
     const scoutIdsSet = new Set();
@@ -14650,7 +14670,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       for (const sc of combinedScouts) {
         const scObj = typeof sc === 'string' ? { name: sc } : (sc || {});
         const sName = scObj.name || scObj.displayName || '';
-        const sRoster = resolveRosterMemberByIdentity(rosterSummary, scObj) || {
+        const resolvedScoutRoster = resolveRosterMemberByIdentity(rosterSummary, scObj);
+        const sRoster = resolvedScoutRoster || {
           memberId: scObj.memberId || buildCanonicalMemberId(scObj) || null,
           twhMemberId: scObj.twhMemberId || null,
           userId: scObj.userId || null,
@@ -14675,7 +14696,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         }
         if (sRoster.twhMemberId) scoutIdsSet.add(sRoster.twhMemberId);
         if (sRoster.memberId) scoutIdsSet.add(sRoster.memberId);
-        familyRecords.push(buildMemberView({ ...sRoster, isAdult: false }, false));
+        familyRecords.push(buildMemberView({ ...sRoster, isAdult: false }, false, Boolean(resolvedScoutRoster)));
       }
     }
 
@@ -14712,11 +14733,14 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
 
     const notifications = [];
     // Tier 1 (Sticky / Non-dismissable compliance & missing contact notifications)
+    // Only emit gaps when the authoritative upstream source (roster / adult training) has actively loaded.
     for (const member of familyRecords) {
       const comp = member.compliance;
+      const hasRoster = Boolean(member.dataLoaded?.roster);
+      const hasTraining = Boolean(member.dataLoaded?.training);
       const who = member.isSelf ? 'Your' : `${member.displayName}'s`;
       const mIdKey = member.twhMemberId || member.memberId || normalizeFullName(member.name);
-      if (comp.bsa.status === 'expired' || comp.bsa.status === 'missing') {
+      if (hasRoster && (comp.bsa.status === 'expired' || comp.bsa.status === 'missing')) {
         notifications.push({
           id: `comp:bsa:${mIdKey}`,
           memberId: mIdKey,
@@ -14733,7 +14757,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           actionHref: '#complianceSection',
         });
       }
-      if (comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' || comp.medical.partA.status === 'missing' || comp.medical.partB.status === 'missing') {
+      if (hasRoster && (comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' || comp.medical.partA.status === 'missing' || comp.medical.partB.status === 'missing')) {
         const expDate = comp.medical.partA.expiresAt || comp.medical.partB.expiresAt;
         notifications.push({
           id: `comp:med:${mIdKey}`,
@@ -14750,7 +14774,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           actionLabel: 'Read more',
           actionHref: '/faq.html#annual-medical-forms',
         });
-      } else if (comp.medical.annualMedDeadlineDue) {
+      } else if (hasRoster && comp.medical.annualMedDeadlineDue) {
         notifications.push({
           id: `comp:med-deadline:${mIdKey}`,
           memberId: mIdKey,
@@ -14767,6 +14791,8 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       }
       if (member.isAdult && comp.training) {
         for (const [tk, label] of [['syt', 'SYT (Safeguarding Youth)'], ['ab506', 'CA AB-506 Training'], ['liveScan', 'DOJ Live Scan']]) {
+          if (tk === 'syt' && !hasRoster && !hasTraining) continue;
+          if ((tk === 'ab506' || tk === 'liveScan') && !hasTraining) continue;
           const item = comp.training[tk];
           if (item && (item.status === 'expired' || item.status === 'missing')) {
             notifications.push({
@@ -14785,7 +14811,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           }
         }
       }
-      if (comp.contact.missingPhone || comp.contact.missingEmail) {
+      if (hasRoster && (comp.contact.missingPhone || comp.contact.missingEmail)) {
         const missingList = [comp.contact.missingPhone ? 'phone number' : '', comp.contact.missingEmail ? 'email' : ''].filter(Boolean);
         const missingParts = missingList.join(' & ');
         const missingVerb = missingList.length > 1 ? 'are' : 'is';

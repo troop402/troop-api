@@ -19,6 +19,7 @@ import {
   parseCsv,
   normalizeVenmoHandle,
   diffNormalizedDriverStates,
+  evaluateMemberCompliance,
   downloadRosterExport,
   invalidateTwhSession,
   cachedEventForms,
@@ -916,6 +917,67 @@ describe('Performance & Security Hardening', () => {
       assert.equal((await store.getAuditEntries('9001')).length, 2);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('suppresses false Live Scan / AB-506 / SYT / roster compliance alerts until upstream data is actively loaded', async () => {
+    // Unit level: trainingDataLoaded: false -> pending (never missing, no warnings, not blocking)
+    const pendingComp = evaluateMemberCompliance(
+      { name: 'Parent, Pat', isAdult: true },
+      { adultTrainingInfo: null, trainingDataLoaded: false },
+    );
+    assert.equal(pendingComp.training.ab506.status, 'pending');
+    assert.equal(pendingComp.training.liveScan.status, 'pending');
+    assert.equal(pendingComp.training.syt.status, 'pending');
+    assert.equal(pendingComp.training.overall, 'pending');
+    assert.equal(pendingComp.trainingExpiredBeforeEnd, false);
+    assert.ok(!pendingComp.warnings.some((w) => /AB-506|Live Scan|SYT/i.test(w)));
+
+    // Once trainingDataLoaded: true with confirmed empty record -> reports missing accurately
+    const loadedMissing = evaluateMemberCompliance(
+      { name: 'Parent, Pat', isAdult: true },
+      { adultTrainingInfo: null, trainingDataLoaded: true },
+    );
+    assert.equal(loadedMissing.training.liveScan.status, 'missing');
+    assert.equal(loadedMissing.trainingExpiredBeforeEnd, true);
+
+    // End-to-end /api/home with cold adultTrainingMap and missing roster entry emits ZERO compliance alerts
+    const mem = createMemoryStorageStub();
+    const prevSummary = cache.rosterSummary;
+    const prevTs = cache.rosterTimestamp;
+    const prevTrain = cache.adultTrainingMap;
+    const prevTrainTs = cache.adultTrainingTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    try {
+      cache.rosterSummary = null;
+      cache.rosterTimestamp = 0;
+      cache.adultTrainingMap = null;
+      cache.adultTrainingTimestamp = 0;
+      cache.events = [{ id: '8888', title: 'Test Outing', start: '2099-01-01 08:00 AM', isCarpoolCandidate: true }];
+      cache.eventsTimestamp = Date.now();
+
+      await withEnv({ TWH_TROOP_URL: undefined, TWH_USERNAME: undefined, TWH_PASSWORD: undefined }, async () => {
+        await withPatchedMethods(storage, mem.patches, async () => {
+          resetAppSettingsCache();
+          await withTestServer(app, async (baseUrl) => {
+            const cookie = makeSessionCookie(createSignedToken, { rolePreset: 'driver' });
+            const res = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: cookie } });
+            assert.equal(res.status, 200);
+            const json = await res.json();
+            const compAlerts = (json.notifications || []).filter((n) => String(n.id || '').startsWith('comp:'));
+            assert.deepEqual(compAlerts, [], 'Unloaded roster/training must never emit false Tier 1 compliance alerts');
+          });
+        });
+      });
+    } finally {
+      cache.rosterSummary = prevSummary;
+      cache.rosterTimestamp = prevTs;
+      cache.adultTrainingMap = prevTrain;
+      cache.adultTrainingTimestamp = prevTrainTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      resetAppSettingsCache();
     }
   });
 });
