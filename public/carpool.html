@@ -1426,8 +1426,8 @@
 
       const shouldForceRefresh = forceRefresh || (!isSilent && isBrowserReload);
 
-      // 1. Instant Render from LocalStorage if available (first non-silent load only)
-      if (!shouldForceRefresh && !isSilent && !(currentData && currentData.drivers)) {
+      // 1. Instant Render from LocalStorage if available (even on F5 reload — Contract §10.1 + §10.15.2)
+      if (!isSilent && !(currentData && currentData.drivers)) {
         try {
           const cachedJson = localStorage.getItem(storageKey);
           if (cachedJson) {

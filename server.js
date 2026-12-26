@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import * as webpush from 'web-push';
 import * as cheerio from 'cheerio';
 import { gotScraping } from 'got-scraping';
@@ -1475,6 +1476,69 @@ async function canonicalHostRedirectMiddleware(req, res, next) {
 }
 
 app.use(express.json());
+
+// Zero-dependency gzip compression for text/JSON/CSS/JS/SVG/manifest payloads >= 1 KB
+const COMPRESSIBLE_CT_RE = /^(?:text\/|application\/(?:json|javascript|manifest\+json|xml)|image\/svg\+xml)/i;
+app.use((req, res, next) => {
+  if (req.method === 'HEAD') return next();
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (!/\bgzip\b/i.test(acceptEnc)) return next();
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const chunks = [];
+  let buffering = null; // null = undecided, true = buffer for gzip, false = pass through
+
+  function decideMode() {
+    if (buffering !== null) return buffering;
+    if (res.getHeader('content-encoding')) {
+      buffering = false;
+      return false;
+    }
+    const ct = String(res.getHeader('content-type') || '');
+    const status = res.statusCode || 200;
+    if (status === 204 || status === 304 || !COMPRESSIBLE_CT_RE.test(ct)) {
+      buffering = false;
+      return false;
+    }
+    buffering = true;
+    return true;
+  }
+
+  res.write = (chunk, encoding, cb) => {
+    if (decideMode()) {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+      if (typeof encoding === 'function') encoding();
+      else if (typeof cb === 'function') cb();
+      return true;
+    }
+    return origWrite(chunk, encoding, cb);
+  };
+
+  res.end = (chunk, encoding, cb) => {
+    if (decideMode()) {
+      if (chunk) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+      const full = Buffer.concat(chunks);
+      res.vary('Accept-Encoding');
+      if (full.length >= 1024 && !res.headersSent) {
+        try {
+          const gzipped = zlib.gzipSync(full, { level: 6 });
+          res.removeHeader('Content-Length');
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Content-Length', gzipped.length);
+          return origEnd(gzipped, cb);
+        } catch {
+          // Fall back to uncompressed body on unexpected zlib error
+        }
+      }
+      return origEnd(full, cb);
+    }
+    return origEnd(chunk, encoding, cb);
+  };
+
+  return next();
+});
+
 app.use(canonicalHostRedirectMiddleware);
 app.use(globalPageAuthMiddleware);
 app.get('/setup', (_req, res) => {
@@ -1530,6 +1594,25 @@ app.use(express.static(path.join(__dirname, 'public'), {
   setHeaders(res, filePath) {
     if (filePath.endsWith('.webmanifest')) {
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      return;
+    }
+    if (filePath.endsWith('sw.js')) {
+      res.setHeader('Cache-Control', 'no-cache');
+      return;
+    }
+    const norm = filePath.replace(/\\/g, '/');
+    if (norm.includes('/public/icons/') || norm.includes('/public/images/')) {
+      res.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800');
+      return;
+    }
+    if (norm.includes('/public/shared/')) {
+      res.setHeader(
+        'Cache-Control',
+        isProductionRuntime()
+          ? 'public, max-age=3600, stale-while-revalidate=86400'
+          : 'no-cache',
+      );
     }
   },
 }));
@@ -4339,6 +4422,8 @@ async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle 
   const { client, loginUrl, rootUrl } = session;
 
   const evUrl = new URL(`/FormDetail.aspx?Menu_Item_ID=45922&Form_ID=5429&Stack=0&Application_ID=2858&ID=${evId}`, loginUrl).toString();
+  // Kick off independent Event Documents fetch (30m cache) in parallel with Event Detail HTML (Form_ID=5429)
+  const docsPromise = fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh).catch(() => []);
   const evRes = await client.get(evUrl, {
     headers: { Referer: `${rootUrl}/Index.htm` },
     timeout: { request: 15000 },
@@ -4379,7 +4464,7 @@ async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle 
 
   const [locationDetails, allDocs] = await Promise.all([
     locationId ? fetchTwhLocationDetail(client, loginUrl, rootUrl, locationId, forceRefresh).catch(() => null) : Promise.resolve(null),
-    fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh).catch(() => []),
+    docsPromise,
   ]);
 
   const normEvTitle = String(parsedTitle || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -6035,7 +6120,7 @@ function matchAttendeesInText(text, driverFirst, driverLast, scoutEntries, adult
     if (!initialKey || checkedFirstInitials.has(initialKey)) continue;
 
     if (!isTokenAvailable(sc.first)) continue;
-    const regex = new RegExp(`\\b${sc.first}\\s+${initialPattern}\\.?\\b`, 'i');
+    const regex = new RegExp(`\\b${escapeRegExp(sc.first)}\\s+${initialPattern}\\.?\\b`, 'i');
     if (!regex.test(text)) continue;
 
     checkedFirstInitials.add(initialKey);
@@ -7100,6 +7185,7 @@ async function fetchEventSectionCsv(opts) {
 async function fetchEventCarpoolDetails({
   eventId,
   forceRefresh = false,
+  forceAll = false,
   skipTraining = false,
   includeDetails = !skipTraining,
   prefetchedEventState = undefined,
@@ -7173,12 +7259,14 @@ async function fetchEventCarpoolDetails({
     const session = await authenticateTroopWebHost(config);
     const { client, loginUrl, rootUrl } = session;
 
-    // Fetch drivers (38199), adults (730), scouts (967), member profiles, event state, training, and optionally event HTML details in parallel
+    // Fetch drivers (38199), adults (730), scouts (967), member profiles, event state, training, and optionally event HTML details in parallel.
+    // On normal forceRefresh=true, re-scrape the 3 live event CSVs while keeping slow rarely-changing caches
+    // (2h Adult Training 46029, 15m Event Details HTML 5429/180/45925) warm unless forceAll=true is explicitly passed.
     let [driversRes, adultsRes, scoutsRes, adultTrainingMap, profilesDoc, eventState, appSettings, twhDetails] = await Promise.all([
       fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 38199 }),
       fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 730 }),
       fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 967 }),
-      skipTraining ? Promise.resolve(cache.adultTrainingMap || new Map()) : getAdultTrainingData(forceRefresh),
+      skipTraining ? Promise.resolve(cache.adultTrainingMap || new Map()) : getAdultTrainingData(forceAll),
       readMemberProfiles().catch(() => ({ members: {} })),
       prefetchedEventState !== undefined
         ? Promise.resolve(prefetchedEventState)
@@ -7187,7 +7275,7 @@ async function fetchEventCarpoolDetails({
         ? Promise.resolve(prefetchedAppSettings)
         : getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
       includeDetails
-        ? fetchEventTwhDetails({ eventId: evKey, forceRefresh, eventTitle: knownTitle }).catch(() => null)
+        ? fetchEventTwhDetails({ eventId: evKey, forceRefresh: forceAll, eventTitle: knownTitle }).catch(() => null)
         : Promise.resolve(null),
     ]);
 
@@ -7878,6 +7966,34 @@ function issueOwnerEmailSession(res, ownerEmail) {
 const emailOtpChallenges = new Map();
 const emailRateByAddr = new Map();
 const emailRateByIp = new Map();
+const AUTH_MAP_MAX_ENTRIES = 2000;
+const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
+
+function pruneAuthMaps(now = Date.now()) {
+  for (const [key, ch] of emailOtpChallenges.entries()) {
+    if (!ch || (ch.expiresAt && now > ch.expiresAt)) {
+      emailOtpChallenges.delete(key);
+    }
+  }
+  for (const store of [emailRateByAddr, emailRateByIp]) {
+    for (const [key, hits] of store.entries()) {
+      const fresh = Array.isArray(hits) ? hits.filter((ts) => now - ts < AUTH_RATE_WINDOW_MS) : [];
+      if (fresh.length === 0) store.delete(key);
+      else if (fresh.length !== hits.length) store.set(key, fresh);
+    }
+  }
+  // Safety cap against memory spikes on small containers
+  for (const store of [emailOtpChallenges, emailRateByAddr, emailRateByIp]) {
+    while (store.size > AUTH_MAP_MAX_ENTRIES) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey === undefined) break;
+      store.delete(oldestKey);
+    }
+  }
+}
+
+const authPruneInterval = setInterval(() => pruneAuthMaps(), 10 * 60 * 1000);
+if (authPruneInterval.unref) authPruneInterval.unref();
 
 function resetAuthRateLimits() {
   emailOtpChallenges.clear();
@@ -7895,6 +8011,7 @@ function getClientIp(req) {
 
 function checkSlidingRateLimit(store, key, maxHits, windowMs) {
   const now = Date.now();
+  if (store.size > 250) pruneAuthMaps(now);
   const prev = (store.get(key) || []).filter((ts) => now - ts < windowMs);
   if (prev.length >= maxHits) {
     const oldest = prev[0];
@@ -8970,21 +9087,31 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
     const user = req.user || {};
     const canSeeGroupComp = Boolean(user?.capabilities?.canCoordinate || user?.capabilities?.canAdmin);
 
-    if (!cache.rosterSummary || forceRefresh) {
-      if (forceRefresh) {
-        await getRosterData(true);
-      } else {
-        await hydrateRosterFromStorage().catch(() => null);
-        if (!cache.rosterSummary) {
-          await getRosterData(false).catch(() => null);
-        }
+    if (forceRefresh) {
+      await getRosterData(true);
+    } else if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+      if (!cache.rosterSummary) {
+        await getRosterData(false).catch(() => null);
       }
+    } else {
+      // Trigger non-blocking SWR background refresh if cached roster is past TTL
+      await getRosterData(false).catch(() => null);
     }
+
+    const photosPromise = forceRefresh
+      ? getMemberPhotosMap({ forceRefresh: true }).catch(() => null)
+      : (() => {
+        if (!isTestEnvironment) {
+          getMemberPhotosMap({ forceRefresh: false }).catch(() => {});
+        }
+        return Promise.resolve(null);
+      })();
 
     const [profilesDoc, appSettings] = await Promise.all([
       readMemberProfiles().catch(() => ({ members: {} })),
       getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
-      getMemberPhotosMap({ forceRefresh }).catch(() => null),
+      photosPromise,
     ]);
 
     const summary = cache.rosterSummary;
@@ -10419,7 +10546,8 @@ function buildEventMySummary({
 
 app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
   const eventId = req.params.id;
-  const forceRefresh = req.query.forceRefresh === 'true';
+  const forceAll = req.query.forceAll === 'true';
+  const forceRefresh = req.query.forceRefresh === 'true' || forceAll;
 
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
@@ -10447,6 +10575,7 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
     const cachedCarpool = await fetchEventCarpoolDetails({
       eventId,
       forceRefresh,
+      forceAll,
       skipTraining,
       includeDetails,
       prefetchedEventState: eventState,
@@ -14396,10 +14525,11 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     }
     const hasTrainingInCache = cache.adultTrainingMap instanceof Map && cache.adultTrainingMap.size > 0;
     const isTrainingFresh = hasTrainingInCache && (Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs);
-    if (!isTrainingFresh) {
+    // Warm adult training non-blocking (matching /api/events) so /api/home never stalls behind a live TWH CSV fetch
+    if (!isTrainingFresh && !isTestEnvironment) {
       try {
         getTroopWebHostConfig();
-        await getAdultTrainingData(false);
+        getAdultTrainingData(false).catch(() => {});
       } catch {
         // Best-effort offline/test safety
       }
@@ -15905,7 +16035,17 @@ app.get('/api/events/:id/twh-status', requireAppAuth, async (req, res) => {
   }
 
   try {
-    const carpool = await fetchEventCarpoolDetails({ eventId, forceRefresh: true });
+    // Refresh only the 3 fast live event CSVs (skip HTML/Docs/Location scrapes, and skip Training 46029 when cold).
+    // When Training is already warm in RAM, keep hasTraining:true so a follow-up GET /carpool reuses the 3 CSVs with 0ms hit.
+    const hasFreshTraining = cache.adultTrainingMap instanceof Map
+      && cache.adultTrainingMap.size > 0
+      && (Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs);
+    const carpool = await fetchEventCarpoolDetails({
+      eventId,
+      forceRefresh: true,
+      skipTraining: !hasFreshTraining,
+      includeDetails: false,
+    });
     const signature = (carpool.drivers || [])
       .map((d) => `${d.name}:${d.seats}:${d.drivingToFrom}:${d.comment}`)
       .join('|');

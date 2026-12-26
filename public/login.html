@@ -346,8 +346,13 @@
     (function () {
       const params = new URLSearchParams(window.location.search);
       const rawReturnTo = params.get('returnTo') || '/';
-      // Prevent open redirects: only allow same-origin relative paths
-      const returnTo = (rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//')) ? rawReturnTo : '/';
+      // Prevent open redirects: only allow same-origin relative paths without protocol-relative or backslash tricks
+      const returnTo = (
+        rawReturnTo.startsWith('/')
+        && !rawReturnTo.startsWith('//')
+        && !rawReturnTo.includes('\\')
+        && !/[\r\n]/.test(rawReturnTo)
+      ) ? rawReturnTo : '/';
 
       const alertEl = document.getElementById('loginAlert');
       const tabEmail = document.getElementById('tabEmail');

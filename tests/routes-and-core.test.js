@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import os from 'node:os';
 import vm from 'node:vm';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
+import { createStorage } from '../storage.js';
 import {
   app,
   cache,
@@ -841,6 +844,78 @@ describe('Mocked-HTTP TWH Export Fallback, Driver Concurrency & Warmed Form Cach
       cachedEventForms.clear();
       twhServer.closeAllConnections?.();
       await new Promise((resolve) => twhServer.close(resolve));
+    }
+  });
+});
+
+describe('Performance & Security Hardening', () => {
+  it('gzips large compressible assets, skips tiny JSON and binary PNGs, and sets Cache-Control headers', async () => {
+    await withTestServer(app, async (baseUrl) => {
+      // Request raw bytes via http.get so Node fetch doesn't auto-decompress
+      const rawGet = (urlPath, headers = {}) => new Promise((resolve, reject) => {
+        const req = http.get(`${baseUrl}${urlPath}`, { headers }, (res) => {
+          const chunks = [];
+          res.on('data', (c) => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+        });
+        req.on('error', reject);
+      });
+
+      const cssRaw = fs.readFileSync(path.join(rootDir, 'public/shared/ui.css'));
+      const cssRes = await rawGet('/shared/ui.css', { 'Accept-Encoding': 'gzip' });
+      assert.equal(cssRes.status, 200);
+      assert.equal(cssRes.headers['content-encoding'], 'gzip');
+      assert.match(String(cssRes.headers.vary || ''), /Accept-Encoding/i);
+      assert.ok(cssRes.body.length < cssRaw.length * 0.35, `Expected gzipped ui.css <35% of raw (${cssRes.body.length}/${cssRaw.length})`);
+      assert.deepEqual(zlib.gunzipSync(cssRes.body), cssRaw);
+
+      // Tiny JSON (< 1 KB) skips gzip overhead
+      const cfgRes = await rawGet('/api/auth/config', { 'Accept-Encoding': 'gzip' });
+      assert.equal(cfgRes.status, 200);
+      assert.equal(cfgRes.headers['content-encoding'], undefined);
+
+      // Binary PNG skips gzip and gets long Cache-Control
+      const pngRes = await rawGet('/icons/icon-192.png', { 'Accept-Encoding': 'gzip' });
+      assert.equal(pngRes.status, 200);
+      assert.equal(pngRes.headers['content-encoding'], undefined);
+      assert.match(String(pngRes.headers['cache-control'] || ''), /max-age=86400/);
+
+      // Service worker must never be long-cached
+      const swRes = await rawGet('/sw.js', { 'Accept-Encoding': 'gzip' });
+      assert.equal(swRes.status, 200);
+      assert.equal(swRes.headers['cache-control'], 'no-cache');
+    });
+  });
+
+  it('blocks path traversal in storage.js and keeps mtime-keyed fsReadCache consistent across writes and external edits', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-storage-sec-'));
+    try {
+      const store = createStorage({ dataDir: tmpDir });
+      await store.writeJson('config/sample.json', { v: 1 });
+      assert.deepEqual(await store.readJson('config/sample.json'), { v: 1 });
+
+      // Traversal attempts are neutralized and never escape tmpDir
+      await store.writeText('../../escape-test.txt', 'safe-inside');
+      assert.equal(fs.existsSync(path.join(path.dirname(tmpDir), 'escape-test.txt')), false);
+      assert.equal(fs.existsSync(path.join(path.dirname(path.dirname(tmpDir)), 'escape-test.txt')), false);
+      assert.equal(await store.readText('../../escape-test.txt'), 'safe-inside');
+      await store.writeText('....//....//escape2.txt', 'safe-inside-2');
+      assert.equal(fs.existsSync(path.join(path.dirname(tmpDir), 'escape2.txt')), false);
+      assert.equal(await store.readText('....//....//escape2.txt'), 'safe-inside-2');
+
+      // External write updates file on disk and mtime/size cache picks it up immediately
+      const full = path.join(tmpDir, 'config', 'sample.json');
+      const updatedText = JSON.stringify({ v: 2, note: 'external-update' }, null, 2);
+      fs.writeFileSync(full, updatedText, 'utf8');
+      assert.deepEqual(await store.readJson('config/sample.json'), { v: 2, note: 'external-update' });
+
+      // Audit append invalidates cache immediately so getAuditEntries includes the new line
+      await store.appendAuditEntry('9001', { entryType: 'change', summary: 'first' });
+      assert.equal((await store.getAuditEntries('9001')).length, 1);
+      await store.appendAuditEntry('9001', { entryType: 'change', summary: 'second' });
+      assert.equal((await store.getAuditEntries('9001')).length, 2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
