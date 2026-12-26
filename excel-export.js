@@ -11,6 +11,11 @@ export function formatLastFirst(fullName) {
   if (trimmed.includes(',')) return trimmed;
   const parts = trimmed.split(/\s+/);
   if (parts.length <= 1) return trimmed;
+  if (parts.length >= 3 && /^(?:di|de|van|von|la|le|del|dos)$/i.test(parts[parts.length - 2])) {
+    const last = parts.slice(parts.length - 2).join(' ');
+    const first = parts.slice(0, parts.length - 2).join(' ');
+    return `${last}, ${first}`;
+  }
   const last = parts.pop();
   const first = parts.join(' ');
   return `${last}, ${first}`;

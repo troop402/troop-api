@@ -1763,6 +1763,8 @@ paths:
             application/manifest+json:
               schema:
                 type: object
+        '404':
+          description: Manifest resource unavailable
 
   /api/home:
     get:
@@ -2106,6 +2108,688 @@ paths:
           description: Site Administrator privileges required
         '409':
           description: Remote GitHub SHA conflict detected
+
+  /api/health:
+    get:
+      operationId: getApiHealth
+      summary: Health check alias
+      description: Alias of `/healthz` confirming the service process is alive without external dependencies.
+      security: []
+      responses:
+        '200':
+          description: Service is healthy
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: OK
+        '400':
+          description: Bad request
+
+  /api/setup/status:
+    get:
+      operationId: getSetupStatus
+      summary: Inspect first-run setup progress (Phase 1 env & Phase 2 vault/TWH)
+      security: []
+      responses:
+        '200':
+          description: Current setup stage and readiness flags
+        '403':
+          description: Setup locked after completion
+
+  /api/setup/generate-key:
+    get:
+      operationId: generateSetupMasterKey
+      summary: Generate a random APP_SECRETS_MASTER_KEY candidate during setup
+      security: []
+      responses:
+        '200':
+          description: Generated key value
+        '403':
+          description: Setup locked after completion
+
+  /api/setup/encrypt-env:
+    post:
+      operationId: encryptSetupEnvValue
+      summary: Encrypt a secret environment value into enc:v1 format during setup
+      security: []
+      responses:
+        '200':
+          description: Encrypted enc:v1 envelope
+        '400':
+          description: Missing or invalid value/key
+        '403':
+          description: Setup locked after completion
+
+  /api/setup/email/test:
+    post:
+      operationId: testSetupEmailConnection
+      summary: Verify outbound email connection during first-run setup
+      security: []
+      responses:
+        '200':
+          description: Email transport verified
+        '400':
+          description: Email verification failed
+        '403':
+          description: Setup locked after completion
+
+  /api/setup/owner-email/start:
+    post:
+      operationId: startSetupOwnerEmailVerification
+      summary: Send a 6-digit verification code to OWNER_EMAIL during setup
+      security: []
+      responses:
+        '200':
+          description: Verification code dispatched
+        '400':
+          description: Missing or invalid OWNER_EMAIL
+        '403':
+          description: Setup locked after completion
+
+  /api/setup/owner-email/verify:
+    post:
+      operationId: verifySetupOwnerEmailCode
+      summary: Verify OWNER_EMAIL 6-digit code and establish setup session cookie
+      security: []
+      responses:
+        '200':
+          description: Owner verified
+        '400':
+          description: Invalid or expired code
+        '403':
+          description: Setup locked after completion
+
+  /api/setup/twh/test:
+    post:
+      operationId: testSetupTwhCredentials
+      summary: Test TroopWebHost credentials before saving during setup
+      security: []
+      responses:
+        '200':
+          description: TroopWebHost login succeeded
+        '400':
+          description: Invalid TroopWebHost credentials
+        '403':
+          description: Setup locked or owner verification required
+
+  /api/setup/twh:
+    post:
+      operationId: saveSetupTwhCredentials
+      summary: Save encrypted TroopWebHost credentials into the vault during setup
+      security: []
+      responses:
+        '200':
+          description: Credentials stored
+        '400':
+          description: Missing or invalid fields
+        '403':
+          description: Setup locked or owner verification required
+
+  /api/setup/complete:
+    post:
+      operationId: completeSetupWizard
+      summary: Finalize first-run setup and lock /setup routes
+      security: []
+      responses:
+        '200':
+          description: Setup marked complete
+        '400':
+          description: Required setup steps incomplete
+        '403':
+          description: Setup locked or owner verification required
+
+  /api/auth/config:
+    get:
+      operationId: getAuthConfig
+      summary: Public login page feature flags
+      description: Returns login method flags (email OTP, phone login, demo login) and session TTL.
+      security: []
+      responses:
+        '200':
+          description: Public auth configuration
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enableDemoLogin:
+                    type: boolean
+                  enablePhoneLogin:
+                    type: boolean
+                  sessionMaxAgeDays:
+                    type: number
+        '400':
+          description: Bad request
+
+  /api/auth/login/email/start:
+    post:
+      operationId: startEmailOtpLogin
+      summary: Request a 6-digit email sign-in code
+      description: Looks up the email across TWH roster `Email` and `Email #2` fields and emails a single-use 6-digit OTP code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email:
+                  type: string
+                  format: email
+      responses:
+        '200':
+          description: OTP request accepted (generic response prevents account enumeration)
+        '400':
+          description: Valid email required
+        '429':
+          description: Rate limited
+        '503':
+          description: Email sign-in not configured
+
+  /api/auth/login/email/verify:
+    post:
+      operationId: verifyEmailOtpLogin
+      summary: Verify a 6-digit email sign-in code
+      description: Validates the OTP code; issues a `twh_session` cookie immediately for single matches, or returns a proof token + candidate list when multiple accounts share the email.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, code]
+              properties:
+                email:
+                  type: string
+                  format: email
+                code:
+                  type: string
+                  pattern: '^[0-9]{6}$'
+      responses:
+        '200':
+          description: Authenticated or disambiguation candidates returned
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  status:
+                    type: string
+                    enum: [authenticated, disambiguate]
+                  user:
+                    type: object
+                  matches:
+                    type: array
+                    items:
+                      type: object
+                  selectionToken:
+                    type: string
+        '400':
+          description: Invalid input
+        '401':
+          description: Invalid or expired code
+        '429':
+          description: Rate limited
+
+  /api/auth/login/email/select:
+    post:
+      operationId: selectEmailOtpAccount
+      summary: Complete email login when multiple family accounts share an email
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, userId, selectionToken]
+              properties:
+                email:
+                  type: string
+                  format: email
+                userId:
+                  type: string
+                selectionToken:
+                  type: string
+      responses:
+        '200':
+          description: Authenticated and `twh_session` cookie set
+        '400':
+          description: Missing required fields
+        '401':
+          description: Invalid or expired selection proof
+        '403':
+          description: Selected account does not match verified email
+
+  /api/auth/login/demo:
+    post:
+      operationId: loginDemoAccount
+      summary: Sign in with a demo role account when ENABLE_DEMO_LOGIN=true
+      security: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  type: string
+                  enum: [scout, driver, coordinator, admin]
+      responses:
+        '200':
+          description: Demo session cookie issued
+        '403':
+          description: Demo login disabled
+
+  /api/roster:
+    get:
+      operationId: getRosterMembers
+      summary: Get troop roster filtered by caller role and contact privacy
+      description: Returns roster members and cross-referenced relationships; strips other scouts' contact details and compliance info from non-coordinator callers.
+      parameters:
+        - in: query
+          name: forceRefresh
+          schema:
+            type: string
+            enum: ['true', 'false']
+      responses:
+        '200':
+          description: Role-scoped roster payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  members:
+                    type: array
+                    items:
+                      type: object
+                  canSeeScoutContacts:
+                    type: boolean
+                  canSeeCompliance:
+                    type: boolean
+        '401':
+          description: Authentication required
+
+  /api/roster-summary:
+    get:
+      operationId: getRosterSummaryAlias
+      summary: Roster summary statistics (reverse-proxy alias)
+      description: Alias of `/api/roster/summary` retained for reverse-proxy routing compatibility (Contract §10.22.1).
+      parameters:
+        - in: query
+          name: forceRefresh
+          schema:
+            type: string
+            enum: ['true', 'false']
+      responses:
+        '200':
+          description: Roster summary statistics
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  totalMembers:
+                    type: integer
+                  scoutsCount:
+                    type: integer
+                  adultsCount:
+                    type: integer
+                  cachedAt:
+                    type: string
+                    format: date-time
+                  fresh:
+                    type: boolean
+        '401':
+          description: Authentication required
+        '500':
+          description: Missing TWH config or scrape failure
+
+  /api/admin/twh/test:
+    post:
+      operationId: testAdminTwhConnection
+      summary: Test configured TroopWebHost service credentials (Site Admin only)
+      responses:
+        '200':
+          description: Connection succeeded
+        '400':
+          description: Connection failed or missing credentials
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/admin/email/test:
+    post:
+      operationId: testAdminEmailConnection
+      summary: Verify configured outbound email transport connection (Site Admin only)
+      responses:
+        '200':
+          description: Email transport verified
+        '400':
+          description: Transport verification failed
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/admin/caches/refresh:
+    post:
+      operationId: clearAndRefreshAllCaches
+      summary: Clear all in-memory caches and optionally reload from TWH (Site Admin only)
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reload:
+                  type: boolean
+      responses:
+        '200':
+          description: Cleared cache names and refresh results
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/me/scouts:
+    get:
+      operationId: getMyConnectedScouts
+      summary: Get authenticated user's connected scouts and CA AB 435 booster plans
+      responses:
+        '200':
+          description: Connected scouts list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scouts:
+                    type: array
+                    items:
+                      type: object
+        '401':
+          description: Authentication required
+
+  /api/notifications/unsubscribe:
+    get:
+      operationId: oneClickUnsubscribeGet
+      summary: One-click signed email unsubscribe (GET link)
+      security: []
+      parameters:
+        - in: query
+          name: token
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Member unsubscribed from non-security emails
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  emailOptOut:
+                    type: boolean
+        '400':
+          description: Invalid or expired unsubscribe token
+    post:
+      operationId: oneClickUnsubscribePost
+      summary: One-click signed email unsubscribe or Undo resubscribe (POST)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                action:
+                  type: string
+                  enum: [unsubscribe, undo, resubscribe]
+      responses:
+        '200':
+          description: Preference updated
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  emailOptOut:
+                    type: boolean
+        '400':
+          description: Invalid or expired unsubscribe token
+
+  /api/notifications/preferences:
+    get:
+      operationId: getMyNotificationPreferences
+      summary: Retrieve caller's email opt-out, SMS consent, push devices, and troop notification policy
+      responses:
+        '200':
+          description: Notification preferences payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  emailOptOut:
+                    type: boolean
+                  emailUnsubscribedAt:
+                    type: string
+                    nullable: true
+                  emailUnsubscribedReason:
+                    type: string
+                    nullable: true
+                  smsConsent:
+                    type: object
+                  devices:
+                    type: array
+                    items:
+                      type: object
+                  policy:
+                    type: object
+        '401':
+          description: Authentication required
+    post:
+      operationId: updateMyNotificationPreferences
+      summary: Update caller's non-security email opt-out preference with audit logging
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emailOptOut]
+              properties:
+                emailOptOut:
+                  type: boolean
+      responses:
+        '200':
+          description: Preference saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  emailOptOut:
+                    type: boolean
+        '401':
+          description: Authentication required
+
+  /api/notifications/vapid-public-key:
+    get:
+      operationId: getVapidPublicKey
+      summary: Return server VAPID public key for browser Web Push subscription
+      responses:
+        '200':
+          description: VAPID public key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publicKey:
+                    type: string
+        '401':
+          description: Authentication required
+
+  /api/notifications/push-subscription:
+    post:
+      operationId: registerPushSubscription
+      summary: Save or refresh a Web Push subscription for the authenticated user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subscription:
+                  type: object
+                deviceLabel:
+                  type: string
+      responses:
+        '200':
+          description: Subscription saved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  id:
+                    type: string
+                  deviceCount:
+                    type: integer
+        '400':
+          description: Valid push subscription object required
+        '401':
+          description: Authentication required
+    delete:
+      operationId: removePushSubscription
+      summary: Remove a registered Web Push subscription by id or endpoint
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                endpoint:
+                  type: string
+      responses:
+        '200':
+          description: Subscription removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  removed:
+                    type: integer
+        '400':
+          description: Subscription id or endpoint required
+        '401':
+          description: Authentication required
+
+  /api/notifications/test:
+    post:
+      operationId: sendSelfTestPushNotification
+      summary: Send a test Web Push alert to the authenticated user's subscribed devices
+      responses:
+        '200':
+          description: Push dispatch result
+        '401':
+          description: Authentication required
+
+  /api/admin/notifications/unsubscribed:
+    get:
+      operationId: listUnsubscribedMembers
+      summary: List members who opted out of non-security emails and notification audit entries (Coordinator or Admin)
+      responses:
+        '200':
+          description: Unsubscribed members and audit history
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+
+  /api/admin/notifications/override-optout:
+    post:
+      operationId: overrideMemberEmailOptOut
+      summary: Audited coordinator/admin override of a member's email opt-out state
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memberId, emailOptOut]
+              properties:
+                memberId:
+                  type: string
+                emailOptOut:
+                  type: boolean
+                reason:
+                  type: string
+      responses:
+        '200':
+          description: Override recorded
+        '400':
+          description: Missing memberId or invalid input
+        '401':
+          description: Authentication required
+        '403':
+          description: Coordinator privileges required
+
+  /api/admin/notifications/preview:
+    get:
+      operationId: previewNotificationAudience
+      summary: Preview notification rollout audience and eligible recipients (Admin only)
+      responses:
+        '200':
+          description: Rollout preview
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
+
+  /api/admin/notifications/trigger:
+    post:
+      operationId: triggerNotificationSweep
+      summary: Trigger a notification dispatch sweep or preview-matched test (Admin only)
+      responses:
+        '200':
+          description: Dispatch result
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Administrator privileges required
 
 components:
   securitySchemes:

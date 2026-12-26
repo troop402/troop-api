@@ -1,0 +1,278 @@
+import './helpers/isolate-env.js';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, it } from 'node:test';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const rootDir = path.join(__dirname, '..');
+const publicDir = path.join(rootDir, 'public');
+const uiCss = fs.readFileSync(path.join(publicDir, 'shared', 'ui.css'), 'utf8');
+const styleGuideHtml = fs.readFileSync(path.join(publicDir, 'style-guide.html'), 'utf8');
+const allHtmlFiles = fs.readdirSync(publicDir).filter((f) => f.endsWith('.html')).sort();
+const authenticatedHtmlFiles = allHtmlFiles.filter(
+  (f) => f !== 'login.html' && f !== 'setup.html' && f !== 'unsubscribe.html',
+);
+const sharedJsFiles = fs.readdirSync(path.join(publicDir, 'shared'))
+  .filter((f) => f.endsWith('.js'))
+  .sort()
+  .map((f) => path.join('public', 'shared', f));
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasExactCssClass(cssText, cls) {
+  return new RegExp(`\\.${escapeRegex(cls)}(?![a-zA-Z0-9_-])`).test(cssText);
+}
+
+function hasExactClassToken(htmlText, cls) {
+  return new RegExp(`(?<![a-zA-Z0-9_-])${escapeRegex(cls)}(?![a-zA-Z0-9_-])`).test(htmlText);
+}
+
+/**
+ * Ratchet allowlist for `/api/` route+method pairs not yet described in
+ * `openapi/openapi.yaml`. Currently EMPTY — every `/api/` route is documented.
+ */
+const LEGACY_UNDOCUMENTED_API_ROUTES = new Set([]);
+
+describe('Design, Contract & Security Guardrails', () => {
+  it('auto-discovers and syntax-checks every HTML inline script, shared JS file, and service worker', () => {
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const scripts = content.match(/<script(?![^>]*src=)[^>]*>([\s\S]*?)<\/script>/gi) || [];
+      scripts.forEach((tag, idx) => {
+        const code = tag.replace(/<script[^>]*>/i, '').replace(/<\/script>/i, '');
+        assert.doesNotThrow(
+          () => new Function(code),
+          `Syntax error in public/${file} inline script #${idx}`,
+        );
+      });
+    }
+
+    for (const relPath of [...sharedJsFiles, 'public/sw.js']) {
+      const fullPath = path.join(rootDir, relPath);
+      if (!fs.existsSync(fullPath)) continue;
+      const code = fs.readFileSync(fullPath, 'utf8');
+      assert.doesNotThrow(
+        () => new Function(code),
+        `Syntax error in ${relPath}`,
+      );
+    }
+  });
+
+  it('requires every authenticated HTML page to load the shared shell and contain zero hardcoded app keys (Contract §12.3.1)', () => {
+    for (const file of authenticatedHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(content.includes('/shared/ui.css'), `${file} must include /shared/ui.css`);
+      assert.ok(content.includes('/shared/person-utils.js'), `${file} must include /shared/person-utils.js`);
+      assert.ok(content.includes('/shared/auth.js'), `${file} must include /shared/auth.js`);
+      assert.ok(!content.includes('DEFAULT_TROOP_APP_KEY'), `${file} must not hardcode DEFAULT_TROOP_APP_KEY`);
+    }
+  });
+
+  it('prevents unscoped bare header { CSS rules that bleed into #troopGlobalAuthBar (Contract §12.3.3)', () => {
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const styleBlocks = [...content.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]).join('\n');
+      for (const line of styleBlocks.split('\n')) {
+        assert.ok(
+          !/^header\s*\{/.test(line.trim()),
+          `${file} contains bare "header {" rule — use "header:not(.troop-auth-bar) {" or a class`,
+        );
+      }
+    }
+  });
+
+  it('enforces exact-token Style-Guide-First parity for .troop-btn-* and .troop-card-* classes (Contract §12.1.4)', () => {
+    for (const file of authenticatedHtmlFiles) {
+      if (file === 'style-guide.html') continue;
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const classes = new Set(content.match(/\btroop-(?:btn|card)-[a-z0-9-]+\b/g) || []);
+      for (const cls of classes) {
+        assert.ok(
+          hasExactCssClass(uiCss, cls),
+          `${file} uses .${cls} which is not defined in public/shared/ui.css`,
+        );
+        assert.ok(
+          hasExactClassToken(styleGuideHtml, cls),
+          `${file} uses .${cls} which is not showcased as an exact class in public/style-guide.html`,
+        );
+      }
+    }
+
+    // Core shared layout primitives showcased in the Style Guide
+    for (const cls of [
+      'troop-nav-drawer-sheet',
+      'troop-page-hero',
+      'troop-person-pop-head',
+      'troop-loading-title',
+      'troop-btn-sm',
+      'troop-btn-xs',
+      'troop-mine-badge-muted',
+    ]) {
+      assert.ok(hasExactCssClass(uiCss, cls), `public/shared/ui.css must define .${cls}`);
+      assert.ok(hasExactClassToken(styleGuideHtml, cls), `public/style-guide.html must showcase ${cls}`);
+    }
+  });
+
+  it('forbids hover-blocking inline color/background styles on buttons and keeps retired pages removed (Contract §12.1.4)', () => {
+    assert.ok(!fs.existsSync(path.join(publicDir, 'manager.html')), 'public/manager.html must stay removed');
+    assert.ok(!fs.existsSync(path.join(publicDir, 'wireframe.html')), 'public/wireframe.html must stay removed');
+
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(!content.includes('Member Home'), `${file} must say "Home" instead of "Member Home"`);
+
+      const tags = content.match(/<(?:button|a)\b[^>]*\bclass\s*=\s*"[^"]*\b(?:troop-btn|btn)\b[^"]*"[^>]*>/gi) || [];
+      for (const tag of tags) {
+        const styleMatch = tag.match(/\bstyle\s*=\s*"([^"]*)"/i);
+        if (styleMatch) {
+          assert.ok(
+            !/(?:^|;)\s*(?:background|background-color|color|border-color)\s*:/i.test(styleMatch[1]),
+            `${file} has inline color/background style on a button (blocks :hover): ${tag}`,
+          );
+        }
+      }
+    }
+  });
+
+  it('blocks retired coordinator-password auth references and real member PII across runtime files', () => {
+    const runtimeFiles = [
+      'server.js',
+      'secrets-vault.js',
+      'notifications.js',
+      'storage.js',
+      'excel-export.js',
+      'README.md',
+      '.env.example',
+      'openapi/openapi.yaml',
+      ...allHtmlFiles.map((f) => path.join('public', f)),
+      ...sharedJsFiles,
+    ];
+    const retiredRe = new RegExp('COORDINATOR_' + 'PASSWORD|coordinatorLock' + 'Overlay|coordinator-' + 'login|/api/auth/' + 'refresh');
+    const yahooDomain = ['@yahoo', '.com'].join('');
+    const gmailDomain = ['@gmail', '.com'].join('');
+    const forbiddenBsaIds = [['14171', '3280'].join(''), ['14155', '3648'].join('')];
+    const allowedGmailAddresses = new Set([`troopdata${gmailDomain}`, `smtp${gmailDomain.slice(1)}`]);
+
+    for (const rel of runtimeFiles) {
+      const text = fs.readFileSync(path.join(rootDir, rel), 'utf8');
+      assert.ok(!retiredRe.test(text), `${rel} must not contain retired coordinator password/refresh references`);
+      assert.ok(!text.toLowerCase().includes(yahooDomain), `${rel} must not contain personal Yahoo email PII`);
+      for (const bsaId of forbiddenBsaIds) {
+        assert.ok(!text.includes(bsaId), `${rel} must not contain real BSA IDs`);
+      }
+      const gmailMatches = text.match(new RegExp(`[a-zA-Z0-9._%+-]+${gmailDomain.replace('.', '\\.')}`, 'gi')) || [];
+      for (const addr of gmailMatches) {
+        assert.ok(
+          allowedGmailAddresses.has(addr.toLowerCase()),
+          `${rel} contains unexpected Gmail address ${addr}; use @example.com or troopdata`,
+        );
+      }
+    }
+  });
+
+  it('enforces canonical server-computed isCarpoolCandidate filtering on event list pages (Contract §12.2.1)', () => {
+    for (const file of ['events.html', 'admin.html']) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(
+        content.includes('isCarpoolCandidate'),
+        `${file} must filter carpool events using server-computed isCarpoolCandidate`,
+      );
+    }
+  });
+
+  it('preserves required setup/configuration docs and Starlight anchors (Contract §6.5)', () => {
+    const requiredDocs = [
+      'docs-site/src/content/docs/setup/first-run.md',
+      'docs-site/src/content/docs/setup/email.md',
+      'docs-site/src/content/docs/setup/storage.md',
+      'docs-site/src/content/docs/configuration/env-vs-settings.md',
+      'docs/EMAIL_SETUP.md',
+      'docs/STORAGE_SETUP.md',
+      'docs/ENV_AND_SETTINGS.md',
+    ];
+    for (const rel of requiredDocs) {
+      assert.ok(fs.existsSync(path.join(rootDir, rel)), `Required doc file missing: ${rel}`);
+    }
+
+    const envDoc = fs.readFileSync(
+      path.join(rootDir, 'docs-site/src/content/docs/configuration/env-vs-settings.md'),
+      'utf8',
+    );
+    assert.match(envDoc, /^###\s+APP_SECRETS_MASTER_KEY\s*$/m, 'Anchor #app_secrets_master_key heading must stay intact');
+    assert.match(envDoc, /^###\s+Owner Email\s*$/m, 'Anchor #owner-email heading must stay intact');
+  });
+
+  it('enforces PWA assets on HTML pages and rejects legacy targetMemberName in client forms', () => {
+    for (const file of allHtmlFiles) {
+      if (file === 'unsubscribe.html') continue;
+      const html = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      assert.ok(html.includes('/favicon.svg'), `${file} must include /favicon.svg`);
+      assert.ok(html.includes('/icons/apple-touch-icon.png'), `${file} must include /icons/apple-touch-icon.png`);
+      assert.ok(html.includes('/manifest.webmanifest'), `${file} must include /manifest.webmanifest`);
+    }
+    for (const page of ['seatbelt-law.html', 'index.html', 'carpool.html', 'driver.html']) {
+      const html = fs.readFileSync(path.join(publicDir, page), 'utf8');
+      assert.ok(!html.includes('targetMemberName'), `${page} must not use legacy targetMemberName payloads`);
+    }
+    const dockerfile = fs.readFileSync(path.join(rootDir, 'Dockerfile'), 'utf8');
+    assert.ok(dockerfile.includes('ENV NODE_ENV=production') && dockerfile.includes('EXPOSE 8080'));
+    assert.ok(fs.existsSync(path.join(rootDir, '.dockerignore')));
+  });
+
+  it('keeps faq.html Markdown renderer producing continuous ordered lists', () => {
+    const faqHtml = fs.readFileSync(path.join(publicDir, 'faq.html'), 'utf8');
+    const mdMatch = faqHtml.match(/function formatInlineMarkdown[\s\S]*?function renderFaqMarkdown[\s\S]*?\n\s{6}\}/);
+    assert.ok(mdMatch, 'renderFaqMarkdown helper must be extractable from public/faq.html');
+    const buildMdRenderer = new Function('esc', `${mdMatch[0]}; return renderFaqMarkdown;`);
+    const renderMd = buildMdRenderer((s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+    assert.equal(renderMd('1. First\n\n2. Second\n\n3. Third'), '<ol><li>First</li><li>Second</li><li>Third</li></ol>');
+    assert.equal(renderMd('3. Third\n\n4. Fourth'), '<ol start="3"><li>Third</li><li>Fourth</li></ol>');
+  });
+
+  it('prevents new undocumented /api/ routes from drifting past openapi/openapi.yaml (Contract §6.2 & §6.4)', () => {
+    const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
+    const openapiSrc = fs.readFileSync(path.join(rootDir, 'openapi/openapi.yaml'), 'utf8');
+
+    const openapiPaths = new Set(
+      [...openapiSrc.matchAll(/^  (\/[^\s:]+):/gm)].map((m) => m[1].replace(/\{([^}]+)\}/g, ':$1')),
+    );
+
+    const serverApiRoutes = new Set();
+    for (const m of serverSrc.matchAll(/^\s*app\.(get|post|put|patch|delete)\(\s*(['"`][^'"`]+['"`]|\[[^\]]+\])/gm)) {
+      const method = m[1].toUpperCase();
+      const raw = m[2].replace(/['"`[\]]/g, '');
+      for (const p of raw.split(',').map((s) => s.trim())) {
+        if (p.startsWith('/api/')) serverApiRoutes.add(`${method} ${p}`);
+      }
+    }
+
+    const newlyUndocumented = [];
+    for (const route of serverApiRoutes) {
+      const routePath = route.split(' ')[1];
+      if (!openapiPaths.has(routePath) && !LEGACY_UNDOCUMENTED_API_ROUTES.has(route)) {
+        newlyUndocumented.push(route);
+      }
+    }
+    assert.deepEqual(
+      newlyUndocumented,
+      [],
+      `New /api/ routes must be added to openapi/openapi.yaml: ${newlyUndocumented.join(', ')}`,
+    );
+
+    // Ensure the allowlist itself doesn't accumulate stale entries once routes are documented or deleted
+    const staleAllowlist = [...LEGACY_UNDOCUMENTED_API_ROUTES].filter((route) => {
+      const routePath = route.split(' ')[1];
+      return !serverApiRoutes.has(route) || openapiPaths.has(routePath);
+    });
+    assert.deepEqual(
+      staleAllowlist,
+      [],
+      `Remove documented/deleted routes from LEGACY_UNDOCUMENTED_API_ROUTES: ${staleAllowlist.join(', ')}`,
+    );
+  });
+});

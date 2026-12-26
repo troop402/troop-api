@@ -1,0 +1,3025 @@
+import './helpers/isolate-env.js';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { after, before, describe, it } from 'node:test';
+import { app, createSignedToken } from '../server.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & Dual-Mode Carpool', () => {
+  it('computes white-label getAppBranding() and serves dynamic /manifest.webmanifest without hardcoded 402', async () => {
+    const {
+      app,
+      storage,
+      getAppBranding,
+      saveAppSettings,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+
+    assert.deepEqual(getAppBranding({}), {
+      organizationName: '',
+      appName: '',
+      displayName: 'Troop Data',
+      shortName: 'Troop Data',
+      publicBaseUrl: '',
+    });
+    assert.equal(getAppBranding({ organizationName: 'Troop 123' }).displayName, 'Troop 123 Data');
+    assert.equal(getAppBranding({ organizationName: 'Troop 123', appName: 'Custom Carpool' }).displayName, 'Custom Carpool');
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const memJson = new Map();
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      storage.readJson = async (p) => (memJson.has(p) ? JSON.parse(JSON.stringify(memJson.get(p))) : null);
+      storage.writeJson = async (p, obj) => { memJson.set(p, JSON.parse(JSON.stringify(obj))); };
+
+      resetAppSettingsCache();
+      let res = await fetch(`${baseUrl}/manifest.webmanifest`);
+      assert.equal(res.status, 200);
+      let mf = await res.json();
+      assert.equal(mf.name, 'Troop Data');
+
+      await saveAppSettings({ organizationName: 'Troop 777' }, { actor: { userId: 'test' } });
+      res = await fetch(`${baseUrl}/manifest.webmanifest`);
+      mf = await res.json();
+      assert.equal(mf.name, 'Troop 777 Data');
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('evaluates event-end-date compliance, >72h Part C medical requirement, annual deadline, and adult SYT/AB-506/Live Scan', async () => {
+    const { evaluateMemberCompliance } = await import('../server.js');
+    const nowDate = new Date('2026-06-01T12:00:00Z');
+    const eventEndBeforeExp = new Date('2026-06-20T12:00:00Z');
+    const eventEndAfterExp = new Date('2026-07-05T12:00:00Z');
+
+    // Med Part A completed 2025-06-10 expires 2026-06-30 (valid on June 20, expired on July 5!)
+    const scoutMember = {
+      isAdult: false,
+      name: 'Scout, Alex',
+      bsaRegistrationEnds: '12/31/2026',
+      medicalPartA: '06/10/2025',
+      medicalPartB: '06/10/2025',
+      medicalPartC: '',
+      swimLevel: 'Swimmer',
+      swimDate: '05/01/2026',
+      cellPhone: '925-555-0100',
+      email: 'alex@example.com',
+    };
+    const okShortTrip = evaluateMemberCompliance(scoutMember, {
+      nowDate,
+      targetDate: eventEndBeforeExp,
+      eventDurationHours: 48,
+    });
+    assert.equal(okShortTrip.medical.partA.status, 'expiring_soon');
+    assert.equal(okShortTrip.medical.partCRequired, false);
+    assert.equal(okShortTrip.warnings.length, 0);
+
+    const failsBeforeEndTrip = evaluateMemberCompliance(scoutMember, {
+      nowDate,
+      targetDate: eventEndAfterExp,
+      eventDurationHours: 96, // >72h triggers Part C requirement
+      annualMedFormDeadline: '07-05', // 2026-06-30 expiry is <= 2026-07-05 deadline & within 45d
+    });
+    assert.equal(failsBeforeEndTrip.medical.partA.expiresBeforeTarget, true);
+    assert.equal(failsBeforeEndTrip.medical.partA.status, 'expired');
+    assert.equal(failsBeforeEndTrip.medical.partCRequired, true);
+    assert.equal(failsBeforeEndTrip.medical.annualMedDeadlineDue, true);
+    assert.ok(failsBeforeEndTrip.warnings.some((w) => w.includes('before event ends')));
+    assert.ok(failsBeforeEndTrip.warnings.some((w) => w.includes('Part C')));
+
+    const adultMissingLiveScan = evaluateMemberCompliance(
+      { isAdult: true, name: 'Parent, Pat', sytStatus: 'Current', bsaRegistrationEnds: '12/31/2026', cellPhone: '925-555-0101', email: 'pat@example.com' },
+      {
+        nowDate,
+        targetDate: eventEndBeforeExp,
+        adultTrainingInfo: {
+          hasAb506: true,
+          ab506Completed: '01/15/2026',
+          hasLiveScan: false,
+          courses: [{ training: 'SYT Youth Protection', completed: '02/01/2026', expires: '02/28/2028' }],
+        },
+      },
+    );
+    assert.equal(adultMissingLiveScan.training.syt.status, 'current');
+    assert.equal(adultMissingLiveScan.training.ab506.status, 'current');
+    assert.equal(adultMissingLiveScan.training.liveScan.status, 'missing');
+    assert.ok(adultMissingLiveScan.warnings.some((w) => /live\s*scan/i.test(w)));
+  });
+
+  it('serves /api/home (sticky compliance vs dismissable Venmo opt-in), /api/me/profile gates, FAQs, pin, logistics & reminder dry-run', async () => {
+    const {
+      app,
+      storage,
+      cache,
+      notifier,
+      createSignedToken,
+      resetAppSettingsCache,
+      normalizeEventLogistics,
+      DEFAULT_FAQS,
+    } = await import('../server.js');
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origSaveEventState = storage.saveEventState;
+    const origGetEventState = storage.getEventState;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origGetCache = storage.getCache;
+    const origListEventIds = storage.listEventStateIds;
+    const origSendEmail = notifier.sendEmail;
+    const origEnvOwner = process.env.OWNER_EMAIL;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+
+    const memJson = new Map();
+    const auditEntries = [];
+    const capturedEmails = [];
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      storage.readJson = async (p) => (memJson.has(p) ? JSON.parse(JSON.stringify(memJson.get(p))) : null);
+      storage.writeJson = async (p, obj) => { memJson.set(p, JSON.parse(JSON.stringify(obj))); };
+      storage.getEventState = async (evId) => memJson.get(`events/event-${evId}-state.json`) || { eventId: String(evId), drivers: {}, updatedAt: null };
+      storage.saveEventState = async (evId, st) => { memJson.set(`events/event-${evId}-state.json`, JSON.parse(JSON.stringify({ ...st, eventId: String(evId) }))); };
+      storage.appendAuditEntry = async (p, entry) => { auditEntries.push({ p, entry }); };
+      storage.getCache = async () => null;
+      storage.listEventStateIds = async () => new Set(['2050']);
+      notifier.sendEmail = async (opts) => {
+        capturedEmails.push(opts);
+        return { delivered: false, provider: 'test-stub', recipients: opts?.to || [] };
+      };
+      process.env.OWNER_EMAIL = 'owner-check@example.com';
+      memJson.set('config/app-settings.json', { coordinatorNotifyEmails: 'coord-check@example.com', notifyOwnerOnAdminEmails: false });
+      resetAppSettingsCache();
+
+      cache.rosterTimestamp = Date.now();
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map([
+        ['driver, dan', { name: 'Driver, Dan', hasAb506: true, ab506Completed: '01/10/2026', hasLiveScan: true, liveScanCompleted: '01/10/2026', courses: [] }],
+        ['parent, pat', { name: 'Parent, Pat', hasAb506: true, ab506Completed: '01/10/2026', hasLiveScan: true, liveScanCompleted: '01/10/2026', courses: [] }],
+      ]);
+      cache.eventsTimestamp = Date.now();
+      cache.events = [
+        { id: '2050', title: 'Spring Coastal Campout', start: '2099-05-01 08:00 AM', end: '2099-05-03 12:00 PM', location: 'Point Reyes', isCarpoolCandidate: true },
+      ];
+      const patRec = {
+        userId: 'pparent',
+        name: 'Parent, Pat',
+        displayName: 'Pat Parent',
+        isAdult: true,
+        email: 'pat@example.com',
+        cellPhone: '925-555-1111',
+        medicalPartA: '', // missing med form -> sticky tier 1
+        bsaRegistrationEnds: '12/31/2027',
+        sytStatus: 'Current',
+      };
+      const samRec = {
+        userId: 'sparent',
+        name: 'Parent, Sam',
+        displayName: 'Sam Parent',
+        isAdult: false,
+        patrol: 'Eagles',
+        email: 'sam@example.com',
+        cellPhone: '',
+        medicalPartA: '05/01/2025',
+        medicalPartB: '05/01/2025',
+        bsaRegistrationEnds: '12/31/2027',
+      };
+      const danRec = {
+        userId: 'ddriver',
+        name: 'Driver, Dan',
+        displayName: 'Dan Driver',
+        isAdult: true,
+        email: 'dan@example.com',
+        cellPhone: '925-555-2222',
+        medicalPartA: '05/01/2026',
+        medicalPartB: '05/01/2026',
+        bsaRegistrationEnds: '12/31/2027',
+        sytStatus: 'Current',
+      };
+      const noVenmoRec = {
+        userId: 'nvenmo',
+        name: 'Driver, NoVenmo',
+        displayName: 'NoVenmo Driver',
+        isAdult: true,
+        email: 'novenmo@example.com',
+        cellPhone: '925-555-3333',
+        medicalPartA: '05/01/2026',
+        medicalPartB: '05/01/2026',
+        bsaRegistrationEnds: '12/31/2027',
+        sytStatus: 'Current',
+      };
+      const members = [patRec, samRec, danRec, noVenmoRec];
+      const membersByName = new Map();
+      members.forEach((m) => {
+        membersByName.set(m.name.toLowerCase(), m);
+        membersByName.set(m.displayName.toLowerCase(), m);
+      });
+      cache.rosterSummary = {
+        members,
+        adults: members.filter((m) => m.isAdult),
+        scouts: members.filter((m) => !m.isAdult),
+        membersByName,
+        crossRef: {
+          adultToScouts: new Map([['parent, pat', [{ name: 'Parent, Sam', displayName: 'Sam Parent' }]]]),
+          scoutToParents: new Map([['parent, sam', [{ name: 'Parent, Pat', displayName: 'Pat Parent' }]]]),
+        },
+      };
+
+      // Seed carpool state cache so Sam Parent rides TO with Dan Driver (Venmo) and FROM with NoVenmo Driver
+      cache.carpoolByEventId.set('2050', {
+        timestamp: Date.now(),
+        data: {
+          meta: { id: '2050', title: 'Spring Coastal Campout', start: '2099-05-01 08:00 AM', end: '2099-05-03 12:00 PM' },
+          drivers: [
+            {
+              name: 'Driver, Dan',
+              displayName: 'Dan Driver',
+              attending: 'Y',
+              seats: 4,
+              claimedScouts: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+              claimedScoutsTo: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+              claimedScoutsFrom: [],
+            },
+            {
+              name: 'Driver, NoVenmo',
+              displayName: 'NoVenmo Driver',
+              attending: 'Y',
+              seats: 3,
+              claimedScouts: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+              claimedScoutsTo: [],
+              claimedScoutsFrom: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+            },
+          ],
+          scouts: [
+            { name: 'Parent, Sam', displayName: 'Sam Parent', assignedDriver: 'Driver, Dan', rideDirection: 'TO', parents: [{ name: 'Parent, Pat', email: 'pat@example.com' }] },
+          ],
+          adults: [],
+          stats: { totalSeatsOffered: 6, totalAttendingScouts: 1, seatBalance: 5, unassignedScoutsCount: 0 },
+        },
+      });
+
+      const parentCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pparent',
+        name: 'Parent, Pat',
+        isAdult: true,
+        relatedScouts: [{ name: 'Parent, Sam', displayName: 'Sam Parent' }],
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const driverCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'ddriver',
+        name: 'Driver, Dan',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const scoutCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'sparent',
+        name: 'Parent, Sam',
+        isAdult: false,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coordinator, One',
+        isAdult: true,
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      // 1. Venmo opt-in checkbox gate + Scout 403 + Email 400 + Email change request
+      let profRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ venmoShareConsent: false, venmoHandle: '@DanShouldBeCleared' }),
+      });
+      assert.equal(profRes.status, 200);
+      let profJson = await profRes.json();
+      assert.equal(profJson.profile.venmoHandle, '', 'Venmo handle must stay hidden/cleared unless consent checkbox checked');
+
+      profRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ venmoShareConsent: true, venmoHandle: '@Dan-Driver' }),
+      });
+      assert.equal(profRes.status, 200);
+      profJson = await profRes.json();
+      assert.equal(profJson.profile.venmoHandle, '@Dan-Driver');
+
+      const scoutTwhRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: scoutCookie },
+        body: JSON.stringify({ twhUpdates: { cellPhone: '925-555-9999' } }),
+      });
+      assert.equal(scoutTwhRes.status, 403, 'Scouts must be blocked from writing TWH contact info');
+
+      const parentEmailRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ twhUpdates: { email: 'new@example.com' } }),
+      });
+      assert.equal(parentEmailRes.status, 400, 'Direct email edits must be blocked');
+
+      const emailReqRes = await fetch(`${baseUrl}/api/me/email-change-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ requestedEmail: 'newpat@example.com', reason: 'Switched ISP' }),
+      });
+      assert.equal(emailReqRes.status, 200);
+      assert.ok(auditEntries.some((x) => x.entry.entryType === 'email_change_request'));
+      assert.equal(capturedEmails.length, 1);
+      assert.ok(capturedEmails[0].to.includes('coord-check@example.com'), 'Coordinator email must receive email-change request');
+      assert.ok(!capturedEmails[0].to.includes('owner-check@example.com'), 'OWNER_EMAIL must not be copied unless notifyOwnerOnAdminEmails is enabled');
+
+      memJson.set('config/app-settings.json', { coordinatorNotifyEmails: 'coord-check@example.com', notifyOwnerOnAdminEmails: true });
+      resetAppSettingsCache();
+      const emailReqWithOwnerRes = await fetch(`${baseUrl}/api/me/email-change-request`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ requestedEmail: 'newpat2@example.com', reason: 'Second test' }),
+      });
+      assert.equal(emailReqWithOwnerRes.status, 200);
+      assert.equal(capturedEmails.length, 2);
+      assert.ok(capturedEmails[1].to.includes('owner-check@example.com'), 'OWNER_EMAIL must be copied when notifyOwnerOnAdminEmails is enabled');
+      memJson.set('config/app-settings.json', { coordinatorNotifyEmails: 'coord-check@example.com', notifyOwnerOnAdminEmails: false });
+      resetAppSettingsCache();
+
+      // Booster toggle for scout (ID-only; legacy targetMemberName rejected with 400)
+      const legacyBoosterRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ targetMemberName: 'Parent, Sam', boosterStatus: 'needs_booster' }),
+      });
+      assert.equal(legacyBoosterRes.status, 400, 'Legacy targetMemberName-only requests must return 400');
+
+      const boosterRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ targetMemberId: 'user:sparent', boosterStatus: 'needs_booster' }),
+      });
+      assert.equal(boosterRes.status, 200);
+      assert.equal((await boosterRes.json()).profile.boosterStatus, 'needs_booster');
+
+      // 2. Member Home /api/home shows Tier 1 sticky compliance + Tier 2 immediate Venmo prompt
+      const homeRes = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } });
+      assert.equal(homeRes.status, 200);
+      const homeJson = await homeRes.json();
+      assert.ok(homeJson.notifications.some((n) => n.tier === 1 && !n.dismissable), 'Tier 1 sticky compliance alert expected');
+      const announceNotif = homeJson.notifications.find((n) => n.id === 'announce:ca-ab-435');
+      assert.ok(announceNotif && announceNotif.severity === 'announcement' && !announceNotif.dismissable && announceNotif.actionHref === '/seatbelt-law.html', 'Home notifications must include non-dismissable CA AB 435 announcement');
+      const venmoNotif = homeJson.notifications.find((n) => String(n.id || '').startsWith('venmo:2050:') && n.dismissable);
+      assert.ok(venmoNotif, 'Dismissable Venmo gas prompt should appear immediately for opted-in driver');
+      assert.ok(!venmoNotif.title.includes(' on ') && venmoNotif.title.includes('Spring Coastal Campout'), 'Notification title must omit "on" before event name');
+      assert.ok(!venmoNotif.detail.includes('optional') && venmoNotif.detail.includes('gas share'), 'Notification detail must omit "optional" before gas share');
+      assert.equal(venmoNotif.driverPhone, '(925) 555-2222');
+      assert.ok(venmoNotif.venmoUrl.includes('https://venmo.com/u/Dan-Driver'));
+
+      const rideNotif = homeJson.notifications.find((n) => String(n.id || '').startsWith('ride:2050:') && n.dismissable);
+      assert.ok(rideNotif && rideNotif.type === 'ride', 'Dismissable ride alert expected even when driver has no Venmo');
+      assert.equal(rideNotif.driverPhone, '(925) 555-3333');
+      assert.equal(rideNotif.venmoHandle, '');
+      assert.equal(rideNotif.venmoUrl, '');
+      assert.ok(!rideNotif.title.includes(' on ') && rideNotif.title.includes('Spring Coastal Campout'));
+
+      // 3. Reject dismissing sticky notification or announcement; allow dismissing venmo/ride notifications + record audit log
+      const denyDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: 'compliance:adult:med' }),
+      });
+      assert.equal(denyDismiss.status, 400);
+
+      const denyAnnounceDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: 'announce:ca-ab-435' }),
+      });
+      assert.equal(denyAnnounceDismiss.status, 400);
+
+      const okDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: venmoNotif.id, summary: venmoNotif.title }),
+      });
+      assert.equal(okDismiss.status, 200);
+      assert.ok(auditEntries.some((x) => x.entry.entryType === 'notification_dismiss' && x.entry.notificationKey === venmoNotif.id));
+
+      const okRideDismiss = await fetch(`${baseUrl}/api/notifications/dismiss`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ key: rideNotif.id, summary: rideNotif.title }),
+      });
+      assert.equal(okRideDismiss.status, 200);
+      assert.ok(auditEntries.some((x) => x.entry.entryType === 'notification_dismiss' && x.entry.notificationKey === rideNotif.id));
+
+      const homeAfterDismiss = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.ok(!homeAfterDismiss.notifications.some((n) => n.id === venmoNotif.id), 'Dismissed Venmo notification must not reappear');
+      assert.ok(!homeAfterDismiss.notifications.some((n) => n.id === rideNotif.id), 'Dismissed non-Venmo ride notification must not reappear');
+
+      // 4. FAQs, Event Pinning, Logistics & Reminder Dry Run
+      assert.ok(!DEFAULT_FAQS.some((f) => f.slug.includes('ca-ab-435')), 'CA AB 435 item must be removed from default FAQs');
+      const faqUpsert = await fetch(`${baseUrl}/api/faqs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ action: 'upsert', faq: { title: 'Packing Rain Gear', slug: 'rain-gear', category: 'Gear', body: 'Bring a shell.', pinnedToHome: true } }),
+      });
+      assert.equal(faqUpsert.status, 200);
+      const faqsList = await (await fetch(`${baseUrl}/api/faqs`, { headers: { Cookie: scoutCookie } })).json();
+      assert.ok(faqsList.faqs.some((f) => f.slug === 'rain-gear'));
+
+      const pinRes = await fetch(`${baseUrl}/api/events/2050/pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ pinned: true, title: 'Spring Coastal Campout' }),
+      });
+      assert.equal(pinRes.status, 200);
+      assert.equal((await pinRes.json()).pinnedEvents.length, 1);
+
+      const logNorm = normalizeEventLogistics({ expectedMiles: 100, gearRequirements: ['Tents', 'Patrol Boxes'], minExtraSeats: 2 }, 0.35);
+      assert.equal(logNorm.computedGasCost, 35);
+      const logSaveRes = await fetch(`${baseUrl}/api/events/2050/logistics`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ expectedMiles: 100, gearRequirements: ['Tents', 'Patrol Boxes'], gearNotes: 'Bring bungees', driverDeadline: '2099-04-20', minExtraSeats: 2 }),
+      });
+      assert.equal(logSaveRes.status, 200);
+      assert.equal((await logSaveRes.json()).logistics.computedGasCost, 35);
+
+      const remPrevRes = await fetch(`${baseUrl}/api/reminders/preview`, { headers: { Cookie: coordCookie } });
+      assert.equal(remPrevRes.status, 200);
+      const remPrevJson = await remPrevRes.json();
+      assert.ok(Array.isArray(remPrevJson.dueReminders));
+      const remSendDry = await fetch(`${baseUrl}/api/reminders/send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ dryRun: true }),
+      });
+      assert.equal(remSendDry.status, 200);
+
+      // 4b. POST /api/events/:id/family-attendance enforces ID-only updates, valid Y/N/? values, and household authorization
+      const legacyFamAttRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ updates: [{ memberName: 'Parent, Pat', attending: 'Y' }] }),
+      });
+      assert.equal(legacyFamAttRes.status, 400, 'Legacy memberName-only updates must return 400');
+
+      const badAttRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ updates: [{ memberId: 'user:pparent', attending: 'MAYBE' }] }),
+      });
+      assert.equal(badAttRes.status, 400);
+
+      const nonFamRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ updates: [{ memberId: 'adult:9999', attending: 'Y' }] }),
+      });
+      assert.equal(nonFamRes.status, 403, 'Parents cannot update attendance for members outside their household');
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.saveEventState = origSaveEventState;
+      storage.getEventState = origGetEventState;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.getCache = origGetCache;
+      storage.listEventStateIds = origListEventIds;
+      notifier.sendEmail = origSendEmail;
+      if (origEnvOwner === undefined) delete process.env.OWNER_EMAIL;
+      else process.env.OWNER_EMAIL = origEnvOwner;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      cache.carpoolByEventId.clear();
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('parses SYT completion/expiry columns from roster CSV, gates /seatbelt-law.html, and validates FAQ/Home/Admin/OTP refinements', async () => {
+    const {
+      app,
+      computeRosterSummary,
+      evaluateMemberCompliance,
+      createSignedToken,
+      parseFormListMemberLinks,
+      sanitizeCarpoolForViewer,
+      resolveAuthorizedFamilyMembers,
+      parseTwhEventFormParticipationMap,
+      applyFamilyAttendanceToEasyFormHtml,
+    } = await import('../server.js');
+    const { createNotifier } = await import('../notifications.js');
+
+    // Full family household resolution + single-POST EasyForm participation updates (Y / N / ?)
+    const famRoster = {
+      membersByName: new Map([
+        ['simone, jason', { name: 'Simone, Jason', displayName: 'Jason Simone', isAdult: true }],
+        ['simone, morgan', { name: 'Simone, Morgan', displayName: 'Morgan Simone', isAdult: true }],
+        ['simone, riley', { name: 'Simone, Riley', displayName: 'Riley Simone', isAdult: false }],
+      ]),
+      crossRef: {
+        adultToScouts: new Map([
+          ['simone jason', [{ name: 'Simone, Riley' }]],
+          ['jason simone', [{ name: 'Simone, Riley' }]],
+        ]),
+        scoutToParents: new Map([
+          ['simone riley', [{ name: 'Simone, Jason' }, { name: 'Simone, Morgan' }]],
+          ['riley simone', [{ name: 'Simone, Jason' }, { name: 'Simone, Morgan' }]],
+        ]),
+      },
+    };
+    const adultHousehold = resolveAuthorizedFamilyMembers({ name: 'Simone, Jason', isAdult: true }, famRoster);
+    assert.deepEqual(adultHousehold.map((m) => [m.name, m.role]), [
+      ['Simone, Jason', 'You'],
+      ['Simone, Morgan', 'Parent'],
+      ['Simone, Riley', 'Scout'],
+    ]);
+    const scoutHousehold = resolveAuthorizedFamilyMembers({ name: 'Simone, Riley', isAdult: false }, famRoster);
+    assert.deepEqual(scoutHousehold.map((m) => [m.name, m.role]), [['Simone, Riley', 'You']]);
+
+    const sampleSignupFormHtml = `
+      <form id="easyform" action="/FormDetail.aspx?Menu_Item_ID=45926&Form_ID=3707&ID=1793">
+        <table>
+          <tr>
+            <td><span>Name</span><div>Simone, Jason</div></td>
+            <td>
+              <input type="hidden" name="LINKCB18771ROW270" value="591">
+              <input type="hidden" name="OLDCB18771ROW270DATA73080" value="Y">
+              <input type="radio" name="CB18771ROW270DATA73080" value="Y" checked="checked">
+              <input type="radio" name="CB18771ROW270DATA73080" value="N">
+              <input type="radio" name="CB18771ROW270DATA73080" value="?">
+            </td>
+          </tr>
+          <tr>
+            <td><span>Name</span><div>Simone, Morgan</div></td>
+            <td>
+              <input type="hidden" name="LINKCB18771ROW269" value="590">
+              <input type="hidden" name="OLDCB18771ROW269DATA73080" value="?">
+              <input type="radio" name="CB18771ROW269DATA73080" value="Y">
+              <input type="radio" name="CB18771ROW269DATA73080" value="N">
+              <input type="radio" name="CB18771ROW269DATA73080" value="?" checked="checked">
+            </td>
+          </tr>
+          <tr>
+            <td><span>Name</span><div>Simone, Riley</div></td>
+            <td>
+              <input type="hidden" name="LINKCB18771ROW104" value="589">
+              <input type="hidden" name="OLDCB18771ROW104DATA73080" value="Y">
+              <input type="radio" name="CB18771ROW104DATA73080" value="Y" checked="checked">
+              <input type="radio" name="CB18771ROW104DATA73080" value="N">
+              <input type="radio" name="CB18771ROW104DATA73080" value="?">
+            </td>
+          </tr>
+          <tr>
+            <td><span>Name</span><div>Unrelated, Alex</div></td>
+            <td>
+              <input type="hidden" name="LINKCB18771ROW999" value="777">
+              <input type="hidden" name="OLDCB18771ROW999DATA73080" value="Y">
+              <input type="radio" name="CB18771ROW999DATA73080" value="Y" checked="checked">
+              <input type="radio" name="CB18771ROW999DATA73080" value="N">
+            </td>
+          </tr>
+        </table>
+        <input type="button" id="BUTTON36" name="save exit" value="Save & Exit">
+      </form>
+    `;
+    const partMap = parseTwhEventFormParticipationMap(sampleSignupFormHtml);
+    assert.equal(partMap.get('simone jason'), 'Y');
+    assert.equal(partMap.get('simone morgan'), '?');
+    assert.equal(partMap.get('simone riley'), 'Y');
+
+    const preparedFamPost = applyFamilyAttendanceToEasyFormHtml(sampleSignupFormHtml, [
+      { memberName: 'Simone, Jason', attending: 'N' },
+      { twhMemberId: 'adult:590', memberName: 'Simone, M. (nickname variance)', attending: 'Y' },
+      { memberId: 'scout:589', memberName: 'Simone, Riley', attending: '?' },
+    ]);
+    assert.equal(preparedFamPost.payload.OLDCB18771ROW270DATA73080, 'Y', 'OLDCB hidden value must stay at original TWH value');
+    assert.equal(preparedFamPost.payload.OLDCB18771ROW269DATA73080, '?', 'OLDCB hidden value must stay at original TWH value');
+    assert.equal(preparedFamPost.payload.OLDCB18771ROW104DATA73080, 'Y', 'OLDCB hidden value must stay at original TWH value');
+    assert.equal(preparedFamPost.payload.CB18771ROW270DATA73080, 'N');
+    assert.equal(preparedFamPost.payload.CB18771ROW269DATA73080, 'Y', 'ID-first match via twhMemberId adult:590 must update CB control even when display name varies');
+    assert.equal(preparedFamPost.payload.CB18771ROW104DATA73080, '?');
+    assert.equal(preparedFamPost.payload.CB18771ROW999DATA73080, 'Y', 'Unrelated members must remain untouched');
+    assert.equal(preparedFamPost.payload.Selected_Action, 'save exit');
+    assert.equal(preparedFamPost.payload.Selected_Button_ID, 'BUTTON36');
+
+    // Outbound email safety guards: EMAIL_DISABLE_OUTBOUND + test-context suppression
+    let fetchCalled = false;
+    const disabledNotifier = createNotifier(
+      { EMAIL_DISABLE_OUTBOUND: 'true', RESEND_API_KEY: 're_fake_key', NOTIFY_COORDINATOR_EMAILS: 'coord@example.com' },
+      { fetch: async () => { fetchCalled = true; return { ok: true, json: async () => ({ id: '1' }) }; } },
+    );
+    const disabledRes = await disabledNotifier.sendEmail({ to: 'coord@example.com', subject: 'Test', text: 'Body' });
+    assert.equal(disabledRes.delivered, false);
+    assert.equal(disabledRes.provider, 'in-app');
+    assert.equal(fetchCalled, false);
+
+    const testGuardNotifier = createNotifier({ RESEND_API_KEY: 're_fake_key', NOTIFY_COORDINATOR_EMAILS: 'coord@example.com' });
+    const testGuardRes = await testGuardNotifier.sendEmail({ to: 'coord@example.com', subject: 'Test', text: 'Body' });
+    assert.equal(testGuardRes.delivered, false);
+    assert.match(testGuardRes.skippedReason || '', /suppressed during automated test runs/i);
+
+    // Automatic multi-address Reply-To (Resend reply_to & SMTP replyTo), Admin Settings first + case-insensitive dedupe
+    const resendPayloads = [];
+    const resendReplyNotifier = createNotifier(
+      {
+        RESEND_API_KEY: 're_fake_key',
+        EMAIL_FROM: 'Troop Data <noreply@example.com>',
+        NOTIFY_COORDINATOR_EMAILS: 'env1@example.com, COORD1@example.com, coord2@example.com',
+      },
+      {
+        fetch: async (_url, opts) => {
+          resendPayloads.push(JSON.parse(opts.body));
+          return { ok: true, json: async () => ({ id: 'msg_reply_1' }) };
+        },
+      },
+    );
+    resendReplyNotifier.setOverrides({
+      coordinatorNotifyEmails: 'coord1@example.com, coord2@example.com',
+    });
+    const statusWithReplyTo = resendReplyNotifier.getStatus();
+    assert.deepEqual(statusWithReplyTo.replyTo, ['coord1@example.com', 'coord2@example.com', 'env1@example.com']);
+    await resendReplyNotifier.sendEmail({ to: 'parent@example.com', subject: 'OTP', text: 'Code 123456' });
+    assert.deepEqual(resendPayloads[0].reply_to, ['coord1@example.com', 'coord2@example.com', 'env1@example.com']);
+    await resendReplyNotifier.sendEmail({
+      to: 'parent@example.com',
+      subject: 'Custom',
+      text: 'Body',
+      replyTo: 'override@example.com',
+    });
+    assert.deepEqual(resendPayloads[1].reply_to, ['override@example.com']);
+
+    const smtpPayloads = [];
+    const smtpReplyNotifier = createNotifier(
+      {
+        SMTP_HOST: 'smtp.example.com',
+        SMTP_PORT: '587',
+        SMTP_USER: 'user@example.com',
+        SMTP_PASS: 'app-pass',
+        NOTIFY_COORDINATOR_EMAILS: 'coord2@example.com',
+      },
+      {
+        createTransport: () => ({
+          sendMail: async (mail) => {
+            smtpPayloads.push(mail);
+            return { messageId: 'smtp_reply_1' };
+          },
+          verify: async () => true,
+        }),
+      },
+    );
+    smtpReplyNotifier.setOverrides({ coordinatorNotifyEmails: 'coord1@example.com' });
+    await smtpReplyNotifier.sendEmail({ to: 'parent@example.com', subject: 'SMTP Test', text: 'Body' });
+    assert.deepEqual(smtpPayloads[0].replyTo, ['coord1@example.com', 'coord2@example.com']);
+
+    // TWH FormList nested-table directory parsing (must find Simone, Jason and skip ID=0 Add button)
+    const sampleTwhFormListHtml = `
+      <form id="easyform">
+        <table>
+          <tr>
+            <td><table><tr><td>
+              <input type="button" value="Add" onclick="LinkTo('FormDetail.aspx?Menu_Item_ID=45883&Form_ID=127&FK=0&ID=0&Stack=2','');">
+            </td></tr></table></td>
+          </tr>
+          <tr>
+            <td><span>Name</span><span>Simone, Jason</span> Leadership ASM</td>
+            <td><table><tr><td>
+              <input type="button" value="Update" onclick="LinkTo('FormDetail.aspx?Menu_Item_ID=45883&Form_ID=127&FK=0&ID=591&Stack=2','');">
+            </td></tr></table></td>
+          </tr>
+        </table>
+      </form>
+    `;
+    const parsedDir = parseFormListMemberLinks(sampleTwhFormListHtml, { isAdult: true, menuItemId: 45883, formId: 127 });
+    assert.equal(parsedDir.length, 1);
+    assert.deepEqual(parsedDir[0], { memberId: '591', name: 'Simone, Jason', isAdult: true, menuItemId: 45883, formId: 127 });
+
+    // Coordinator-only group compliance sanitization on carpool payload
+    const mockRawCarpool = {
+      drivers: [
+        { name: 'Parent, Pat', isCompliant: false, sytStatus: 'Expired', eventCompliance: { warnings: ['SYT expired'] }, venmoShareConsent: true, venmoHandle: '@PatP' },
+        { name: 'Driver, Dan', isCompliant: false, sytStatus: 'Expired', stateTraining: 'Missing', bsaRegistered: 'Expired', eventCompliance: { warnings: ['BSA Reg expired'] }, venmoShareConsent: true, venmoHandle: '@DanD' },
+      ],
+      adults: [{ name: 'Leader, Lee', sytStatus: 'Expired', stateTraining: 'Missing', eventCompliance: { warnings: ['AB-506 missing'] } }],
+      scouts: [
+        { name: 'Parent, Sam', parents: [{ name: 'Parent, Pat', email: 'pat@example.com' }], medicalPartA: '', eventCompliance: { warnings: ['Medical A/B missing'] }, boosterStatus: 'needs_booster' },
+        { name: 'Other, Kid', parents: [{ name: 'Other, Mom' }], medicalPartA: '01/01/2020', bsaRegistered: 'Expired', eventCompliance: { warnings: ['BSA Reg expired'] }, boosterStatus: 'needs_booster' },
+      ],
+      stats: { nonCompliantDriversCount: 2, totalDrivers: 2 },
+    };
+    const memberView = sanitizeCarpoolForViewer(mockRawCarpool, {
+      name: 'Parent, Pat',
+      email: 'pat@example.com',
+      capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+    });
+    assert.equal(memberView.canViewGroupCompliance, false);
+    assert.equal(memberView.stats.nonCompliantDriversCount, 0);
+    assert.equal(memberView.drivers[0].eventCompliance.warnings.length, 1, 'Own driver record keeps family compliance warnings');
+    assert.equal(memberView.drivers[1].eventCompliance, undefined, 'Other driver compliance must be hidden from non-coordinators');
+    assert.equal(memberView.drivers[1].sytStatus, undefined);
+    assert.equal(memberView.drivers[1].venmoHandle, '@DanD', 'Driver Venmo handle remains visible');
+    assert.equal(memberView.scouts[0].eventCompliance.warnings.length, 1, 'Own Scout compliance remains in spotlight');
+    assert.equal(memberView.scouts[1].eventCompliance, undefined, 'Other Scout compliance must be hidden from non-coordinators');
+    assert.equal(memberView.scouts[1].boosterStatus, 'needs_booster', 'Booster indicator remains visible for drivers');
+
+    const coordView = sanitizeCarpoolForViewer(mockRawCarpool, {
+      name: 'Coordinator, One',
+      capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+    });
+    assert.equal(coordView.canViewGroupCompliance, true);
+    assert.equal(coordView.drivers[1].sytStatus, 'Expired');
+    assert.equal(coordView.scouts[1].bsaRegistered, 'Expired');
+
+    const csv = [
+      'Adult,Name,BSA Registration Ends,SYT Last Completed,SYT Expires,Email,Cell Phone,Make/Model/Year,Seat Belts',
+      'Y,"Leader, Pat",12/31/2027,02/08/26,02/08/27,pat@example.com,925-555-0100,2022 Pilot,7',
+    ].join('\n');
+    const summary = computeRosterSummary(Buffer.from(csv, 'utf8'));
+    const pat = summary.membersByName.get('leader, pat');
+    assert.ok(pat, 'Adult member must exist in roster summary');
+    assert.equal(pat.sytCompleted, '02/08/26');
+    assert.equal(pat.sytExpires, '02/08/27');
+
+    const comp = evaluateMemberCompliance(pat, {
+      nowDate: new Date('2026-12-07T12:00:00Z'),
+      targetDate: new Date('2026-12-07T12:00:00Z'),
+      adultTrainingInfo: { hasAb506: true, ab506Completed: '06/18/2024', hasLiveScan: true, liveScanCompleted: '05/16/2022', courses: [] },
+    });
+    assert.equal(comp.training.syt.status, 'current');
+    assert.equal(comp.training.syt.expiresAt, '02/08/2027');
+    assert.equal(comp.training.ab506.status, 'current');
+    assert.equal(comp.training.liveScan.status, 'current');
+
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const anonRes = await fetch(`${baseUrl}/seatbelt-law.html`, { redirect: 'manual' });
+      assert.equal(anonRes.status, 302);
+      const userCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pleader',
+        name: 'Leader, Pat',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const okRes = await fetch(`${baseUrl}/seatbelt-law.html`, { headers: { Cookie: userCookie } });
+      assert.equal(okRes.status, 200);
+      const lawHtml = await okRes.text();
+      assert.ok(lawHtml.includes('CA Seat Belt Law (AB 435)'));
+      assert.ok(lawHtml.includes('I will provide a booster'));
+      assert.ok(lawHtml.includes('If your scout might not pass the 5-step test'));
+      assert.ok(!lawHtml.includes('fit-step-cb'));
+      for (let stepIdx = 1; stepIdx <= 5; stepIdx += 1) {
+        const assetPath = path.join(__dirname, '..', 'public', 'images', `seatbelt-step-${stepIdx}.png`);
+        assert.ok(fs.existsSync(assetPath), `Missing sliced step image public/images/seatbelt-step-${stepIdx}.png`);
+        assert.ok(lawHtml.includes(`/images/seatbelt-step-${stepIdx}.png`), `seatbelt-law.html must reference /images/seatbelt-step-${stepIdx}.png`);
+      }
+      const imgRes = await fetch(`${baseUrl}/images/seatbelt-step-1.png`, { headers: { Cookie: userCookie } });
+      assert.equal(imgRes.status, 200);
+      assert.ok((imgRes.headers.get('content-type') || '').includes('image/png'));
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('enforces atomic profile saves, format-agnostic Venmo key matching, persisted member IDs, and /api/me/profile/warmup', async () => {
+    const {
+      app,
+      storage,
+      cache,
+      createSignedToken,
+      resetAppSettingsCache,
+      readMemberProfiles,
+      getMemberProfileEntry,
+      updateMemberProfileEntry,
+      getTwhMemberIdMap,
+      buildCanonicalMemberId,
+      attachTwhMemberIdsToRosterSummary,
+      resolveRosterMemberByIdentity,
+      findDriverSidecar,
+      findDriverSidecarKey,
+      findFamilyAttendanceEntry,
+      resolveAuthorizedFamilyMembers,
+      buildDueReminders,
+      applyEasyFormOnLoadRules,
+      buildEasyFormSubmitOptions,
+      extractTwhFormValidationError,
+    } = await import('../server.js');
+    const cheerio = await import('cheerio');
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origGetCache = storage.getCache;
+    const origGetEventState = storage.getEventState;
+    const origListEventIds = storage.listEventStateIds;
+    const origTwhUrl = process.env.TWH_TROOP_URL;
+    const origTwhUser = process.env.TWH_USERNAME;
+    const origTwhPass = process.env.TWH_PASSWORD;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevMemberIdMap = cache.twhMemberIdMap;
+    const prevMemberIdTs = cache.twhMemberIdMapTimestamp;
+    const prevRolesLoaded = new Set(cache.twhMemberIdRolesLoaded);
+    const prevItemsByKey = new Map(cache.twhMemberIdItemsByKey);
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+
+    const memJson = new Map();
+    let writeCalls = 0;
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      storage.readJson = async (p) => (memJson.has(p) ? JSON.parse(JSON.stringify(memJson.get(p))) : null);
+      storage.writeJson = async (p, obj) => {
+        writeCalls += 1;
+        memJson.set(p, JSON.parse(JSON.stringify(obj)));
+      };
+      storage.appendAuditEntry = async () => {};
+      storage.getCache = async () => null;
+      delete process.env.TWH_TROOP_URL;
+      delete process.env.TWH_USERNAME;
+      delete process.env.TWH_PASSWORD;
+      resetAppSettingsCache();
+
+      const alexRec = { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent', isAdult: true, cellPhone: '925-555-4444' };
+      const samRec = { userId: 'sjordan', name: 'Scout, Jordan', displayName: 'Jordan Scout', isAdult: false };
+      cache.rosterTimestamp = Date.now();
+      cache.rosterSummary = {
+        members: [alexRec, samRec],
+        adults: [alexRec],
+        scouts: [samRec],
+        membersByName: new Map([
+          ['parent, alex', alexRec],
+          ['alex parent', alexRec],
+          ['scout, jordan', samRec],
+          ['jordan scout', samRec],
+        ]),
+        crossRef: {
+          adultToScouts: new Map([['parent alex', [samRec]]]),
+          scoutToParents: new Map(),
+        },
+      };
+
+      const adultCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'palex',
+        name: 'Parent, Alex',
+        isAdult: true,
+        relatedScouts: [{ name: 'Scout, Jordan', displayName: 'Jordan Scout' }],
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const scoutCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'sjordan',
+        name: 'Scout, Jordan',
+        isAdult: false,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+      }))}`;
+
+      // 1. Atomic failure: if TWH update fails, Venmo profile data must NOT be partially saved
+      const atomicFailRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({
+          venmoShareConsent: true,
+          venmoHandle: '@ShouldNotPersist',
+          twhUpdates: { vehicle: '2024 Subaru Outback' },
+        }),
+      });
+      assert.equal(atomicFailRes.status, 500, 'TWH failure must fail POST /api/me/profile with 500');
+      assert.equal(memJson.has('users/member-profiles.json'), false, 'Venmo handle must not be saved when TWH update fails');
+
+      // 2. Format-agnostic Venmo key lookup, duplicate-key prevention & no-op write guard
+      memJson.set('users/member-profiles.json', {
+        updatedAt: '2026-12-08T00:00:00.000Z',
+        members: {
+          'parent alex': {
+            name: 'Parent, Alex',
+            venmoShareConsent: true,
+            venmoHandle: '@AlexP',
+            boosterStatus: '',
+            dismissedNotifications: {},
+            updatedAt: '2026-12-08T00:00:00.000Z',
+          },
+        },
+      });
+      const loadedProfiles = await readMemberProfiles();
+      const firstLastView = getMemberProfileEntry(loadedProfiles, 'Alex Parent');
+      assert.equal(firstLastView.venmoShareConsent, true);
+      assert.equal(firstLastView.venmoHandle, '@AlexP');
+
+      const writesBeforeNoOp = writeCalls;
+      await updateMemberProfileEntry({
+        memberName: 'Alex Parent',
+        patch: { venmoShareConsent: true, venmoHandle: '@AlexP' },
+      });
+      assert.equal(writeCalls, writesBeforeNoOp, 'Identical no-op patch must not rewrite users/member-profiles.json');
+
+      await updateMemberProfileEntry({
+        memberName: 'Alex Parent',
+        patch: { venmoShareConsent: true, venmoHandle: '@AlexUpdated' },
+      });
+      assert.equal(writeCalls, writesBeforeNoOp + 1);
+      const savedKeys = Object.keys(memJson.get('users/member-profiles.json').members);
+      assert.deepEqual(savedKeys, ['parent alex'], 'Updating via First Last must reuse existing Last First profile key');
+      assert.equal(memJson.get('users/member-profiles.json').members['parent alex'].venmoHandle, '@AlexUpdated');
+
+      // 3. Persisted twh-member-ids hydration works offline without hitting TWH
+      cache.twhMemberIdMap = null;
+      cache.twhMemberIdMapTimestamp = 0;
+      cache.twhMemberIdRolesLoaded.clear();
+      cache.twhMemberIdItemsByKey.clear();
+      storage.getCache = async (k) => (k === 'twh-member-ids'
+        ? {
+          cachedAt: new Date().toISOString(),
+          roles: ['adult'],
+          items: [{ memberId: '4242', name: 'Parent, Alex', isAdult: true, menuItemId: 45883, formId: 127 }],
+        }
+        : null);
+      const hydratedIds = await getTwhMemberIdMap({ role: 'adult' });
+      assert.equal(hydratedIds.get('adult:alex parent')?.memberId, '4242');
+
+      // 4. POST /api/me/profile/warmup gates and graceful skips
+      const scoutWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: scoutCookie },
+        body: JSON.stringify({}),
+      });
+      assert.equal(scoutWarmRes.status, 200);
+      assert.equal((await scoutWarmRes.json()).reason, 'not_adult');
+
+      const legacyWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberName: 'Stranger, Bob' }),
+      });
+      assert.equal(legacyWarmRes.status, 400, 'Legacy targetMemberName-only warmup request must return 400');
+
+      const unauthTargetWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberId: 'adult:9999' }),
+      });
+      assert.equal(unauthTargetWarmRes.status, 403);
+
+      const uncfgWarmRes = await fetch(`${baseUrl}/api/me/profile/warmup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberId: 'adult:4242' }),
+      });
+      assert.equal(uncfgWarmRes.status, 200);
+      assert.equal((await uncfgWarmRes.json()).reason, 'twh_unconfigured');
+
+      // 5. buildEasyFormSubmitOptions (multipart/form-data vs URL-encoded) and extractTwhFormValidationError
+      const multipartHtml = `
+        <form id="easyform" enctype="multipart/form-data" method="post" action="/FormDetail.aspx">
+          <input type="text" name="ENTRY53051" value="2024 Subaru Outback">
+          <input type="file" name="ENTRY223362">
+        </form>
+      `;
+      const $mp = cheerio.load(multipartHtml);
+      const mpRes = buildEasyFormSubmitOptions($mp, $mp('form#easyform'), { ENTRY53051: '2024 Subaru Outback', Selected_Action: 'save exit' });
+      assert.equal(mpRes.isMultipart, true);
+      assert.ok(mpRes.postOptions.body instanceof FormData, 'multipart/form-data EasyForms must submit native FormData');
+      assert.equal(mpRes.postOptions.body.get('ENTRY53051'), '2024 Subaru Outback');
+      assert.ok(mpRes.postOptions.body.get('ENTRY223362') !== null, 'File input field must be attached as empty Blob in FormData');
+
+      const stdHtml = '<form id="easyform" method="post"><input type="text" name="ENTRY1" value="ok"></form>';
+      const $std = cheerio.load(stdHtml);
+      const stdPayload = { ENTRY1: 'ok' };
+      const stdRes = buildEasyFormSubmitOptions($std, $std('form#easyform'), stdPayload);
+      assert.equal(stdRes.isMultipart, false);
+      assert.equal(stdRes.postOptions.form, stdPayload);
+
+      assert.equal(
+        extractTwhFormValidationError('<html><script>alert("Registered Gender is required.");</script></html>'),
+        'Registered Gender is required.',
+      );
+      assert.equal(
+        extractTwhFormValidationError('<html><div class="alert alert-danger">Phone number format is invalid.</div></html>'),
+        'Phone number format is invalid.',
+      );
+      const missingGenderHtml = `
+        <form id="easyform">
+          <input type="hidden" name="RVALENTRY195658" value="Y">
+          <input type="radio" name="ENTRY195658" value="M">
+          <input type="radio" name="ENTRY195658" value="F">
+        </form>
+      `;
+      assert.ok(
+        extractTwhFormValidationError(missingGenderHtml).includes('Registered Gender'),
+        'Missing required unchecked radio RVALENTRY195658 must surface Registered Gender message',
+      );
+
+      // 6. applyEasyFormOnLoadRules honors Form 127 onLoad easySetRequired('ENTRY195658', false)
+      const onLoadFormHtml = `
+        <form id="easyform">
+          <input type="hidden" name="RVALENTRY193725" value="Y">
+          <input type="hidden" name="RVALENTRY195658" value="Y">
+          <input type="radio" name="ENTRY195658" value="M">
+          <input type="radio" name="ENTRY195658" value="F">
+        </form>
+        <script>
+          function init() {
+            if (onLoad)
+            {
+               easySetRequired('ENTRY195658', false);
+            }
+          }
+        </script>
+      `;
+      const $onLoad = cheerio.load(onLoadFormHtml);
+      const onLoadPayload = { RVALENTRY193725: 'Y', RVALENTRY195658: 'Y' };
+      const adjustedRvals = applyEasyFormOnLoadRules($onLoad, onLoadPayload);
+      assert.deepEqual(adjustedRvals, ['RVALENTRY195658']);
+      assert.equal(onLoadPayload.RVALENTRY195658, 'N', 'Adult gender RVAL must flip to N per TWH onLoad script');
+      assert.equal(onLoadPayload.RVALENTRY193725, 'Y', 'Other required RVAL fields must remain Y');
+      assert.equal(
+        extractTwhFormValidationError(onLoadFormHtml),
+        '',
+        'Unchecked ENTRY195658 must not trigger validation error when TWH onLoad marks it optional',
+      );
+
+      // 7. ID-first roster ingestion, legacy profile migration & ID-only /api/me/profile target authorization
+      assert.equal(alexRec.twhMemberId, 'adult:4242', 'Persisted twh-member-ids hydration should attach IDs to cached roster automatically');
+      cache.twhMemberIdMap = new Map([
+        ['adult:alex parent', { memberId: '591', name: 'Parent, Alex', isAdult: true, menuItemId: 45883, formId: 127 }],
+        ['scout:jordan scout', { memberId: '589', name: 'Scout, Jordan', isAdult: false, menuItemId: 45882, formId: 110 }],
+      ]);
+      attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
+      assert.equal(alexRec.twhMemberId, 'adult:591');
+      assert.equal(alexRec.twhNumericId, '591');
+      assert.equal(samRec.twhMemberId, 'scout:589');
+      assert.ok(cache.rosterSummary.membersById instanceof Map && cache.rosterSummary.membersById.get('adult:591') === alexRec);
+      assert.equal(resolveRosterMemberByIdentity(cache.rosterSummary, { twhMemberId: 'adult:591', name: '' }), alexRec);
+      assert.equal(buildCanonicalMemberId(alexRec), 'adult:591');
+
+      memJson.set('users/member-profiles.json', {
+        updatedAt: '2026-12-08T00:00:00.000Z',
+        members: {
+          'parent alex': {
+            name: 'Parent, Alex',
+            venmoShareConsent: true,
+            venmoHandle: '@LegacyAlex',
+            boosterStatus: '',
+            dismissedNotifications: { 'venmo:2050:drv:scout': { dismissedAt: '2026-12-08T00:00:00.000Z' } },
+            updatedAt: '2026-12-08T00:00:00.000Z',
+          },
+        },
+      });
+      await updateMemberProfileEntry({
+        memberId: 'adult:591',
+        twhMemberId: 'adult:591',
+        userId: 'palex',
+        memberName: 'Parent, Alex',
+        patch: { venmoShareConsent: true, venmoHandle: '@Migrated' },
+      });
+      const migratedDoc = memJson.get('users/member-profiles.json');
+      assert.equal(Boolean(migratedDoc.members['parent alex']), false, 'Legacy name key must be removed upon ID migration');
+      assert.equal(migratedDoc.members['adult:591'].venmoHandle, '@Migrated');
+      assert.ok(migratedDoc.members['adult:591'].dismissedNotifications['venmo:2050:drv:scout'], 'Migration must preserve dismissed notifications');
+      const byIdOnly = getMemberProfileEntry(migratedDoc, { twhMemberId: 'adult:591' });
+      assert.equal(byIdOnly.venmoHandle, '@Migrated');
+
+      const scoutByIdRes = await fetch(`${baseUrl}/api/me/profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ targetMemberId: 'scout:589', boosterStatus: 'needs_booster' }),
+      });
+      assert.equal(scoutByIdRes.status, 200, 'POST /api/me/profile must authorize linked scout by targetMemberId alone');
+      const scoutByIdJson = await scoutByIdRes.json();
+      assert.equal(scoutByIdJson.targetMemberId, 'scout:589');
+      assert.equal(scoutByIdJson.profile.boosterStatus, 'needs_booster');
+
+      // 8. Phase 2 ID-first sidecars, family attendance, /api/home ID notifications, buildDueReminders & frontend ID payloads
+      const mockEventState = {
+        eventId: '3050',
+        drivers: {
+          'adult:777': {
+            driverId: 'adult:777',
+            twhMemberId: 'adult:777',
+            driverName: 'Driver, Dana',
+            drivingToFrom: 'To and From',
+            passengerSeats: 3,
+            toRiderIds: ['scout:589'],
+            fromRiderIds: ['scout:589'],
+            toRiders: ['Scout, Jordan'],
+            fromRiders: ['Scout, Jordan'],
+          },
+          'Legacy, Driver': {
+            driverName: 'Legacy, Driver',
+            attending: 'Y',
+            passengerSeats: 2,
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Scout, Jordan', attending: 'Y' },
+          'parent pat': { name: 'Parent, Pat', attending: 'N' },
+        },
+      };
+      assert.equal(findDriverSidecarKey(mockEventState, { twhMemberId: 'adult:777' }), 'adult:777');
+      assert.equal(findDriverSidecar(mockEventState, { memberId: 'adult:777' })?.driverName, 'Driver, Dana');
+      assert.equal(findDriverSidecar(mockEventState, { name: 'Legacy, Driver' })?.passengerSeats, 2);
+      assert.equal(findFamilyAttendanceEntry(mockEventState.familyAttendance, { twhMemberId: 'scout:589' })?.attending, 'Y');
+      assert.equal(findFamilyAttendanceEntry(mockEventState.familyAttendance, { name: 'Parent, Pat' })?.attending, 'N');
+
+      const authorizedFam = resolveAuthorizedFamilyMembers({
+        userId: 'palex',
+        memberId: 'adult:591',
+        twhMemberId: 'adult:591',
+        name: 'Parent, Alex',
+        isAdult: true,
+      }, cache.rosterSummary);
+      assert.equal(authorizedFam[0].memberId, 'adult:591');
+      assert.equal(authorizedFam[0].twhMemberId, 'adult:591');
+      assert.equal(authorizedFam[1].memberId, 'scout:589');
+      assert.equal(authorizedFam[1].twhMemberId, 'scout:589');
+
+      const danaRec = { userId: 'ddana', memberId: 'adult:777', twhMemberId: 'adult:777', name: 'Driver, Dana', displayName: 'Dana Driver', isAdult: true, cellPhone: '925-555-7777', email: 'dana@example.com' };
+      cache.rosterSummary.membersById.set('adult:777', danaRec);
+      cache.rosterSummary.membersByName.set('driver, dana', danaRec);
+      cache.rosterSummary.membersByName.set('dana driver', danaRec);
+      alexRec.email = 'alex@example.com';
+      cache.eventsTimestamp = Date.now();
+      cache.events = [{ id: '3050', title: 'Redwood Ridge Hike', eventType: 'Hike', start: '2099-06-15 08:00 AM', isCarpoolCandidate: true }];
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map();
+      storage.listEventStateIds = async () => new Set(['3050']);
+      storage.getEventState = async (evId) => (String(evId) === '3050' ? JSON.parse(JSON.stringify(mockEventState)) : { eventId: String(evId), drivers: {} });
+
+      // Ensure /api/home uses ID keys (comp:..., ride:3050:adult:777:scout:589) and honors legacy name-keyed dismissals
+      const homeIdRes = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: adultCookie } });
+      assert.equal(homeIdRes.status, 200);
+      const homeIdJson = await homeIdRes.json();
+      assert.ok(homeIdJson.notifications.some((n) => n.id === 'comp:med:adult:591'), 'Tier 1 compliance alert must use canonical member ID key');
+      assert.ok(homeIdJson.notifications.some((n) => n.id === 'comp:contact:scout:589'), 'Tier 1 scout contact alert must use canonical scout TWH ID key');
+      const idRideNotif = homeIdJson.notifications.find((n) => n.id === 'ride:3050:adult:777:scout:589');
+      assert.ok(idRideNotif && idRideNotif.driverId === 'adult:777' && idRideNotif.scoutId === 'scout:589', 'ID-keyed event sidecar must hydrate Tier 2 ride notification with ID keys');
+
+      memJson.get('users/member-profiles.json').members['adult:591'].dismissedNotifications = {
+        'ride:3050:driver dana:scout jordan': { dismissedAt: '2026-12-08T00:00:00.000Z' },
+      };
+      const homeLegacyDismissRes = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: adultCookie } });
+      const homeLegacyDismissJson = await homeLegacyDismissRes.json();
+      assert.ok(!homeLegacyDismissJson.notifications.some((n) => n.id === 'ride:3050:adult:777:scout:589'), 'Legacy name-keyed dismissal must continue suppressing matching ID-keyed notification');
+
+      const remResult = buildDueReminders({
+        rosterSummary: cache.rosterSummary,
+        adultTrainingMap: cache.adultTrainingMap,
+        jobsState: { sentKeys: {} },
+      });
+      const alexRem = remResult.dueReminders.find((r) => r.memberId === 'adult:591');
+      assert.ok(alexRem && alexRem.key.endsWith(':adult:591'), 'buildDueReminders must use canonical ID in dedupe key');
+      const dedupedRem = buildDueReminders({
+        rosterSummary: cache.rosterSummary,
+        adultTrainingMap: cache.adultTrainingMap,
+        jobsState: { sentKeys: { [alexRem.key.replace(':adult:591', ':parent alex')]: { sentAt: new Date().toISOString() } } },
+      });
+      assert.ok(!dedupedRem.dueReminders.some((r) => r.memberId === 'adult:591'), 'Legacy name-keyed reminder sentKey must prevent duplicate send during 14-day window');
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.getCache = origGetCache;
+      storage.getEventState = origGetEventState;
+      storage.listEventStateIds = origListEventIds;
+      if (origTwhUrl === undefined) delete process.env.TWH_TROOP_URL;
+      else process.env.TWH_TROOP_URL = origTwhUrl;
+      if (origTwhUser === undefined) delete process.env.TWH_USERNAME;
+      else process.env.TWH_USERNAME = origTwhUser;
+      if (origTwhPass === undefined) delete process.env.TWH_PASSWORD;
+      else process.env.TWH_PASSWORD = origTwhPass;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.twhMemberIdMap = prevMemberIdMap;
+      cache.twhMemberIdMapTimestamp = prevMemberIdTs;
+      cache.twhMemberIdRolesLoaded = prevRolesLoaded;
+      cache.twhMemberIdItemsByKey = prevItemsByKey;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe('Normalized Event Audit Timeline, TWH Snapshot Diffing & Floating History UI', () => {
+  it('normalizes TWH seats/directions, hides unchanged app_sync snapshots, attributes external TWH changes, and serves enriched GET /api/events/:id/audit', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const { createStorage } = await import('../storage.js');
+    const {
+      app,
+      storage,
+      createSignedToken,
+      normalizeAuditDrivingDirection,
+      normalizeTwhTotalSeatsToPassengerSeats,
+      enrichEventAuditTimeline,
+      buildDriverAuditChangeEntry,
+      maybeRecordEventStateSnapshot,
+    } = await import('../server.js');
+
+    // 1. Vocabulary & unit normalization
+    assert.equal(normalizeAuditDrivingDirection('To and From'), 'Both');
+    assert.equal(normalizeAuditDrivingDirection('Both'), 'Both');
+    assert.equal(normalizeAuditDrivingDirection('To'), 'To Only');
+    assert.equal(normalizeAuditDrivingDirection('From'), 'From Only');
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(4, 'Both'), 3);
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(5, 'Both'), 4);
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(1, 'Both'), 0);
+    assert.equal(normalizeTwhTotalSeatsToPassengerSeats(0, 'Not Driving'), 0);
+
+    // 2. Chronological enrichment matching real TWH + app interplay
+    const rawTimeline = [
+      {
+        entryType: 'state_snapshot',
+        reason: 'baseline',
+        timestamp: '2026-12-01T10:00:00.000Z',
+        driverCount: 1,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+      {
+        entryType: 'change',
+        timestamp: '2026-12-02T11:00:00.000Z',
+        actor: { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent', source: 'driver_self_service' },
+        driver: { name: 'Parent, Alex', displayName: 'Alex Parent' },
+        changes: [
+          { field: 'comment', action: 'updated', from: 'BOTH (3): Sam P', to: 'BOTH (3): Sam P, Riley T' },
+          { field: 'seats', action: 'updated', from: null, to: 3 },
+          { field: 'drivingToFrom', action: 'updated', from: null, to: 'To and From' },
+        ],
+        snapshot: {
+          before: { comment: 'BOTH (3): Sam P', seats: null, drivingToFrom: null, attending: null },
+          after: { comment: 'BOTH (3): Sam P, Riley T', seats: 3, drivingToFrom: 'To and From', attending: null },
+        },
+      },
+      {
+        entryType: 'state_snapshot',
+        reason: 'external_twh_change',
+        timestamp: '2026-12-02T11:00:03.000Z',
+        driverCount: 1,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P, Riley T', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+      {
+        entryType: 'change',
+        timestamp: '2026-12-03T09:00:00.000Z',
+        actor: { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent', source: 'coordinator' },
+        driver: { name: 'Parent, Alex', displayName: 'Alex Parent' },
+        changes: [
+          { field: 'seats', action: 'updated', from: null, to: 3 },
+          { field: 'drivingToFrom', action: 'updated', from: null, to: 'Both' },
+        ],
+        snapshot: {
+          before: { comment: 'BOTH (3): Sam P, Riley T', seats: null, drivingToFrom: null, attending: null },
+          after: { comment: 'BOTH (3): Sam P, Riley T', seats: 3, drivingToFrom: 'Both', attending: null },
+        },
+      },
+      {
+        entryType: 'state_snapshot',
+        reason: 'external_twh_change',
+        timestamp: '2026-12-04T15:30:00.000Z',
+        driverCount: 2,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P, Riley T', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+          'Taylor, Morgan': { comment: 'BOTH (4):  none yet.', seats: 5, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+      {
+        entryType: 'state_snapshot',
+        reason: 'external_twh_change',
+        timestamp: '2026-12-05T08:00:00.000Z',
+        driverCount: 1,
+        drivers: {
+          'Parent, Alex': { comment: 'BOTH (3): Sam P, Riley T', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+        },
+      },
+    ];
+
+    const enriched = enrichEventAuditTimeline(rawTimeline);
+    assert.equal(enriched.length, 6);
+
+    // Entry 0: baseline hidden by default
+    assert.equal(enriched[0].isBaseline, true);
+    assert.equal(enriched[0].isUnchanged, true);
+    assert.equal(enriched[0].where, 'TroopWebHost');
+
+    // Entry 1: self-service save collapses phantom seats(null->3) and direction(null->Both) noise
+    assert.equal(enriched[1].isUnchanged, false);
+    assert.equal(enriched[1].where, 'App · Driver Portal');
+    assert.equal(enriched[1].normalizedChanges.length, 1);
+    assert.equal(enriched[1].normalizedChanges[0].field, 'comment');
+
+    // Entry 2: TWH snapshot 3s after app save reconciles cleanly as app_sync (unchanged)
+    assert.equal(enriched[2].effectiveReason, 'app_sync');
+    assert.equal(enriched[2].diff.hasChanges, false);
+    assert.equal(enriched[2].isUnchanged, true);
+
+    // Entry 3: no-op coordinator save marks isNoOp & isUnchanged
+    assert.equal(enriched[3].isNoOp, true);
+    assert.equal(enriched[3].isUnchanged, true);
+
+    // Entry 4: external TWH snapshot adding Morgan Taylor
+    assert.equal(enriched[4].effectiveReason, 'external_twh_change');
+    assert.equal(enriched[4].actorLabel, 'Changed on TroopWebHost');
+    assert.equal(enriched[4].where, 'TroopWebHost');
+    assert.equal(enriched[4].isUnchanged, false);
+    assert.equal(enriched[4].diff.added.length, 1);
+    assert.equal(enriched[4].diff.added[0].displayName, 'Morgan Taylor');
+    assert.equal(enriched[4].diff.added[0].passengerSeats, 4);
+    assert.ok(enriched[4].summary.includes('Added driver Morgan Taylor'));
+
+    // Entry 5: external TWH snapshot removing Morgan Taylor
+    assert.equal(enriched[5].effectiveReason, 'external_twh_change');
+    assert.equal(enriched[5].diff.removed.length, 1);
+    assert.ok(enriched[5].summary.includes('Removed driver Morgan Taylor'));
+
+    // 3. Live maybeRecordEventStateSnapshot classifies app_sync vs external_twh_change
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-norm-snap-'));
+    const origGetAuditEntries = storage.getAuditEntries;
+    const origGetAuditPath = storage.getAuditPath;
+    let server;
+    try {
+      const store = createStorage({ dataDir: tmpDir, githubRepo: '', githubToken: '' });
+      await maybeRecordEventStateSnapshot('8821', [
+        { name: 'Parent, Alex', comment: 'BOTH (3): Sam P', seats: 4, drivingToFrom: 'Both', attending: 'Y' },
+      ], null, store);
+
+      const appChange = buildDriverAuditChangeEntry({
+        eventId: '8821',
+        actor: { userId: 'palex', name: 'Parent, Alex', displayName: 'Alex Parent' },
+        driverName: 'Parent, Alex',
+        before: { comment: 'BOTH (3): Sam P', seats: 3, drivingToFrom: 'Both' },
+        after: { comment: 'BOTH (4): Sam P', seats: 4, drivingToFrom: 'To and From' },
+        source: 'coordinator',
+      });
+      await store.appendAuditEntry('8821', appChange);
+
+      // TWH state reflecting exact normalized change -> auto-classified app_sync
+      const syncSnap = await maybeRecordEventStateSnapshot('8821', [
+        { name: 'Parent, Alex', comment: 'BOTH (4): Sam P', seats: 5, drivingToFrom: 'Both', attending: 'Y' },
+      ], null, store);
+      assert.ok(syncSnap);
+      assert.equal(syncSnap.reason, 'app_sync');
+      assert.equal(syncSnap.diff?.hasChanges, false);
+
+      // Unlogged external TWH edit -> auto-classified external_twh_change with driver addition
+      const extSnap = await maybeRecordEventStateSnapshot('8821', [
+        { name: 'Parent, Alex', comment: 'BOTH (4): Sam P', seats: 5, drivingToFrom: 'Both', attending: 'Y' },
+        { name: 'Taylor, Morgan', comment: 'TO (2): none', seats: 3, drivingToFrom: 'To', attending: 'Y' },
+      ], null, store);
+      assert.ok(extSnap);
+      assert.equal(extSnap.reason, 'external_twh_change');
+      assert.equal(extSnap.diff?.hasChanges, true);
+      assert.equal(extSnap.diff?.added?.length, 1);
+
+      // 4. GET /api/events/:id/audit HTTP payload verification
+      storage.getAuditEntries = async (evId, opts) => store.getAuditEntries(evId, opts);
+      storage.getAuditPath = (evId) => store.getAuditPath(evId);
+      server = app.listen(0);
+      await new Promise((r) => server.once('listening', r));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'kcoord',
+        name: 'Coordinator, Kim',
+        displayName: 'Kim Coordinator',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const auditRes = await fetch(`${baseUrl}/api/events/8821/audit`, {
+        headers: { Cookie: coordCookie },
+      });
+      assert.equal(auditRes.status, 200);
+      const auditJson = await auditRes.json();
+      assert.equal(auditJson.totalCount, 4);
+      assert.equal(auditJson.effectiveChangeCount, 2); // appChange + extSnap
+      assert.equal(auditJson.unchangedCount, 2); // baseline + app_sync
+      assert.equal(auditJson.lastEdit?.actorLabel, 'Changed on TroopWebHost');
+      assert.equal(auditJson.lastEdit?.where, 'TroopWebHost');
+      assert.ok(auditJson.lastEdit?.summary.includes('Added driver Morgan Taylor'));
+
+      const filteredRes = await fetch(`${baseUrl}/api/events/8821/audit?driverName=${encodeURIComponent('Morgan Taylor')}`, {
+        headers: { Cookie: coordCookie },
+      });
+      const filteredJson = await filteredRes.json();
+      assert.equal(filteredJson.count, 1);
+      assert.equal(filteredJson.entries[0].diff?.added?.[0]?.displayName, 'Morgan Taylor');
+    } finally {
+      storage.getAuditEntries = origGetAuditEntries;
+      storage.getAuditPath = origGetAuditPath;
+      if (server) await new Promise((r) => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
+  it('supports scout-travel own_ride math exclusion, household/driver seat-request endpoints, and Home alerts', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const {
+      app,
+      storage,
+      cache,
+      createSignedToken,
+      resetAppSettingsCache,
+      applyScoutTravelAndComputeStats,
+    } = await import('../server.js');
+
+    // 1. Capacity math & own_ride exclusion unit check
+    const scoutsFixture = [
+      { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y' },
+      { memberId: 'scout:590', twhMemberId: 'scout:590', name: 'Wait, Riley', attending: 'Y' },
+      { memberId: 'scout:591', twhMemberId: 'scout:591', name: 'Off, Sam', attending: 'N' },
+    ];
+    const mockStateSplit = {
+      scoutTravel: {
+        'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', toPlan: 'own_ride', fromPlan: 'needs_ride' },
+      },
+      seatRequests: [],
+    };
+    const splitCap = applyScoutTravelAndComputeStats({
+      scouts: JSON.parse(JSON.stringify(scoutsFixture)),
+      drivers: [],
+      eventState: mockStateSplit,
+      totalSeatsOffered: 1,
+      adultRidersCount: 0,
+    });
+    assert.equal(splitCap.totalAttendingScouts, 2);
+    assert.equal(splitCap.unassignedScoutsCount, 2, 'Split own_ride TO + needs_ride FROM scout still needs return carpool');
+    assert.equal(splitCap.ownRideScoutsCount, 0);
+    assert.equal(splitCap.seatBalance, -1);
+
+    const mockStateBothOwn = {
+      scoutTravel: {
+        'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', toPlan: 'own_ride', fromPlan: 'own_ride' },
+      },
+      seatRequests: [],
+    };
+    const ownCap = applyScoutTravelAndComputeStats({
+      scouts: JSON.parse(JSON.stringify(scoutsFixture)),
+      drivers: [],
+      eventState: mockStateBothOwn,
+      totalSeatsOffered: 1,
+      adultRidersCount: 0,
+    });
+    assert.equal(ownCap.ownRideScoutsCount, 1);
+    assert.equal(ownCap.unassignedScoutsCount, 1, 'Only Riley Wait remains unassigned');
+    assert.equal(ownCap.seatBalance, 0, 'Own-ride scout excluded from seat shortfall');
+
+    // 2. Endpoint & Home notification lifecycle
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'troop-api-travel-test-'));
+    const eventStates = new Map();
+    const auditLogs = [];
+    const origGetEventState = storage.getEventState;
+    const origSaveEventState = storage.saveEventState;
+    const origListEventIds = storage.listEventStateIds;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+    const prevTwhUrl = process.env.TWH_TROOP_URL;
+    const prevTwhUser = process.env.TWH_USERNAME;
+    const prevTwhPass = process.env.TWH_PASSWORD;
+
+    const jsonStore = new Map();
+    let server;
+    try {
+      storage.readJson = async (p) => (jsonStore.has(p) ? JSON.parse(JSON.stringify(jsonStore.get(p))) : null);
+      storage.writeJson = async (p, obj) => { jsonStore.set(p, JSON.parse(JSON.stringify(obj))); };
+      storage.getEventState = async (evId) => (eventStates.has(String(evId)) ? JSON.parse(JSON.stringify(eventStates.get(String(evId)))) : null);
+      storage.saveEventState = async (evId, st) => { eventStates.set(String(evId), JSON.parse(JSON.stringify(st))); };
+      storage.listEventStateIds = async () => new Set(eventStates.keys());
+      storage.appendAuditEntry = async (evId, entry) => { auditLogs.push({ evId: String(evId), entry }); return { entry }; };
+      delete process.env.TWH_TROOP_URL;
+      delete process.env.TWH_USERNAME;
+      delete process.env.TWH_PASSWORD;
+      resetAppSettingsCache();
+
+      const alexParent = { userId: 'palex', memberId: 'adult:591', twhMemberId: 'adult:591', name: 'Parent, Alex', displayName: 'Alex Parent', isAdult: true, cellPhone: '925-555-0101', email: 'alex@example.com' };
+      const otherParent = { userId: 'pother', memberId: 'adult:599', twhMemberId: 'adult:599', name: 'Other, Pat', displayName: 'Pat Other', isAdult: true, cellPhone: '925-555-0199', email: 'pat@example.com' };
+      const driverMorgan = { userId: 'dmorgan', memberId: 'adult:592', twhMemberId: 'adult:592', name: 'Taylor, Morgan', displayName: 'Morgan Taylor', isAdult: true, cellPhone: '925-555-0142', email: 'morgan@example.com' };
+      const jordanScout = { userId: 'sjordan', memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', displayName: 'Jordan Parent', isAdult: false, patrol: 'Otter' };
+
+      cache.rosterTimestamp = Date.now();
+      cache.rosterSummary = {
+        members: [alexParent, otherParent, driverMorgan, jordanScout],
+        adults: [alexParent, otherParent, driverMorgan],
+        scouts: [jordanScout],
+        membersByName: new Map([
+          ['parent, alex', alexParent], ['alex parent', alexParent],
+          ['other, pat', otherParent], ['pat other', otherParent],
+          ['taylor, morgan', driverMorgan], ['morgan taylor', driverMorgan],
+          ['parent, jordan', jordanScout], ['jordan parent', jordanScout],
+        ]),
+        crossRef: {
+          adultToScouts: new Map([['parent alex', [jordanScout]], ['alex parent', [jordanScout]]]),
+          scoutToParents: new Map([['parent jordan', [alexParent]], ['jordan parent', [alexParent]]]),
+        },
+      };
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map();
+      cache.eventsTimestamp = Date.now();
+      cache.events = [{
+        id: '4190',
+        title: 'Winter Climbing',
+        location: 'Climbing Gym',
+        eventType: 'Troop Outing',
+        start: 'Sat Dec 12 2026',
+        end: 'Sat Dec 12 2026',
+        isCarpoolCandidate: true,
+      }];
+      eventStates.set('4190', {
+        eventId: '4190',
+        drivers: {
+          'adult:592': {
+            driverId: 'adult:592',
+            twhMemberId: 'adult:592',
+            driverName: 'Taylor, Morgan',
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            passengerSeats: 3,
+            toSeats: 3,
+            fromSeats: 3,
+            toRiders: [],
+            fromRiders: [],
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y', updatedAt: new Date().toISOString() },
+        },
+      });
+
+      server = app.listen(0);
+      await new Promise((r) => server.once('listening', r));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      const mkCookie = (rec, caps = { canView: true, canDrive: true, canCoordinate: false, canAdmin: false }) =>
+        `twh_session=${encodeURIComponent(createSignedToken({ ...rec, authMethod: 'email_otp', capabilities: caps }))}`;
+
+      const parentCookie = mkCookie({ ...alexParent, relatedScouts: [jordanScout] });
+      const otherCookie = mkCookie({ ...otherParent, relatedScouts: [] });
+      const driverCookie = mkCookie({ ...driverMorgan, relatedScouts: [] });
+
+      // Unrelated parent rejected on scout-travel
+      const denyTravel = await fetch(`${baseUrl}/api/events/4190/scout-travel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: otherCookie },
+        body: JSON.stringify({ memberId: 'scout:589', plan: 'own_ride' }),
+      });
+      assert.equal(denyTravel.status, 403);
+
+      // Home notifies parent of unanswered attending scout before travel plan is saved
+      const homeBefore = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      const travelAlert = homeBefore.notifications.find((n) => n.type === 'travel_plan' && n.scoutMemberId === 'scout:589');
+      assert.ok(travelAlert && travelAlert.actionHref.includes('travelFor=scout%3A589'));
+
+      // Parent submits seat request to driver Morgan Taylor
+      const denyReq = await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: otherCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['TO', 'FROM'] }),
+      });
+      assert.equal(denyReq.status, 403);
+
+      const okReq = await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['TO'], note: 'Needs booster' }),
+      });
+      assert.equal(okReq.status, 200);
+      const reqJson1 = await okReq.json();
+      assert.equal(reqJson1.request.status, 'pending');
+      assert.deepEqual(reqJson1.request.legs, ['TO']);
+
+      // Re-posting pending request for same scout + driver deduplicates & updates legs
+      const updReq = await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['TO', 'FROM'], note: 'Booster ready' }),
+      });
+      assert.equal(updReq.status, 200);
+      const reqJson2 = await updReq.json();
+      assert.equal(reqJson2.request.id, reqJson1.request.id);
+      assert.deepEqual(reqJson2.request.legs, ['TO', 'FROM']);
+
+      // Home notifies target driver of incoming pending request
+      const driverHome = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: driverCookie } })).json();
+      assert.ok(driverHome.notifications.some((n) => n.type === 'seat_request' && n.requestId === reqJson2.request.id));
+
+      // Unauthorized user cannot decline or cancel
+      const denyResolve = await fetch(`${baseUrl}/api/events/4190/seat-requests/${reqJson2.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: otherCookie },
+        body: JSON.stringify({ action: 'decline' }),
+      });
+      assert.equal(denyResolve.status, 403);
+
+      // Accept fails cleanly when TWH credentials aren't configured (leaving request pending)
+      const unconfAccept = await fetch(`${baseUrl}/api/events/4190/seat-requests/${reqJson2.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ action: 'accept' }),
+      });
+      assert.equal(unconfAccept.status, 500);
+      assert.equal(eventStates.get('4190').seatRequests[0].status, 'pending');
+
+      // Driver declines -> status transitions cleanly
+      const okDecline = await fetch(`${baseUrl}/api/events/4190/seat-requests/${reqJson2.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+        body: JSON.stringify({ action: 'decline', responseNote: 'Car just filled up' }),
+      });
+      assert.equal(okDecline.status, 200);
+      assert.equal((await okDecline.json()).request.status, 'declined');
+
+      // Requester creates another request and cancels it
+      const req3 = await (await fetch(`${baseUrl}/api/events/4190/seat-requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ scoutMemberId: 'scout:589', driverId: 'adult:592', legs: ['FROM'] }),
+      })).json();
+      const cancelRes = await fetch(`${baseUrl}/api/events/4190/seat-requests/${req3.request.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ action: 'cancel' }),
+      });
+      assert.equal(cancelRes.status, 200);
+      assert.equal((await cancelRes.json()).request.status, 'cancelled');
+
+      // Parent switches scout to Own Ride both ways -> travel_plan Home notification clears
+      const saveTravel = await fetch(`${baseUrl}/api/events/4190/scout-travel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: parentCookie },
+        body: JSON.stringify({ memberId: 'scout:589', toPlan: 'own_ride', fromPlan: 'own_ride', note: 'Parent dropping off' }),
+      });
+      assert.equal(saveTravel.status, 200);
+      const travelJson = await saveTravel.json();
+      assert.equal(travelJson.travelPlan.ownRideBoth, true);
+      assert.ok(auditLogs.some((x) => x.entry.entryType === 'scout_travel'));
+
+      const homeAfter = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.ok(!homeAfter.notifications.some((n) => n.type === 'travel_plan' && n.scoutMemberId === 'scout:589'));
+
+      // Self-driving parent must NOT receive a travel_plan alert when their attending scout already rides in the parent's own car
+      // (both name-only legacy driver sidecars and ID-based toRiderIds/fromRiderIds sidecars)
+      cache.events.push(
+        {
+          id: '4191',
+          title: 'Legacy Self-Drive Outing',
+          location: 'Trailhead A',
+          eventType: 'Troop Outing',
+          start: 'Sat Dec 19 2026',
+          end: 'Sat Dec 19 2026',
+          isCarpoolCandidate: true,
+        },
+        {
+          id: '4192',
+          title: 'ID-Matched Self-Drive Outing',
+          location: 'Trailhead B',
+          eventType: 'Troop Outing',
+          start: 'Sat Dec 26 2026',
+          end: 'Sat Dec 26 2026',
+          isCarpoolCandidate: true,
+        }
+      );
+      eventStates.set('4191', {
+        eventId: '4191',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'Y',
+            drivingToFrom: 'Both',
+            passengerSeats: 3,
+            toSeats: 3,
+            fromSeats: 3,
+            toRiders: ['Parent, Jordan'],
+            fromRiders: ['Parent, Jordan'],
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y', updatedAt: new Date().toISOString() },
+        },
+      });
+      eventStates.set('4192', {
+        eventId: '4192',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'Y',
+            drivingToFrom: 'Both',
+            passengerSeats: 3,
+            toSeats: 3,
+            fromSeats: 3,
+            toRiderIds: ['scout:589'],
+            fromRiderIds: ['scout:589'],
+          },
+        },
+        familyAttendance: {
+          'scout:589': { memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', attending: 'Y', updatedAt: new Date().toISOString() },
+        },
+      });
+      const homeSelfDrive = await (await fetch(`${baseUrl}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      const unwantedAlerts = (homeSelfDrive.notifications || []).filter(
+        (n) => n.type === 'travel_plan' && (n.eventId === '4191' || n.eventId === '4192')
+      );
+      assert.equal(unwantedAlerts.length, 0, 'Self-driving parent must not receive travel_plan notifications for scouts in their own car');
+    } finally {
+      storage.getEventState = origGetEventState;
+      storage.saveEventState = origSaveEventState;
+      storage.listEventStateIds = origListEventIds;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      if (prevTwhUrl === undefined) delete process.env.TWH_TROOP_URL;
+      else process.env.TWH_TROOP_URL = prevTwhUrl;
+      if (prevTwhUser === undefined) delete process.env.TWH_USERNAME;
+      else process.env.TWH_USERNAME = prevTwhUser;
+      if (prevTwhPass === undefined) delete process.env.TWH_PASSWORD;
+      else process.env.TWH_PASSWORD = prevTwhPass;
+      resetAppSettingsCache();
+      if (server) await new Promise((r) => server.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('re-fetches events/* in github storage mode after githubCacheTtlMs expires while caching non-event paths', async () => {
+    const { createStorage } = await import('../storage.js');
+    let eventVersion = 1;
+    let configVersion = 1;
+    const calls = [];
+    const mockFetch = async (url) => {
+      calls.push(url);
+      if (String(url).includes('/contents/events/1980.json')) {
+        const body = Buffer.from(JSON.stringify({ version: eventVersion }), 'utf8').toString('base64');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ content: body, sha: `sha-ev-${eventVersion}` }),
+        };
+      }
+      if (String(url).includes('/contents/config/settings.json')) {
+        const body = Buffer.from(JSON.stringify({ version: configVersion }), 'utf8').toString('base64');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ content: body, sha: `sha-cfg-${configVersion}` }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    const st = createStorage({
+      dataDir: '',
+      githubRepo: 'example/data',
+      githubToken: 'ghp_test',
+      githubCacheTtlMs: 25,
+      fetchImpl: mockFetch,
+    });
+    assert.equal(st.mode, 'github');
+
+    const ev1 = await st.readJson('events/1980.json');
+    const cfg1 = await st.readJson('config/settings.json');
+    assert.equal(ev1.version, 1);
+    assert.equal(cfg1.version, 1);
+
+    eventVersion = 2;
+    configVersion = 2;
+
+    // Immediate second reads use in-memory cache
+    assert.equal((await st.readJson('events/1980.json')).version, 1);
+    assert.equal((await st.readJson('config/settings.json')).version, 1);
+
+    // Wait past githubCacheTtlMs (25ms): events/* re-fetches, config/* remains cached
+    await new Promise((r) => setTimeout(r, 40));
+    const ev2 = await st.readJson('events/1980.json');
+    const cfg2 = await st.readJson('config/settings.json');
+    assert.equal(ev2.version, 2);
+    assert.equal(cfg2.version, 1);
+    assert.equal(calls.filter((u) => String(u).includes('/contents/events/1980.json')).length, 2);
+    assert.equal(calls.filter((u) => String(u).includes('/contents/config/settings.json')).length, 1);
+  });
+});
+
+describe('Canonical Host & Subdomain Redirects (Prod-Only)', () => {
+  it('redirects alternate hosts and optional subdomain roots to publicBaseUrl only in production', async () => {
+    const {
+      app,
+      storage,
+      resetAppSettingsCache,
+      isProductionRuntime,
+      normalizeHostValue,
+      parseSubdomainRedirectRules,
+      resolveCanonicalRedirect,
+    } = await import('../server.js');
+
+    // 1. Pure helper unit tests
+    assert.equal(isProductionRuntime({ NODE_ENV: 'development' }), false);
+    assert.equal(isProductionRuntime({ NODE_ENV: 'production' }), true);
+    assert.equal(isProductionRuntime({ K_SERVICE: 'troop-api' }), true);
+    assert.deepEqual(normalizeHostValue('Carpool.Troop402.org:443, proxy.local'), {
+      host: 'carpool.troop402.org',
+      hostname: 'carpool.troop402.org',
+    });
+
+    const baseSettings = {
+      publicBaseUrl: 'https://app.troop402.org',
+      subdomainRedirects: '',
+    };
+    const devEnv = { NODE_ENV: 'development' };
+    const prodEnv = { K_SERVICE: 'troop-api' };
+
+    // Dev never redirects even when publicBaseUrl is configured
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/', headers: { host: 'carpool.troop402.org' } }, baseSettings, devEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'unraid:3080' } }, baseSettings, devEnv),
+      null
+    );
+
+    // Prod redirects alternate custom subdomains, custom Cloud Run URL, and legacy run.app host
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/carpool.html', originalUrl: '/carpool.html?id=1980', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/carpool.html?id=1980'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'troop402.cloud.run' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/events.html'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/driver.html', originalUrl: '/driver.html?id=1980', headers: { host: 'troop-api-1059716507952.us-west1.run.app' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/driver.html?id=1980'
+    );
+
+    // Same primary HTTPS host does not redirect; HTTP forwarded proto upgrades to HTTPS
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'https' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html?a=1', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'http' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/events.html?a=1'
+    );
+
+    // Health checks, non-GET/HEAD methods, loopback hosts, and DISABLE_CANONICAL_REDIRECT are excluded
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/healthz', originalUrl: '/healthz', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/api/health', originalUrl: '/api/health', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'POST', path: '/api/auth/login', originalUrl: '/api/auth/login', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/login', originalUrl: '/login', headers: { host: 'localhost:8080' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/login', originalUrl: '/login', headers: { host: '127.0.0.1:8080' } }, baseSettings, prodEnv),
+      null
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/', headers: { host: 'carpool.troop402.org' } }, baseSettings, { ...prodEnv, DISABLE_CANONICAL_REDIRECT: 'true' }),
+      null
+    );
+
+    // Open-redirect protection on double leading slashes
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '//evil.com/phish', originalUrl: '//evil.com/phish', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/evil.com/phish'
+    );
+
+    // Custom subdomain root rules (shorthand + full host)
+    const ruleSettings = {
+      publicBaseUrl: 'https://app.troop402.org',
+      subdomainRedirects: '# comment\ncarpool=/events.html\nfaq.troop402.org -> /faq.html\napp.troop402.org=/should-ignore',
+    };
+    const parsedRules = parseSubdomainRedirectRules(ruleSettings.subdomainRedirects, new URL(ruleSettings.publicBaseUrl));
+    assert.equal(parsedRules.get('carpool.troop402.org')?.target, '/events.html');
+    assert.equal(parsedRules.get('faq.troop402.org')?.target, '/faq.html');
+    assert.equal(parsedRules.has('app.troop402.org'), false, 'Primary host cannot self-redirect in rule table');
+
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/?tab=upcoming', headers: { host: 'carpool.troop402.org' } }, ruleSettings, prodEnv),
+      'https://app.troop402.org/events.html?tab=upcoming'
+    );
+    assert.equal(
+      resolveCanonicalRedirect({ method: 'GET', path: '/carpool.html', originalUrl: '/carpool.html?id=1980', headers: { host: 'carpool.troop402.org' } }, ruleSettings, prodEnv),
+      'https://app.troop402.org/carpool.html?id=1980'
+    );
+
+    // 2. HTTP Express middleware integration test
+    const origReadJson = storage.readJson;
+    const prevKService = process.env.K_SERVICE;
+    const prevRender = process.env.RENDER;
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevDisable = process.env.DISABLE_CANONICAL_REDIRECT;
+    let testServer;
+    try {
+      storage.readJson = async (relPath) => {
+        if (relPath === 'config/app-settings.json') {
+          return {
+            publicBaseUrl: 'https://app.troop402.org',
+            subdomainRedirects: 'carpool=/events.html',
+            setupCompletedAt: '2026-01-01T00:00:00.000Z',
+          };
+        }
+        return origReadJson.call(storage, relPath);
+      };
+      delete process.env.K_SERVICE;
+      delete process.env.RENDER;
+      process.env.NODE_ENV = 'test';
+      delete process.env.DISABLE_CANONICAL_REDIRECT;
+      resetAppSettingsCache();
+
+      testServer = app.listen(0);
+      await new Promise((r) => testServer.once('listening', r));
+      const urlBase = `http://127.0.0.1:${testServer.address().port}`;
+
+      // Non-prod runtime does not redirect
+      const devRes = await fetch(`${urlBase}/login`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(devRes.status, 200);
+
+      // Production runtime redirects before auth middleware
+      process.env.K_SERVICE = 'troop-api';
+      resetAppSettingsCache();
+
+      const prodDeepRes = await fetch(`${urlBase}/carpool.html?id=1980`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(prodDeepRes.status, 302);
+      assert.equal(prodDeepRes.headers.get('location'), 'https://app.troop402.org/carpool.html?id=1980');
+
+      const prodSubRootRes = await fetch(`${urlBase}/?from=qr`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(prodSubRootRes.status, 302);
+      assert.equal(prodSubRootRes.headers.get('location'), 'https://app.troop402.org/events.html?from=qr');
+
+      const healthRes = await fetch(`${urlBase}/healthz`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'troop402.cloud.run', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(healthRes.status, 200);
+
+      const canonicalRes = await fetch(`${urlBase}/login`, {
+        redirect: 'manual',
+        headers: { 'X-Forwarded-Host': 'app.troop402.org', 'X-Forwarded-Proto': 'https' },
+      });
+      assert.equal(canonicalRes.status, 200);
+    } finally {
+      storage.readJson = origReadJson;
+      if (prevKService === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = prevKService;
+      if (prevRender === undefined) delete process.env.RENDER;
+      else process.env.RENDER = prevRender;
+      if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prevNodeEnv;
+      if (prevDisable === undefined) delete process.env.DISABLE_CANONICAL_REDIRECT;
+      else process.env.DISABLE_CANONICAL_REDIRECT = prevDisable;
+      resetAppSettingsCache();
+      if (testServer) await new Promise((r) => testServer.close(r));
+    }
+  });
+});
+
+describe('Home Alert Sidecar Merge & PWA Auto-Refresh', () => {
+  it('merges sidecar driver riders onto warm cached carpool, honors Not Driving overrides, and exposes clamped clientAutoRefreshMinutes', async () => {
+    const {
+      app,
+      storage,
+      cache,
+      createSignedToken,
+      resetAppSettingsCache,
+      DEFAULT_APP_SETTINGS,
+    } = await import('../server.js');
+
+    assert.equal(DEFAULT_APP_SETTINGS.clientAutoRefreshMinutes, 5);
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origGetEventState = storage.getEventState;
+    const origListEventIds = storage.listEventStateIds;
+    const origAppendAudit = storage.appendAuditEntry;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevTraining = cache.adultTrainingMap;
+    const prevTrainingTs = cache.adultTrainingTimestamp;
+    const prevTwhUrl = process.env.TWH_TROOP_URL;
+    const prevTwhUser = process.env.TWH_USERNAME;
+    const prevTwhPass = process.env.TWH_PASSWORD;
+
+    const jsonStore = new Map();
+    const eventStates = new Map();
+    let server;
+    try {
+      jsonStore.set('config/app-settings.json', {
+        ...DEFAULT_APP_SETTINGS,
+        setupCompletedAt: '2026-01-01T00:00:00.000Z',
+      });
+      storage.readJson = async (p) => (jsonStore.has(p) ? JSON.parse(JSON.stringify(jsonStore.get(p))) : null);
+      storage.writeJson = async (p, obj) => { jsonStore.set(p, JSON.parse(JSON.stringify(obj))); };
+      storage.getEventState = async (evId) => (eventStates.has(String(evId)) ? JSON.parse(JSON.stringify(eventStates.get(String(evId)))) : null);
+      storage.listEventStateIds = async () => new Set(eventStates.keys());
+      storage.appendAuditEntry = async () => ({ ok: true });
+      delete process.env.TWH_TROOP_URL;
+      delete process.env.TWH_USERNAME;
+      delete process.env.TWH_PASSWORD;
+      resetAppSettingsCache();
+
+      const alexParent = { userId: 'palex', memberId: 'adult:591', twhMemberId: 'adult:591', name: 'Parent, Alex', displayName: 'Alex Parent', isAdult: true, cellPhone: '925-555-0101', email: 'alex@example.com' };
+      const jordanScout = { userId: 'sjordan', memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Parent, Jordan', displayName: 'Jordan Parent', isAdult: false, patrol: 'Otter' };
+
+      cache.rosterTimestamp = Date.now();
+      cache.rosterSummary = {
+        members: [alexParent, jordanScout],
+        adults: [alexParent],
+        scouts: [jordanScout],
+        membersByName: new Map([
+          ['parent, alex', alexParent], ['alex parent', alexParent],
+          ['parent, jordan', jordanScout], ['jordan parent', jordanScout],
+        ]),
+        crossRef: {
+          adultToScouts: new Map([['parent alex', [jordanScout]], ['alex parent', [jordanScout]]]),
+          scoutToParents: new Map([['parent jordan', [alexParent]], ['jordan parent', [alexParent]]]),
+        },
+      };
+      cache.adultTrainingTimestamp = Date.now();
+      cache.adultTrainingMap = new Map();
+      cache.eventsTimestamp = Date.now();
+      cache.events = [{
+        id: '4200',
+        title: 'Coastal Hike',
+        location: 'State Park',
+        eventType: 'Troop Outing',
+        start: 'Sat Jan 09 2027',
+        end: 'Sat Jan 09 2027',
+        isCarpoolCandidate: true,
+      }];
+
+      // Scenario A: Warm cache has Alex with EMPTY claimedScouts, while sidecar HAS Jordan assigned to Alex
+      cache.carpoolByEventId.set('4200', {
+        timestamp: Date.now(),
+        data: {
+          drivers: [{
+            memberId: 'adult:591',
+            twhMemberId: 'adult:591',
+            userId: 'palex',
+            name: 'Parent, Alex',
+            attending: 'Y',
+            seats: 4,
+            drivingToFrom: 'Both',
+            claimedScoutsTo: [],
+            claimedScoutsFrom: [],
+          }],
+          scouts: [{
+            memberId: 'scout:589',
+            twhMemberId: 'scout:589',
+            name: 'Parent, Jordan',
+            attending: 'Y',
+          }],
+        },
+      });
+      eventStates.set('4200', {
+        eventId: '4200',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            passengerSeats: 3,
+            toRiderIds: ['scout:589'],
+            fromRiderIds: ['scout:589'],
+            toRiders: ['Parent, Jordan'],
+            fromRiders: ['Parent, Jordan'],
+          },
+        },
+      });
+
+      server = app.listen(0);
+      await new Promise((r) => server.once('listening', r));
+      const base = `http://127.0.0.1:${server.address().port}`;
+      const mkCookie = (caps) => `twh_session=${encodeURIComponent(createSignedToken({
+        ...alexParent,
+        relatedScouts: [jordanScout],
+        authMethod: 'email_otp',
+        capabilities: caps,
+      }))}`;
+      const parentCookie = mkCookie({ canView: true, canDrive: true, canCoordinate: false, canAdmin: false });
+      const adminCookie = mkCookie({ canView: true, canDrive: true, canCoordinate: true, canAdmin: true });
+
+      const homeMerged = await (await fetch(`${base}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.equal(
+        (homeMerged.notifications || []).some((n) => n.type === 'travel_plan' && n.eventId === '4200'),
+        false,
+        'Sidecar rider assignments must merge onto stale warm cache to suppress false travel_plan alerts'
+      );
+
+      // Scenario B: Sidecar marked Not Driving overrides stale warm cache that still listed Jordan as claimed
+      cache.carpoolByEventId.set('4200', {
+        timestamp: Date.now(),
+        data: {
+          drivers: [{
+            memberId: 'adult:591',
+            twhMemberId: 'adult:591',
+            userId: 'palex',
+            name: 'Parent, Alex',
+            attending: 'Y',
+            seats: 4,
+            drivingToFrom: 'Both',
+            claimedScoutsTo: [{ memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Jordan Parent', originalName: 'Parent, Jordan' }],
+            claimedScoutsFrom: [{ memberId: 'scout:589', twhMemberId: 'scout:589', name: 'Jordan Parent', originalName: 'Parent, Jordan' }],
+          }],
+          scouts: [{
+            memberId: 'scout:589',
+            twhMemberId: 'scout:589',
+            name: 'Parent, Jordan',
+            attending: 'Y',
+          }],
+        },
+      });
+      eventStates.set('4200', {
+        eventId: '4200',
+        drivers: {
+          'adult:591': {
+            driverId: 'adult:591',
+            twhMemberId: 'adult:591',
+            driverName: 'Parent, Alex',
+            attending: 'N',
+            drivingToFrom: 'Not Driving',
+            passengerSeats: 0,
+            toRiderIds: [],
+            fromRiderIds: [],
+            toRiders: [],
+            fromRiders: [],
+          },
+        },
+      });
+      const homeWithdrawn = await (await fetch(`${base}/api/home`, { headers: { Cookie: parentCookie } })).json();
+      assert.equal(
+        (homeWithdrawn.notifications || []).some((n) => n.type === 'travel_plan' && n.eventId === '4200'),
+        true,
+        'Withdrawn Not Driving sidecar must clear stale cached rider claim so attending scout prompts for travel plan'
+      );
+
+      // Admin setting clamp (0..120) and /api/auth/me clientConfig exposure
+      const clampHigh = await (await fetch(`${base}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { clientAutoRefreshMinutes: 999 } }),
+      })).json();
+      assert.equal(clampHigh.settings.clientAutoRefreshMinutes, 120);
+
+      const zeroSet = await (await fetch(`${base}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { clientAutoRefreshMinutes: 0 } }),
+      })).json();
+      assert.equal(zeroSet.settings.clientAutoRefreshMinutes, 0);
+
+      const sevenSet = await (await fetch(`${base}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { clientAutoRefreshMinutes: 7 } }),
+      })).json();
+      assert.equal(sevenSet.settings.clientAutoRefreshMinutes, 7);
+
+      const meRes = await (await fetch(`${base}/api/auth/me`, { headers: { Cookie: parentCookie } })).json();
+      assert.deepEqual(meRes.clientConfig, {
+        autoRefreshMinutes: 7,
+        notifPromptCooldownDays: 7,
+        notifAdoptionPreset: 'conservative',
+      });
+    } finally {
+      cache.carpoolByEventId.delete('4200');
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.getEventState = origGetEventState;
+      storage.listEventStateIds = origListEventIds;
+      storage.appendAuditEntry = origAppendAudit;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.adultTrainingMap = prevTraining;
+      cache.adultTrainingTimestamp = prevTrainingTs;
+      if (prevTwhUrl === undefined) delete process.env.TWH_TROOP_URL;
+      else process.env.TWH_TROOP_URL = prevTwhUrl;
+      if (prevTwhUser === undefined) delete process.env.TWH_USERNAME;
+      else process.env.TWH_USERNAME = prevTwhUser;
+      if (prevTwhPass === undefined) delete process.env.TWH_PASSWORD;
+      else process.env.TWH_PASSWORD = prevTwhPass;
+      resetAppSettingsCache();
+      if (server) await new Promise((r) => server.close(r));
+    }
+  });
+});
+
+describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Cards & Booster Reporting', () => {
+  it('evaluates Pacific-timezone TWH signup deadlines, enforces 403 on family-attendance after deadline with coordinator override, enriches audit titles, and serves /api/me/scouts + booster exports', async () => {
+    const http = await import('node:http');
+    const {
+      app,
+      cache,
+      storage,
+      createSignedToken,
+      parseTwhSignupDate,
+      evaluateEventSignupWindow,
+      extractTwhDetailPairs,
+      evaluateMemberCompliance,
+      enrichAuditFilesWithTitles,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+    const cheerio = await import('cheerio');
+    const { buildCarpoolWorkbook, buildTabularWorkbook, STANDARD_TABULAR_COLUMNS } = await import('../excel-export.js');
+
+    // 0. Real TWH Form 5429 DIVENTRY* / DIVENTRY*X markup (hidden RequiredIndicator span inside label)
+    const sample5429 = `
+      <form id="easyform">
+        <table>
+          <tr id="DIVENTRY10423216"><td><label class="mobile-control-label-display"><span class="RequiredIndicator" style="visibility:hidden"> * </span> Sign-Up Start Date </label></td></tr>
+          <tr id="DIVENTRY10423216X"><td><span class="text-left"> </span></td></tr>
+          <tr id="DIVENTRY10422316"><td><label class="mobile-control-label-display"><span class="RequiredIndicator" style="visibility:hidden"> * </span> Sign-Up Deadline </label></td></tr>
+          <tr id="DIVENTRY10422316X"><td><span class="text-left"> 10/01/2026 </span></td></tr>
+          <tr id="DIVENTRY999"><td><label class="mobile-control-label-display"><span class="RequiredIndicator" style="visibility:hidden"> * </span> Location </label></td></tr>
+          <tr id="DIVENTRY999X"><td><span class="text-left"> Mt. Lassen State Park </span></td></tr>
+        </table>
+      </form>
+    `;
+    const $5429 = cheerio.load(sample5429);
+    const extracted = extractTwhDetailPairs($5429, $5429('form#easyform'));
+    assert.equal(extracted.get('sign-up deadline'), '10/01/2026');
+    assert.equal(extracted.get('location'), 'Mt. Lassen State Park');
+    assert.equal(extracted.get('sign-up start date'), '');
+
+    // Past event without an explicit signupDeadline still locks for non-coordinators
+    const endedParent = evaluateEventSignupWindow(
+      { signupDeadline: '' },
+      { now: new Date('2026-12-23T12:00:00Z'), isCoordinator: false, eventEndDate: '10/12/2026' },
+    );
+    assert.equal(endedParent.isPastEvent, true);
+    assert.equal(endedParent.isClosed, true);
+    assert.equal(endedParent.canEditAttendance, false);
+    assert.equal(endedParent.status, 'event_ended');
+
+    const endedCoord = evaluateEventSignupWindow(
+      { signupDeadline: '' },
+      { now: new Date('2026-12-23T12:00:00Z'), isCoordinator: true, eventEndDate: '10/12/2026' },
+    );
+    assert.equal(endedCoord.isPastEvent, true);
+    assert.equal(endedCoord.canEditAttendance, true);
+    assert.equal(endedCoord.coordinatorOverride, true);
+
+    // 1. Signup deadline parser & timezone end-of-day behavior
+    const parsed = parseTwhSignupDate('01/10/2027');
+    assert.equal(parsed?.ymd, '2027-01-10');
+    assert.equal(parsed?.hasTime, false);
+
+    // 2027-01-11T06:00:00Z is 2027-01-10 10:00 PM PST -> still OPEN!
+    const stillOpen = evaluateEventSignupWindow(
+      { signupDeadline: '01/10/2027' },
+      { now: new Date('2027-01-11T06:00:00Z'), isCoordinator: false },
+    );
+    assert.equal(stillOpen.isPastDeadline, false);
+    assert.equal(stillOpen.canEditAttendance, true);
+
+    // 2027-01-11T09:00:00Z is 2027-01-11 01:00 AM PST -> CLOSED for parents, OVERRIDE for coordinators
+    const closedParent = evaluateEventSignupWindow(
+      { signupDeadline: '01/10/2027' },
+      { now: new Date('2027-01-11T09:00:00Z'), isCoordinator: false },
+    );
+    assert.equal(closedParent.isPastDeadline, true);
+    assert.equal(closedParent.canEditAttendance, false);
+
+    const overrideCoord = evaluateEventSignupWindow(
+      { signupDeadline: '01/10/2027' },
+      { now: new Date('2027-01-11T09:00:00Z'), isCoordinator: true },
+    );
+    assert.equal(overrideCoord.isPastDeadline, true);
+    assert.equal(overrideCoord.canEditAttendance, true);
+    assert.equal(overrideCoord.coordinatorOverride, true);
+
+    // 2. Booster compliance summary (informational, non-blocking)
+    const compNeeds = evaluateMemberCompliance({ isAdult: false, boosterStatus: 'needs_booster', bsaRegistrationEnds: '12/31/2099', medicalPartA: '01/01/2099', medicalPartB: '01/01/2099' });
+    assert.deepEqual(compNeeds.booster, { status: 'needs_booster', label: 'Needs Booster' });
+    assert.equal(compNeeds.hasBlockingIssues, false);
+
+    // 3. Audit file title enrichment (upcoming + system files)
+    const enriched = await enrichAuditFilesWithTitles(
+      [
+        { path: 'audit/audit-event-9100.jsonl', bytes: 120 },
+        { path: 'audit/audit-event-member-profiles.jsonl', bytes: 80 },
+      ],
+      {
+        upcomingEvents: [{ id: '9100', title: 'Redwoods Spring Trip', start: '04/10/2027' }],
+        eventSettings: {},
+      },
+    );
+    assert.equal(enriched[0].eventTitle, 'Redwoods Spring Trip');
+    assert.equal(enriched[0].label, 'Redwoods Spring Trip (Event #9100)');
+    assert.equal(enriched[1].kind, 'system');
+    assert.equal(enriched[1].eventTitle, 'Member Profiles & Booster Plans');
+
+    // 4. Excel extracts include Booster Plan
+    const sampleData = {
+      eventId: '9100',
+      meta: { title: 'Redwoods Spring Trip', start: '04/10/2027', end: '04/12/2027', location: 'Big Basin' },
+      stats: { totalAttendingScouts: 1, assignedScoutsCount: 1, unassignedScoutsCount: 0, seatBalance: 1 },
+      drivers: [{
+        name: 'Leader, Pat',
+        phone: '925-555-0100',
+        attending: 'Y',
+        seats: 3,
+        drivingToFrom: 'Both',
+        claimedScouts: [{ name: 'Scout, Riley' }],
+      }],
+      scouts: [{
+        name: 'Scout, Riley',
+        patrol: 'Fox',
+        boosterStatus: 'needs_booster',
+        swimTest: 'Swimmer',
+      }],
+      adults: [{ name: 'Leader, Pat' }],
+    };
+    const carpoolWb = await buildCarpoolWorkbook(sampleData);
+    const scoutSheet = carpoolWb.getWorksheet('Scout roster');
+    assert.equal(scoutSheet.getCell('F1').value, 'Booster Plan');
+    assert.equal(scoutSheet.getCell('F2').value, 'Needs Booster');
+
+    const tabWb = await buildTabularWorkbook(sampleData, null, null, { columns: STANDARD_TABULAR_COLUMNS });
+    const tabSheet = tabWb.getWorksheet('Carpool Tabular');
+    const hdrRow = tabSheet.getRow(1).values;
+    const boosterColIdx = hdrRow.indexOf('Booster Plan');
+    assert.ok(boosterColIdx > 0, 'Standard tabular export should include Booster Plan column');
+    assert.equal(tabSheet.getRow(2).getCell(boosterColIdx).value, 'Needs Booster');
+
+    // 5. HTTP checks: GET /api/me/scouts & POST /api/events/:id/family-attendance deadline enforcement + GET /api/admin/audit
+    const origReadJson = storage.readJson;
+    const origListFiles = storage.listFiles;
+    const origReadText = storage.readText;
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevDetails = cache.eventDetailsByEventId.get('9100');
+
+    const scoutMember = {
+      memberId: 'scout:501',
+      twhMemberId: 'scout:501',
+      name: 'Scout, Riley',
+      displayName: 'Riley Scout',
+      isAdult: false,
+      age: '10',
+      patrol: 'Fox',
+    };
+    const parentMember = {
+      memberId: 'adult:401',
+      twhMemberId: 'adult:401',
+      userId: 'pleader',
+      name: 'Leader, Pat',
+      displayName: 'Pat Leader',
+      isAdult: true,
+    };
+
+    cache.rosterSummary = {
+      totalMembers: 2,
+      scoutsCount: 1,
+      adultsCount: 1,
+      membersByName: new Map([
+        ['scout, riley', scoutMember],
+        ['leader, pat', parentMember],
+      ]),
+      membersById: new Map([
+        ['scout:501', scoutMember],
+        ['adult:401', parentMember],
+      ]),
+      crossRef: {
+        adultToScouts: new Map([['leader, pat', [scoutMember]], ['pat leader', [scoutMember]]]),
+        scoutToParents: new Map(),
+      },
+      security: { usersByUserId: new Map(), usersByName: new Map(), rolesByTask: new Map() },
+    };
+    cache.rosterTimestamp = Date.now();
+    cache.events = [{ id: '9100', title: 'Redwoods Spring Trip', start: '04/10/2027' }];
+    cache.eventsTimestamp = Date.now();
+    cache.eventDetailsByEventId.set('9100', {
+      data: { eventId: '9100', signupStartDate: '01/01/2020', signupDeadline: '01/01/2020' },
+      ts: Date.now(),
+    });
+
+    storage.readJson = async (p) => {
+      if (p === 'users/member-profiles.json') {
+        return { members: { 'scout:501': { boosterStatus: 'needs_booster' } }, updatedAt: null };
+      }
+      if (p === 'events/event-settings.json') return {};
+      return origReadJson.call(storage, p);
+    };
+    storage.listFiles = async (prefix) => {
+      if (prefix === 'audit') return [{ path: 'audit/audit-event-9100.jsonl', bytes: 150 }];
+      return origListFiles.call(storage, prefix);
+    };
+    storage.readText = async (p) => {
+      if (p === 'audit/audit-event-9100.jsonl') {
+        return `${JSON.stringify({ entryType: 'attendance', eventId: '9100', timestamp: '2026-12-09T00:00:00Z', summary: 'Updated attendance' })}\n`;
+      }
+      return origReadText.call(storage, p);
+    };
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const parentCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pleader',
+        name: 'Leader, Pat',
+        displayName: 'Pat Leader',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coord, Sam',
+        displayName: 'Sam Coord',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const scoutsRes = await fetch(`${baseUrl}/api/me/scouts`, { headers: { Cookie: parentCookie } });
+      assert.equal(scoutsRes.status, 200);
+      const scoutsJson = await scoutsRes.json();
+      assert.equal(scoutsJson.canSelfEdit, true);
+      assert.equal(scoutsJson.scouts.length, 1);
+      assert.equal(scoutsJson.scouts[0].profile.boosterStatus, 'needs_booster');
+
+      const blockedRes = await fetch(`${baseUrl}/api/events/9100/family-attendance`, {
+        method: 'POST',
+        headers: { Cookie: parentCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates: [{ memberId: 'scout:501', attending: 'N' }] }),
+      });
+      assert.equal(blockedRes.status, 403);
+      const blockedJson = await blockedRes.json();
+      assert.equal(blockedJson.code, 'SIGNUP_DEADLINE_PASSED');
+
+      const auditRes = await fetch(`${baseUrl}/api/admin/audit?file=${encodeURIComponent('audit/audit-event-9100.jsonl')}`, {
+        headers: { Cookie: coordCookie },
+      });
+      assert.equal(auditRes.status, 200);
+      const auditJson = await auditRes.json();
+      assert.equal(auditJson.selectedFileMeta?.eventTitle, 'Redwoods Spring Trip');
+      assert.equal(auditJson.entries[0]?.eventTitle, 'Redwoods Spring Trip');
+    } finally {
+      storage.readJson = origReadJson;
+      storage.listFiles = origListFiles;
+      storage.readText = origReadText;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      if (prevDetails) cache.eventDetailsByEventId.set('9100', prevDetails);
+      else cache.eventDetailsByEventId.delete('9100');
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('parses TWH member photos, enforces roster/carpool scout contact privacy, and wires SMS & Roster UI parity', async () => {
+    const http = await import('node:http');
+    const {
+      cache,
+      storage,
+      parseMemberPhotosFromHtml,
+      sanitizeCarpoolForViewer,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+
+    // 1. parseMemberPhotosFromHtml extracts Azure Blob thumbnail URLs by numeric ID and name
+    const photoHtml = `
+      <table>
+        <tr id="ROW1">
+          <td><img src="https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg" /></td>
+          <td><a href="form.aspx?Form_ID=5429&amp;ID=401">Leader, Alice</a></td>
+        </tr>
+        <tr id="ROW2">
+          <td><img src="https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/scout_501.jpg" /></td>
+          <td><a href="form.aspx?Form_ID=5429&amp;ID=501">Scout, Riley</a></td>
+        </tr>
+        <tr id="ROW3">
+          <td><img src="https://example.com/ignored.jpg" /></td>
+          <td><a href="form.aspx?Form_ID=5429&amp;ID=999">Ignored, Person</a></td>
+        </tr>
+      </table>
+    `;
+    const adultPhotos = parseMemberPhotosFromHtml(photoHtml, true);
+    assert.equal(adultPhotos.byKey['adult:401'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg');
+    assert.equal(adultPhotos.byName['adult:leader alice'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg');
+    assert.equal(adultPhotos.byKey['adult:999'], undefined);
+
+    const scoutPhotos = parseMemberPhotosFromHtml(photoHtml, false);
+    assert.equal(scoutPhotos.byKey['scout:501'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/scout_501.jpg');
+
+    // 2. sanitizeCarpoolForViewer strips other scouts' direct contact info while keeping parents[]
+    const sampleCarpool = {
+      drivers: [],
+      adults: [],
+      scouts: [
+        {
+          name: 'Scout, Other',
+          phone: '(925) 555-0100',
+          cellPhone: '(925) 555-0100',
+          homePhone: '(925) 555-0101',
+          workPhone: '',
+          email: 'other-scout@example.com',
+          email2: 'other2@example.com',
+          parents: [{ name: 'Parent, Other', cellPhone: '(925) 555-0155', email: 'other-parent@example.com' }],
+        },
+        {
+          name: 'Scout, Riley',
+          phone: '(925) 555-0200',
+          cellPhone: '(925) 555-0200',
+          email: 'riley@example.com',
+          parents: [{ name: 'Leader, Pat', cellPhone: '(925) 555-0255', email: 'pat@example.com' }],
+        },
+      ],
+    };
+    const viewerUser = {
+      name: 'Leader, Pat',
+      displayName: 'Pat Leader',
+      email: 'pat@example.com',
+      relatedScouts: ['Scout, Riley'],
+      capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+    };
+    const sanitized = sanitizeCarpoolForViewer(sampleCarpool, viewerUser);
+    const otherScout = sanitized.scouts.find((s) => s.name === 'Scout, Other');
+    const ownScout = sanitized.scouts.find((s) => s.name === 'Scout, Riley');
+    assert.equal(otherScout.phone, undefined);
+    assert.equal(otherScout.cellPhone, undefined);
+    assert.equal(otherScout.homePhone, undefined);
+    assert.equal(otherScout.email, undefined);
+    assert.equal(otherScout.parents.length, 1);
+    assert.equal(otherScout.parents[0].cellPhone, '(925) 555-0155');
+    assert.equal(ownScout.cellPhone, '(925) 555-0200');
+    assert.equal(ownScout.email, 'riley@example.com');
+
+    // 3. GET /api/roster RBAC privacy
+    const prevRosterSummary = cache.rosterSummary;
+    const prevRosterTs = cache.rosterTimestamp;
+    const prevPhotosTs = cache.memberPhotosTimestamp;
+    const prevPhotosByKey = cache.memberPhotosByKey;
+    const origReadJson = storage.readJson;
+
+    const adultMember = {
+      memberId: 'adult:401',
+      twhMemberId: '401',
+      userId: 'pleader',
+      name: 'Leader, Pat',
+      displayName: 'Pat Leader',
+      isAdult: true,
+      cellPhone: '(925) 555-0255',
+      homePhone: '(925) 555-0256',
+      workPhone: '',
+      email: 'pat@example.com',
+      email2: '',
+      bsaRegistrationEnds: '12/31/2027',
+    };
+    const ownScoutMember = {
+      memberId: 'scout:501',
+      twhMemberId: '501',
+      name: 'Scout, Riley',
+      displayName: 'Riley Scout',
+      isAdult: false,
+      patrol: 'Owl',
+      cellPhone: '(925) 555-0200',
+      email: 'riley@example.com',
+      medicalPartA: '05/01/2026',
+    };
+    const otherScoutMember = {
+      memberId: 'scout:502',
+      twhMemberId: '502',
+      name: 'Scout, Other',
+      displayName: 'Other Scout',
+      isAdult: false,
+      patrol: 'Fox',
+      cellPhone: '(925) 555-0100',
+      homePhone: '(925) 555-0101',
+      email: 'other-scout@example.com',
+      medicalPartA: '05/01/2026',
+    };
+
+    cache.rosterSummary = {
+      totalMembers: 3,
+      scoutsCount: 2,
+      adultsCount: 1,
+      membersByName: new Map([
+        ['leader, pat', adultMember],
+        ['scout, riley', ownScoutMember],
+        ['scout, other', otherScoutMember],
+      ]),
+      membersById: new Map([
+        ['adult:401', adultMember],
+        ['scout:501', ownScoutMember],
+        ['scout:502', otherScoutMember],
+      ]),
+      crossRef: {
+        adultToScouts: new Map([['leader pat', [{ ...ownScoutMember, relationship: 'Mother' }]]]),
+        scoutToParents: new Map([
+          ['scout riley', [{ name: 'Leader, Pat', displayName: 'Pat Leader', memberId: 'adult:401', cellPhone: '(925) 555-0255', email: 'pat@example.com', relationship: 'Mother' }]],
+          ['scout other', [{ name: 'Parent, Other', displayName: 'Other Parent', memberId: 'adult:499', cellPhone: '(925) 555-0155', email: 'other-parent@example.com', relationship: 'Father' }]],
+        ]),
+      },
+      security: { usersByUserId: new Map(), usersByName: new Map(), rolesByTask: new Map() },
+    };
+    cache.rosterTimestamp = Date.now();
+    cache.memberPhotosByKey = new Map([['adult:401', 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/pat_401.jpg']]);
+    cache.memberPhotosTimestamp = Date.now();
+    storage.readJson = async (p) => {
+      if (p === 'users/member-profiles.json') return { members: {}, updatedAt: null };
+      return origReadJson.call(storage, p);
+    };
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const portBase = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const parentCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'pleader',
+        name: 'Leader, Pat',
+        displayName: 'Pat Leader',
+        isAdult: true,
+        relatedScouts: ['Scout, Riley'],
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coord, Sam',
+        displayName: 'Sam Coord',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const parentRes = await fetch(`${portBase}/api/roster`, { headers: { Cookie: parentCookie } });
+      assert.equal(parentRes.status, 200);
+      const parentJson = await parentRes.json();
+      assert.equal(parentJson.canSeeScoutContacts, false);
+      assert.equal(parentJson.canSeeCompliance, false);
+      const pOther = parentJson.members.find((m) => m.memberId === 'scout:502');
+      const pOwn = parentJson.members.find((m) => m.memberId === 'scout:501');
+      const pAdult = parentJson.members.find((m) => m.memberId === 'adult:401');
+      assert.equal(pOther.cellPhone, undefined);
+      assert.equal(pOther.email, undefined);
+      assert.equal(pOther.compliance, undefined);
+      assert.equal(pOther.parents[0].cellPhone, '(925) 555-0155');
+      assert.equal(pOwn.cellPhone, '(925) 555-0200');
+      assert.ok(pOwn.compliance);
+      assert.equal(pAdult.cellPhone, '(925) 555-0255');
+      assert.equal(pAdult.photoThumbUrl, 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/pat_401.jpg');
+
+      const coordRes = await fetch(`${portBase}/api/roster`, { headers: { Cookie: coordCookie } });
+      assert.equal(coordRes.status, 200);
+      const coordJson = await coordRes.json();
+      assert.equal(coordJson.canSeeScoutContacts, true);
+      assert.equal(coordJson.canSeeCompliance, true);
+      const cOther = coordJson.members.find((m) => m.memberId === 'scout:502');
+      assert.equal(cOther.cellPhone, '(925) 555-0100');
+      assert.ok(cOther.compliance);
+    } finally {
+      storage.readJson = origReadJson;
+      cache.rosterSummary = prevRosterSummary;
+      cache.rosterTimestamp = prevRosterTs;
+      cache.memberPhotosTimestamp = prevPhotosTs;
+      cache.memberPhotosByKey = prevPhotosByKey;
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('supports PWA Web Push (VAPID), signed 1-click unsubscribe/Undo, audit log, Coordinator override, compliance footer, and notification policy', async () => {
+    const http = await import('node:http');
+    const {
+      storage,
+      DEFAULT_APP_SETTINGS,
+      normalizeAppSettings,
+      createUnsubscribeToken,
+      verifyUnsubscribeToken,
+      buildComplianceFooterForMember,
+      buildUnsubscribeHeadersAndFooter,
+      dispatchNotification,
+      resetAppSettingsCache,
+    } = await import('../server.js');
+
+    // 1. Settings defaults & clamping
+    assert.equal(DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 7);
+    assert.equal(DEFAULT_APP_SETTINGS.notifNearTermDays, 7);
+    assert.equal(DEFAULT_APP_SETTINGS.notifDigestCadence, 'daily');
+    assert.equal(DEFAULT_APP_SETTINGS.notifDigestTime, '05:00');
+    assert.equal(DEFAULT_APP_SETTINGS.notifAdoptionPreset, 'conservative');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.ride_assignment.mode, 'always_all');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.travel_plan.mode, 'daily_digest');
+    assert.equal(DEFAULT_APP_SETTINGS.notifTypePolicies.compliance.mode, 'footer_and_manual');
+    const clamped = normalizeAppSettings({ notifPromptCooldownDays: 999, notifNearTermDays: 0, notifDigestCadence: 'hourly', notifTypePolicies: { security: 'banner_only', ride_assignment: { enabled: false, urgent: false } } });
+    assert.equal(clamped.notifPromptCooldownDays, 90);
+    assert.equal(clamped.notifNearTermDays, 1);
+    assert.equal(clamped.notifDigestCadence, 'daily');
+    assert.equal(clamped.notifTypePolicies.security.mode, 'always_email');
+    assert.equal(clamped.notifTypePolicies.security.enabled, true);
+    assert.equal(clamped.notifTypePolicies.ride_assignment.enabled, false);
+
+    // 2. Signed unsubscribe tokens & tamper rejection
+    const tok = createUnsubscribeToken({ memberId: 'adult:777', email: 'parent@example.com', displayName: 'Pat Parent' });
+    const verified = verifyUnsubscribeToken(tok);
+    assert.equal(verified.memberId, 'adult:777');
+    assert.equal(verified.email, 'parent@example.com');
+    assert.equal(verifyUnsubscribeToken(`${tok}tamper`), null);
+
+    // 3. RFC 8058 headers & passive compliance footer
+    const unsubMeta = buildUnsubscribeHeadersAndFooter({ memberId: 'adult:777', email: 'parent@example.com', displayName: 'Pat Parent' });
+    assert.equal(unsubMeta.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    assert.ok(unsubMeta.headers['List-Unsubscribe'].includes('/api/notifications/unsubscribe?token='));
+    const footer = buildComplianceFooterForMember('Pat Parent', { bsa: { status: 'expired', expiresAt: '12/31/2026' }, medical: { overall: 'missing' } });
+    assert.ok(footer.text.includes('BSA registration expired') && footer.html.includes('Medical Forms A/B missing'));
+
+    // 4. In-memory mocked HTTP tests for unsubscribe, Undo, audit, override, and push subscriptions
+    const memProfiles = { members: {}, updatedAt: null };
+    const memAudits = [];
+    const memFiles = new Map();
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origReadText = storage.readText;
+    const origAppendAudit = storage.appendAuditEntry;
+
+    storage.readJson = async (p) => {
+      if (p === 'users/member-profiles.json') return JSON.parse(JSON.stringify(memProfiles));
+      if (memFiles.has(p)) return JSON.parse(JSON.stringify(memFiles.get(p)));
+      return origReadJson.call(storage, p);
+    };
+    storage.writeJson = async (p, data) => {
+      if (p === 'users/member-profiles.json') {
+        Object.assign(memProfiles, JSON.parse(JSON.stringify(data)));
+        return;
+      }
+      memFiles.set(p, JSON.parse(JSON.stringify(data)));
+    };
+    storage.readText = async (p) => {
+      if (p === 'audit/audit-event-notifications.jsonl') return memAudits.map((e) => JSON.stringify(e)).join('\n');
+      return origReadText.call(storage, p);
+    };
+    storage.appendAuditEntry = async (key, entry) => {
+      if (key === 'notifications') memAudits.push(entry);
+      return { ok: true, entry };
+    };
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const portBase = `http://127.0.0.1:${server.address().port}`;
+    try {
+      // Unauthenticated 1-click unsubscribe succeeds
+      const unsubRes = await fetch(`${portBase}/api/notifications/unsubscribe?token=${encodeURIComponent(tok)}`);
+      assert.equal(unsubRes.status, 200);
+      assert.equal((await unsubRes.json()).emailOptOut, true);
+      assert.equal(memAudits.length, 1);
+      assert.equal(memAudits[0].action, 'email_unsubscribe');
+
+      // Coordinator sees unsubscribed list & audit log
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        name: 'Coord, Sam',
+        displayName: 'Sam Coord',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+      const listRes = await fetch(`${portBase}/api/admin/notifications/unsubscribed`, { headers: { Cookie: coordCookie } });
+      assert.equal(listRes.status, 200);
+      const listJson = await listRes.json();
+      assert.equal(listJson.count, 1);
+      assert.equal(listJson.auditEntries.length, 1);
+
+      // dispatchNotification suppresses non-security email for opted-out user, queues nothing
+      const supOutcome = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:777', email: 'parent@example.com', displayName: 'Pat Parent' },
+        title: 'Ride Confirmed',
+        body: 'Test',
+      });
+      assert.equal(supOutcome.emailOptOut, true);
+      assert.equal(supOutcome.email, null);
+
+      // Coordinator override re-enables emails and logs audit entry
+      const ovRes = await fetch(`${portBase}/api/admin/notifications/override-optout`, {
+        method: 'POST',
+        headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ memberId: 'adult:777', emailOptOut: false, note: 'Asked verbally' }),
+      });
+      assert.equal(ovRes.status, 200);
+      assert.equal(memAudits.some((a) => a.action === 'coord_override_resubscribe'), true);
+
+      // Immediate Undo endpoint works
+      await fetch(`${portBase}/api/notifications/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tok, action: 'unsubscribe' }),
+      });
+      const undoRes = await fetch(`${portBase}/api/notifications/unsubscribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tok, action: 'resubscribe' }),
+      });
+      assert.equal((await undoRes.json()).emailOptOut, false);
+
+      // VAPID public key + push subscription CRUD
+      const vapidRes = await fetch(`${portBase}/api/notifications/vapid-public-key`, { headers: { Cookie: coordCookie } });
+      assert.equal(vapidRes.status, 200);
+      const { publicKey } = await vapidRes.json();
+      assert.ok(publicKey && publicKey.length > 20);
+
+      const subRes = await fetch(`${portBase}/api/notifications/push-subscription`, {
+        method: 'POST',
+        headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpoint: 'https://fcm.googleapis.com/fcm/send/test-123',
+          keys: { p256dh: 'test-p256dh', auth: 'test-auth' },
+          deviceLabel: 'Test Phone',
+        }),
+      });
+      assert.equal(subRes.status, 200);
+      const subJson = await subRes.json();
+      const delRes = await fetch(`${portBase}/api/notifications/push-subscription`, {
+        method: 'DELETE',
+        headers: { Cookie: coordCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: subJson.id }),
+      });
+      assert.equal((await delRes.json()).removed, 1);
+
+      const prevRes = await fetch(`${portBase}/api/admin/notifications/preview`, { headers: { Cookie: coordCookie } });
+      assert.equal(prevRes.status, 200);
+      const prevJson = await prevRes.json();
+      assert.equal(prevJson.digestTime, '05:00');
+      assert.equal(typeof prevJson.dueCount, 'number');
+
+      // Default rollout scope skips non-coordinator recipients on non-security notifications
+      const scopedOut = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:888', email: 'regular@example.com', displayName: 'Regular Parent' },
+        title: 'Ride Confirmed',
+        body: 'Test rollout gate',
+      });
+      assert.equal(scopedOut.skippedRollout, true);
+      assert.equal(scopedOut.email, null);
+      assert.equal(scopedOut.push, null);
+
+      // Admin test_self trigger returns matchedPreviewCount and respects admin/coord check
+      const adminCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'admin1',
+        name: 'Admin, Alex',
+        displayName: 'Alex Admin',
+        email: 'admin@example.com',
+        isAdult: true,
+        authMethod: 'email_otp',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+      }))}`;
+      const testSelfRes = await fetch(`${portBase}/api/admin/notifications/trigger`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'test_self' }),
+      });
+      assert.equal(testSelfRes.status, 200);
+      const testSelfJson = await testSelfRes.json();
+      assert.equal(typeof testSelfJson.matchedPreviewCount, 'number');
+
+      // Verify GET /api/admin/settings exposes isProduction boolean for dev-only UI visibility
+      const getSettingsRes = await fetch(`${portBase}/api/admin/settings`, { headers: { Cookie: adminCookie } });
+      assert.equal(getSettingsRes.status, 200);
+      const getSettingsJson = await getSettingsRes.json();
+      assert.equal(typeof getSettingsJson.isProduction, 'boolean');
+      assert.equal(getSettingsJson.settings.devNotifAllowlist, '');
+      assert.equal(getSettingsJson.settings.devNotifRedirectToOwner, false);
+
+      // Dev Tester Allowlist overrides prod all_members while in non-production
+      const devCfgRes = await fetch(`${portBase}/api/admin/settings`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifRolloutScope: 'all_members', devNotifAllowlist: 'tester@example.com' }),
+      });
+      assert.equal(devCfgRes.status, 200);
+      const nonTester = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:891', email: 'family@example.com', displayName: 'Real Family' },
+        title: 'Test',
+        body: 'Should skip non-tester in dev even with all_members',
+      });
+      assert.equal(nonTester.skippedRollout, true);
+      const testerAllowed = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:892', email: 'tester@example.com', displayName: 'Dev Tester' },
+        title: 'Test',
+        body: 'Should allow tester in dev',
+      });
+      assert.equal(testerAllowed.skippedRollout, false);
+
+      // Reset devNotifAllowlist and verify admins_only blocks coordinator-only recipients and allows admins
+      await fetch(`${portBase}/api/admin/settings`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifRolloutScope: 'admins_only', devNotifAllowlist: '' }),
+      });
+      const prevSettings = await fetch(`${portBase}/api/admin/settings`, {
+        method: 'POST',
+        headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ notifRolloutScope: 'admins_only' }),
+      });
+      assert.equal(prevSettings.status, 200);
+      const coordBlocked = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:889', email: 'coord@example.com', displayName: 'Coord Only', isCoordinatorOrAdmin: true, isAdmin: false },
+        title: 'Test',
+        body: 'Should skip coord-only under admins_only',
+      });
+      assert.equal(coordBlocked.skippedRollout, true);
+      const adminAllowed = await dispatchNotification({
+        type: 'ride_assignment',
+        recipient: { memberId: 'adult:890', email: 'admin@example.com', displayName: 'Admin User', isAdmin: true },
+        title: 'Test',
+        body: 'Should allow admin under admins_only',
+      });
+      assert.equal(adminAllowed.skippedRollout, false);
+    } finally {
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.readText = origReadText;
+      storage.appendAuditEntry = origAppendAudit;
+      resetAppSettingsCache();
+      await new Promise((r) => server.close(r));
+    }
+  });
+});
