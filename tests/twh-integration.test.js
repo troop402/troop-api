@@ -169,7 +169,8 @@ describe('TroopWebHost integration', () => {
     const signupsJson = await signupsRes.json();
     assert.ok(['twh_59976', 'fallback'].includes(signupsJson.discoverySource));
     assert.ok(Array.isArray(signupsJson.matchedEventIds));
-    assert.ok(Array.isArray(signupsJson.preliminarySummaries));
+    assert.equal(typeof signupsJson.preliminarySummaries, 'object');
+    assert.ok(signupsJson.preliminarySummaries !== null && !Array.isArray(signupsJson.preliminarySummaries));
     assert.equal(typeof signupsJson.scannedCount, 'number');
   });
 });
