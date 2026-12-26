@@ -132,7 +132,7 @@ To prevent architectural drift and regressions across sessions, the repository m
 * **Hosting & Environment**:
   - Target Troop: `https://www.troopwebhost.org/Troop402lafayette/` (Troop 402 Lafayette, CA).
   - **Primary Live Deployment (Google Cloud Run, outbound email enabled):** `https://app.troop402.org` (custom Cloud Run URL `https://troop402.cloud.run` and subdomain `https://carpool.troop402.org` redirect here in production)
-  - Test suite: **124/124** deterministic offline tests across 8 domain suites (`tests/smoke.test.js`, `tests/comment-parser.test.js`, `tests/roster-and-excel.test.js`, `tests/auth-and-admin.test.js`, `tests/storage-and-vault.test.js`, `tests/events-and-workflows.test.js`, `tests/static-guardrails.test.js`, `tests/routes-and-core.test.js`, isolated via `tests/helpers/isolate-env.js`) + zero-warning Redocly OpenAPI lint (80/80 `/api/` routes documented) + live TWH integration tests (`tests/twh-integration.test.js`).
+  - Test suite: **125/125** deterministic offline tests across 8 domain suites (`tests/smoke.test.js`, `tests/comment-parser.test.js`, `tests/roster-and-excel.test.js`, `tests/auth-and-admin.test.js`, `tests/storage-and-vault.test.js`, `tests/events-and-workflows.test.js`, `tests/static-guardrails.test.js`, `tests/routes-and-core.test.js`, isolated via `tests/helpers/isolate-env.js`) + zero-warning Redocly OpenAPI lint (80/80 `/api/` routes documented) + live TWH integration tests (`tests/twh-integration.test.js`).
 
 
 ---

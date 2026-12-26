@@ -404,6 +404,9 @@
         if (status === 'expired' || status === 'missing') {
           return `<span class="troop-pill troop-pill-danger">✕ ${esc(label)}</span>`;
         }
+        if (status === 'pending') {
+          return `<span class="troop-pill troop-pill-muted">⏳ ${esc(label)}</span>`;
+        }
         return `<span class="troop-pill troop-pill-muted">${esc(label)}</span>`;
       }
 
