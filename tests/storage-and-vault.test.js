@@ -494,20 +494,20 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const baseUrl = `http://127.0.0.1:${port}`;
 
     try {
-      // 1. Phone login disabled by default (403), auth config advertises email + twh (no hasBootstrapAdmin)
+      // 1. Auth config advertises email + twh (phone login retired, no hasBootstrapAdmin)
       const cfgRes = await fetch(`${baseUrl}/api/auth/config`);
       assert.equal(cfgRes.status, 200);
       const cfgJson = await cfgRes.json();
       assert.equal(cfgJson.enableEmailLogin, true);
-      assert.equal(cfgJson.enablePhoneLogin, false);
+      assert.equal(cfgJson.enablePhoneLogin, undefined);
       assert.equal(cfgJson.hasBootstrapAdmin, undefined);
 
-      const phoneBlocked = await fetch(`${baseUrl}/api/auth/login/phone/start`, {
+      const phoneRetired = await fetch(`${baseUrl}/api/auth/login/phone/start`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: '925-555-1001' }),
       });
-      assert.equal(phoneBlocked.status, 403);
+      assert.equal(phoneRetired.status, 404);
 
       // 2. Unknown email -> clear 404 without sending email
       const unknownRes = await fetch(`${baseUrl}/api/auth/login/email/start`, {
@@ -527,7 +527,12 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       assert.equal(startSingle.status, 200);
       assert.equal(sentEmails.length, 1);
       assert.match(sentEmails[0].subject, /^Security Code: \d{6}$/);
-      assert.equal(sentEmails[0].threadKey, 'login');
+      assert.equal(sentEmails[0].threadKey, 'otp');
+      const startOtpCookie = (startSingle.headers.getSetCookie ? startSingle.headers.getSetCookie() : [startSingle.headers.get('set-cookie')])
+        .filter(Boolean)
+        .map((c) => c.split(';')[0])
+        .join('; ');
+      assert.ok(startOtpCookie.includes('twh_email_otp='), 'OTP start must set signed HttpOnly twh_email_otp backup cookie');
       const singleCode = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
       assert.ok(sentEmails[0].text.includes('Troop Data') && sentEmails[0].text.includes('OTP') && !sentEmails[0].text.includes('Carpool'));
       assert.ok(sentEmails[0].html.includes(`>${singleCode}<`), 'OTP code must render as one contiguous 6-digit block');
@@ -628,7 +633,6 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
             smtpUser: 'troop@example.com',
             carpoolExcludeLocations: 'CABIN, ANNEX',
             carpoolExcludeEventTypes: 'Information Only, Holiday, Banquet',
-            enablePhoneLogin: true,
           },
           secrets: {
             smtpPass: 'super-secret-smtp-value-9999',
@@ -641,19 +645,10 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       assert.equal(secretPostJson.secretsStatus.secrets.smtpPass.stored, true);
       assert.equal(secretPostJson.settings.carpoolExcludeLocations, 'CABIN, ANNEX');
       assert.equal(secretPostJson.settings.carpoolExcludeEventTypes, 'Information Only, Holiday, Banquet');
-      assert.equal(secretPostJson.settings.enablePhoneLogin, true);
       assert.ok(!JSON.stringify(secretPostJson).includes('super-secret-smtp-value-9999'));
       assert.ok(!JSON.stringify(auditLogs).includes('super-secret-smtp-value-9999'), 'Audit logs must never include plaintext secrets');
       const secAudit = auditLogs.find((a) => a.action === 'app_secrets_update');
       assert.ok(secAudit && secAudit.updatedSecrets.includes('smtpPass'));
-
-      // Enabling phone login in Admin Settings unlocks phone login API
-      const phoneAllowed = await fetch(`${baseUrl}/api/auth/login/phone/start`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: '925-555-1001' }),
-      });
-      assert.equal(phoneAllowed.status, 200);
 
       // 6. OWNER_EMAIL signs in as Site Admin via 6-digit email code even when NOT on TWH roster
       process.env.OWNER_EMAIL = 'recovery-owner@troop402.test';

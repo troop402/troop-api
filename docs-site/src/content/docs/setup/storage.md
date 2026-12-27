@@ -3,7 +3,7 @@ title: Persistent Data Storage
 description: Set up a private GitHub repository (recommended for backups), a local disk directory, or both together.
 ---
 
-Troop Data (`troop-api`) persists operational config (`config/app-settings.json`), AES-256-GCM vault secrets (`config/secrets.enc.json`), member profiles & Venmo/booster preferences (`users/member-profiles.json`), custom FAQs (`config/faqs.json`), scheduled job sweep state (`config/jobs-state.json`), roster cache, event carpool & logistics metadata, and audit logs (`storage.js`).
+Troop Data (`troop-api`) persists operational config (`config/app-settings.json`), AES-256-GCM vault secrets (`config/secrets.enc.json`, including `twhPassword`, email keys, and `vapidPrivateKey`), member profiles & Venmo/booster preferences (`users/member-profiles.json`), custom FAQs (`config/faqs.json`), notification ledger & digest queue (`notifications/`), content-hash gated roster cache, slim event participation cache, event carpool & logistics metadata, and audit logs (`storage.js`).
 
 You can configure **either or both** persistent storage options below:
 
@@ -48,6 +48,22 @@ GITHUB_DATA_REPO=<your-org>/troop-api-data
 GITHUB_DATA_BRANCH=main
 GITHUB_DATA_TOKEN=enc:v1:...
 ```
+
+### Optional: Squashing Git History (Maintenance)
+Every write to a GitHub data repository creates a Git commit. The app automatically content-hash gates `cache/roster-bundle.json` and stores only explicit `Y`/`N` entries in `cache/event-participation-<id>.json` to keep commit growth minimal. If you ever want to trim old commit history (for example, every 6–12 months between scouting seasons), you can squash the repo to a single commit without losing current data:
+
+```bash
+git clone https://github.com/<your-org>/troop-api-data.git
+cd troop-api-data
+git checkout --orphan clean-main
+git add -A && git commit -m "chore: squash data repository history"
+git branch -D main && git branch -m main
+git push --force origin main
+```
+
+:::note
+The app only reads the latest commit (`HEAD`), so squashing Git history does not affect app behavior. Your operational change audit trail lives in `audit/audit-event-*.jsonl`.
+:::
 
 ---
 

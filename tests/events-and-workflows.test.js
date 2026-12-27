@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 import { app, createSignedToken } from '../server.js';
+import { withTestServer } from './helpers/harness.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -444,9 +445,25 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       const faqsList = await (await fetch(`${baseUrl}/api/faqs`, { headers: { Cookie: scoutCookie } })).json();
       assert.ok(faqsList.faqs.some((f) => f.slug === 'rain-gear'));
 
-      const pinRes = await fetch(`${baseUrl}/api/events/2050/pin`, {
+      const pinDeniedCoord = await fetch(`${baseUrl}/api/events/2050/pin`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ pinned: true, title: 'Spring Coastal Campout' }),
+      });
+      assert.equal(pinDeniedCoord.status, 403, 'Event pinning must be Site Admin only');
+
+      const adminPinCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        sessionType: 'user_session',
+        userId: 'admin-pin',
+        name: 'Admin, Alex',
+        displayName: 'Alex Admin',
+        isAdult: true,
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+        authMethod: 'demo',
+      }))}`;
+      const pinRes = await fetch(`${baseUrl}/api/events/2050/pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminPinCookie },
         body: JSON.stringify({ pinned: true, title: 'Spring Coastal Campout' }),
       });
       assert.equal(pinRes.status, 200);
@@ -461,17 +478,6 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       });
       assert.equal(logSaveRes.status, 200);
       assert.equal((await logSaveRes.json()).logistics.computedGasCost, 35);
-
-      const remPrevRes = await fetch(`${baseUrl}/api/reminders/preview`, { headers: { Cookie: coordCookie } });
-      assert.equal(remPrevRes.status, 200);
-      const remPrevJson = await remPrevRes.json();
-      assert.ok(Array.isArray(remPrevJson.dueReminders));
-      const remSendDry = await fetch(`${baseUrl}/api/reminders/send`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
-        body: JSON.stringify({ dryRun: true }),
-      });
-      assert.equal(remSendDry.status, 200);
 
       // 4b. POST /api/events/:id/family-attendance enforces ID-only updates, valid Y/N/? values, and household authorization
       const legacyFamAttRes = await fetch(`${baseUrl}/api/events/2050/family-attendance`, {
@@ -1793,27 +1799,45 @@ describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
     }
   });
 
-  it('re-fetches events/* in github storage mode after githubCacheTtlMs expires while caching non-event paths', async () => {
+  it('re-fetches events/* and config/* in github storage mode after githubCacheTtlMs expires (with ETag 304) while caching cache/*', async () => {
     const { createStorage } = await import('../storage.js');
     let eventVersion = 1;
     let configVersion = 1;
+    let cacheVersion = 1;
     const calls = [];
-    const mockFetch = async (url) => {
+    const seenIfNoneMatch = [];
+    const mockFetch = async (url, opts = {}) => {
       calls.push(url);
+      if (opts?.headers?.['If-None-Match']) seenIfNoneMatch.push(opts.headers['If-None-Match']);
       if (String(url).includes('/contents/events/1980.json')) {
         const body = Buffer.from(JSON.stringify({ version: eventVersion }), 'utf8').toString('base64');
         return {
           ok: true,
           status: 200,
+          headers: { get: (k) => (k.toLowerCase() === 'etag' ? `"ev-${eventVersion}"` : null) },
           json: async () => ({ content: body, sha: `sha-ev-${eventVersion}` }),
         };
       }
       if (String(url).includes('/contents/config/settings.json')) {
+        const etag = `"cfg-${configVersion}"`;
+        if (opts?.headers?.['If-None-Match'] === etag) {
+          return { ok: false, status: 304, headers: { get: () => etag } };
+        }
         const body = Buffer.from(JSON.stringify({ version: configVersion }), 'utf8').toString('base64');
         return {
           ok: true,
           status: 200,
+          headers: { get: (k) => (k.toLowerCase() === 'etag' ? etag : null) },
           json: async () => ({ content: body, sha: `sha-cfg-${configVersion}` }),
+        };
+      }
+      if (String(url).includes('/contents/cache/roster-bundle.json')) {
+        const body = Buffer.from(JSON.stringify({ version: cacheVersion }), 'utf8').toString('base64');
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({ content: body, sha: `sha-cache-${cacheVersion}` }),
         };
       }
       return { ok: false, status: 404, json: async () => ({}) };
@@ -1828,26 +1852,32 @@ describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
     });
     assert.equal(st.mode, 'github');
 
-    const ev1 = await st.readJson('events/1980.json');
-    const cfg1 = await st.readJson('config/settings.json');
-    assert.equal(ev1.version, 1);
-    assert.equal(cfg1.version, 1);
+    assert.equal((await st.readJson('events/1980.json')).version, 1);
+    assert.equal((await st.readJson('config/settings.json')).version, 1);
+    assert.equal((await st.readJson('cache/roster-bundle.json')).version, 1);
 
     eventVersion = 2;
-    configVersion = 2;
+    cacheVersion = 2;
 
     // Immediate second reads use in-memory cache
     assert.equal((await st.readJson('events/1980.json')).version, 1);
     assert.equal((await st.readJson('config/settings.json')).version, 1);
+    assert.equal((await st.readJson('cache/roster-bundle.json')).version, 1);
 
-    // Wait past githubCacheTtlMs (25ms): events/* re-fetches, config/* remains cached
+    // Wait past githubCacheTtlMs (25ms): events/* re-fetches v2, config/* revalidates via ETag 304, cache/* remains cached
     await new Promise((r) => setTimeout(r, 40));
-    const ev2 = await st.readJson('events/1980.json');
-    const cfg2 = await st.readJson('config/settings.json');
-    assert.equal(ev2.version, 2);
-    assert.equal(cfg2.version, 1);
+    assert.equal((await st.readJson('events/1980.json')).version, 2);
+    assert.equal((await st.readJson('config/settings.json')).version, 1);
+    assert.equal((await st.readJson('cache/roster-bundle.json')).version, 1);
+    assert.ok(seenIfNoneMatch.includes('"cfg-1"'), 'Conditional GET must send If-None-Match ETag');
     assert.equal(calls.filter((u) => String(u).includes('/contents/events/1980.json')).length, 2);
-    assert.equal(calls.filter((u) => String(u).includes('/contents/config/settings.json')).length, 1);
+    assert.equal(calls.filter((u) => String(u).includes('/contents/config/settings.json')).length, 2);
+    assert.equal(calls.filter((u) => String(u).includes('/contents/cache/roster-bundle.json')).length, 1);
+
+    // Now bump configVersion and confirm updated content loads after TTL
+    configVersion = 2;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal((await st.readJson('config/settings.json')).version, 2);
   });
 });
 
@@ -3169,5 +3199,287 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
     }
     assert.ok(fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8').includes('collapseThreshold'));
     assert.ok(fs.readFileSync(path.join(publicDir, 'setup.html'), 'utf8').includes('/healthz'));
+  });
+});
+
+describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & Dual-Role ID Hydration', () => {
+  it('truncates long formatDriverSelfServiceComment output cleanly to <=100 chars with ellipsis', async () => {
+    const { formatDriverSelfServiceComment } = await import('../server.js');
+    const longNames = [
+      'Alexanderson, Christopher',
+      'Bartholomew, Maximilian',
+      'Cunningham, Elizabeth',
+      'Fitzgerald, Genevieve',
+      'Montgomery, Penelope',
+      'Washington, Alexandria',
+      'Rockefeller, Nathaniel',
+      'Kensington, Evangeline',
+      'Henderson, Sebastian',
+      'Merriweather, Anastasia',
+    ];
+    const out = formatDriverSelfServiceComment({
+      toRiders: longNames,
+      fromRiders: longNames,
+      drivingToFrom: 'To and From',
+      shortNote: 'Depart promptly from Scout Cabin parking lot',
+    });
+    assert.ok(out.length <= 100, `Expected <= 100 chars, got ${out.length}: ${out}`);
+    assert.ok(out.endsWith('…'), `Expected trailing ellipsis on truncated output, got: ${out}`);
+  });
+
+  it('mergeCanonicalDriverStateIntoCarpool gives source: app precedence, detects twhExternalDrift, and honors twhCommentImportEnabled: false', async () => {
+    const { mergeCanonicalDriverStateIntoCarpool, areCommentsFunctionallyEquivalent } = await import('../server.js');
+    const rosterSummary = {
+      membersByName: new Map([
+        ['parent, dana', { memberId: 'adult:10', twhMemberId: 'adult:10', name: 'Parent, Dana', isAdult: true }],
+        ['scout, sam', { memberId: 'scout:20', twhMemberId: 'scout:20', name: 'Scout, Sam', isAdult: false }],
+        ['scout, alex', { memberId: 'scout:21', twhMemberId: 'scout:21', name: 'Scout, Alex', isAdult: false }],
+      ]),
+      membersById: new Map([
+        ['adult:10', { memberId: 'adult:10', twhMemberId: 'adult:10', name: 'Parent, Dana', isAdult: true }],
+        ['scout:20', { memberId: 'scout:20', twhMemberId: 'scout:20', name: 'Scout, Sam', isAdult: false }],
+        ['scout:21', { memberId: 'scout:21', twhMemberId: 'scout:21', name: 'Scout, Alex', isAdult: false }],
+      ]),
+    };
+
+    const baseDrivers = [{
+      memberId: 'adult:10',
+      twhMemberId: 'adult:10',
+      name: 'Parent, Dana',
+      attending: 'Y',
+      drivingToFrom: 'To and From',
+      seats: 4,
+      comment: 'Sam S (edited externally on TWH)',
+      claimedRidersTo: [{ name: 'Scout, Sam', isAdult: false }],
+      claimedRidersFrom: [{ name: 'Scout, Sam', isAdult: false }],
+      claimedScoutsTo: [{ name: 'Scout, Sam', isAdult: false }],
+      claimedScoutsFrom: [{ name: 'Scout, Sam', isAdult: false }],
+      clarificationNeeded: true,
+    }];
+    const baseScouts = [
+      { memberId: 'scout:20', twhMemberId: 'scout:20', name: 'Scout, Sam', attending: 'Y' },
+      { memberId: 'scout:21', twhMemberId: 'scout:21', name: 'Scout, Alex', attending: 'Y' },
+    ];
+    const eventState = {
+      drivers: {
+        'adult:10': {
+          schemaVersion: 2,
+          source: 'app',
+          driverId: 'adult:10',
+          twhMemberId: 'adult:10',
+          driverName: 'Parent, Dana',
+          attending: 'Y',
+          drivingToFrom: 'To and From',
+          passengerSeats: 3,
+          toSeats: 3,
+          fromSeats: 3,
+          toRiderIds: ['scout:21'],
+          fromRiderIds: ['scout:21'],
+          toRiders: ['Scout, Alex'],
+          fromRiders: ['Scout, Alex'],
+          twhComment: 'Alex S',
+          twhProjection: { lastProjectedComment: 'Alex S' },
+        },
+      },
+    };
+
+    // 1. Import ON: canonical app record overrides TWH riders AND surfaces twhExternalDrift
+    const mergedOn = mergeCanonicalDriverStateIntoCarpool({
+      drivers: baseDrivers,
+      scouts: baseScouts,
+      adults: [],
+      eventState,
+      rosterSummary,
+      twhCommentImportEnabled: true,
+      areCommentsFunctionallyEquivalent,
+    });
+    assert.ok(mergedOn);
+    assert.equal(mergedOn.drivers[0].source, 'app');
+    assert.deepEqual(mergedOn.drivers[0].assignedScoutsTo, ['Scout, Alex']);
+    assert.equal(mergedOn.drivers[0].clarificationNeeded, false);
+    assert.equal(mergedOn.drivers[0].twhExternalDrift?.detected, true);
+    assert.equal(mergedOn.scouts.find((s) => s.name === 'Scout, Alex').assignedDriverTo, 'Parent, Dana');
+    assert.equal(mergedOn.scouts.find((s) => s.name === 'Scout, Sam').assignedDriverTo, '');
+
+    // 2. Import OFF: no twhExternalDrift; canonical records remain authoritative
+    const mergedOff = mergeCanonicalDriverStateIntoCarpool({
+      drivers: baseDrivers,
+      scouts: baseScouts,
+      adults: [],
+      eventState,
+      rosterSummary,
+      twhCommentImportEnabled: false,
+      areCommentsFunctionallyEquivalent,
+    });
+    assert.ok(mergedOff);
+    assert.equal(mergedOff.drivers[0].twhExternalDrift, undefined);
+    assert.deepEqual(mergedOff.drivers[0].assignedScoutsTo, ['Scout, Alex']);
+    assert.equal(mergedOff.assignedScoutsCount, 1);
+  });
+
+  it('PUT /api/events/:id/drivers/:driverId enforces RBAC, persists canonical schemaVersion 2, and skips TWH writeback when disabled', async () => {
+    const { app, cache, storage, saveAppSettings, resetAppSettingsCache, createSignedToken } = await import('../server.js');
+    const origRoster = cache.rosterSummary;
+    const origGetEventState = storage.getEventState;
+    const origUpdateEventState = storage.updateEventState;
+    const origAppendAudit = storage.appendAuditEntry;
+    const eventStates = new Map();
+
+    const adultDana = { memberId: 'adult:10', twhMemberId: 'adult:10', userId: 'dana1', name: 'Parent, Dana', isAdult: true };
+    const adultOther = { memberId: 'adult:99', twhMemberId: 'adult:99', userId: 'other1', name: 'Other, Pat', isAdult: true };
+    const scoutSam = { memberId: 'scout:20', twhMemberId: 'scout:20', userId: 'sam1', name: 'Scout, Sam', isAdult: false };
+
+    cache.rosterSummary = {
+      members: [adultDana, adultOther, scoutSam],
+      membersByName: new Map([
+        ['parent, dana', adultDana],
+        ['dana parent', adultDana],
+        ['other, pat', adultOther],
+        ['scout, sam', scoutSam],
+      ]),
+      membersById: new Map([
+        ['adult:10', adultDana],
+        ['adult:99', adultOther],
+        ['scout:20', scoutSam],
+      ]),
+      membersByUserId: new Map([
+        ['dana1', adultDana],
+        ['other1', adultOther],
+        ['sam1', scoutSam],
+      ]),
+    };
+
+    storage.getEventState = async (evId) => eventStates.get(String(evId)) || null;
+    storage.updateEventState = async (evId, mutator) => {
+      const prev = eventStates.get(String(evId)) || { eventId: String(evId), drivers: {} };
+      const next = await mutator(prev);
+      eventStates.set(String(evId), next);
+      return next;
+    };
+    storage.appendAuditEntry = async () => ({ ok: true });
+
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    let savedSettings = { twhCommentImportEnabled: false, twhCommentWritebackEnabled: false };
+    storage.readJson = async (p) => (p === 'config/app-settings.json' ? savedSettings : origReadJson.call(storage, p));
+    storage.writeJson = async (p, d) => {
+      if (p === 'config/app-settings.json') { savedSettings = d; return d; }
+      return origWriteJson.call(storage, p, d);
+    };
+    resetAppSettingsCache();
+
+    try {
+      await saveAppSettings({ twhCommentImportEnabled: false, twhCommentWritebackEnabled: false });
+      const driverCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'dana1',
+        memberId: 'adult:10',
+        twhMemberId: 'adult:10',
+        name: 'Parent, Dana',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord1',
+        memberId: 'adult:55',
+        twhMemberId: 'adult:55',
+        name: 'Coord, Kim',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      await withTestServer(app, async (baseUrl) => {
+        // 1. Driver can edit own plan via 'me' alias
+        const selfRes = await fetch(`${baseUrl}/api/events/4242/drivers/me`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+          body: JSON.stringify({
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            toSeats: 3,
+            fromSeats: 3,
+            toRiderIds: ['scout:20'],
+            fromRiderIds: ['scout:20'],
+            shortNote: 'Leaving 5pm',
+          }),
+        });
+        assert.equal(selfRes.status, 200);
+        const selfJson = await selfRes.json();
+        assert.equal(selfJson.success, true);
+        assert.equal(selfJson.driverId, 'adult:10');
+        assert.equal(selfJson.driver.schemaVersion, 2);
+        assert.equal(selfJson.driver.source, 'app');
+        assert.deepEqual(selfJson.driver.toRiderIds, ['scout:20']);
+        assert.equal(selfJson.twhWriteback.skipped, true);
+
+        // 2. Driver CANNOT edit another driver -> 403
+        const forbidRes = await fetch(`${baseUrl}/api/events/4242/drivers/adult:99`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+          body: JSON.stringify({ attending: 'Y', toSeats: 2, fromSeats: 2 }),
+        });
+        assert.equal(forbidRes.status, 403);
+
+        // 3. Coordinator CAN edit another driver -> 200 & persisted canonically
+        const coordRes = await fetch(`${baseUrl}/api/events/4242/drivers/adult:99`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+          body: JSON.stringify({ attending: 'Y', drivingToFrom: 'To Only', toSeats: 2, fromSeats: 0 }),
+        });
+        assert.equal(coordRes.status, 200);
+        const stored = eventStates.get('4242');
+        assert.equal(stored.drivers['adult:10'].source, 'app');
+        assert.equal(stored.drivers['adult:99'].schemaVersion, 2);
+        assert.equal(stored.drivers['adult:99'].drivingToFrom, 'To Only');
+      });
+    } finally {
+      cache.rosterSummary = origRoster;
+      storage.getEventState = origGetEventState;
+      storage.updateEventState = origUpdateEventState;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      resetAppSettingsCache();
+    }
+  });
+
+  it('hydrates partial adult-only twh-member-ids cache without clobbering existing scout role entries', async () => {
+    const { cache, storage, getTwhMemberIdMap } = await import('../server.js');
+    const origGetCache = storage.getCache;
+    const origMap = cache.twhMemberIdMap;
+    const origTs = cache.twhMemberIdMapTimestamp;
+    const origRoles = new Set(cache.twhMemberIdRolesLoaded);
+    const origItems = new Map(cache.twhMemberIdItemsByKey);
+
+    try {
+      // Simulate scout role already loaded in memory, while storage has adult-only cache
+      cache.twhMemberIdItemsByKey.clear();
+      cache.twhMemberIdRolesLoaded.clear();
+      cache.twhMemberIdItemsByKey.set('scout:77', { memberId: '77', name: 'Kid, Jamie', isAdult: false, menuItemId: 45882, formId: 110 });
+      cache.twhMemberIdRolesLoaded.add('scout');
+      cache.twhMemberIdMapTimestamp = Date.now();
+      cache.twhMemberIdMap = new Map([['scout:jamie kid', { memberId: '77', name: 'Kid, Jamie', isAdult: false }]]);
+
+      storage.getCache = async (k) => (k === 'twh-member-ids'
+        ? {
+          cachedAt: new Date().toISOString(),
+          roles: ['adult'],
+          items: [{ memberId: '88', name: 'Adult, Jordan', isAdult: true, menuItemId: 45883, formId: 127 }],
+        }
+        : null);
+
+      const mergedMap = await getTwhMemberIdMap({ role: 'all', forceRefresh: false });
+      assert.equal(mergedMap.get('adult:jordan adult')?.memberId, '88');
+      assert.equal(mergedMap.get('scout:jamie kid')?.memberId, '77');
+      assert.ok(cache.twhMemberIdRolesLoaded.has('adult'));
+      assert.ok(cache.twhMemberIdRolesLoaded.has('scout'));
+    } finally {
+      storage.getCache = origGetCache;
+      cache.twhMemberIdMap = origMap;
+      cache.twhMemberIdMapTimestamp = origTs;
+      cache.twhMemberIdRolesLoaded.clear();
+      for (const r of origRoles) cache.twhMemberIdRolesLoaded.add(r);
+      cache.twhMemberIdItemsByKey.clear();
+      for (const [k, v] of origItems.entries()) cache.twhMemberIdItemsByKey.set(k, v);
+    }
   });
 });

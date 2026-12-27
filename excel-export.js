@@ -843,7 +843,6 @@ export async function buildCarpoolWorkbook(carpoolData, rosterSummary = null, cu
 
 export function formatBoosterStatusLabel(status) {
   if (status === 'needs_booster') return 'Needs Booster';
-  if (status === 'passes_5step') return 'Passes 5-Step Fit';
   return '';
 }
 

@@ -2,6 +2,7 @@ import './helpers/isolate-env.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
@@ -70,6 +71,12 @@ describe('Design, Contract & Security Guardrails', () => {
       assert.ok(content.includes('/shared/person-utils.js'), `${file} must include /shared/person-utils.js`);
       assert.ok(content.includes('/shared/auth.js'), `${file} must include /shared/auth.js`);
       assert.ok(!content.includes('DEFAULT_TROOP_APP_KEY'), `${file} must not hardcode DEFAULT_TROOP_APP_KEY`);
+      assert.ok(!/\bgetAuthHeaders\b/.test(content), `${file} must not reference retired getAuthHeaders()`);
+      assert.ok(!/\b(?:checkCoordinatorSession|lockCoordinatorSession)\b/.test(content), `${file} must not reference retired coordinator session helpers`);
+    }
+    for (const relPath of sharedJsFiles) {
+      const content = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+      assert.ok(!/\bgetAuthHeaders\b/.test(content), `${relPath} must not reference retired getAuthHeaders()`);
     }
   });
 
@@ -286,5 +293,76 @@ describe('Design, Contract & Security Guardrails', () => {
       [],
       `Remove documented/deleted routes from LEGACY_UNDOCUMENTED_API_ROUTES: ${staleAllowlist.join(', ')}`,
     );
+  });
+
+  it('verifies client global API calls (TroopAuth/TroopAllCarsDrawer), forbids .ready.then, and enforces user-scoped cache wrappers', () => {
+    function inspectSharedExports(relPath, globalName) {
+      const code = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+      const sandbox = {
+        window: { location: { pathname: '/', search: '', hash: '', href: 'http://localhost/' }, addEventListener() {}, matchMedia: () => ({ matches: false }) },
+        document: {
+          addEventListener() {},
+          getElementById: () => null,
+          querySelector: () => null,
+          querySelectorAll: () => [],
+          createElement: () => ({ style: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, appendChild() {} }),
+          head: { appendChild() {} },
+          body: { prepend() {}, appendChild() {}, classList: { add() {}, remove() {}, toggle() {} } },
+          documentElement: { setAttribute() {} },
+          readyState: 'loading',
+        },
+        navigator: { userAgent: '' },
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {}, length: 0 },
+        sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        fetch: () => Promise.resolve({ ok: false, status: 401, json: () => Promise.resolve({}) }),
+        URLSearchParams,
+        console,
+        setTimeout,
+        clearTimeout,
+      };
+      sandbox.self = sandbox.window;
+      vm.runInNewContext(code, sandbox, { filename: relPath });
+      return sandbox.window[globalName] || {};
+    }
+
+    const exported = {
+      TroopAuth: inspectSharedExports('public/shared/auth.js', 'TroopAuth'),
+      TroopAllCarsDrawer: inspectSharedExports('public/shared/all-cars-drawer.js', 'TroopAllCarsDrawer'),
+    };
+    assert.equal(typeof exported.TroopAuth.ready, 'function', 'TroopAuth.ready must be a function');
+    assert.equal(typeof exported.TroopAllCarsDrawer.openPersonPop, 'function', 'TroopAllCarsDrawer.openPersonPop must exist');
+
+    const badRefs = [];
+    for (const relPath of [...allHtmlFiles.map((f) => path.join('public', f)), ...sharedJsFiles]) {
+      const lines = fs.readFileSync(path.join(rootDir, relPath), 'utf8').split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        for (const [gName, obj] of Object.entries(exported)) {
+          for (const m of line.matchAll(new RegExp(`\\b${gName}\\??\\.([A-Za-z_$][A-Za-z0-9_$]*)`, 'g'))) {
+            if (!(m[1] in obj)) {
+              badRefs.push(`${relPath}:${idx + 1}: unknown ${gName}.${m[1]}`);
+            }
+          }
+          if (new RegExp(`\\b${gName}\\??\\.ready\\.then\\b`).test(line)) {
+            badRefs.push(`${relPath}:${idx + 1}: ${gName}.ready.then must invoke ready().then(...)`);
+          }
+        }
+      });
+    }
+    assert.deepEqual(badRefs, [], `Invalid client global API references:\n${badRefs.join('\n')}`);
+
+    // Enforce user-scoped cache wrappers on every write site
+    const eventsHtml = fs.readFileSync(path.join(publicDir, 'events.html'), 'utf8');
+    const eventWrites = [...eventsHtml.matchAll(/localStorage\.setItem\('twh_my_event_summaries',\s*([^)]+)\)/g)];
+    assert.ok(eventWrites.length >= 1, 'events.html must persist twh_my_event_summaries');
+    for (const m of eventWrites) {
+      assert.ok(m[1].includes('userKey'), `events.html twh_my_event_summaries write must include userKey wrapper: ${m[0]}`);
+    }
+
+    const indexHtml = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');
+    const homeWrites = [...indexHtml.matchAll(/localStorage\.setItem\(CACHE_KEY,\s*([^)]+)\)/g)];
+    assert.ok(homeWrites.length >= 1, 'index.html must persist troop_home_cache');
+    for (const m of homeWrites) {
+      assert.ok(m[1].includes('userKey'), `index.html CACHE_KEY write must include userKey wrapper: ${m[0]}`);
+    }
   });
 });

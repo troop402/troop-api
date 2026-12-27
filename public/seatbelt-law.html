@@ -312,9 +312,7 @@
           listEl.innerHTML = scouts.map((sc) => {
             const st = sc.profile?.boosterStatus === 'needs_booster'
               ? 'Parent/guardian noted a booster will be provided.'
-              : sc.profile?.boosterStatus === 'passes_5step'
-                ? 'Marked as passing the 5-step seat belt fit test in most vehicles.'
-                : 'No booster needed noted (ask a parent or guardian to update if needed).';
+              : 'No booster needed noted (ask a parent or guardian to update if needed).';
             return `<div class="scout-booster-readonly"><strong>${esc(sc.displayName)}:</strong> ${esc(st)}</div>`;
           }).join('');
           return;
@@ -325,7 +323,6 @@
           const metaParts = [
             sc.patrol ? sc.patrol : '',
             sc.age ? `Age ${sc.age}` : '',
-            sc.profile?.boosterStatus === 'passes_5step' ? 'Currently set to passes 5-step test' : '',
           ].filter(Boolean);
           const statusText = isChecked ? 'Booster noted ✓' : 'Not marked';
           return `

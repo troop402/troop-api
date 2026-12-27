@@ -5,7 +5,13 @@ import { app, authenticateTroopWebHost, createSignedToken } from '../server.js';
 
 let server;
 let baseUrl;
-const TROOP_KEY_HEADER = { 'x-troop-key': process.env.TROOP_APP_KEY || 'troop402-app-access' };
+const adminToken = createSignedToken({
+  userId: 'integration-admin',
+  role: 'coordinator',
+  roles: ['Site Administrator'],
+  capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+});
+const TROOP_KEY_HEADER = { Authorization: `Bearer ${adminToken}` };
 let discoveredEventId = null;
 
 before(() => {

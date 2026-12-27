@@ -539,7 +539,6 @@
           if (c.swim?.level) add('Swim', c.swim.status === 'expired' ? 'expired' : c.swim.level);
           const bStatus = c.booster?.status || m.boosterStatus;
           if (bStatus === 'needs_booster') pills.push('<span class="troop-pill troop-pill-warn" style="font-size:0.69rem;">Needs booster</span>');
-          else if (bStatus === 'passes_5step') pills.push('<span class="troop-pill troop-pill-ok" style="font-size:0.69rem;">No booster</span>');
         }
         return pills.join('');
       }
@@ -820,7 +819,6 @@
         if (!m.isAdult) {
           const bStatus = c.booster?.status || m.boosterStatus;
           if (bStatus === 'needs_booster') pushItem('Booster Plan', 'Needs booster');
-          else if (bStatus === 'passes_5step') pushItem('Booster Plan', 'No booster needed');
         }
         if (Array.isArray(c.warnings) && c.warnings.length) {
           items.push(`<div class="troop-banner warning" style="grid-column:1 / -1;font-size:0.8rem;">${c.warnings.map((w) => esc(w)).join(' · ')}</div>`);

@@ -53,8 +53,8 @@ paths:
   /api/auth/token:
     post:
       operationId: acquireAuthToken
-      summary: Acquire read-only viewer session token
-      description: Validates the shared application key (`appKey`) and returns a signed read-only viewer bearer token.
+      summary: Acquire dormant programmatic viewer session token
+      description: Validates `appKey` when `TROOP_APP_KEY` is explicitly configured for future opt-in public endpoints. Returns 403 when unconfigured; current endpoints require authenticated user sessions.
       security: []
       requestBody:
         required: true
@@ -95,12 +95,14 @@ paths:
           description: appKey is required
         '401':
           description: Incorrect troop application key
+        '403':
+          description: Programmatic app-key authentication is not configured
 
   /api/export-roster:
     post:
       operationId: exportRoster
-      summary: Export the roster from TroopWebHost
-      description: Authenticates to TroopWebHost and returns the roster export as a CSV file.
+      summary: Export the roster from TroopWebHost (Site Admin only)
+      description: Authenticates to TroopWebHost and returns the roster export as a CSV file. Requires Site Admin (`canAdmin`) session.
       requestBody:
         required: false
         content:
@@ -997,67 +999,6 @@ paths:
         '401':
           description: Invalid TroopWebHost credentials
 
-  /api/auth/login/phone/start:
-    post:
-      operationId: startPhoneLogin
-      summary: Look up matching roster members by phone number
-      description: Matches normalized 10-digit phone number against the troop roster and returns either direct login or disambiguation candidates.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - phone
-              properties:
-                phone:
-                  type: string
-      responses:
-        '200':
-          description: Phone match result or candidate list
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Missing or invalid phone number
-        '404':
-          description: No matching member found
-
-  /api/auth/login/phone/select:
-    post:
-      operationId: completePhoneLoginSelection
-      summary: Complete phone login after selecting member or family candidate
-      description: Issues a `twh_session` HttpOnly cookie for the selected roster member associated with the supplied phone number.
-      security: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - phone
-                - userId
-              properties:
-                phone:
-                  type: string
-                userId:
-                  type: string
-      responses:
-        '200':
-          description: Authenticated successfully
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid selection payload
-        '401':
-          description: Phone verification mismatch
-
   /api/auth/preview-role:
     post:
       operationId: setAdminPreviewRole
@@ -1150,6 +1091,123 @@ paths:
           description: Authentication required
         '500':
           description: Failed to retrieve carpool summaries
+
+  /api/events/{id}/drivers/{driverId}:
+    put:
+      operationId: upsertEventDriverPlan
+      summary: Canonical ID-keyed driver plan upsert (self or coordinator)
+      description: 'Persists a canonical `schemaVersion: 2`, `source: "app"` driver plan in `events/event-{id}-state.json` keyed by TWH member ID (`adult:<id>`). Drivers (`canDrive`) may pass `me` or their own canonical ID; Coordinators (`canCoordinate`) may update any driver. When `twhCommentWritebackEnabled` is true, projects a best-effort ≤100-char summary (with `…` truncation) to TroopWebHost Form 3707 without blocking the app save.'
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric TroopWebHost event ID
+          schema:
+            type: string
+        - name: driverId
+          in: path
+          required: true
+          description: Canonical member ID (`adult:591`, etc.) or `me` for the authenticated driver
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attending:
+                  type: string
+                  enum: ['Y', 'N']
+                drivingToFrom:
+                  type: string
+                passengerSeats:
+                  type: integer
+                toSeats:
+                  type: integer
+                fromSeats:
+                  type: integer
+                toRiderIds:
+                  type: array
+                  items:
+                    type: string
+                fromRiderIds:
+                  type: array
+                  items:
+                    type: string
+                toRiders:
+                  type: array
+                  items:
+                    type: string
+                fromRiders:
+                  type: array
+                  items:
+                    type: string
+                departureToTime:
+                  type: string
+                departureToPlace:
+                  type: string
+                departureFromTime:
+                  type: string
+                departureFromPlace:
+                  type: string
+                cargoNotes:
+                  type: string
+                extendedNotes:
+                  type: string
+                shortNote:
+                  type: string
+                baselineComment:
+                  type: string
+                confirmReassignment:
+                  type: boolean
+      responses:
+        '200':
+          description: Canonical driver plan saved (with best-effort TWH projection status)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  driverId:
+                    type: string
+                  driverName:
+                    type: string
+                  driver:
+                    type: object
+                  updatedComment:
+                    type: string
+                  twhComment:
+                    type: string
+                  twhWriteback:
+                    type: object
+                    properties:
+                      ok:
+                        type: boolean
+                      skipped:
+                        type: boolean
+                      error:
+                        type: string
+                        nullable: true
+                      projectedComment:
+                        type: string
+                  conflicts:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          description: Invalid event ID or driverId
+        '401':
+          description: Authentication required
+        '403':
+          description: Insufficient role (driver attempted to edit another driver without coordinator permission)
+        '409':
+          description: Rider reassignment confirmation required
+        '500':
+          description: Failed to save driver plan
 
   /api/events/{id}/my-driver-update:
     post:
@@ -1701,7 +1759,14 @@ paths:
                   description: Set true to restore `DEFAULT_APP_SETTINGS`
                 settings:
                   type: object
-                  description: Partial or full operational settings object
+                  description: Partial or full operational settings object (includes `twhCommentImportEnabled` and `twhCommentWritebackEnabled` feature flags defaulting to `true`)
+                  properties:
+                    twhCommentImportEnabled:
+                      type: boolean
+                      description: Parse unedited drivers' riders from TWH 100-char comments via `src/twh/comment-bridge.js`.
+                    twhCommentWritebackEnabled:
+                      type: boolean
+                      description: Best-effort project canonical app carpool plans into TWH Form 3707 <=100-char comments.
       responses:
         '200':
           description: Updated settings object
@@ -1827,7 +1892,7 @@ paths:
                   type: string
                 boosterStatus:
                   type: string
-                  enum: ['', 'needs_booster', 'passes_5step']
+                  enum: ['', 'needs_booster']
                 twhUpdates:
                   type: object
       responses:
@@ -1928,7 +1993,7 @@ paths:
   /api/events/{id}/pin:
     post:
       operationId: pinEvent
-      summary: Pin or unpin an event on Tools & Settings Events tab (Coordinator or Admin)
+      summary: Pin or unpin an event on Tools & Settings Events tab (Site Admin only)
       parameters:
         - in: path
           name: id
@@ -1952,7 +2017,7 @@ paths:
         '400':
           description: Invalid event ID
         '403':
-          description: Coordinator privileges required
+          description: Site Admin privileges required
 
   /api/events/{id}/logistics:
     post:
@@ -1990,39 +2055,6 @@ paths:
           description: Updated logistics sidecar metadata
         '400':
           description: Invalid event ID
-        '403':
-          description: Coordinator privileges required
-
-  /api/reminders/preview:
-    get:
-      operationId: previewDueReminders
-      summary: Dry-run compliance and deadline reminder evaluation (Coordinator or Admin)
-      responses:
-        '200':
-          description: Dry-run reminder sweep preview
-        '403':
-          description: Coordinator privileges required
-
-  /api/reminders/send:
-    post:
-      operationId: sendDueReminders
-      summary: Dispatch due compliance reminder emails with 7-day per-item cooldown (Coordinator or Admin)
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                dryRun:
-                  type: boolean
-                keys:
-                  type: array
-                  items:
-                    type: string
-      responses:
-        '200':
-          description: Reminder sweep result
         '403':
           description: Coordinator privileges required
 
@@ -2243,7 +2275,7 @@ paths:
     get:
       operationId: getAuthConfig
       summary: Public login page feature flags
-      description: Returns login method flags (email OTP, phone login, demo login) and session TTL.
+      description: Returns login method flags (email OTP, demo login) and session TTL.
       security: []
       responses:
         '200':
@@ -2255,10 +2287,14 @@ paths:
                 properties:
                   enableDemoLogin:
                     type: boolean
-                  enablePhoneLogin:
+                  enableEmailLogin:
                     type: boolean
                   sessionMaxAgeDays:
                     type: number
+                  methods:
+                    type: array
+                    items:
+                      type: string
         '400':
           description: Bad request
 

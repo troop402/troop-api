@@ -24,25 +24,6 @@
       color: var(--troop-text);
       line-height: 1.5;
     }
-    .home-head {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: flex-end;
-      justify-content: space-between;
-      gap: 0.75rem 1rem;
-      margin-bottom: 1.15rem;
-    }
-    .home-head h1 {
-      margin: 0;
-      font-size: 1.5rem;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-    }
-    .home-head p {
-      margin: 0.25rem 0 0;
-      font-size: 0.9rem;
-      color: var(--troop-muted);
-    }
     .home-col {
       display: flex;
       flex-direction: column;
@@ -167,7 +148,7 @@
       <!-- Right / Secondary Column -->
       <div class="home-col">
         <!-- 4. Member / Driver Profile & Adult Self-Edit -->
-        <section class="troop-card" id="profileSection">
+        <section class="troop-card" id="profileSection" style="scroll-margin-top: 76px;">
           <div class="home-sec-head">
             <h2 class="home-sec-title">👤 Member &amp; Driver Profile</h2>
             <button type="button" id="toggleEditProfileBtn" class="troop-btn troop-btn-secondary troop-btn-sm hidden">✏️ Edit Details</button>
@@ -251,16 +232,14 @@
                 </div>
               </div>
 
-              <!-- Scout Booster Preference (Scout target Only) -->
+              <!-- Scout Booster Preference (Scout target Only — 2-state per CA AB 435) -->
               <div id="profBoosterBlock" class="profile-subblock hidden">
-                <label class="troop-label" for="profBoosterStatus">California AB 435 Booster Preference</label>
-                <select id="profBoosterStatus" class="troop-select">
-                  <option value="">Not specified</option>
-                  <option value="needs_booster">Uses / will supply booster seat</option>
-                  <option value="passes_5step">Passes 5-Step Seat Belt Fit Test in most vehicles</option>
-                </select>
+                <label style="display:flex;align-items:flex-start;gap:0.55rem;cursor:pointer;font-size:0.84rem;font-weight:600;color:var(--troop-text);">
+                  <input type="checkbox" id="profBoosterStatus" style="width:18px;height:18px;margin-top:2px;flex-shrink:0;">
+                  <span>I will provide a booster seat (CA AB 435).</span>
+                </label>
                 <div style="font-size:0.76rem;color:var(--troop-muted);margin-top:0.35rem;">
-                  Required review starting Jan 1, 2027 (ages 8–15). <a href="/seatbelt-law.html" style="color:var(--troop-primary);font-weight:700;">Read 5-Step Visual Guide &rarr;</a>
+                  Required review starting Jan 1, 2027 (ages 8–15). The driver determines seat belt fit for their vehicle. <a href="/seatbelt-law.html" style="color:var(--troop-primary);font-weight:700;">Read 5-Step Visual Guide &rarr;</a>
                 </div>
               </div>
 
@@ -495,7 +474,7 @@
               const data = await res.json().catch(() => ({}));
               if (!res.ok) throw new Error(data.error || 'Could not save travel plan');
               homeData.notifications = (homeData.notifications || []).filter((x) => x.id !== notifId);
-              try { localStorage.setItem(CACHE_KEY, JSON.stringify(homeData)); } catch {}
+              try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey: getHomeCacheUserKey(), data: homeData })); } catch {}
               try {
                 const evCacheKey = `twh_event_carpool_${evId}`;
                 const rawEv = localStorage.getItem(evCacheKey);
@@ -546,7 +525,7 @@
               const data = await res.json().catch(() => ({}));
               if (!res.ok) throw new Error(data.error || 'Could not dismiss notification');
               homeData.notifications = (homeData.notifications || []).filter((x) => x.id !== key);
-              try { localStorage.setItem(CACHE_KEY, JSON.stringify(homeData)); } catch {}
+              try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey: getHomeCacheUserKey(), data: homeData })); } catch {}
               renderNotifications();
               showToast('✓ Dismissed', 'Notification cleared.', 'success');
             } catch (err) {
@@ -702,9 +681,7 @@
                 const bStatus = sProf.boosterStatus;
                 const boosterPill = bStatus === 'needs_booster'
                   ? '<span class="troop-pill troop-pill-warn">🪑 Needs Booster</span>'
-                  : (bStatus === 'passes_5step'
-                    ? '<span class="troop-pill troop-pill-ok">✓ Passes 5-Step</span>'
-                    : '<span class="troop-pill troop-pill-muted">Booster: Not provided</span>');
+                  : '<span class="troop-pill troop-pill-muted">Booster: Not provided</span>';
                 const metaParts = [s.patrol || '', sContact.cellPhone || sContact.phone || '', sContact.allergies ? `Allergies: ${sContact.allergies}` : ''].filter(Boolean);
                 return `
                   <div class="profile-scout-card">
@@ -783,7 +760,7 @@
             document.getElementById('profVenmoHandleWrap').classList.toggle('hidden', !consentCb.checked);
           }
         } else {
-          document.getElementById('profBoosterStatus').value = p.boosterStatus || '';
+          document.getElementById('profBoosterStatus').checked = p.boosterStatus === 'needs_booster';
         }
       }
 
@@ -876,8 +853,8 @@
               }
             }
           } else {
-            const nextBooster = document.getElementById('profBoosterStatus').value;
-            if (nextBooster !== (p.boosterStatus || '')) {
+            const nextBooster = document.getElementById('profBoosterStatus').checked ? 'needs_booster' : '';
+            if (nextBooster !== (p.boosterStatus === 'needs_booster' ? 'needs_booster' : '')) {
               payload.boosterStatus = nextBooster;
               hasLocalProfileChanges = true;
             }
@@ -923,7 +900,10 @@
             };
           }
           profileEditorDirty = false;
-          try { localStorage.setItem(CACHE_KEY, JSON.stringify(homeData)); } catch {}
+          try {
+            const userKey = currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
+            localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey, data: homeData }));
+          } catch {}
           renderAll();
           showToast('✓ Profile Saved', `Updated profile for ${target.displayName}.`, 'success');
           statusEl.textContent = 'Saved ✓';
@@ -1020,6 +1000,10 @@
         renderPinnedFaqs();
       }
 
+      function getHomeCacheUserKey() {
+        return currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
+      }
+
       async function refreshHomeData() {
         const hadPrev = Boolean(homeData && typeof homeData === 'object');
         const prevStr = hadPrev ? JSON.stringify(homeData) : '';
@@ -1028,7 +1012,7 @@
         const data = await res.json();
         const nextStr = JSON.stringify(data || {});
         homeData = data;
-        try { localStorage.setItem(CACHE_KEY, nextStr); } catch {}
+        try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey: getHomeCacheUserKey(), data })); } catch {}
         const updated = !hadPrev || prevStr !== nextStr;
         if (updated) {
           renderAll();
@@ -1036,19 +1020,54 @@
         return { updated };
       }
 
+      function consumePendingToast() {
+        try {
+          const raw = sessionStorage.getItem('troop_toast');
+          if (!raw) return;
+          sessionStorage.removeItem('troop_toast');
+          const parsed = JSON.parse(raw);
+          if (parsed && (parsed.title || parsed.msg)) {
+            showToast(parsed.title || 'Saved', parsed.msg || '', parsed.type || 'success');
+          }
+        } catch {}
+      }
+
+      let didScrollInitialHash = false;
+      function scrollToHashIfNeeded(force = false) {
+        if (!force && didScrollInitialHash) return;
+        const hash = window.location.hash;
+        if (!hash || hash.length < 2) return;
+        let target = null;
+        try {
+          target = document.getElementById(decodeURIComponent(hash.slice(1)));
+        } catch {}
+        if (!target) return;
+        didScrollInitialHash = true;
+        requestAnimationFrame(() => {
+          target.scrollIntoView({ behavior: force ? 'smooth' : 'auto', block: 'start' });
+        });
+      }
+      window.addEventListener('hashchange', () => scrollToHashIfNeeded(true));
+
       async function init() {
         currentUser = await window.TroopAuth.ready();
         if (!currentUser) return;
+        consumePendingToast();
 
         try {
-          const cached = localStorage.getItem(CACHE_KEY);
-          if (cached) {
-            homeData = JSON.parse(cached);
-            renderAll();
+          const raw = localStorage.getItem(CACHE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.userKey === getHomeCacheUserKey() && parsed.data && typeof parsed.data === 'object') {
+              homeData = parsed.data;
+              renderAll();
+              scrollToHashIfNeeded(false);
+            }
           }
         } catch {}
 
         await window.TroopAuth.trackSync('Home…', refreshHomeData);
+        scrollToHashIfNeeded(false);
         homeAutoRefresh = window.TroopAuth.registerAutoRefresh({
           label: 'Checking Home…',
           refresh: refreshHomeData,
@@ -1057,7 +1076,11 @@
       }
 
       init().catch((err) => {
-        document.getElementById('notificationsList').innerHTML = `<div class="troop-banner danger">${esc(err?.message || 'Unable to load dashboard.')}</div>`;
+        const strip = document.getElementById('homeNotifStrip');
+        if (strip) {
+          strip.classList.remove('hidden');
+          strip.innerHTML = `<div class="troop-banner danger">${esc(err?.message || 'Unable to load dashboard.')}</div>`;
+        }
       });
     })();
   </script>

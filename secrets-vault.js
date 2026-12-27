@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 export const SECRETS_VAULT_PATH = 'config/secrets.enc.json';
-export const SECRET_KEYS = ['twhPassword', 'resendApiKey', 'smtpPass'];
+export const SECRET_KEYS = ['twhPassword', 'resendApiKey', 'smtpPass', 'vapidPrivateKey'];
 export const ENV_ENC_PREFIX = 'enc:v1:';
 
 const HKDF_SALT_VAULT = Buffer.from('troop402-secrets-vault-v1', 'utf8');
@@ -182,10 +182,12 @@ function getEnvFallbackFlags(env) {
   const resendOk = inspectEncryptedEnvVar(env?.RESEND_API_KEY, mk, { strict: true }).status === 'ok';
   const smtpOk = inspectEncryptedEnvVar(env?.SMTP_PASS, mk, { strict: true }).status === 'ok'
     || inspectEncryptedEnvVar(env?.GMAIL_APP_PASSWORD, mk, { strict: true }).status === 'ok';
+  const vapidOk = Boolean(String(env?.VAPID_PRIVATE_KEY || '').trim());
   return {
     twhPassword: false,
     resendApiKey: resendOk,
     smtpPass: smtpOk,
+    vapidPrivateKey: vapidOk,
   };
 }
 
