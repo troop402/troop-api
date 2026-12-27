@@ -670,7 +670,7 @@
           }
 
           if (matchedIds.length === 0) {
-            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+            persistMySummaries();
             renderEvents();
           } else {
             const BATCH_SIZE = 3;
@@ -702,7 +702,7 @@
                   delete mySummaries[id];
                 }
               }
-              try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+              persistMySummaries();
               renderEvents();
             }
           }
@@ -720,6 +720,13 @@
       filterCarpoolBtn.addEventListener('click', () => setFilter('carpool'));
       filterAllBtn.addEventListener('click', () => setFilter('all'));
 
+      function persistMySummaries() {
+        try {
+          const userKey = currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
+          localStorage.setItem('twh_my_event_summaries', JSON.stringify({ userKey, data: mySummaries }));
+        } catch {}
+      }
+
       async function init() {
         consumePendingToast();
         currentUser = await window.TroopAuth.ready();
@@ -731,10 +738,13 @@
           subtitleEl.textContent = 'Select an outing to view carpool assignments and driver details.';
         }
 
-        // Load cached personal summaries immediately so returning from My Car shows fresh dark card right away
+        // Load cached personal summaries immediately (scoped to current user + preview role)
         try {
-          const cachedSum = JSON.parse(localStorage.getItem('twh_my_event_summaries') || '{}');
-          if (cachedSum && typeof cachedSum === 'object') mySummaries = cachedSum;
+          const userKey = currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
+          const parsedSum = JSON.parse(localStorage.getItem('twh_my_event_summaries') || 'null');
+          if (parsedSum && parsedSum.userKey === userKey && parsedSum.data && typeof parsedSum.data === 'object') {
+            mySummaries = parsedSum.data;
+          }
         } catch {}
 
         const cacheKey = 'twh_manager_events_cache';
@@ -775,7 +785,7 @@
                 myScouts: mergedScouts,
               };
             }
-            try { localStorage.setItem('twh_my_event_summaries', JSON.stringify(mySummaries)); } catch {}
+            persistMySummaries();
           }
 
           const sidecarsChanged = prevSidecarStr !== JSON.stringify(mySummaries);

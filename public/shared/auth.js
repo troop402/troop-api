@@ -57,24 +57,42 @@
     window.location.href = `/login?returnTo=${encodeURIComponent(current)}`;
   }
 
+  function clearUserLocalCaches() {
+    try {
+      const exactKeys = [
+        'troop_home_cache',
+        'twh_my_event_summaries',
+        'twh_manager_events_cache',
+        'troop_roster_cache_v1',
+        'twh_coordinator_token',
+        'twh_coordinator_expires_at',
+        'twh_coordinator_auth_at',
+        'twh_coordinator_idle_ms',
+        'twh_coordinator_max_ms',
+      ];
+      exactKeys.forEach((k) => {
+        localStorage.removeItem(k);
+        sessionStorage.removeItem(k);
+      });
+      const prefixes = ['twh_event_carpool_', 'twh_coord_draft_', 'twh_coord_history_'];
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (key && prefixes.some((p) => key.startsWith(p))) {
+          toRemove.push(key);
+        }
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+    } catch {}
+  }
+
   async function logout() {
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
     } catch {
       // Proceed to redirect even if network hiccups
     }
-    try {
-      [
-        'twh_coordinator_token',
-        'twh_coordinator_expires_at',
-        'twh_coordinator_auth_at',
-        'twh_coordinator_idle_ms',
-        'twh_coordinator_max_ms',
-      ].forEach((k) => {
-        localStorage.removeItem(k);
-        sessionStorage.removeItem(k);
-      });
-    } catch {}
+    clearUserLocalCaches();
     window.location.href = '/login';
   }
 
@@ -152,12 +170,17 @@
     try {
       const result = await asyncFn();
       activeSyncCount = Math.max(0, activeSyncCount - 1);
-      if (activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.markFresh === 'function') {
+      const failed = Boolean(result && typeof result === 'object' && result.failed === true);
+      if (!failed && activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.markFresh === 'function') {
         activeAutoRefreshCtrl.markFresh();
       }
       if (activeSyncCount === 0) {
-        const changed = result && typeof result === 'object' && result.updated === true;
-        setSyncState(changed ? 'updated' : 'fresh', changed ? 'Updated' : 'Up to date', 3500);
+        if (failed) {
+          setSyncState('error', result.errorMessage || 'Sync issue');
+        } else {
+          const changed = result && typeof result === 'object' && result.updated === true;
+          setSyncState(changed ? 'updated' : 'fresh', changed ? 'Updated' : 'Up to date', 3500);
+        }
       }
       return result;
     } catch (err) {
@@ -304,6 +327,7 @@
               ${demoPill}
             </div>
             ${adminPreviewSectionHtml}
+            <a href="/#profileSection" class="troop-account-action-btn">👤 My Profile</a>
             <a href="/notifications.html" class="troop-account-action-btn">🔔 Alerts &amp; App Setup</a>
             <button type="button" class="troop-logout-btn" id="troopLogoutBtn">Log Out / Switch Account</button>
           </div>
@@ -347,6 +371,7 @@
                 ${demoPill}
               </div>
               ${adminPreviewSectionHtml}
+              <a href="/#profileSection" class="troop-account-action-btn">👤 My Profile</a>
               <a href="/notifications.html" class="troop-account-action-btn">🔔 Alerts &amp; App Setup</a>
               <button type="button" class="troop-logout-btn" id="troopDrawerLogoutBtn">Log Out / Switch Account</button>
             </div>
@@ -369,6 +394,7 @@
           body: JSON.stringify({ role }),
         });
         if (res.ok) {
+          clearUserLocalCaches();
           window.location.reload();
         }
       } catch (err) {
@@ -942,7 +968,7 @@
   function maybeShowPwaPromptToast() {
     try {
       const p = window.location.pathname || '';
-      if (p === '/login' || p === '/login.html' || p === '/notifications.html' || p === '/unsubscribe.html' || p === '/setup') return;
+      if (p === '/login' || p === '/login.html' || p === '/notifications.html' || p === '/unsubscribe.html' || p === '/setup' || p === '/driver.html') return;
       if (!window.isSecureContext) return;
       const perm = 'Notification' in window ? Notification.permission : 'unsupported';
       if (perm === 'granted') return;
@@ -978,6 +1004,7 @@
     getClientConfig: () => ({ ...currentClientConfig }),
     apiFetch,
     logout,
+    clearUserLocalCaches,
     redirectToLogin,
     setSyncState,
     trackSync,

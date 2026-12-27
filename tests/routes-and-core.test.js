@@ -152,92 +152,61 @@ describe('Uncovered Express Routes — Real Input/Output & RBAC', () => {
     });
   });
 
-  it('POST /api/auth/login/phone/select enforces enablePhoneLogin, validates ownership, and issues HttpOnly cookie', async () => {
+  it('DELETE /api/notifications/push-subscription enforces ownership and allows Site Admin bypass', async () => {
     const mem = createMemoryStorageStub();
-    const prevSummary = cache.rosterSummary;
-    const prevTs = cache.rosterTimestamp;
-    const userAlice = {
-      userId: 'alice1',
-      name: 'Parent, Alice',
-      displayName: 'Alice Parent',
-      isAdult: true,
-      roles: ['Adult Leader'],
-    };
-    const userBob = {
-      userId: 'bob1',
-      name: 'Scout, Bob',
-      displayName: 'Bob Scout',
-      isAdult: false,
-      roles: ['Scout'],
-    };
-    try {
-      cache.rosterTimestamp = Date.now();
-      cache.rosterSummary = {
-        totalMembers: 2,
-        scoutsCount: 1,
-        adultsCount: 1,
-        members: [],
-        membersByName: new Map(),
-        security: {
-          usersByUserId: new Map([['alice1', userAlice], ['bob1', userBob]]),
-          usersByPhone: new Map([['9255550100', [userAlice, userBob]]]),
-          rolesByTask: new Map(),
-        },
-        crossRef: { scoutsByParent: new Map(), parentsByScout: new Map() },
-      };
+    await withPatchedMethods(storage, mem.patches, async () => {
+      await withTestServer(app, async (baseUrl) => {
+        const aliceCookie = makeSessionCookie(createSignedToken, { rolePreset: 'driver', userId: 'alice1', memberId: 'adult:10' });
+        const bobCookie = makeSessionCookie(createSignedToken, { rolePreset: 'driver', userId: 'bob1', memberId: 'adult:20' });
+        const adminCookie = makeSessionCookie(createSignedToken, { rolePreset: 'admin', userId: 'admin1', memberId: 'adult:99' });
 
-      await withPatchedMethods(storage, mem.patches, async () => {
-        resetAppSettingsCache();
-        await withTestServer(app, async (baseUrl) => {
-          // Disabled by default -> 403
-          const disabledRes = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phone: '(925) 555-0100', userId: 'alice1' }),
-          });
-          assert.equal(disabledRes.status, 403);
-
-          // Enable phone login in settings
-          await mem.patches.writeJson('config/app-settings.json', { enablePhoneLogin: true });
-          resetAppSettingsCache();
-
-          // Missing fields -> 400
-          const badReq = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phone: '123', userId: '' }),
-          });
-          assert.equal(badReq.status, 400);
-
-          // User ID not associated with phone -> 403
-          const wrongUser = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phone: '(925) 555-0100', userId: 'impostor' }),
-          });
-          assert.equal(wrongUser.status, 403);
-
-          // Valid selection -> 200 + HttpOnly twh_session cookie
-          const okRes = await fetch(`${baseUrl}/api/auth/login/phone/select`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ phone: '(925) 555-0100', userId: 'alice1' }),
-          });
-          assert.equal(okRes.status, 200);
-          const okJson = await okRes.json();
-          assert.equal(okJson.ok, true);
-          assert.equal(okJson.status, 'authenticated');
-          assert.equal(okJson.user.userId, 'alice1');
-          const setCookie = okRes.headers.get('set-cookie') || '';
-          assert.match(setCookie, /twh_session=/);
-          assert.match(setCookie, /HttpOnly/i);
+        const subRes = await fetch(`${baseUrl}/api/notifications/push-subscription`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: aliceCookie },
+          body: JSON.stringify({
+            endpoint: 'https://push.example.test/alice-device-1',
+            keys: { p256dh: 'p256dh-test', auth: 'auth-test' },
+          }),
         });
+        assert.equal(subRes.status, 200);
+        const { id } = await subRes.json();
+
+        // Bob cannot delete Alice's subscription
+        const bobDel = await fetch(`${baseUrl}/api/notifications/push-subscription`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json', Cookie: bobCookie },
+          body: JSON.stringify({ id }),
+        });
+        assert.equal(bobDel.status, 403);
+
+        // Alice can delete her own subscription
+        const aliceDel = await fetch(`${baseUrl}/api/notifications/push-subscription`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json', Cookie: aliceCookie },
+          body: JSON.stringify({ id }),
+        });
+        assert.equal(aliceDel.status, 200);
+        assert.equal((await aliceDel.json()).removed, 1);
+
+        // Admin can delete another user's subscription
+        const subRes2 = await fetch(`${baseUrl}/api/notifications/push-subscription`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: aliceCookie },
+          body: JSON.stringify({
+            endpoint: 'https://push.example.test/alice-device-2',
+            keys: { p256dh: 'p256dh-test-2', auth: 'auth-test-2' },
+          }),
+        });
+        const { id: id2 } = await subRes2.json();
+        const adminDel = await fetch(`${baseUrl}/api/notifications/push-subscription`, {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+          body: JSON.stringify({ id: id2 }),
+        });
+        assert.equal(adminDel.status, 200);
+        assert.equal((await adminDel.json()).removed, 1);
       });
-    } finally {
-      cache.rosterSummary = prevSummary;
-      cache.rosterTimestamp = prevTs;
-      resetAppSettingsCache();
-    }
+    });
   });
 
   it('POST /api/storage/pull and /api/storage/push enforce Site Admin RBAC and map result states accurately', async () => {
@@ -542,7 +511,7 @@ describe('Core Backend & Module Unit Behaviors', () => {
     assert.equal(formatLastFirst(''), '');
 
     assert.equal(formatBoosterStatusLabel('needs_booster'), 'Needs Booster');
-    assert.equal(formatBoosterStatusLabel('passes_5step'), 'Passes 5-Step Fit');
+    assert.equal(formatBoosterStatusLabel('passes_5step'), '');
     assert.equal(formatBoosterStatusLabel('unknown'), '');
 
     assert.equal(normalizeNameKey('Parker, Riley'), 'riley parker');

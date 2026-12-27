@@ -259,9 +259,8 @@
     <div class="troop-tab-bar" id="adminTabBar" role="tablist">
       <button type="button" class="troop-tab-btn active" data-tab="settings" role="tab">⚙️ Settings</button>
       <button type="button" class="troop-tab-btn" data-tab="events" role="tab">🦉 Events</button>
-      <button type="button" class="troop-tab-btn" data-tab="roster" role="tab">👥 Roster</button>
+      <button type="button" class="troop-tab-btn" data-tab="roster" role="tab">👥 Roster Health</button>
       <button type="button" class="troop-tab-btn" data-tab="audit" role="tab">📜 Audit Logs</button>
-      <button type="button" class="troop-tab-btn" data-tab="reminders" role="tab">📨 Reminders</button>
       <button type="button" class="troop-tab-btn" data-tab="notifications" role="tab">🔔 Notifications</button>
       <button type="button" class="troop-tab-btn" data-tab="storage" role="tab">📦 Storage &amp; Sync</button>
     </div>
@@ -314,7 +313,7 @@
           </div>
           <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
             <button type="button" class="troop-btn troop-btn-primary" id="forceRosterSyncBtn">🔄 Force Roster Sync</button>
-            <a href="/api/roster?format=csv" class="troop-btn troop-btn-secondary">📥 Roster CSV</a>
+            <button type="button" class="troop-btn troop-btn-secondary" id="downloadRosterCsvBtn">📥 Roster CSV</button>
           </div>
         </div>
 
@@ -357,32 +356,7 @@
 
     <!-- TAB 3: Events Hub & Carpool Overrides -->
     <section class="admin-tab-panel" id="tab-events">
-      <div class="troop-card" style="margin-bottom:1rem;">
-        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;margin-bottom:0.7rem;">
-          <div>
-            <h2 style="margin:0;font-size:1rem;">🧪 Past Event Test Links (Complex Carpool Datasets)</h2>
-            <div style="font-size:0.8rem;color:var(--troop-muted);">Quick access to historical campouts with rich multi-driver carpool data for testing.</div>
-          </div>
-        </div>
-        <div style="display:flex;flex-wrap:wrap;gap:0.75rem;">
-          <div style="flex:1;min-width:260px;padding:0.75rem 0.9rem;border:1px solid var(--troop-border);border-radius:10px;background:var(--troop-bg);">
-            <div style="font-weight:800;font-size:0.9rem;margin-bottom:0.45rem;">🦭 Año Nuevo Campout <span class="mono-sm" style="color:var(--troop-muted);">#1985</span></div>
-            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;">
-              <a href="/driver.html?id=1985" class="troop-btn troop-btn-positive troop-btn-sm">🚗 My Car</a>
-              <a href="/carpool.html?id=1985" class="troop-btn troop-btn-primary troop-btn-sm">Event Carpool</a>
-              <a href="/coordinator.html?id=1985" class="troop-btn troop-btn-secondary troop-btn-sm">Coordinator</a>
-            </div>
-          </div>
-          <div style="flex:1;min-width:260px;padding:0.75rem 0.9rem;border:1px solid var(--troop-border);border-radius:10px;background:var(--troop-bg);">
-            <div style="font-weight:800;font-size:0.9rem;margin-bottom:0.45rem;">🌋 Lassen Campout <span class="mono-sm" style="color:var(--troop-muted);">#1957</span></div>
-            <div style="display:flex;flex-wrap:wrap;gap:0.4rem;">
-              <a href="/driver.html?id=1957" class="troop-btn troop-btn-positive troop-btn-sm">🚗 My Car</a>
-              <a href="/carpool.html?id=1957" class="troop-btn troop-btn-primary troop-btn-sm">Event Carpool</a>
-              <a href="/coordinator.html?id=1957" class="troop-btn troop-btn-secondary troop-btn-sm">Coordinator</a>
-            </div>
-          </div>
-        </div>
-      </div>
+      <div id="adminPinnedEventsCard" class="troop-card" style="margin-bottom:1rem;display:none;"></div>
 
       <div class="troop-card">
         <div class="admin-toolbar">
@@ -532,17 +506,6 @@
                 </div>
                 <input type="number" id="settingDefaultGasCostPerMile" class="troop-input" min="0" max="5" step="0.01" value="0.35">
               </div>
-
-              <div class="troop-field">
-                <div class="troop-label-row">
-                  <div class="admin-checkbox-row">
-                    <input type="checkbox" id="settingEnableAutoReminderEmails" style="width:18px;height:18px;cursor:pointer;">
-                    <label class="troop-label" for="settingEnableAutoReminderEmails" style="cursor:pointer;">Enable Opportunistic Auto-Reminder Emails</label>
-                  </div>
-                  <span class="troop-default-hint">Default: Off (Manual trigger in Reminders tab)</span>
-                </div>
-                <div style="font-size:0.78rem;color:var(--troop-muted);margin-top:0.2rem;">When enabled, authenticated traffic triggers at most one background compliance/deadline sweep per 6 hours (with per-item 7-day cooldown).</div>
-              </div>
             </div>
             <div class="admin-section-actions">
               <button type="button" class="troop-btn troop-btn-positive" data-save-section="branding">💾 Save Branding &amp; Compliance</button>
@@ -637,20 +600,6 @@
                 </div>
                 <input type="number" id="settingSessionMaxAgeDays" class="troop-input" min="1" max="365" value="90" required>
               </div>
-
-              <div class="troop-field">
-                <div class="troop-label-row">
-                  <div class="admin-checkbox-row">
-                    <input type="checkbox" id="settingEnablePhoneLogin" style="width:18px;height:18px;cursor:pointer;">
-                    <span class="troop-info-wrap">
-                      <label class="troop-label troop-info-label" for="settingEnablePhoneLogin" data-keep-label-click="1" style="cursor:pointer;">Enable Legacy Phone Number Sign-In</label>
-                      <button type="button" class="troop-info-btn" aria-label="More info about Legacy Phone Number Sign-In" aria-expanded="false" aria-controls="tipEnablePhoneLogin" aria-describedby="tipEnablePhoneLogin">i</button>
-                      <div id="tipEnablePhoneLogin" class="troop-tooltip" role="tooltip">Shows the legacy phone-number lookup tab on the sign-in screen. 6-digit Email Code is the recommended default sign-in method.</div>
-                    </span>
-                  </div>
-                  <span class="troop-default-hint">Default: Off</span>
-                </div>
-              </div>
             </div>
             <div class="admin-section-actions">
               <button type="button" class="troop-btn troop-btn-positive" data-save-section="auth">💾 Save Authentication Options</button>
@@ -696,6 +645,26 @@
                 <input type="password" id="settingTwhPassword" class="troop-input" autocomplete="new-password" placeholder="Leave blank to keep stored encrypted password">
                 <div class="admin-secret-meta">
                   <span id="hintTwhPassword">Status: —</span>
+                </div>
+              </div>
+
+              <div class="troop-field" style="grid-column: 1 / -1;">
+                <label class="troop-label" style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="settingTwhCommentImportEnabled" checked>
+                  <span>Import driver riders from TroopWebHost comments</span>
+                </label>
+                <div class="admin-secret-meta">
+                  <span>When enabled, drivers without a canonical app-saved plan still have riders parsed from their TWH 100-char comment. Disable once the troop stops maintaining riders in TWH comments.</span>
+                </div>
+              </div>
+
+              <div class="troop-field" style="grid-column: 1 / -1;">
+                <label class="troop-label" style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="settingTwhCommentWritebackEnabled" checked>
+                  <span>Write carpool summaries back to TroopWebHost comments</span>
+                </label>
+                <div class="admin-secret-meta">
+                  <span>When enabled, app saves project a best-effort ≤100-char summary (with <code>…</code> truncation) to TWH Form 3707 without blocking app saves. Disable to keep carpool data strictly in the app.</span>
                 </div>
               </div>
             </div>
@@ -995,37 +964,7 @@
       </div>
     </section>
 
-    <!-- TAB 7: Reminders & Automated Sweeps (Coordinators + Admins) -->
-    <section class="admin-tab-panel" id="tab-reminders">
-      <div class="troop-card">
-        <div class="admin-toolbar">
-          <div>
-            <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">📨 Compliance &amp; Deadline Reminders</h2>
-            <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">Dry-run preview of overdue or expiring Medical Forms, Adult SYT/AB-506, BSA Registrations, and upcoming event deadlines (excludes Venmo).</p>
-          </div>
-          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
-            <button type="button" class="troop-btn troop-btn-secondary" id="refreshRemindersBtn">🔍 Refresh Preview</button>
-            <button type="button" class="troop-btn troop-btn-primary" id="sendRemindersBtn">📨 Send Due Reminders Now</button>
-          </div>
-        </div>
-        <div id="remindersMetaBanner" class="troop-banner info" style="margin-bottom:0.85rem;">Click Refresh Preview to evaluate due reminders.</div>
-        <div id="remindersPreviewList" style="display:flex;flex-direction:column;gap:0.55rem;"></div>
-      </div>
-
-      <div class="troop-card" style="margin-top:1rem;">
-        <div class="admin-toolbar">
-          <div>
-            <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">🔕 Unsubscribed Members &amp; Audit Log</h2>
-            <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">Members who opted out of non-security emails. Coordinators and Site Admins can review why and override/re-enable if needed.</p>
-          </div>
-          <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="refreshUnsubListBtn">↻ Refresh List</button>
-        </div>
-        <div id="unsubMembersList" class="troop-unsub-list" style="font-size:0.86rem;color:var(--troop-muted);">Click Refresh List to load unsubscribed members.</div>
-        <div id="unsubAuditList" style="margin-top:0.85rem;font-size:0.8rem;color:var(--troop-muted);"></div>
-      </div>
-    </section>
-
-    <!-- TAB 8: Notification Rules & PWA Policy (Site Admins) -->
+    <!-- TAB 7: Notification Rules & PWA Policy (Site Admins) -->
     <section class="admin-tab-panel" id="tab-notifications">
       <div class="troop-card">
         <div class="admin-toolbar">
@@ -1190,15 +1129,27 @@
         <div id="notifRulesTableBody" style="display:flex;flex-direction:column;gap:0.55rem;"></div>
         <div id="notifRulesSaveStatus" style="margin-top:0.75rem;font-size:0.84rem;color:var(--troop-muted);"></div>
       </div>
+
+      <div class="troop-card" style="margin-top:1rem;">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0 0 0.2rem;font-size:1.05rem;">🔕 Unsubscribed Members &amp; Audit Log</h2>
+            <p style="margin:0;font-size:0.84rem;color:var(--troop-muted);">Members who opted out of non-security emails. Site Admins can review why and override/re-enable if needed.</p>
+          </div>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="refreshUnsubListBtn">↻ Refresh List</button>
+        </div>
+        <div id="unsubMembersList" class="troop-unsub-list" style="font-size:0.86rem;color:var(--troop-muted);">Click Refresh List to load unsubscribed members.</div>
+        <div id="unsubAuditList" style="margin-top:0.85rem;font-size:0.8rem;color:var(--troop-muted);"></div>
+      </div>
     </section>
 
     <!-- Coordinator/Admin Event Logistics Editor Modal -->
-    <div id="adminLogisticsModal" style="display:none;position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:200;align-items:center;justify-content:center;padding:1rem;">
-      <div class="troop-card" style="max-width:540px;width:100%;max-height:90vh;overflow-y:auto;">
-        <div class="troop-card-body">
+    <div id="adminLogisticsModal" class="troop-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="adminLogModalTitle">
+      <div class="troop-modal" style="max-width:540px;width:100%;">
+        <div class="troop-modal-body" style="padding:1.15rem 1.25rem;max-height:88vh;overflow-y:auto;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;">
             <h3 style="margin:0;font-size:1.05rem;" id="adminLogModalTitle">📦 Edit Event Logistics</h3>
-            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="closeAdminLogModalBtn">✕</button>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="closeAdminLogModalBtn" aria-label="Close">✕</button>
           </div>
           <form id="adminLogisticsForm">
             <input type="hidden" id="adminLogEventId">
@@ -1268,9 +1219,11 @@
         const heroSub = document.getElementById('consoleHeroSub');
         if (heroSub) {
           heroSub.textContent = consoleIsAdmin
-            ? 'Operational settings, events, roster data health, cross-event audit logs, reminders, and storage sync.'
-            : 'Events, roster data health, cross-event audit logs, and reminder sweeps.';
+            ? 'Operational settings, events, roster health, cross-event audit logs, notifications, and storage sync.'
+            : 'Events, roster health, and cross-event audit logs.';
         }
+        const csvBtn = document.getElementById('downloadRosterCsvBtn');
+        if (csvBtn) csvBtn.style.display = consoleIsAdmin ? '' : 'none';
 
         // Populate newer audit type filter options cleanly if not already present
         const auditTypeSel = document.getElementById('auditTypeSelect');
@@ -1288,7 +1241,7 @@
         if (!consoleIsAdmin) {
           const activeBtn = document.querySelector('#adminTabBar .troop-tab-btn.active');
           const curTab = activeBtn?.getAttribute('data-tab') || '';
-          if (curTab === 'settings' || curTab === 'storage' || !curTab) {
+          if (curTab === 'settings' || curTab === 'storage' || curTab === 'notifications' || !curTab) {
             activateAdminTab('events');
           }
         }
@@ -1302,13 +1255,17 @@
         setVal('settingSubdomainRedirects', settings.subdomainRedirects || '');
         setVal('settingAnnualMedFormDeadline', settings.annualMedFormDeadline || '');
         setVal('settingDefaultGasCostPerMile', settings.defaultGasCostPerMile ?? 0.35);
-        const cb = document.getElementById('settingEnableAutoReminderEmails');
-        if (cb) cb.checked = Boolean(settings.enableAutoReminderEmails);
       }
 
       function renderPinnedEventsCard(pinned = []) {
-        const eventsPanelCard = document.querySelector('#tab-events > .troop-card');
+        const eventsPanelCard = document.getElementById('adminPinnedEventsCard');
         if (!eventsPanelCard) return;
+        if (!consoleIsAdmin) {
+          eventsPanelCard.style.display = 'none';
+          eventsPanelCard.innerHTML = '';
+          return;
+        }
+        eventsPanelCard.style.display = '';
         const list = Array.isArray(pinned) ? pinned : [];
         eventsPanelCard.innerHTML = `
           <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;margin-bottom:0.65rem;">
@@ -1380,8 +1337,7 @@
         });
         if (target === 'audit') loadAuditLog();
         if ((target === 'settings' || target === 'notifications') && consoleIsAdmin && !overviewData?.appSettings) loadSettings();
-        if (target === 'reminders') {
-          loadRemindersPreview();
+        if (target === 'notifications' && consoleIsAdmin) {
           loadUnsubscribedMembers();
         }
       }
@@ -1711,11 +1667,15 @@
         setVal('settingCarpoolExcludeLocations', settings.carpoolExcludeLocations ?? 'CABIN');
         setVal('settingCarpoolExcludeEventTypes', settings.carpoolExcludeEventTypes ?? 'Information Only, Holiday');
         setVal('settingSessionMaxAgeDays', settings.sessionMaxAgeDays ?? 90);
-        const phoneCb = document.getElementById('settingEnablePhoneLogin');
-        if (phoneCb) phoneCb.checked = Boolean(settings.enablePhoneLogin);
 
         setVal('settingTwhTroopUrl', settings.twhTroopUrl ?? '');
         setVal('settingTwhUsername', settings.twhUsername ?? '');
+        const setChk = (id, val) => {
+          const el = document.getElementById(id);
+          if (el) el.checked = Boolean(val);
+        };
+        setChk('settingTwhCommentImportEnabled', settings.twhCommentImportEnabled !== false);
+        setChk('settingTwhCommentWritebackEnabled', settings.twhCommentWritebackEnabled !== false);
 
         // Email / SMTP: show effective env fallback values when no storage override is saved
         const envDef = emailStatus?.envDefaults || {};
@@ -1863,7 +1823,6 @@
           return {
             settings: {
               sessionMaxAgeDays: Number(document.getElementById('settingSessionMaxAgeDays').value),
-              enablePhoneLogin: Boolean(document.getElementById('settingEnablePhoneLogin').checked),
             },
             secretMap: [],
           };
@@ -1873,6 +1832,8 @@
             settings: {
               twhTroopUrl: document.getElementById('settingTwhTroopUrl').value.trim(),
               twhUsername: document.getElementById('settingTwhUsername').value.trim(),
+              twhCommentImportEnabled: document.getElementById('settingTwhCommentImportEnabled').checked,
+              twhCommentWritebackEnabled: document.getElementById('settingTwhCommentWritebackEnabled').checked,
             },
             secretMap: [
               { key: 'twhPassword', inputId: 'settingTwhPassword' },
@@ -1916,7 +1877,6 @@
               subdomainRedirects: document.getElementById('settingSubdomainRedirects').value.trim(),
               annualMedFormDeadline: document.getElementById('settingAnnualMedFormDeadline').value.trim(),
               defaultGasCostPerMile: Number.isFinite(gasRateNum) ? gasRateNum : 0.35,
-              enableAutoReminderEmails: Boolean(document.getElementById('settingEnableAutoReminderEmails')?.checked),
             },
             secretMap: [],
           };
@@ -2042,7 +2002,7 @@
         document.getElementById('adminLogMinSeats').value = log.minExtraSeats ?? '';
         document.getElementById('adminLogGearTags').value = Array.isArray(log.gearRequirements) ? log.gearRequirements.join(', ') : '';
         document.getElementById('adminLogGearNotes').value = log.gearNotes || '';
-        document.getElementById('adminLogisticsModal').style.display = 'flex';
+        document.getElementById('adminLogisticsModal').classList.add('open');
       }
 
       function renderEvents() {
@@ -2103,7 +2063,7 @@
               <td>${statusBadge}${overrideTag}</td>
               <td style="text-align:right;">
                 <div style="display:inline-flex;gap:0.35rem;flex-wrap:wrap;justify-content:flex-end;">
-                  <button type="button" class="troop-btn ${isPinned ? 'troop-btn-primary' : 'troop-btn-ghost'} troop-btn-sm" data-ev-pin="${id}" data-pinned="${isPinned ? '1' : '0'}" data-title="${esc(ev.title || '')}">${isPinned ? '📌 Pinned' : '📌 Pin'}</button>
+                  ${consoleIsAdmin ? `<button type="button" class="troop-btn ${isPinned ? 'troop-btn-primary' : 'troop-btn-ghost'} troop-btn-sm" data-ev-pin="${id}" data-pinned="${isPinned ? '1' : '0'}" data-title="${esc(ev.title || '')}">${isPinned ? '📌 Pinned' : '📌 Pin'}</button>` : ''}
                   <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" data-ev-logistics="${id}">📦 Logistics</button>
                   ${tools}
                   ${toggleBtn}
@@ -2558,52 +2518,6 @@
           btn.disabled = false;
         }
       });
-
-      // ---- Reminders Tab ----
-      async function loadRemindersPreview() {
-        const banner = document.getElementById('remindersMetaBanner');
-        const list = document.getElementById('remindersPreviewList');
-        if (banner) {
-          banner.className = 'troop-banner info';
-          banner.textContent = 'Running dry-run reminder evaluation…';
-        }
-        try {
-          const res = await window.TroopAuth.apiFetch('/api/reminders/preview');
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          const due = Array.isArray(data.dueReminders) ? data.dueReminders : [];
-          if (banner) {
-            banner.className = `troop-banner ${due.length ? 'warning' : 'success'}`;
-            banner.innerHTML = `<div><strong>${due.length} due reminder(s)</strong> (${data.skippedRecentlySentCount ?? 0} within 7-day cooldown) · Last auto-sweep: <strong>${esc(fmtTime(data.lastSweepAt))}</strong> · Auto piggyback emails: <strong>${data.autoEnabled ? 'ON' : 'OFF (manual only)'}</strong></div>`;
-          }
-          if (!list) return;
-          if (!due.length) {
-            list.innerHTML = '<div style="color:var(--troop-muted);font-size:0.86rem;">All compliance &amp; deadline reminders are either clear or within their 7-day cooldown window.</div>';
-            return;
-          }
-          list.innerHTML = due.map((item) => {
-            const reasonsText = Array.isArray(item.reasons) ? item.reasons.map((r) => r.label).filter(Boolean).join(' · ') : '';
-            const recips = Array.isArray(item.recipients) && item.recipients.length ? item.recipients.join(', ') : '(no email)';
-            return `
-            <div class="troop-notif-item warning">
-              <div class="troop-notif-meta">
-                <span>${item.isAdult ? 'Adult Safety / Med' : 'Scout Compliance'}</span>
-                <span>To: ${esc(recips)}</span>
-              </div>
-              <div class="troop-notif-title">${esc(item.displayName || item.memberName || item.key)}</div>
-              <div class="troop-notif-detail">${esc(reasonsText)}</div>
-            </div>
-          `;
-          }).join('');
-        } catch (err) {
-          if (banner) {
-            banner.className = 'troop-banner danger';
-            banner.textContent = `Preview failed: ${err.message || err}`;
-          }
-        }
-      }
-
-      document.getElementById('refreshRemindersBtn')?.addEventListener('click', loadRemindersPreview);
 
       async function loadUnsubscribedMembers() {
         const listEl = document.getElementById('unsubMembersList');
@@ -3075,38 +2989,51 @@
       });
 
       document.getElementById('refreshUnsubListBtn')?.addEventListener('click', loadUnsubscribedMembers);
-      document.getElementById('sendRemindersBtn')?.addEventListener('click', async () => {
-        if (!confirm('Send queued due compliance & deadline reminder emails right now? Each notification enforces a 7-day cooldown.')) return;
-        const btn = document.getElementById('sendRemindersBtn');
-        const banner = document.getElementById('remindersMetaBanner');
+      document.getElementById('downloadRosterCsvBtn')?.addEventListener('click', async () => {
+        const btn = document.getElementById('downloadRosterCsvBtn');
+        const orig = btn.textContent;
         try {
           btn.disabled = true;
-          btn.textContent = 'Sending…';
-          const res = await window.TroopAuth.apiFetch('/api/reminders/send', {
+          btn.textContent = '⏳ Exporting…';
+          const res = await window.TroopAuth.apiFetch('/api/export-roster', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dryRun: false }),
+            body: JSON.stringify({ forceRefresh: false }),
           });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          if (banner) {
-            banner.className = 'troop-banner success';
-            banner.textContent = `✓ Sweep complete: sent ${data.sentCount ?? 0} reminder email(s).`;
+          if (!res.ok) {
+            const errJson = await res.json().catch(() => ({}));
+            throw new Error(errJson.error || `HTTP ${res.status}`);
           }
-          await loadRemindersPreview();
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'troop_roster.csv';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
         } catch (err) {
-          showAlert('danger', `Send reminders failed: ${esc(err.message || err)}`);
+          showAlert('danger', `Roster CSV export failed: ${esc(err.message || err)}`);
         } finally {
           btn.disabled = false;
-          btn.textContent = '📨 Send Due Reminders Now';
+          btn.textContent = orig;
         }
       });
 
       // ---- Logistics Modal ----
       const closeAdminLogModal = () => {
         const el = document.getElementById('adminLogisticsModal');
-        if (el) el.style.display = 'none';
+        if (el) el.classList.remove('open');
       };
+      document.getElementById('adminLogisticsModal')?.addEventListener('click', (e) => {
+        if (e.target?.id === 'adminLogisticsModal') closeAdminLogModal();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && document.getElementById('adminLogisticsModal')?.classList.contains('open')) {
+          closeAdminLogModal();
+        }
+      });
       document.getElementById('closeAdminLogModalBtn')?.addEventListener('click', closeAdminLogModal);
       document.getElementById('cancelAdminLogModalBtn')?.addEventListener('click', closeAdminLogModal);
       document.getElementById('adminLogisticsForm')?.addEventListener('submit', async (e) => {
@@ -3153,7 +3080,7 @@
         document.title = `Tools & Settings — ${brandName}`;
         const isAdminFromAuth = Boolean(user.capabilities?.canAdmin || user.isSiteAdmin);
         applyRoleScoping(isAdminFromAuth);
-        if (!requestedTab || (!isAdminFromAuth && (requestedTab === 'settings' || requestedTab === 'storage'))) {
+        if (!requestedTab || (!isAdminFromAuth && (requestedTab === 'settings' || requestedTab === 'storage' || requestedTab === 'notifications'))) {
           activateAdminTab(isAdminFromAuth ? 'settings' : 'events');
         }
         try {

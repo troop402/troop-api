@@ -287,6 +287,7 @@
     .badge-warning { background: #fef3c7; color: #92400e; }
     .badge-danger { background: #fee2e2; color: #991b1b; }
     .badge-neutral { background: #e2e8f0; color: #334155; }
+    .badge-info { background: #dbeafe; color: #1e40af; }
     .badge-scout { background: #e0f2fe; color: #0369a1; border: 1px solid #bae6fd; }
     .badge-adult { background: #f3e8ff; color: #6b21a8; border: 1px solid #e9d5ff; }
     .badge-open { background: #ecfdf5; color: #047857; font-weight: 700; border: 1px solid #a7f3d0; }
@@ -1094,7 +1095,7 @@
               <button type="button" class="filter-btn" id="filterScoutsNeedsRide" onclick="setScoutFilter('needs-ride')">⚠️ Needs Ride (<span id="countFilterNeedsRide">0</span>)</button>
               <button type="button" class="filter-btn" id="filterScoutsAssigned" onclick="setScoutFilter('assigned')">🚗 Has Ride (<span id="countFilterAssigned">0</span>)</button>
             </div>
-            <button type="button" class="btn btn-secondary" id="btnSortWaitlist" onclick="setScoutSort('needsRide')" style="font-size: 0.8rem; padding: 0.35rem 0.65rem;" title="Sort scouts waiting for rides to the top (Waitlist mode)">
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="btnSortWaitlist" onclick="setScoutSort('needsRide')" title="Sort scouts waiting for rides to the top (Waitlist mode)">
               ⚡ Waitlist at Top
             </button>
             <select id="mobileScoutSort" class="mobile-only-sort" aria-label="Sort scouts by" onchange="setScoutSort(this.value)">
@@ -1266,10 +1267,12 @@
     let eventId = new URLSearchParams(window.location.search).get('id')
       || new URLSearchParams(window.location.search).get('eventId');
 
-    // Global HttpOnly session cookie authenticates all same-origin API requests automatically
-    async function getAuthHeaders(extraHeaders = {}) {
-      return { ...extraHeaders };
-    }
+    document.addEventListener('click', (e) => {
+      const noteBtn = e.target.closest('[data-driver-note-btn]');
+      if (noteBtn) {
+        openNoteModal(noteBtn.getAttribute('data-driver-name') || '', noteBtn.getAttribute('data-driver-note') || '');
+      }
+    });
 
     let toastTimeout = null;
     function showRefreshToast(msg, icon = '🔄', isSpinning = true, autoDismissMs = 0) {
@@ -1391,13 +1394,37 @@
 
     function persistLocalCarpoolCache(savedAtMs = Date.now()) {
       if (!eventId || !currentData) return;
+      const targetKey = `twh_event_carpool_${eventId}`;
+      const payload = JSON.stringify({
+        savedAt: savedAtMs,
+        data: currentData,
+        meta: currentData.meta || null,
+      });
       try {
-        localStorage.setItem(`twh_event_carpool_${eventId}`, JSON.stringify({
-          savedAt: savedAtMs,
-          data: currentData,
-          meta: currentData.meta || null,
-        }));
+        localStorage.setItem(targetKey, payload);
       } catch (e) {
+        // On mobile 5 MB quota limits, evict oldest other event caches and retry
+        if (e && (e.name === 'QuotaExceededError' || e.code === 22)) {
+          try {
+            const others = [];
+            for (let i = 0; i < localStorage.length; i += 1) {
+              const k = localStorage.key(i);
+              if (k && k.startsWith('twh_event_carpool_') && k !== targetKey) {
+                let ts = 0;
+                try { ts = Number(JSON.parse(localStorage.getItem(k) || '{}').savedAt) || 0; } catch {}
+                others.push({ key: k, savedAt: ts });
+              }
+            }
+            others.sort((a, b) => a.savedAt - b.savedAt);
+            for (let j = 0; j < Math.min(5, others.length); j += 1) {
+              localStorage.removeItem(others[j].key);
+              try {
+                localStorage.setItem(targetKey, payload);
+                return;
+              } catch {}
+            }
+          } catch {}
+        }
         console.warn('LocalStorage carpool cache save error:', e);
       }
     }
@@ -1408,7 +1435,7 @@
         document.getElementById('loadingView').style.display = 'none';
         document.getElementById('errorView').style.display = 'block';
         document.getElementById('errorMsg').textContent = 'No event ID specified in URL. Usage: /carpool.html?id=1957';
-        return { updated: false };
+        return { updated: false, failed: true, errorMessage: 'Missing event ID' };
       }
 
       const storageKey = `twh_event_carpool_${eventId}`;
@@ -1432,8 +1459,7 @@
           const cachedJson = localStorage.getItem(storageKey);
           if (cachedJson) {
             const cached = JSON.parse(cachedJson);
-            const hasModernRiders = (cached?.data?.drivers || []).some(d => d.claimedRidersTo || d.claimedRidersFrom || !d.comment);
-            if (cached && cached.data && hasModernRiders) {
+            if (cached && cached.data && Array.isArray(cached.data.drivers)) {
               currentData = cached.data;
               cachedDriversSignature = computeCarpoolViewSignature(currentData);
               renderPage(currentData, cached.meta || currentData.meta || null, cached.savedAt);
@@ -1470,10 +1496,7 @@
       }
 
       try {
-        const headers = await getAuthHeaders();
-        const res = await fetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`, {
-          headers,
-        });
+        const res = await fetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
         if (!res.ok) {
           throw new Error(`Server returned HTTP ${res.status}`);
         }
@@ -1523,7 +1546,7 @@
           console.warn('Background carpool refresh failed:', err);
           showRefreshToast('Could not reach TroopWebHost (showing cached data)', '⚠️', false, 4000);
         }
-        return { updated: false };
+        return { updated: false, failed: true, errorMessage: hasExistingRender ? 'Cached' : 'Sync failed' };
       } finally {
         if (refreshBtn) {
           refreshBtn.disabled = false;
@@ -1950,7 +1973,7 @@
         const noteText = (d.cleanNote !== undefined && d.cleanNote) ? d.cleanNote : (d.comment || '');
         const hasNote = Boolean(noteText && noteText.trim());
         const noteBtnHtml = hasNote
-          ? `<button type="button" class="btn-note" title="${escapeHtml(noteText)}" onclick="openNoteModal('${escapeHtml(d.name)}', '${escapeHtml(noteText)}')">💬</button>`
+          ? `<button type="button" class="btn-note" data-driver-note-btn="1" data-driver-name="${escapeHtml(d.name)}" data-driver-note="${escapeHtml(noteText)}" title="${escapeHtml(noteText)}">💬</button>`
           : '<span class="muted">-</span>';
 
         const contactLinks = [];
@@ -2136,9 +2159,7 @@
           const matchMed = (s.medicalNeeded || '').toLowerCase().includes(q);
           const matchBsa = (s.bsaRegistered || '').toLowerCase().includes(q);
           const matchSwim = ((s.swimTest || '') + ' ' + (s.swimDate || '')).toLowerCase().includes(q);
-          const boosterLabel = s.boosterStatus === 'needs_booster'
-            ? 'needs booster'
-            : (s.boosterStatus === 'passes_5step' ? 'passes 5-step fit' : '');
+          const boosterLabel = s.boosterStatus === 'needs_booster' ? 'needs booster' : '';
           const matchBooster = boosterLabel.includes(q);
           if (!matchName && !matchPatrol && !matchTo && !matchFrom && !matchComment && !matchMed && !matchBsa && !matchSwim && !matchBooster) return false;
         }
@@ -2225,7 +2246,7 @@
             break;
           }
           case 'booster': {
-            const rank = (st) => (st === 'needs_booster' ? 0 : (st === 'passes_5step' ? 1 : 2));
+            const rank = (st) => (st === 'needs_booster' ? 0 : 1);
             cmp = rank(a.boosterStatus) - rank(b.boosterStatus) || (a.name || '').localeCompare(b.name || '');
             break;
           }
@@ -2326,7 +2347,7 @@
           const safeComment = escapeHtml(s.comment);
           const preview = s.comment.length > 25 ? s.comment.slice(0, 22) + '...' : s.comment;
           commentHtml = `
-            <button type="button" class="btn btn-secondary" style="padding:0.2rem 0.45rem; font-size:0.75rem; white-space:nowrap; display:inline-flex; align-items:center; gap:0.25rem;" onclick="openScoutNoteModal(${idx})" title="${safeComment}">
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="openScoutNoteModal(${idx})" title="${safeComment}">
               💬 <span>${escapeHtml(preview)}</span>
             </button>
           `;
@@ -2365,8 +2386,6 @@
         let boosterCellHtml = '<span class="muted">-</span>';
         if (s.boosterStatus === 'needs_booster') {
           boosterCellHtml = '<a href="/seatbelt-law.html" class="troop-pill troop-pill-warn" style="text-decoration:none;white-space:nowrap;" title="Needs booster per CA AB 435 — click for guide">🪑 Needs Booster</a>';
-        } else if (s.boosterStatus === 'passes_5step') {
-          boosterCellHtml = '<span class="badge badge-success" style="white-space:nowrap;">✓ 5-Step Fit</span>';
         }
 
         tr.innerHTML = `
@@ -2461,8 +2480,7 @@
           btn.disabled = true;
         }
         showDownloadToast('Preparing spreadsheet (.xlsx)...', '⏳', false);
-        const headers = await getAuthHeaders();
-        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/carpool.xlsx`, { headers });
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/carpool.xlsx`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);
@@ -2693,7 +2711,7 @@
 
         const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/tabular.xlsx`, {
           method: 'POST',
-          headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
 
@@ -2986,7 +3004,6 @@
         if (person.grade) detailTokens.push(`Grade ${escapeHtml(person.grade)}`);
         if (person.swimLevel) detailTokens.push(`Swim: ${escapeHtml(person.swimLevel)}`);
         if (person.boosterStatus === 'needs_booster') detailTokens.push('Booster: Needs Booster');
-        else if (person.boosterStatus === 'passes_5step') detailTokens.push('Booster: Passes 5-Step Fit');
         if (detailTokens.length > 0) {
           bodyHtml += `
             <div class="person-popover-section">
@@ -3135,10 +3152,15 @@
         if (!src || !dst) return;
         dst.href = src.getAttribute('href') || '#';
         if (src.textContent) dst.textContent = src.textContent;
-        const visible = forcedPerm === false
-          ? false
-          : src.style.display !== 'none';
-        dst.style.display = visible ? 'inline-flex' : 'none';
+        if (forcedPerm === true) {
+          src.style.display = '';
+          dst.style.display = 'inline-flex';
+        } else if (forcedPerm === false) {
+          src.style.display = 'none';
+          dst.style.display = 'none';
+        } else {
+          dst.style.display = src.style.display !== 'none' ? 'inline-flex' : 'none';
+        }
       });
     }
 
@@ -3856,13 +3878,13 @@
 
     // Auto-load on page ready
     initCarpoolViewMode();
-    if (window.TroopAuth?.ready && typeof window.TroopAuth.ready.then === 'function') {
-      window.TroopAuth.ready.then(() => {
+    if (typeof window.TroopAuth?.ready === 'function') {
+      window.TroopAuth.ready().then(() => {
+        const footerBrand = document.getElementById('carpoolBrandFooter');
+        const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
+        if (footerBrand) footerBrand.textContent = bName;
+        syncCarpoolLinksToMobileMenu();
         if (currentData) {
-          const footerBrand = document.getElementById('carpoolBrandFooter');
-          const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
-          if (footerBrand) footerBrand.textContent = bName;
-          syncCarpoolLinksToMobileMenu();
           renderLogisticsAndMobileViews(currentData, currentData.meta || {});
         }
       });

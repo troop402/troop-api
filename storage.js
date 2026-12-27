@@ -71,11 +71,32 @@ export function createStorage(options = {}) {
   const fsReadCache = new Map();
   const githubCacheTtlMs = options.githubCacheTtlMs !== undefined ? Math.max(0, Number(options.githubCacheTtlMs) || 0) : 60 * 1000;
   const githubShaCache = new Map();
+  const githubEtagCache = new Map();
   const githubMissingCache = new Map();
   const GITHUB_MISSING_TTL_MS = 60 * 1000;
+  const pathLocks = new Map();
+
+  function withPathLock(cleanPath, fn) {
+    const prev = pathLocks.get(cleanPath) || Promise.resolve();
+    const run = prev.catch(() => {}).then(fn);
+    const tail = run.catch(() => {});
+    pathLocks.set(cleanPath, tail);
+    tail.finally(() => {
+      if (pathLocks.get(cleanPath) === tail) {
+        pathLocks.delete(cleanPath);
+      }
+    });
+    return run;
+  }
 
   function isShortTtlGithubPath(cleanPath) {
-    return cleanPath.startsWith('events/') || cleanPath.startsWith('audit/');
+    return (
+      cleanPath.startsWith('events/')
+      || cleanPath.startsWith('audit/')
+      || cleanPath.startsWith('users/')
+      || cleanPath.startsWith('config/')
+      || cleanPath.startsWith('notifications/')
+    );
   }
 
   function resolveLocalPath(relPath) {
@@ -117,7 +138,14 @@ export function createStorage(options = {}) {
   async function writeLocalTextAtomic(cleanPath, contentStr) {
     const full = resolveLocalPath(cleanPath);
     await ensureLocalDirAsync(full);
-    await fsp.writeFile(full, contentStr, 'utf8');
+    const tmp = `${full}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+    try {
+      await fsp.writeFile(tmp, contentStr, 'utf8');
+      await fsp.rename(tmp, full);
+    } catch (err) {
+      await fsp.unlink(tmp).catch(() => {});
+      throw err;
+    }
     try {
       const stat = await fsp.stat(full);
       fsReadCache.set(cleanPath, { mtimeMs: stat.mtimeMs, size: stat.size, content: contentStr });
@@ -160,21 +188,26 @@ export function createStorage(options = {}) {
   }
 
   // --- GitHub v3 Contents REST API Helpers ---
-  async function githubGetFile(relPath) {
+  async function githubGetFile(relPath, { ifNoneMatch = null } = {}) {
     if (!hasGithub) return null;
     const clean = normalizeRelPath(relPath);
     const url = `https://api.github.com/repos/${githubRepo}/contents/${encodeGitHubPath(clean)}?ref=${encodeURIComponent(githubBranch)}`;
-    const res = await fetchImpl(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${githubToken}`,
-        'User-Agent': 'troop-api-storage',
-        'X-GitHub-Api-Version': '2022-11-28',
-      },
-    });
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${githubToken}`,
+      'User-Agent': 'troop-api-storage',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (ifNoneMatch) {
+      headers['If-None-Match'] = ifNoneMatch;
+    }
+    const res = await fetchImpl(url, { method: 'GET', headers });
 
+    if (res.status === 304) {
+      return { notModified: true, sha: githubShaCache.get(clean) || null, etag: ifNoneMatch };
+    }
     if (res.status === 404) {
+      githubEtagCache.delete(clean);
       return null;
     }
     if (!res.ok) {
@@ -186,10 +219,14 @@ export function createStorage(options = {}) {
     const content = json.content
       ? Buffer.from(String(json.content).replace(/\n/g, ''), 'base64').toString('utf8')
       : '';
+    const etag = res.headers?.get ? (res.headers.get('etag') || null) : null;
     if (json.sha) {
       githubShaCache.set(clean, json.sha);
     }
-    return { content, sha: json.sha || null };
+    if (etag) {
+      githubEtagCache.set(clean, etag);
+    }
+    return { content, sha: json.sha || null, etag };
   }
 
   async function githubListDir(dirRelPath) {
@@ -327,7 +364,12 @@ export function createStorage(options = {}) {
     if (missingAt && Date.now() - missingAt < GITHUB_MISSING_TTL_MS) {
       return null;
     }
-    const remote = await githubGetFile(clean);
+    const prevEtag = memFiles.has(clean) ? (githubEtagCache.get(clean) || null) : null;
+    const remote = await githubGetFile(clean, { ifNoneMatch: prevEtag });
+    if (remote && remote.notModified) {
+      memFileTimestamps.set(clean, Date.now());
+      return memFiles.get(clean);
+    }
     if (!remote) {
       githubMissingCache.set(clean, Date.now());
       return null;
@@ -354,17 +396,18 @@ export function createStorage(options = {}) {
       return { ok: true, mode };
     }
 
-    // mode === 'github' with optimistic SHA conflict retry
+    // mode === 'github' with optimistic SHA conflict retry (only for blind full-file writes)
     const maxAttempts = 3;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         const result = await githubPutFile(clean, text, commitMessage || `Update ${clean}`);
+        githubEtagCache.delete(clean);
         return { ok: true, mode, sha: result.sha };
       } catch (err) {
         if (err.isConflict && attempt < maxAttempts) {
-          // Refresh SHA and retry
           const latest = await githubGetFile(clean);
           githubShaCache.set(clean, latest ? latest.sha : null);
+          githubEtagCache.delete(clean);
           continue;
         }
         throw err;
@@ -387,6 +430,82 @@ export function createStorage(options = {}) {
   async function writeJson(relPath, data, commitMessage) {
     const serialized = `${JSON.stringify(data, null, 2)}\n`;
     return writeText(relPath, serialized, commitMessage);
+  }
+
+  /**
+   * Merge-safe atomic JSON read-modify-write.
+   * - Local/memory/hybrid: serialized per-path via in-process lock + atomic rename.
+   * - GitHub mode: retries up to 5 attempts on HTTP 409/422 SHA conflict by sleeping
+   *   with small jitter, re-fetching fresh remote JSON + SHA, and re-running mutatorFn(latest)
+   *   so concurrent writers never silently clobber each other's changes.
+   */
+  async function updateJson(relPath, mutatorFn, commitMessage) {
+    const clean = normalizeRelPath(relPath);
+    if (typeof mutatorFn !== 'function') {
+      throw new Error('updateJson requires a mutator function.');
+    }
+
+    return withPathLock(clean, async () => {
+      if (mode !== 'github') {
+        const current = await api.readJson(clean);
+        const next = await mutatorFn(current ? structuredClone(current) : null);
+        if (next === undefined) {
+          return { ok: true, skipped: true, value: current };
+        }
+        const res = await api.writeJson(clean, next, commitMessage);
+        return { ...res, value: next };
+      }
+
+      const maxAttempts = 5;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        let current = null;
+        let expectedSha = null;
+        if (attempt === 1 && memFiles.has(clean) && !githubMissingCache.has(clean)) {
+          try {
+            current = JSON.parse(memFiles.get(clean));
+          } catch {
+            current = null;
+          }
+          expectedSha = githubShaCache.get(clean) ?? undefined;
+        }
+        if (expectedSha === undefined || attempt > 1 || !memFiles.has(clean)) {
+          const remote = await githubGetFile(clean);
+          if (remote) {
+            try {
+              current = JSON.parse(remote.content);
+            } catch {
+              current = null;
+            }
+            expectedSha = remote.sha || null;
+          } else {
+            current = null;
+            expectedSha = null;
+          }
+        }
+
+        const next = await mutatorFn(current ? structuredClone(current) : null);
+        if (next === undefined) {
+          return { ok: true, skipped: true, value: current };
+        }
+        const serialized = `${JSON.stringify(next, null, 2)}\n`;
+        try {
+          const putRes = await githubPutFile(clean, serialized, commitMessage || `Update ${clean}`, expectedSha);
+          memFiles.set(clean, serialized);
+          memFileTimestamps.set(clean, Date.now());
+          githubMissingCache.delete(clean);
+          githubEtagCache.delete(clean);
+          return { ok: true, mode, sha: putRes.sha, value: next };
+        } catch (err) {
+          if (err.isConflict && attempt < maxAttempts) {
+            const jitterMs = 100 + Math.floor(Math.random() * 200);
+            await new Promise((r) => setTimeout(r, jitterMs));
+            continue;
+          }
+          throw err;
+        }
+      }
+      return { ok: false, mode };
+    });
   }
 
   async function getCache(key) {
@@ -418,6 +537,25 @@ export function createStorage(options = {}) {
       updatedAt: new Date().toISOString(),
     };
     return writeJson(getEventStatePath(eventId), payload, `chore(event): update event ${eventId} sidecar state`);
+  }
+
+  async function updateEventState(eventId, mutatorFn, commitMessage) {
+    return api.updateJson(
+      getEventStatePath(eventId),
+      async (latest) => {
+        const base = (latest && typeof latest === 'object')
+          ? latest
+          : { eventId: String(eventId), drivers: {}, updatedAt: null };
+        const next = await mutatorFn(base);
+        if (next === undefined) return undefined;
+        return {
+          ...next,
+          eventId: String(eventId),
+          updatedAt: new Date().toISOString(),
+        };
+      },
+      commitMessage || `chore(event): update event ${eventId} sidecar state`,
+    );
   }
 
   /**
@@ -558,6 +696,7 @@ export function createStorage(options = {}) {
         githubListDir('events'),
         githubListDir('audit'),
         githubListDir('users'),
+        githubListDir('notifications'),
       ];
       if (!configLocalOnly) {
         dirCalls.push(githubListDir('config'));
@@ -734,7 +873,7 @@ export function createStorage(options = {}) {
     };
   }
 
-  return {
+  const api = {
     mode,
     getStatus,
     listFiles,
@@ -743,10 +882,12 @@ export function createStorage(options = {}) {
     writeText,
     readJson,
     writeJson,
+    updateJson,
     getCache,
     setCache,
     getEventState,
     saveEventState,
+    updateEventState,
     getEventStatePath,
     getAuditPath,
     appendAuditEntry,
@@ -754,6 +895,7 @@ export function createStorage(options = {}) {
     pullFromGithub,
     pushToGithub,
   };
+  return api;
 }
 
 export const storage = createStorage();

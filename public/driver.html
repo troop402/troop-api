@@ -101,7 +101,7 @@
 <body>
   <main class="troop-wizard-shell">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.55rem;">
-      <a href="/" style="font-size:0.84rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">← Back to Events</a>
+      <a id="drvBackLink" href="/events.html" style="font-size:0.84rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">← Back to Events</a>
       <a id="fullCarpoolLink" href="/carpool.html" style="font-size:0.82rem;font-weight:700;color:var(--troop-muted);text-decoration:none;">Event Carpool ↗</a>
     </div>
 
@@ -354,6 +354,14 @@
 
         <div id="reviewConflictBanner" class="troop-banner danger" style="display:none;margin-bottom:0.85rem;"></div>
       </section>
+
+      <!-- Non-Driving Step 2: Scout Ride Plans -->
+      <section class="drv-step-pane" id="step-scout-travel">
+        <div class="drv-step-kicker">Step 2 of 3 · Family Travel Plan</div>
+        <h1 class="drv-step-title">How are your Scout(s) getting there?</h1>
+        <p class="drv-step-sub">Since you aren't driving, let coordinators know if your Scout(s) need a troop carpool seat or are arranging their own ride.</p>
+        <div id="scoutTravelStepList" style="display:flex;flex-direction:column;gap:0.75rem;"></div>
+      </section>
     </div>
   </main>
 
@@ -363,34 +371,6 @@
       <button type="button" class="troop-btn troop-btn-secondary" id="drvBackBtn" style="display:none;">← Back</button>
       <button type="button" class="troop-btn troop-btn-primary" id="drvNextBtn" style="flex:1;">Continue →</button>
     </div>
-  </div>
-
-  <!-- Slide-Over Drawer / Mobile Bottom Sheet: All Cars (with Clickable Person Popovers) -->
-  <div class="troop-drawer-backdrop" id="carpoolPeekBackdrop" role="dialog" aria-modal="true" aria-labelledby="carpoolPeekTitle">
-    <div class="troop-drawer">
-      <div class="troop-drawer-handle"></div>
-      <div class="troop-drawer-header">
-        <h3 class="troop-drawer-title" id="carpoolPeekTitle">🚗🚗 All Cars</h3>
-        <button type="button" class="troop-btn troop-btn-ghost" id="closePeekBtn" aria-label="Close All Cars drawer">✕</button>
-      </div>
-      <div class="troop-drawer-body" id="carpoolPeekBody"></div>
-      <div class="troop-drawer-footer">
-        <a id="peekFullPageLink" href="/carpool.html" class="troop-btn troop-btn-secondary">Event Carpool ↗</a>
-        <button type="button" class="troop-btn troop-btn-primary" id="closePeekFooterBtn">Done</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Floating Person Contact Popover -->
-  <div class="troop-person-pop" id="driverPersonPop" role="dialog" aria-hidden="true">
-    <div class="troop-person-pop-head">
-      <div>
-        <div class="troop-person-pop-name" id="dpPopName"></div>
-        <div class="troop-person-pop-role" id="dpPopRole"></div>
-      </div>
-      <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="dpPopClose" aria-label="Close contact card">✕</button>
-    </div>
-    <div class="troop-person-pop-body" id="dpPopBody"></div>
   </div>
 
   <!-- Serious Reassignment Confirmation Modal -->
@@ -427,13 +407,17 @@
     (function () {
       const params = new URLSearchParams(window.location.search);
       const eventId = params.get('id');
+      const rawReturnTo = params.get('returnTo') || '';
+      const safeReturnTo = (rawReturnTo && rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//') && !rawReturnTo.includes('\\') && !/[\r\n]/.test(rawReturnTo))
+        ? rawReturnTo
+        : '/events.html';
       const esc = (s) => window.TroopUtils.escapeHtml(s);
 
-      // Historical fallbacks only used when a past event has rolled off TWH's upcoming calendar
-      const HISTORICAL_FALLBACK_META = {
-        '1957': { title: 'Lassen Volcanic Campout', location: 'Lassen Volcanic National Park', start: 'Fri Oct 10, 5:00 PM', end: 'Sun Oct 12, 2:00 PM' },
-        '1985': { title: 'Año Nuevo Campout', location: 'Año Nuevo State Park', start: 'Fri Nov 7, 5:00 PM', end: 'Sun Nov 9, 1:00 PM' },
-      };
+      const backLinkEl = document.getElementById('drvBackLink');
+      if (backLinkEl) {
+        backLinkEl.href = safeReturnTo;
+        backLinkEl.textContent = safeReturnTo.startsWith('/carpool.html') ? '← Back to Event Carpool' : '← Back to Events';
+      }
 
       const loadingCard = document.getElementById('drvLoadingCard');
       const errorBox = document.getElementById('drvErrorBox');
@@ -441,17 +425,14 @@
       const bottomNav = document.getElementById('drvBottomNav');
       const statusBanner = document.getElementById('statusBanner');
       const currentSignupBanner = document.getElementById('currentSignupBanner');
-      const peekBackdrop = document.getElementById('carpoolPeekBackdrop');
-      const peekBody = document.getElementById('carpoolPeekBody');
       const conflictModalBackdrop = document.getElementById('conflictModalBackdrop');
       const conflictModalList = document.getElementById('conflictModalList');
-      const personPop = document.getElementById('driverPersonPop');
 
       let currentUser = null;
       let carpoolData = null;
       let defaultDepartureLocation = 'Scout Cabin';
       let eventInfo = { title: '', location: '', start: '', end: '' };
-      let peekFilter = 'all';
+      const scoutTravelChoices = new Map(); // memberId -> { name, twhMemberId, memberId, toPlan, fromPlan }
 
       const wiz = {
         step: 1,
@@ -1080,8 +1061,101 @@
         }
       }
 
+      function getAttendingLinkedScouts() {
+        const fam = Array.isArray(carpoolData?.myFamily) ? carpoolData.myFamily : [];
+        const scouts = Array.isArray(carpoolData?.scouts) ? carpoolData.scouts : [];
+        return fam.filter((m) => {
+          if (!m || m.isAdult) return false;
+          if (m.attending === 'N') return false;
+          const scRow = scouts.find((s) => sameMember(s, m));
+          return Boolean(m.attending === 'Y' || scRow);
+        });
+      }
+
+      function renderScoutTravelStep() {
+        const listEl = document.getElementById('scoutTravelStepList');
+        if (!listEl) return;
+        const linked = getAttendingLinkedScouts();
+        if (!linked.length) {
+          listEl.innerHTML = '<div class="troop-banner info"><div>No attending scouts found under your family for this event.</div></div>';
+          return;
+        }
+        const scouts = Array.isArray(carpoolData?.scouts) ? carpoolData.scouts : [];
+        for (const m of linked) {
+          const key = m.twhMemberId || m.memberId || m.name;
+          if (!scoutTravelChoices.has(key)) {
+            const scRow = scouts.find((s) => sameMember(s, m));
+            const tp = scRow?.travelPlan || {};
+            const initTo = tp.ownRideTo ? 'own_ride' : 'needs_ride';
+            const initFrom = tp.ownRideFrom ? 'own_ride' : 'needs_ride';
+            scoutTravelChoices.set(key, {
+              memberId: m.memberId || scRow?.memberId || '',
+              twhMemberId: m.twhMemberId || scRow?.twhMemberId || '',
+              name: m.name || scRow?.name || '',
+              displayName: m.displayName || compactName(m.name || scRow?.name || ''),
+              toPlan: initTo,
+              fromPlan: initFrom,
+            });
+          }
+        }
+        listEl.innerHTML = linked.map((m) => {
+          const key = m.twhMemberId || m.memberId || m.name;
+          const choice = scoutTravelChoices.get(key);
+          const isBothOwn = choice.toPlan === 'own_ride' && choice.fromPlan === 'own_ride';
+          const isBothNeeds = choice.toPlan === 'needs_ride' && choice.fromPlan === 'needs_ride';
+          return `
+            <div class="troop-card" style="padding:0.9rem 1rem;">
+              <div style="font-weight:800;font-size:0.96rem;margin-bottom:0.55rem;">🥾 ${esc(choice.displayName)}</div>
+              <div class="troop-seg-group troop-seg-group-full" data-st-key="${esc(key)}">
+                <button type="button" class="troop-seg-btn ${isBothNeeds ? 'active' : ''}" data-st-mode="needs_ride">🙋 Needs a Ride</button>
+                <button type="button" class="troop-seg-btn ${isBothOwn ? 'active' : ''}" data-st-mode="own_ride">🚗 Own Ride</button>
+              </div>
+              <div style="margin-top:0.55rem;display:flex;gap:0.5rem;flex-wrap:wrap;font-size:0.78rem;color:var(--troop-muted);">
+                <label style="display:inline-flex;align-items:center;gap:0.3rem;">TO:
+                  <select class="troop-select" data-st-leg="toPlan" data-st-key="${esc(key)}" style="min-height:32px;padding:0.2rem 0.45rem;font-size:0.8rem;">
+                    <option value="needs_ride" ${choice.toPlan === 'needs_ride' ? 'selected' : ''}>Needs ride</option>
+                    <option value="own_ride" ${choice.toPlan === 'own_ride' ? 'selected' : ''}>Own ride</option>
+                  </select>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:0.3rem;">FROM:
+                  <select class="troop-select" data-st-leg="fromPlan" data-st-key="${esc(key)}" style="min-height:32px;padding:0.2rem 0.45rem;font-size:0.8rem;">
+                    <option value="needs_ride" ${choice.fromPlan === 'needs_ride' ? 'selected' : ''}>Needs ride</option>
+                    <option value="own_ride" ${choice.fromPlan === 'own_ride' ? 'selected' : ''}>Own ride</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-st-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const grp = btn.closest('[data-st-key]');
+            const key = grp?.getAttribute('data-st-key');
+            const mode = btn.getAttribute('data-st-mode');
+            const ch = key ? scoutTravelChoices.get(key) : null;
+            if (!ch || !mode) return;
+            ch.toPlan = mode;
+            ch.fromPlan = mode;
+            renderScoutTravelStep();
+          });
+        });
+        listEl.querySelectorAll('[data-st-leg]').forEach((sel) => {
+          sel.addEventListener('change', () => {
+            const key = sel.getAttribute('data-st-key');
+            const leg = sel.getAttribute('data-st-leg');
+            const ch = key ? scoutTravelChoices.get(key) : null;
+            if (!ch || !leg) return;
+            ch[leg] = sel.value === 'own_ride' ? 'own_ride' : 'needs_ride';
+            renderScoutTravelStep();
+          });
+        });
+      }
+
       function getFlowSteps() {
-        if (wiz.plan === 'Not Driving') return [1, 4];
+        if (wiz.plan === 'Not Driving') {
+          return getAttendingLinkedScouts().length > 0 ? [1, 'scout-travel', 4] : [1, 4];
+        }
         if (wiz.plan === 'To Only') return [1, 2, 4];
         if (wiz.plan === 'From Only') return [1, 3, 4];
         return [1, 2, 3, 4];
@@ -1116,8 +1190,14 @@
           if (notAttBtn) {
             notAttBtn.textContent = wiz.plan === 'Not Driving' ? '✕ Not Attending' : '✕ Driving Only (Not Staying)';
           }
-          nextBtn.textContent = wiz.plan === 'Not Driving' ? 'Review Status →' : 'Continue →';
+          nextBtn.textContent = wiz.plan === 'Not Driving'
+            ? (getAttendingLinkedScouts().length > 0 ? 'Next: Scout Ride Plan →' : 'Review Status →')
+            : 'Continue →';
           nextBtn.disabled = !wiz.plan;
+        } else if (wiz.step === 'scout-travel') {
+          renderScoutTravelStep();
+          nextBtn.textContent = 'Review & Save →';
+          nextBtn.disabled = false;
         } else if (wiz.step === 2) {
           renderOutboundStep();
           nextBtn.textContent = wiz.plan === 'To Only' ? 'Review & Save →' : 'Next: Return Trip →';
@@ -1130,215 +1210,19 @@
           nextBtn.disabled = false;
         } else if (wiz.step === 4) {
           renderReviewStep();
-          nextBtn.textContent = '💾 Save My Car';
+          nextBtn.textContent = wiz.plan === 'Not Driving' ? '💾 Save Status' : '💾 Save My Car';
           nextBtn.disabled = false;
         }
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
 
-      // --- All Cars Drawer + Clickable Person Contact Popover ---
-      function closePersonPop() {
-        if (personPop) {
-          personPop.classList.remove('open');
-          personPop.setAttribute('aria-hidden', 'true');
-        }
-      }
-      document.getElementById('dpPopClose')?.addEventListener('click', closePersonPop);
-      document.addEventListener('click', (e) => {
-        if (personPop && personPop.classList.contains('open') && !personPop.contains(e.target) && !e.target.closest('[data-pop-person]')) {
-          closePersonPop();
-        }
-      });
-
-      function findPersonDetails(name, kindHint) {
-        const drv = (carpoolData?.drivers || []).find((d) => samePerson(d.name, name));
-        const sc = (carpoolData?.scouts || []).find((s) => samePerson(s.name, name));
-        const ad = (carpoolData?.adults || []).find((a) => samePerson(a.name, name));
-
-        if (kindHint === 'driver' && drv) {
-          const phones = [drv.cellPhone, drv.homePhone, drv.phone].filter(Boolean);
-          return {
-            name: drv.name,
-            role: `Driver${drv.attending === 'N' ? ' • Not Attending' : ' • Adult'}`,
-            phones: Array.from(new Set(phones)),
-            email: drv.email || '',
-            extra: [drv.vehicle ? `🚗 ${drv.vehicle}` : '', drv.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
-          };
-        }
-        if (sc) {
-          const phones = [sc.parentPhone, sc.cellPhone, sc.phone].filter(Boolean);
-          return {
-            name: sc.name,
-            role: `Scout${sc.patrol ? ` • ${sc.patrol}` : ''}`,
-            phones: Array.from(new Set(phones)),
-            email: sc.parentEmail || sc.email || '',
-            extra: [
-              sc.parentNames ? `👨‍👩‍👧 Parent: ${sc.parentNames}` : '',
-              sc.rideStatus === 'unassigned' ? '⚠️ Needs a ride' : (sc.assignedDriver ? `🚗 With ${sc.assignedDriver}` : ''),
-            ].filter(Boolean),
-          };
-        }
-        if (drv || ad) {
-          const p = drv || ad;
-          const phones = [p.cellPhone, p.homePhone, p.phone].filter(Boolean);
-          return {
-            name: p.name,
-            role: drv ? 'Driver • Adult' : 'Adult',
-            phones: Array.from(new Set(phones)),
-            email: p.email || '',
-            extra: p.vehicle ? [`🚗 ${p.vehicle}`] : [],
-          };
-        }
-        return { name, role: 'Member', phones: [], email: '', extra: [] };
-      }
-
-      function openPersonPop(targetEl, name, kindHint) {
-        const info = findPersonDetails(name, kindHint);
-        document.getElementById('dpPopName').textContent = info.name;
-        document.getElementById('dpPopRole').textContent = info.role;
-        const lines = [];
-        if (info.phones.length) {
-          lines.push(info.phones.map((ph) => `<div>📞 <a href="tel:${esc(ph.replace(/[^0-9+]/g, ''))}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;">${esc(ph)}</a></div>`).join(''));
-        }
-        if (info.email) {
-          lines.push(`<div>✉️ <a href="mailto:${esc(info.email)}" style="color:var(--troop-primary);text-decoration:none;font-weight:600;word-break:break-all;">${esc(info.email)}</a></div>`);
-        }
-        if (!info.phones.length && !info.email) {
-          lines.push('<div style="color:var(--troop-muted);font-style:italic;">No phone or email on file.</div>');
-        }
-        if (info.extra.length) {
-          lines.push(`<div style="margin-top:0.4rem;padding-top:0.4rem;border-top:1px solid var(--troop-border);font-size:0.78rem;color:#334155;">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
-        }
-        document.getElementById('dpPopBody').innerHTML = lines.join('');
-
-        const rect = targetEl.getBoundingClientRect();
-        personPop.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - 292))}px`;
-        personPop.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 190))}px`;
-        personPop.classList.add('open');
-        personPop.setAttribute('aria-hidden', 'false');
-      }
-
-      function renderRiderPillsHtml(names, openCount) {
-        const pills = names.map((nm) => `<button type="button" class="troop-rider-pill" data-pop-person="${esc(nm)}" data-pop-kind="rider">${esc(compactName(nm))}</button>`);
-        if (openCount > 0) pills.push(`<span class="troop-rider-pill-open">+${openCount} open</span>`);
-        if (!pills.length) return '<span style="font-size:0.78rem;color:var(--troop-muted);font-style:italic;">No riders assigned</span>';
-        return pills.join('');
-      }
-
-      function renderAllCarsDrawer() {
-        const drivers = carpoolData?.drivers || [];
-        const scouts = carpoolData?.scouts || [];
-        const needsRide = scouts.filter((s) => {
-          if (s.attending === 'N') return false;
-          const tp = s.travelPlan || {};
-          const needTo = !s.assignedDriverTo && !tp.ownRideTo;
-          const needFrom = !s.assignedDriverFrom && !tp.ownRideFrom;
-          return needTo || needFrom;
-        });
-        const openDrivers = drivers.filter((d) => {
-          const seats = getDriverPassengerSeats(d);
-          const oTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - getDriverLegRiders(d, 'TO').length);
-          const oFrom = d.openSeatsFrom !== undefined ? d.openSeatsFrom : Math.max(0, seats - getDriverLegRiders(d, 'FROM').length);
-          return oTo > 0 || oFrom > 0;
-        });
-
-        const filterBar = `
-          <div class="troop-seg-group troop-seg-group-full" id="peekFilterSeg" style="margin-bottom:0.85rem;">
-            <button type="button" class="troop-seg-btn ${peekFilter === 'all' ? 'active' : ''}" data-pfilter="all">🚘 All (${drivers.length})</button>
-            <button type="button" class="troop-seg-btn ${peekFilter === 'open' ? 'active' : ''}" data-pfilter="open">🟢 Open (${openDrivers.length})</button>
-            <button type="button" class="troop-seg-btn ${peekFilter === 'needs' ? 'active' : ''}" data-pfilter="needs">⚠️ Needs Ride (${needsRide.length})</button>
-          </div>
-        `;
-
-        let bodyHtml = '';
-        if (peekFilter === 'needs') {
-          bodyHtml = !needsRide.length
-            ? '<div class="troop-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
-            : `<div style="font-size:0.8rem;color:var(--troop-muted);margin-bottom:0.6rem;">Tap any scout for parent contact info:</div>
-               <div class="troop-rider-pills">${needsRide.map((s) => {
-                 const tp = s.travelPlan || {};
-                 const needTo = !s.assignedDriverTo && !tp.ownRideTo;
-                 const needFrom = !s.assignedDriverFrom && !tp.ownRideFrom;
-                 const tag = (needTo && needFrom) ? '' : (needTo ? ' (TO)' : ' (FROM)');
-                 return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(s.name)}" data-pop-kind="rider">⚠️ ${esc(compactName(s.name))}${esc(tag)}</button>`;
-               }).join('')}</div>`;
-        } else {
-          const visible = peekFilter === 'open' ? openDrivers : drivers;
-          bodyHtml = !visible.length
-            ? '<div style="color:var(--troop-muted);font-size:0.88rem;padding:0.75rem 0;">No cars match this filter.</div>'
-            : visible.map((d) => {
-              const isMe = sameMember(d, currentUser);
-              const toN = getDriverLegRiders(d, 'TO');
-              const fromN = getDriverLegRiders(d, 'FROM');
-              const seats = getDriverPassengerSeats(d);
-              const openTo = d.openSeatsTo !== undefined ? d.openSeatsTo : Math.max(0, seats - toN.length);
-              const openFrom = d.openSeatsFrom !== undefined ? d.openSeatsFrom : Math.max(0, seats - fromN.length);
-              const dir = d.drivingToFrom || 'To and From';
-              const isToOnly = /^to(\s*only)?$/i.test(dir);
-              const isFromOnly = /^from(\s*only)?$/i.test(dir);
-              const same = !isToOnly && !isFromOnly && toN.length === fromN.length && toN.every((n, i) => samePerson(n, fromN[i])) && openTo === openFrom;
-              const icon = isToOnly ? '➡️' : (isFromOnly ? '⬅️' : '🚗');
-              const cardCls = ['troop-car-card', isMe ? 'is-me' : '', !same ? 'troop-car-card-split' : ''].filter(Boolean).join(' ');
-              const pill = isToOnly
-                ? '<span class="troop-car-seat-pill is-split">➡️ To Only</span>'
-                : (isFromOnly
-                  ? '<span class="troop-car-seat-pill is-split">⬅️ From Only</span>'
-                  : (!same
-                    ? '<span class="troop-car-seat-pill is-split">⇄ Split</span>'
-                    : (openTo > 0 ? `<span class="troop-car-seat-pill has-open">${openTo} open</span>` : '<span class="troop-car-seat-pill">Full</span>')));
-
-              return `
-                <div class="${cardCls}">
-                  <div class="troop-car-cap" aria-hidden="true">${icon}</div>
-                  <div class="troop-car-main">
-                    <div class="troop-car-head">
-                      <div class="troop-car-driver">
-                        <button type="button" class="troop-person-btn" data-pop-person="${esc(d.name)}" data-pop-kind="driver">${esc(compactName(d.name))}${isMe ? ' (You)' : ''}</button>
-                      </div>
-                      ${pill}
-                    </div>
-                    ${same
-                      ? `<div class="troop-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div>`
-                      : `<div class="troop-leg-rows">
-                           ${!isFromOnly ? `<div class="troop-leg-row"><span class="troop-leg-tag to">TO</span><div class="troop-rider-pills">${renderRiderPillsHtml(toN, openTo)}</div></div>` : ''}
-                           ${!isToOnly ? `<div class="troop-leg-row"><span class="troop-leg-tag from">FROM</span><div class="troop-rider-pills">${renderRiderPillsHtml(fromN, openFrom)}</div></div>` : ''}
-                         </div>`
-                    }
-                  </div>
-                </div>
-              `;
-            }).join('');
-        }
-
-        peekBody.innerHTML = filterBar + bodyHtml;
-        peekBody.querySelectorAll('#peekFilterSeg .troop-seg-btn').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            peekFilter = btn.getAttribute('data-pfilter') || 'all';
-            closePersonPop();
-            renderAllCarsDrawer();
-          });
-        });
-        peekBody.querySelectorAll('[data-pop-person]').forEach((btn) => {
-          btn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            openPersonPop(btn, btn.getAttribute('data-pop-person'), btn.getAttribute('data-pop-kind'));
-          });
-        });
-      }
-
       function openPeekDrawer() {
         if (window.TroopAllCarsDrawer) {
           window.TroopAllCarsDrawer.open({ eventId, eventTitle: eventInfo.title, carpoolData, currentUser });
-          return;
         }
-        closePersonPop();
-        renderAllCarsDrawer();
-        peekBackdrop.classList.add('open');
       }
       function closePeekDrawer() {
         if (window.TroopAllCarsDrawer) window.TroopAllCarsDrawer.close();
-        closePersonPop();
-        peekBackdrop.classList.remove('open');
       }
 
       function openConflictModal(conflicts) {
@@ -1400,22 +1284,47 @@
           closeConflictModal();
           wiz.baselineComment = data.updatedComment;
 
+          // If parent selected Not Driving and set scout travel plans, persist those too
+          if (isNotDriving && scoutTravelChoices.size > 0) {
+            for (const ch of scoutTravelChoices.values()) {
+              try {
+                await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/scout-travel`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    scoutMemberId: ch.twhMemberId || ch.memberId || '',
+                    toPlan: ch.toPlan,
+                    fromPlan: ch.fromPlan,
+                  }),
+                });
+              } catch {
+                // Non-fatal: driver status already saved
+              }
+            }
+          }
+
           const notifNote = data.conflicts?.length
             ? (data.notification?.delivered ? ' Coordinator notified via email.' : ' Conflict logged in Coordinator History.')
             : '';
           const toastMsg = `${eventInfo.title || `Event #${eventId}`} — ${data.drivingToFrom || wiz.plan}${notifNote}`;
           try {
             sessionStorage.setItem('troop_toast', JSON.stringify({
-              title: '✓ My Car Saved',
+              title: isNotDriving ? '✓ Status Saved' : '✓ My Car Saved',
               message: toastMsg,
+              msg: toastMsg,
               tone: data.conflicts?.length ? 'warning' : 'success',
+              type: data.conflicts?.length ? 'warning' : 'success',
             }));
           } catch {}
 
-          // Optimistically update local Events home summary cache with canonical defaults matching server buildCanonicalMyCarSummary
+          // Optimistically update local Events home summary cache (scoped to current user + preview role)
           try {
             const sumCacheKey = 'twh_my_event_summaries';
-            const existing = JSON.parse(localStorage.getItem(sumCacheKey) || '{}') || {};
+            const userKey = currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
+            const rawExisting = JSON.parse(localStorage.getItem(sumCacheKey) || 'null');
+            const existing = (rawExisting && rawExisting.userKey === userKey && rawExisting.data && typeof rawExisting.data === 'object')
+              ? rawExisting.data
+              : {};
             const isToOnly = wiz.plan === 'To Only';
             const isFromOnly = wiz.plan === 'From Only';
             const toRidersObjs = effToRiders.map((n) => ({ name: n, compact: compactName(n) }));
@@ -1443,7 +1352,7 @@
                 note: payload.extendedNotes || '',
               },
             };
-            localStorage.setItem(sumCacheKey, JSON.stringify(existing));
+            localStorage.setItem(sumCacheKey, JSON.stringify({ userKey, data: existing }));
           } catch {}
 
           // Clear stale per-event carpool cache & remove resolved travel_plan alerts from cached Home data
@@ -1451,7 +1360,8 @@
             localStorage.removeItem(`twh_event_carpool_${eventId}`);
             const rawHomeCache = localStorage.getItem('troop_home_cache');
             if (rawHomeCache) {
-              const homeObj = JSON.parse(rawHomeCache);
+              const parsedHome = JSON.parse(rawHomeCache);
+              const homeObj = parsedHome?.data && typeof parsedHome.data === 'object' ? parsedHome.data : parsedHome;
               if (homeObj && Array.isArray(homeObj.notifications)) {
                 const claimedIds = new Set([...toRiderIds, ...fromRiderIds].map((id) => String(id).toLowerCase()));
                 const normRiderName = (s) => {
@@ -1470,14 +1380,14 @@
                   const sNm = normRiderName(n.scoutName || '');
                   return !(claimedIds.has(sId) || (sNm && claimedNames.has(sNm)));
                 });
-                localStorage.setItem('troop_home_cache', JSON.stringify(homeObj));
+                localStorage.setItem('troop_home_cache', JSON.stringify(parsedHome));
               }
             }
           } catch {}
 
           didRedirect = true;
-          nextBtn.textContent = '✓ Saved — Returning to Events…';
-          window.location.href = '/';
+          nextBtn.textContent = safeReturnTo.startsWith('/carpool.html') ? '✓ Saved — Returning to Event…' : '✓ Saved — Returning to Events…';
+          window.location.href = safeReturnTo;
         } catch (err) {
           statusBanner.className = 'troop-banner danger';
           statusBanner.style.display = 'flex';
@@ -1561,15 +1471,12 @@
 
       // Wire Drawer & Modal
       document.getElementById('openAllCarsBtn').addEventListener('click', openPeekDrawer);
-      document.getElementById('closePeekBtn').addEventListener('click', closePeekDrawer);
-      document.getElementById('closePeekFooterBtn').addEventListener('click', closePeekDrawer);
-      peekBackdrop.addEventListener('click', (e) => { if (e.target === peekBackdrop) closePeekDrawer(); });
       document.getElementById('closeConflictModalBtn').addEventListener('click', closeConflictModal);
       document.getElementById('cancelConflictModalBtn').addEventListener('click', closeConflictModal);
       document.getElementById('modalPeekCarpoolBtn').addEventListener('click', () => { closeConflictModal(); openPeekDrawer(); });
       document.getElementById('confirmConflictModalBtn').addEventListener('click', () => submitDriverUpdate(true));
       conflictModalBackdrop.addEventListener('click', (e) => { if (e.target === conflictModalBackdrop) closeConflictModal(); });
-      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePeekDrawer(); closeConflictModal(); closePersonPop(); } });
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePeekDrawer(); closeConflictModal(); } });
 
       async function init() {
         currentUser = await window.TroopAuth.ready();
@@ -1578,12 +1485,11 @@
         if (!eventId || !/^\d+$/.test(eventId)) {
           loadingCard.style.display = 'none';
           errorBox.style.display = 'flex';
-          errorBox.innerHTML = '<div><strong>Missing Event ID.</strong> Please select an event from the <a href="/">Events Home</a> page.</div>';
+          errorBox.innerHTML = '<div><strong>Missing Event ID.</strong> Please select an event from the <a href="/events.html">Events</a> page.</div>';
           return;
         }
 
         document.getElementById('fullCarpoolLink').href = `/carpool.html?id=${encodeURIComponent(eventId)}`;
-        document.getElementById('peekFullPageLink').href = `/carpool.html?id=${encodeURIComponent(eventId)}`;
 
         try {
           const data = await window.TroopAuth.trackSync('Loading carpool…', async () => {
@@ -1609,12 +1515,11 @@
           }
 
           const meta = data.meta || {};
-          const fb = HISTORICAL_FALLBACK_META[String(eventId)] || {};
           eventInfo = {
-            title: (meta.title && !/^Event #\d+$/.test(meta.title)) ? meta.title : (fb.title || meta.title || `Event #${eventId}`),
-            location: meta.location || fb.location || '',
-            start: meta.start || fb.start || '',
-            end: meta.end || fb.end || '',
+            title: meta.title || `Event #${eventId}`,
+            location: meta.location || '',
+            start: meta.start || '',
+            end: meta.end || '',
           };
           document.getElementById('drvEventTitle').textContent = eventInfo.title;
           document.title = `My Car — ${eventInfo.title} — ${(window.TroopAuth?.getBranding?.()?.displayName || 'Troop Data')}`;
@@ -1744,13 +1649,11 @@
               });
               const data = await res.json().catch(() => ({}));
               if (!res.ok) throw new Error(data.error || `Failed to ${action} request`);
-              if (window.TroopAuth?.showToast) {
-                window.TroopAuth.showToast(
-                  action === 'accept' ? '✓ Scout Added' : 'Request Declined',
-                  action === 'accept' ? 'Updated your carpool riders on TroopWebHost.' : 'The requesting parent was notified.',
-                  action === 'accept' ? 'success' : 'info',
-                );
-              }
+              statusBanner.className = `troop-banner ${action === 'accept' ? 'success' : 'info'}`;
+              statusBanner.style.display = 'flex';
+              statusBanner.innerHTML = action === 'accept'
+                ? '<div><strong>✓ Scout Added:</strong> Updated your carpool riders on TroopWebHost.</div>'
+                : '<div><strong>Request Declined:</strong> The requesting parent was notified.</div>';
               await init();
             } catch (err) {
               siblings.forEach((b) => { b.disabled = false; });

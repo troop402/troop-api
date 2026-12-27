@@ -52,8 +52,6 @@
     }
 
     body.carpool-disabled .section-card,
-    body.carpool-disabled .kpi-grid,
-    body.carpool-disabled .stats-row,
     body.carpool-disabled #ambiguityAlertBanner,
     body.carpool-disabled #safetyAlertBanner,
     body.carpool-disabled #tabularExportBtn,
@@ -63,6 +61,9 @@
       pointer-events: none;
       user-select: none;
     }
+
+    .print-only-slot { display: none; }
+    @media print { .print-only-slot { display: block; } }
 
     header:not(.troop-auth-bar) {
       display: flex;
@@ -2153,7 +2154,6 @@
     // Storage keys conforming to Contract 10.6 (kept distinct from Carpool View family summary key)
     const carpoolStorageKey = `twh_coord_carpool_${eventId}`;
     const draftStorageKey = `twh_coord_draft_${eventId}`;
-    const legacyDraftKey = `troop402_coord_v1_${eventId}`;
 
     let carpoolBaseline = null;
     let localDraft = null;
@@ -2169,20 +2169,34 @@
     // TroopWebHost synchronization & conflict tracking
     let lastSignature = null;
     let lastNormalizedSignature = null;
-    let lastBlurTime = 0;
-    let lastFocusCheckTime = 0;
     let activeConflict = null;
     let activeNoteDriverName = null;
     let syncFadeTimeout = null;
 
-    // Authentication & Session Management (delegated to global HttpOnly session cookie via /shared/auth.js)
-    function getAuthHeaders(extraHeaders = {}) {
-      return { ...extraHeaders };
-    }
+    document.addEventListener('click', (e) => {
+      const assignEl = e.target.closest('[data-coord-assign]');
+      if (assignEl) {
+        openAssignModal(
+          assignEl.getAttribute('data-dir') || 'TO',
+          assignEl.getAttribute('data-driver-name') || '',
+          parseInt(assignEl.getAttribute('data-slot-idx') || '0', 10),
+        );
+        return;
+      }
+      const saveEl = e.target.closest('[data-coord-save-driver]');
+      if (saveEl) {
+        saveDriverDirectly(saveEl.getAttribute('data-driver-name') || '');
+        return;
+      }
+      const modalSaveEl = e.target.closest('[data-coord-open-save-modal]');
+      if (modalSaveEl) {
+        if (modalSaveEl.getAttribute('data-close-unsaved') === '1') closeModal('unsavedReminderModal');
+        openDriverSaveModal(modalSaveEl.getAttribute('data-driver-name') || '');
+      }
+    });
 
     async function coordinatorFetch(url, options = {}) {
-      const headers = getAuthHeaders(options.headers || {});
-      const res = await window.TroopAuth.apiFetch(url, { ...options, headers });
+      const res = await window.TroopAuth.apiFetch(url, { ...options, headers: options.headers || {} });
       if (res.status === 403) {
         let errorMsg = "Coordinator permissions required.";
         try {
@@ -2194,14 +2208,6 @@
         throw authErr;
       }
       return res;
-    }
-
-    function lockCoordinatorSession() {
-      if (window.TroopAuth) window.TroopAuth.logout();
-    }
-
-    function checkCoordinatorSession() {
-      return true;
     }
 
     // Floating Refresh Toast Helpers
@@ -2630,10 +2636,6 @@
     }
 
     async function initCoordinator(forceRefresh = false) {
-      if (!checkCoordinatorSession()) {
-        return;
-      }
-
       let renderedFromCache = false;
 
       // Detect if user performed a browser reload (F5 / Cmd+R / reload button)
@@ -2649,7 +2651,6 @@
 
       // Always purge legacy stale draft keys from past sessions
       try {
-        localStorage.removeItem(legacyDraftKey);
       } catch (e) {}
 
       // Inspect uncommitted draft if present in localStorage
@@ -2754,7 +2755,6 @@
         }
         lastSignature = freshSignature;
         lastNormalizedSignature = freshNormalizedSignature;
-        lastFocusCheckTime = Date.now();
 
         // 3. Evaluate uncommitted draft vs live TroopWebHost data
         if (uncommittedDraftPayload && uncommittedDraftPayload.dirtyDrivers) {
@@ -2834,7 +2834,6 @@
         }
 
         lastSignature = freshSignature;
-        lastFocusCheckTime = Date.now();
 
         loadUndoHistory();
         renderPage();
@@ -3059,7 +3058,7 @@
               Proposed: <code style="font-size:0.75rem; color:#0369a1;">${escapeHtml(synthesizeDriverComment(dName) || '(Empty comment)')}</code>
             </div>
           </div>
-          <button type="button" class="btn btn-primary" style="padding:0.25rem 0.6rem; font-size:0.78rem;" onclick="closeModal('unsavedReminderModal'); openDriverSaveModal('${escapeHtml(dName)}')">
+          <button type="button" class="btn btn-primary" style="padding:0.25rem 0.6rem; font-size:0.78rem;" data-coord-open-save-modal="1" data-close-unsaved="1" data-driver-name="${escapeHtml(dName)}">
             Review &amp; Save &rarr;
           </button>
         </div>
@@ -3130,8 +3129,7 @@
     function resetToBaseline() {
       if (confirm('Reset coordinator worksheet to Website baseline? All local changes will be cleared.')) {
         try {
-          localStorage.removeItem(legacyDraftKey);
-          localStorage.removeItem(draftStorageKey);
+            localStorage.removeItem(draftStorageKey);
           localStorage.removeItem(carpoolStorageKey);
         } catch (e) {}
         undoStack = [];
@@ -3704,10 +3702,10 @@
           } else if (isWithinCapacity) {
             cellsHtml += `
               <td>
-                <div class="slot slot-open no-print" onclick="openAssignModal('${dir}', '${escapeHtml(d.name)}', ${s})">
+                <div class="slot slot-open no-print" data-coord-assign="1" data-dir="${dir}" data-driver-name="${escapeHtml(d.name)}" data-slot-idx="${s}">
                   + Open Seat
                 </div>
-                <div class="slot slot-open" style="display:none; @media print { display:block; }">
+                <div class="slot slot-open print-only-slot">
                   Open
                 </div>
               </td>
@@ -3724,9 +3722,9 @@
         const normDriver = normalizeName(d.name);
         let saveBtnHtml = '';
         if (hasUserEdits) {
-          saveBtnHtml = `<button type="button" id="rowSaveBtn_${escapeHtml(normDriver)}" class="btn-row-save dirty" title="⚠️ Unsaved edits! Click to save directly to Website" onclick="saveDriverDirectly('${escapeHtml(d.name)}')">💾</button>`;
+          saveBtnHtml = `<button type="button" id="rowSaveBtn_${escapeHtml(normDriver)}" class="btn-row-save dirty" title="⚠️ Unsaved edits! Click to save directly to Website" data-coord-save-driver="1" data-driver-name="${escapeHtml(d.name)}">💾</button>`;
         } else if (isFormatDiscrepant) {
-          saveBtnHtml = `<button type="button" id="rowSaveBtn_${escapeHtml(normDriver)}" class="btn-row-save format-opt" title="Format optimization available: Click to review and format comment on Website" onclick="openDriverSaveModal('${escapeHtml(d.name)}')">💾</button>`;
+          saveBtnHtml = `<button type="button" id="rowSaveBtn_${escapeHtml(normDriver)}" class="btn-row-save format-opt" title="Format optimization available: Click to review and format comment on Website" data-coord-open-save-modal="1" data-driver-name="${escapeHtml(d.name)}">💾</button>`;
         } else {
           saveBtnHtml = `<button type="button" id="rowSaveBtn_${escapeHtml(normDriver)}" class="btn-row-save" disabled title="No unsaved changes (Driver is in sync with Website)">💾</button>`;
         }
@@ -3825,7 +3823,7 @@
 
         const boosterMetaTxt = s.boosterStatus === 'needs_booster'
           ? ' • <span style="color:#92400e; font-weight:600;">🪑 Needs Booster</span>'
-          : (s.boosterStatus === 'passes_5step' ? ' • <span style="color:#166534; font-weight:600;">✓ 5-Step Fit</span>' : '');
+          : '';
         return `
           <div class="waitlist-card">
             <div class="waitlist-card-header">
@@ -5086,10 +5084,6 @@
       }
     }
 
-    function saveNoteDraftOnly() {
-      closeNoteModal();
-    }
-
     function toggleDriverUndoMenu(e) {
       if (e) e.stopPropagation();
       const menu = document.getElementById('driverUndoMenu');
@@ -5470,8 +5464,7 @@
       return logistics || note || '';
     }
 
-    // Direct TroopWebHost Persistence & Debounced Sync Engine
-    let pendingSaveTimer = null;
+    // Direct TroopWebHost Persistence Sync Engine
     const pendingDriversToSync = new Set();
     let isSyncInProgress = false;
 
@@ -5494,10 +5487,6 @@
       if (options.immediate) {
         pendingDriversToSync.add(driverName);
         saveDraft();
-        if (pendingSaveTimer) {
-          clearTimeout(pendingSaveTimer);
-          pendingSaveTimer = null;
-        }
         flushPendingSyncs();
         return;
       }
@@ -5505,11 +5494,6 @@
     }
 
     async function flushPendingSyncs() {
-      if (pendingSaveTimer) {
-        clearTimeout(pendingSaveTimer);
-        pendingSaveTimer = null;
-      }
-
       if (pendingDriversToSync.size === 0 || isSyncInProgress) return;
 
       // Length guard check before showing saving overlay
@@ -5556,8 +5540,7 @@
         if (pendingDriversToSync.size === 0) {
           // All pending syncs are complete! Clear draft and update baseline cache
           try {
-            localStorage.removeItem(legacyDraftKey);
-            localStorage.removeItem(draftStorageKey);
+                localStorage.removeItem(draftStorageKey);
             if (localDraft) localDraft.isCustom = false;
             const db = document.getElementById('draftBanner');
             if (db) db.style.display = 'none';
@@ -5903,7 +5886,6 @@
 
     function resolveStaleDraftDiscard() {
       try {
-        localStorage.removeItem(legacyDraftKey);
         localStorage.removeItem(draftStorageKey);
       } catch (e) {}
       pendingStaleDraftPayload = null;
@@ -6326,7 +6308,6 @@
     });
 
     window.addEventListener('blur', () => {
-      lastBlurTime = Date.now();
     });
 
     // Background TWH Sign-up Form Warm-up System
@@ -6445,8 +6426,7 @@
 
         // Clean up legacy and draft keys
         try {
-          localStorage.removeItem(legacyDraftKey);
-          localStorage.removeItem(draftStorageKey);
+            localStorage.removeItem(draftStorageKey);
         } catch (e) {}
 
         // Cache fresh baseline in localStorage
@@ -6501,11 +6481,13 @@
 
     // Live Excel Export with custom edits
     async function downloadCoordinatorExcel() {
+      const btn = document.getElementById('downloadExcelBtn');
+      const origText = btn ? btn.textContent : '📥 Download Excel (.xlsx)';
       try {
-        const btn = document.getElementById('downloadExcelBtn');
-        const origText = btn.textContent;
-        btn.textContent = '⏳ Preparing Spreadsheet...';
-        btn.disabled = true;
+        if (btn) {
+          btn.textContent = '⏳ Preparing Spreadsheet...';
+          btn.disabled = true;
+        }
 
         showDownloadToast('Preparing spreadsheet (.xlsx)...', '⏳', false);
 
@@ -6560,7 +6542,6 @@
           alert('Error downloading Excel: ' + err.message);
         }
       } finally {
-        const btn = document.getElementById('downloadExcelBtn');
         if (btn) {
           btn.textContent = origText || '📥 Download Excel (.xlsx)';
           btn.disabled = false;
@@ -7075,7 +7056,6 @@
         if (person.grade) detailTokens.push(`Grade ${escapeHtml(person.grade)}`);
         if (person.swimLevel) detailTokens.push(`Swim: ${escapeHtml(person.swimLevel)}`);
         if (person.boosterStatus === 'needs_booster') detailTokens.push('Booster: Needs Booster');
-        else if (person.boosterStatus === 'passes_5step') detailTokens.push('Booster: Passes 5-Step Fit');
         if (detailTokens.length > 0) {
           bodyHtml += `
             <div class="person-popover-section">
@@ -7596,8 +7576,8 @@
       });
 
       syncBoxState();
-      if (window.TroopAuth && window.TroopAuth.ready && typeof window.TroopAuth.ready.then === 'function') {
-        window.TroopAuth.ready.then(() => {
+      if (typeof window.TroopAuth?.ready === 'function') {
+        window.TroopAuth.ready().then(() => {
           if (!cachedEntries.length) loadHistory({ silent: true });
         }).catch(() => {});
       }

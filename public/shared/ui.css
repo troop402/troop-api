@@ -710,12 +710,9 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  min-height: 46px;
+  min-height: 48px;
   padding: 0.86rem 1rem;
   font-size: 1.06rem;
-  min-height: 48px;
-  display: flex;
-  align-items: center;
   border-radius: 10px;
   border-bottom: none;
   border-left: 3px solid transparent;
@@ -2980,7 +2977,7 @@ a {
     color: #64748b;
   }
   .troop-btn-secondary:hover:not(:disabled) {
-    background: var(--troop-surface);
+    background: var(--troop-surface-subtle);
     border-color: var(--troop-border-strong);
   }
   .troop-btn-ghost:hover:not(:disabled) {
@@ -3158,12 +3155,6 @@ a {
   border-color: var(--troop-border-strong);
 }
 
-.troop-notif-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-}
-
 .troop-notif-item {
   display: flex;
   flex-direction: column;
@@ -3213,13 +3204,6 @@ a {
   font-size: 0.82rem;
   color: #334155;
   line-height: 1.45;
-}
-
-.troop-notif-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  margin-top: 0.25rem;
 }
 
 .troop-pill {
@@ -3445,7 +3429,7 @@ a {
 
 .troop-event-title-link:hover,
 .troop-event-title-link:focus-visible {
-  color: var(--troop-primary-hover);
+  color: var(--troop-primary-dark);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -4107,6 +4091,11 @@ a {
   align-items: center;
   gap: 0.65rem;
   font-size: 0.85rem;
+}
+
+body:has(.troop-sms-bar.visible) .troop-pwa-toast,
+body:has(.troop-sms-bar.open) .troop-pwa-toast {
+  bottom: 4.85rem;
 }
 
 .troop-pwa-toast-text {

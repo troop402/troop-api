@@ -24,6 +24,94 @@ import {
   inspectEncryptedEnvVar,
   maskEmail,
 } from './secrets-vault.js';
+import {
+  DEFAULT_APP_SETTINGS,
+  clampIntSetting,
+  clampFloatSetting,
+  normalizePublicBaseUrl,
+  normalizeSubdomainRedirects,
+  normalizeHostValue,
+  isLocalHostname,
+  parseSubdomainRedirectRules,
+  normalizeAnnualMedFormDeadline,
+  resolveCanonicalRedirect,
+  getAppBranding,
+  getRequestBaseUrl,
+  normalizeAppSettings,
+  evaluatePhase1EnvChecks,
+  isProductionRuntime,
+  getOwnerEmail,
+} from './src/config/settings.js';
+import {
+  NICKNAMES,
+  normalizeFullName,
+  toDisplayName,
+  extract10DigitPhones,
+  cleanAndDedupePhones,
+  formatCompactDisplayName,
+  areExactSamePersonName,
+  getNameVariations,
+  getOrderedNameLookupKeys,
+  buildRoleAwareNameIndex,
+  lookupMemberInRoleIndex,
+  isCanonicalMemberIdString,
+  isTwhMemberIdString,
+  normalizeMemberRef,
+  matchesMemberIdentity,
+  buildCanonicalMemberId,
+  resolveRosterMemberByIdentity,
+  resolveCanonicalStorageId,
+} from './src/domain/identity.js';
+import {
+  DEFAULT_TROOP_TIMEZONE,
+  evaluateStateTrainingStatus,
+  parseEventDate,
+  getZonedYmd,
+  zonedLocalToEpochMs,
+  parseTwhSignupDate,
+  evaluateEventSignupWindow,
+  parseComplianceDate,
+  formatShortDate,
+  computeMedFormExpiryDate,
+  evaluateExpiryStatus,
+  evaluateMemberCompliance,
+  resolveAdultTrainingInfo,
+  buildDueReminders,
+} from './src/domain/compliance.js';
+import {
+  normalizeAuditDrivingDirection,
+  toTwhDrivingDirection,
+  getDrivingLegFlags,
+  normalizeTwhTotalSeatsToPassengerSeats,
+  normalizeEventLogistics,
+  findDriverSidecarKey,
+  findDriverSidecar,
+  findMemberMapKey,
+  findFamilyAttendanceKey,
+  findFamilyAttendanceEntry,
+  findScoutTravelKey,
+  findScoutTravelEntry,
+  normalizeLegTravelPlan,
+  buildDefaultTravelPlanView,
+  normalizeSeatRequestsList,
+  getPendingSeatRequestsForScout,
+  getPendingSeatRequestsForDriver,
+  applyScoutTravelAndComputeStats,
+  mergeCanonicalDriverStateIntoCarpool,
+  buildCanonicalMyCarSummary,
+  detectDriverRiderConflicts,
+  sanitizeCarpoolForViewer,
+} from './src/domain/carpool.js';
+import {
+  firstMatches,
+  buildNameDictionary,
+  matchAttendeesInText,
+  parseDriverComments,
+  normalizeCommentForComparison,
+  areCommentsFunctionallyEquivalent,
+  formatShortRiderLabel,
+  formatDriverSelfServiceComment,
+} from './src/twh/comment-bridge.js';
 
 try {
   process.loadEnvFile?.();
@@ -35,13 +123,8 @@ const app = express();
 app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3080;
 
-function isProductionRuntime(env = process.env) {
-  return String(env?.NODE_ENV || '').trim().toLowerCase() === 'production'
-    || Boolean(env?.K_SERVICE || env?.RENDER);
-}
-
-// Security & Authentication Configuration
-const TROOP_APP_KEY = process.env.TROOP_APP_KEY || 'troop402-app-access';
+// Security & Authentication Configuration (dormant unless explicitly configured for future public endpoints)
+const TROOP_APP_KEY = String(process.env.TROOP_APP_KEY || '').trim();
 const isTestEnvironment = process.env.NODE_ENV === 'test' || Boolean(process.env.NODE_TEST_CONTEXT);
 
 if (!process.env.APP_SECRETS_MASTER_KEY && isTestEnvironment && process.env.FORCE_SETUP_MODE !== 'true') {
@@ -87,11 +170,6 @@ const notifier = createNotifier(process.env, {
 
 function getDocsBaseUrl() {
   return String(process.env.DOCS_BASE_URL || 'https://troop402.github.io/troop-api').trim().replace(/\/+$/, '');
-}
-
-function getOwnerEmail(env = process.env) {
-  const raw = String(env?.OWNER_EMAIL || '').trim().toLowerCase();
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw) ? raw : '';
 }
 
 const BOOT_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
@@ -153,6 +231,7 @@ function verifySignedToken(token) {
 
 const SESSION_COOKIE_NAME = 'twh_session';
 const EMAIL_PICK_COOKIE_NAME = 'twh_email_pick';
+const EMAIL_OTP_COOKIE_NAME = 'twh_email_otp';
 const SESSION_MAX_AGE_DAYS = process.env.SESSION_MAX_AGE_DAYS !== undefined
   ? Math.max(1, parseFloat(process.env.SESSION_MAX_AGE_DAYS) || 90)
   : 90;
@@ -235,9 +314,6 @@ function extractBearerToken(req) {
   if (authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim();
   }
-  if (req.query && req.query.token) {
-    return String(req.query.token).trim();
-  }
   return null;
 }
 
@@ -283,6 +359,18 @@ function getRealCapabilities(payload) {
         };
       }
       return liveCaps;
+    }
+    if (sec.usersByUserId instanceof Map && sec.usersByUserId.size > 0) {
+      if (payload.isOwnerEmail === true && (!currentOwner || String(payload.email || '').toLowerCase() === currentOwner)) {
+        return {
+          canView: true,
+          canDrive: Boolean(payload.capabilities?.canDrive),
+          canCoordinate: true,
+          canAdmin: true,
+        };
+      }
+      // User was removed from the troop security map — revoke stale embedded roles immediately
+      return { canView: false, canDrive: false, canCoordinate: false, canAdmin: false };
     }
   }
 
@@ -332,8 +420,8 @@ function checkRequirement(caps, requiredRole) {
   return Boolean(caps.canView);
 }
 
-// Role & Capability-Based Access Control Middleware (Cookie + Bearer + read-only TROOP_APP_KEY)
-function requireRole(requiredRole = 'viewer', { allowAppKey = true } = {}) {
+// Role & Capability-Based Access Control Middleware (Cookie + Bearer; TROOP_APP_KEY disabled on current routes)
+function requireRole(requiredRole = 'viewer', { allowAppKey = false } = {}) {
   return (req, res, next) => {
     const token = extractSessionToken(req);
     if (token) {
@@ -368,18 +456,22 @@ function requireRole(requiredRole = 'viewer', { allowAppKey = true } = {}) {
       }
     }
 
-    // Retain TROOP_APP_KEY only for designated read-only viewer endpoints
+    // Dormant TROOP_APP_KEY support strictly for opt-in future public endpoints (requires explicit non-empty env var)
     if (allowAppKey && (requiredRole === 'viewer' || requiredRole === 'canView')) {
-      const expectedKey = process.env.TROOP_APP_KEY || TROOP_APP_KEY;
-      const providedKey = req.headers['x-troop-key'] || req.query.key;
-      if (providedKey && providedKey === expectedKey) {
-        req.user = {
-          role: 'viewer',
-          authMethod: 'app_key',
-          capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
-          exp: null,
-        };
-        return next();
+      const expectedKey = String(process.env.TROOP_APP_KEY || TROOP_APP_KEY || '').trim();
+      const providedKey = String(req.headers['x-troop-key'] || req.query.key || '').trim();
+      if (expectedKey && providedKey) {
+        const keyBuf = Buffer.from(providedKey);
+        const expBuf = Buffer.from(expectedKey);
+        if (keyBuf.length === expBuf.length && crypto.timingSafeEqual(keyBuf, expBuf)) {
+          req.user = {
+            role: 'viewer',
+            authMethod: 'app_key',
+            capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+            exp: null,
+          };
+          return next();
+        }
       }
     }
 
@@ -387,12 +479,11 @@ function requireRole(requiredRole = 'viewer', { allowAppKey = true } = {}) {
   };
 }
 
-const requireViewerAuth = requireRole('viewer');
+const requireViewerAuth = requireRole('viewer', { allowAppKey: false });
 const requireUserAuth = requireRole('viewer', { allowAppKey: false });
-const requireDriverAuth = requireRole('canDrive');
-const requireCoordinatorAuth = requireRole('coordinator');
-const requireAdminAuth = requireRole('canAdmin');
-const requireAppAuth = requireViewerAuth; // Read-only viewer endpoints (allows TROOP_APP_KEY)
+const requireDriverAuth = requireRole('canDrive', { allowAppKey: false });
+const requireCoordinatorAuth = requireRole('coordinator', { allowAppKey: false });
+const requireAdminAuth = requireRole('canAdmin', { allowAppKey: false });
 
 function escapeHtml(str) {
   return String(str || '')
@@ -413,7 +504,7 @@ function parseEmailList(raw) {
 }
 
 function renderAccessDeniedHtml(requiredLabel = 'Coordinator') {
-  const branding = getAppBranding();
+  const branding = getAppBranding(cachedAppSettings || DEFAULT_APP_SETTINGS);
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -558,159 +649,6 @@ const ROSTER_CACHE_TTL_MS = process.env.ROSTER_CACHE_TTL_MS !== undefined
   : 12 * 60 * 60 * 1000; // default 12 hours
 
 const APP_SETTINGS_PATH = 'config/app-settings.json';
-const DEFAULT_APP_SETTINGS = {
-  organizationName: '',
-  appName: '',
-  publicBaseUrl: '',
-  subdomainRedirects: '',
-  annualMedFormDeadline: '',
-  enableAutoReminderEmails: false,
-  defaultGasCostPerMile: 0.35,
-  eventHorizonDays: 180,
-  pastEventGraceDays: 3,
-  defaultDepartureLocation: 'Scout Cabin',
-  coordinatorNotifyEmails: '',
-  notifyOwnerOnAdminEmails: false,
-  eventsCacheTtlMinutes: 120,
-  rosterCacheTtlHours: 12,
-  adultTrainingCacheTtlMinutes: 120,
-  eventFormWarmupTtlMinutes: 3,
-  twhSessionTtlMinutes: 20,
-  clientAutoRefreshMinutes: 5,
-  futureParticipationMenuItemId: 59976,
-  twhTroopUrl: '',
-  twhUsername: '',
-  emailProvider: 'auto',
-  emailFrom: '',
-  smtpHost: '',
-  smtpPort: 0,
-  smtpSecure: 'auto',
-  smtpUser: '',
-  carpoolExcludeLocations: 'CABIN',
-  carpoolExcludeEventTypes: 'Information Only, Holiday',
-  enablePhoneLogin: false,
-  sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
-  setupCompletedAt: null,
-  // Notification & PWA Policy Settings
-  notifPromptCooldownDays: 7,
-  notifNearTermDays: 14,
-  notifDefaultDeadlineDaysBefore: 14,
-  notifDefaultInAppStartDays: 90,
-  notifDefaultPushStartDays: 90,
-  notifDefaultEmailStartDays: 60,
-  notifFarTermCooldownDays: 7,
-  notifNearTermCooldownDays: 2,
-  notifDigestIntervalDays: 2,
-  notifDigestCadence: 'daily',
-  notifDigestTime: '06:00',
-  notifWeeklyDigestDay: 0,
-  notifQuietHoursEnabled: true,
-  notifQuietHoursStart: '22:00',
-  notifQuietHoursEnd: '06:00',
-  notifSweepCheckMinutes: 15,
-  notifComplianceCooldownDays: 14,
-  notifPushCollapseThreshold: 3,
-  notifPastEventCutoffDays: 3,
-  notifAdoptionPreset: 'conservative',
-  notifRolloutScope: 'admins_coordinators',
-  notifRolloutAllowlist: '',
-  devNotifAllowlist: '',
-  devNotifRedirectToOwner: false,
-  notifTypePolicies: {
-    security: {
-      enabled: true, mode: 'always_email', anchor: 'immediate', stopAfterDays: null, urgent: true, includeComplianceFooter: false,
-      inApp: { enabled: false, startDaysBefore: 0, dismissable: false },
-      push: { enabled: false, startDaysBefore: 0, mode: 'off' },
-      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: false },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-    ride_assignment: {
-      enabled: true, mode: 'always_all', anchor: 'immediate', stopAfterDays: null, urgent: true, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 0, dismissable: true },
-      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-    rider_moved: {
-      enabled: true, mode: 'always_all', anchor: 'immediate', stopAfterDays: null, urgent: true, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 0, dismissable: true },
-      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-    driver_conflict: {
-      enabled: true, mode: 'always_all', anchor: 'immediate', stopAfterDays: 0, urgent: true, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
-      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 0, mode: 'immediate', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-    seat_request: {
-      enabled: true, mode: 'push_first', anchor: 'immediate', stopAfterDays: 0, urgent: true, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
-      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 0, mode: 'fallback', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-    travel_plan: {
-      enabled: true, mode: 'daily_digest', anchor: 'event_start', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 90, dismissable: false },
-      push: { enabled: true, startDaysBefore: 90, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 60, mode: 'digest', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 14, mode: 'off' },
-    },
-    departure_day: {
-      enabled: true, mode: 'push_only', anchor: 'event_start', stopAfterDays: 0, urgent: true, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 1, dismissable: true },
-      push: { enabled: true, startDaysBefore: 1, mode: 'immediate' },
-      email: { enabled: false, startDaysBefore: 1, mode: 'off', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 1, mode: 'off' },
-    },
-    signup_deadline: {
-      enabled: true, mode: 'push_first', anchor: 'signup_deadline', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 21, dismissable: false },
-      push: { enabled: true, startDaysBefore: 21, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 14, mode: 'digest', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 7, mode: 'off' },
-    },
-    carpool_shortfall: {
-      enabled: true, mode: 'digest_near', anchor: 'event_start', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 90, dismissable: false },
-      push: { enabled: true, startDaysBefore: 90, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 60, mode: 'digest_near', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 14, mode: 'off' },
-    },
-    logistics_change: {
-      enabled: false, mode: 'digest_near', anchor: 'event_start', stopAfterDays: 0, urgent: false, includeComplianceFooter: true,
-      inApp: { enabled: false, startDaysBefore: 90, dismissable: true },
-      push: { enabled: false, startDaysBefore: 90, mode: 'off' },
-      email: { enabled: false, startDaysBefore: 60, mode: 'off', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 14, mode: 'off' },
-    },
-    compliance: {
-      enabled: true, mode: 'footer_and_manual', anchor: 'immediate', stopAfterDays: null, urgent: false, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
-      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 0, mode: 'footer_only', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-    venmo: {
-      enabled: true, mode: 'banner_only', anchor: 'immediate', stopAfterDays: 30, urgent: false, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 0, dismissable: true },
-      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
-      email: { enabled: false, startDaysBefore: 0, mode: 'off', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-    announcement: {
-      enabled: true, mode: 'digest_only', anchor: 'immediate', stopAfterDays: null, urgent: false, includeComplianceFooter: true,
-      inApp: { enabled: true, startDaysBefore: 0, dismissable: false },
-      push: { enabled: true, startDaysBefore: 0, mode: 'immediate' },
-      email: { enabled: true, startDaysBefore: 0, mode: 'digest', includeComplianceFooter: true },
-      sms: { enabled: false, startDaysBefore: 0, mode: 'off' },
-    },
-  },
-};
-
 let runtimePastEventGraceDays = DEFAULT_APP_SETTINGS.pastEventGraceDays;
 let TWH_SESSION_TTL_MS = DEFAULT_APP_SETTINGS.twhSessionTtlMinutes * 60 * 1000; // configurable via app-settings
 let EVENT_FORM_TTL_MS = DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes * 60 * 1000; // configurable via app-settings
@@ -761,459 +699,7 @@ let activeAdultTrainingPromise = null;
 let activeEventsPromise = null;
 let activeParticipationPromise = null;
 const activeCarpoolPromises = new Map();
-
-function clampIntSetting(val, fallback, min, max) {
-  const num = Number(val);
-  if (!Number.isFinite(num)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(num)));
-}
-
-function clampFloatSetting(val, fallback, min, max, decimals = 2) {
-  const num = Number(val);
-  if (!Number.isFinite(num)) return fallback;
-  const clamped = Math.min(max, Math.max(min, num));
-  const factor = Math.pow(10, decimals);
-  return Math.round(clamped * factor) / factor;
-}
-
-function normalizePublicBaseUrl(raw) {
-  const s = String(raw || '').trim().slice(0, 300).replace(/\/+$/, '');
-  if (!s) return '';
-  if (!/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(s)) return '';
-  try {
-    const u = new URL(s);
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
-    return u.toString().replace(/\/+$/, '');
-  } catch {
-    return '';
-  }
-}
-
-function normalizeSubdomainRedirects(raw) {
-  return String(raw ?? '')
-    .replace(/\r\n/g, '\n')
-    .trim()
-    .slice(0, 1000);
-}
-
-function normalizeHostValue(rawHost) {
-  const first = String(rawHost || '').split(',')[0].trim().toLowerCase();
-  if (!first || /[\s/\\@#?]/.test(first)) return { host: '', hostname: '' };
-  const portStripped = first.replace(/:(80|443)$/, '');
-  try {
-    const parsed = new URL(`https://${portStripped}`);
-    if (parsed.pathname !== '/' || parsed.search || parsed.hash || parsed.username || parsed.password) {
-      return { host: '', hostname: '' };
-    }
-    const hostname = parsed.hostname.toLowerCase();
-    const port = parsed.port && parsed.port !== '80' && parsed.port !== '443' ? `:${parsed.port}` : '';
-    return { host: `${hostname}${port}`, hostname };
-  } catch {
-    return { host: '', hostname: '' };
-  }
-}
-
-function isLocalHostname(hostname) {
-  const clean = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
-  return !clean
-    || clean === 'localhost'
-    || clean === '127.0.0.1'
-    || clean === '::1'
-    || clean === '0.0.0.0'
-    || clean.endsWith('.localhost')
-    || clean.endsWith('.local');
-}
-
-function parseSubdomainRedirectRules(raw, targetUrl = null) {
-  const rules = new Map();
-  const text = normalizeSubdomainRedirects(raw);
-  if (!text) return rules;
-
-  let parentDomain = '';
-  if (targetUrl && targetUrl.hostname) {
-    const parts = targetUrl.hostname.toLowerCase().split('.').filter(Boolean);
-    parentDomain = parts.length >= 3 ? parts.slice(1).join('.') : targetUrl.hostname.toLowerCase();
-  }
-  const targetNorm = targetUrl ? normalizeHostValue(targetUrl.host) : { host: '' };
-
-  for (const rawLine of text.split(/[\n,;]+/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const match = line.match(/^(.+?)\s*(?:=>|->|=)\s*(.+)$/);
-    if (!match) continue;
-
-    let hostPart = match[1].trim().toLowerCase();
-    const destPart = match[2].trim();
-    if (!hostPart || !destPart) continue;
-    if (!hostPart.includes('.') && parentDomain) {
-      hostPart = `${hostPart}.${parentDomain}`;
-    }
-
-    const hostNorm = normalizeHostValue(hostPart);
-    if (!hostNorm.host || (targetNorm.host && hostNorm.host === targetNorm.host)) continue;
-
-    const isRootRel = /^\/(?!\/)/.test(destPart);
-    let isAbsolute = false;
-    if (!isRootRel) {
-      try {
-        const parsedDest = new URL(destPart);
-        if (parsedDest.protocol !== 'http:' && parsedDest.protocol !== 'https:') continue;
-        isAbsolute = true;
-      } catch {
-        continue;
-      }
-    }
-
-    rules.set(hostNorm.host, { target: destPart, isAbsolute });
-  }
-  return rules;
-}
-
-function resolveCanonicalRedirect(req, settings = cachedAppSettings || DEFAULT_APP_SETTINGS, env = process.env) {
-  if (!isProductionRuntime(env)) return null;
-  if (String(env?.DISABLE_CANONICAL_REDIRECT || '').trim().toLowerCase() === 'true') return null;
-
-  const method = String(req?.method || 'GET').toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD') return null;
-
-  const reqPath = String(req?.path || req?.originalUrl || req?.url || '/').split('?')[0];
-  if (reqPath === '/healthz' || reqPath === '/api/health') return null;
-
-  const targetBase = normalizePublicBaseUrl(settings?.publicBaseUrl || '');
-  if (!targetBase) return null;
-
-  let targetUrl;
-  try {
-    targetUrl = new URL(targetBase);
-  } catch {
-    return null;
-  }
-  const targetNorm = normalizeHostValue(targetUrl.host);
-  if (!targetNorm.host || isLocalHostname(targetNorm.hostname)) return null;
-
-  const rawIncomingHost = req?.headers?.['x-forwarded-host']
-    || req?.headers?.host
-    || (typeof req?.get === 'function' ? req.get('host') : '')
-    || '';
-  const incoming = normalizeHostValue(rawIncomingHost);
-  if (!incoming.host || isLocalHostname(incoming.hostname)) return null;
-
-  const rawOriginal = String(req?.originalUrl || req?.url || '/').trim() || '/';
-  let safeOriginal = rawOriginal.startsWith('/') ? rawOriginal.replace(/^\/+/, '/') : `/${rawOriginal}`;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(safeOriginal)) safeOriginal = '/';
-
-  let inUrl;
-  try {
-    inUrl = new URL(safeOriginal, 'https://placeholder.invalid');
-  } catch {
-    return null;
-  }
-
-  const fwdProto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  const rules = parseSubdomainRedirectRules(settings?.subdomainRedirects || '', targetUrl);
-  const rule = rules.get(incoming.host) || rules.get(incoming.hostname);
-
-  let candidateUrl = null;
-  if (rule && inUrl.pathname === '/') {
-    const destUrl = rule.isAbsolute ? new URL(rule.target) : new URL(rule.target, targetUrl.origin);
-    for (const [k, v] of inUrl.searchParams.entries()) {
-      if (!destUrl.searchParams.has(k)) destUrl.searchParams.append(k, v);
-    }
-    candidateUrl = destUrl;
-  } else if (incoming.host !== targetNorm.host) {
-    candidateUrl = new URL(`${inUrl.pathname}${inUrl.search}`, targetUrl.origin);
-  } else if (targetUrl.protocol === 'https:' && fwdProto === 'http') {
-    candidateUrl = new URL(`${inUrl.pathname}${inUrl.search}`, targetUrl.origin);
-  }
-
-  if (!candidateUrl) return null;
-
-  const destNorm = normalizeHostValue(candidateUrl.host);
-  const inProto = fwdProto || (req?.secure ? 'https' : (req?.protocol ? String(req.protocol).toLowerCase() : ''));
-  if (
-    destNorm.host === incoming.host
-    && (!inProto || candidateUrl.protocol === `${inProto}:`)
-    && `${candidateUrl.pathname}${candidateUrl.search}` === `${inUrl.pathname}${inUrl.search}`
-  ) {
-    return null;
-  }
-
-  return candidateUrl.toString();
-}
-
-function normalizeAnnualMedFormDeadline(raw) {
-  const s = String(raw || '').trim().slice(0, 16);
-  if (!s) return '';
-  if (/^(0?[1-9]|1[0-2])-(0?[1-9]|[12]\d|3[01])$/.test(s)) {
-    const [m, d] = s.split('-').map((n) => String(parseInt(n, 10)).padStart(2, '0'));
-    return `${m}-${d}`;
-  }
-  if (/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s)) {
-    return s;
-  }
-  return '';
-}
-
-function getAppBranding(settings = cachedAppSettings || DEFAULT_APP_SETTINGS) {
-  const s = (settings && typeof settings === 'object') ? settings : DEFAULT_APP_SETTINGS;
-  const organizationName = String(s.organizationName || '').trim().slice(0, 80);
-  const appName = String(s.appName || '').trim().slice(0, 80);
-  const displayName = appName || (organizationName ? `${organizationName} Data` : 'Troop Data');
-  const shortName = appName || organizationName || 'Troop Data';
-  const publicBaseUrl = normalizePublicBaseUrl(s.publicBaseUrl || '');
-  return {
-    organizationName,
-    appName,
-    displayName,
-    shortName,
-    publicBaseUrl,
-  };
-}
-
-function getRequestBaseUrl(req, settings = cachedAppSettings || DEFAULT_APP_SETTINGS) {
-  const configured = normalizePublicBaseUrl(settings?.publicBaseUrl || '');
-  if (configured) return configured;
-  if (!req) return '';
-  const proto = String(req.headers?.['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
-  const host = String(req.headers?.['x-forwarded-host'] || req.get?.('host') || '').split(',')[0].trim();
-  return host ? `${proto}://${host}` : '';
-}
-
-function normalizeAppSettings(raw = {}) {
-  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
-  const depLoc = src.defaultDepartureLocation !== undefined
-    ? String(src.defaultDepartureLocation || '').trim().slice(0, 80)
-    : DEFAULT_APP_SETTINGS.defaultDepartureLocation;
-
-  const rawEmailProvider = String(src.emailProvider ?? DEFAULT_APP_SETTINGS.emailProvider).trim().toLowerCase();
-  const normalizedProvider = rawEmailProvider === 'none'
-    ? 'in-app'
-    : (['auto', 'resend', 'smtp', 'in-app'].includes(rawEmailProvider) ? rawEmailProvider : 'auto');
-
-  let normalizedSecure = 'auto';
-  if (src.smtpSecure === true || String(src.smtpSecure).toLowerCase() === 'true') normalizedSecure = 'true';
-  else if (src.smtpSecure === false || String(src.smtpSecure).toLowerCase() === 'false') normalizedSecure = 'false';
-
-  const rawPort = Number(src.smtpPort);
-  const smtpPort = Number.isFinite(rawPort) && rawPort > 0
-    ? clampIntSetting(rawPort, 0, 1, 65535)
-    : 0;
-
-  return {
-    organizationName: String(src.organizationName ?? DEFAULT_APP_SETTINGS.organizationName).trim().slice(0, 80),
-    appName: String(src.appName ?? DEFAULT_APP_SETTINGS.appName).trim().slice(0, 80),
-    publicBaseUrl: normalizePublicBaseUrl(src.publicBaseUrl ?? DEFAULT_APP_SETTINGS.publicBaseUrl),
-    subdomainRedirects: normalizeSubdomainRedirects(src.subdomainRedirects ?? DEFAULT_APP_SETTINGS.subdomainRedirects),
-    annualMedFormDeadline: normalizeAnnualMedFormDeadline(src.annualMedFormDeadline ?? DEFAULT_APP_SETTINGS.annualMedFormDeadline),
-    enableAutoReminderEmails: Boolean(
-      src.enableAutoReminderEmails === true || String(src.enableAutoReminderEmails).toLowerCase() === 'true',
-    ),
-    defaultGasCostPerMile: clampFloatSetting(
-      src.defaultGasCostPerMile,
-      DEFAULT_APP_SETTINGS.defaultGasCostPerMile,
-      0,
-      5,
-      2,
-    ),
-    eventHorizonDays: clampIntSetting(src.eventHorizonDays, DEFAULT_APP_SETTINGS.eventHorizonDays, 14, 365),
-    pastEventGraceDays: clampIntSetting(src.pastEventGraceDays, DEFAULT_APP_SETTINGS.pastEventGraceDays, 0, 30),
-    defaultDepartureLocation: depLoc || DEFAULT_APP_SETTINGS.defaultDepartureLocation,
-    coordinatorNotifyEmails: String(src.coordinatorNotifyEmails ?? DEFAULT_APP_SETTINGS.coordinatorNotifyEmails).trim().slice(0, 500),
-    notifyOwnerOnAdminEmails: Boolean(
-      src.notifyOwnerOnAdminEmails === true || String(src.notifyOwnerOnAdminEmails).toLowerCase() === 'true',
-    ),
-    eventsCacheTtlMinutes: clampIntSetting(src.eventsCacheTtlMinutes, DEFAULT_APP_SETTINGS.eventsCacheTtlMinutes, 5, 1440),
-    rosterCacheTtlHours: clampIntSetting(src.rosterCacheTtlHours, DEFAULT_APP_SETTINGS.rosterCacheTtlHours, 1, 168),
-    adultTrainingCacheTtlMinutes: clampIntSetting(src.adultTrainingCacheTtlMinutes, DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes, 5, 1440),
-    eventFormWarmupTtlMinutes: clampIntSetting(src.eventFormWarmupTtlMinutes, DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes, 1, 30),
-    twhSessionTtlMinutes: clampIntSetting(src.twhSessionTtlMinutes, DEFAULT_APP_SETTINGS.twhSessionTtlMinutes, 5, 60),
-    clientAutoRefreshMinutes: clampIntSetting(src.clientAutoRefreshMinutes, DEFAULT_APP_SETTINGS.clientAutoRefreshMinutes, 0, 120),
-    futureParticipationMenuItemId: clampIntSetting(src.futureParticipationMenuItemId, DEFAULT_APP_SETTINGS.futureParticipationMenuItemId, 1, 9999999),
-    twhTroopUrl: String(src.twhTroopUrl ?? DEFAULT_APP_SETTINGS.twhTroopUrl).trim().slice(0, 300),
-    twhUsername: String(src.twhUsername ?? DEFAULT_APP_SETTINGS.twhUsername).trim().slice(0, 120),
-    emailProvider: normalizedProvider,
-    emailFrom: String(src.emailFrom ?? DEFAULT_APP_SETTINGS.emailFrom).trim().slice(0, 200),
-    smtpHost: String(src.smtpHost ?? DEFAULT_APP_SETTINGS.smtpHost).trim().slice(0, 200),
-    smtpPort,
-    smtpSecure: normalizedSecure,
-    smtpUser: String(src.smtpUser ?? DEFAULT_APP_SETTINGS.smtpUser).trim().slice(0, 200),
-    carpoolExcludeLocations: String(src.carpoolExcludeLocations ?? DEFAULT_APP_SETTINGS.carpoolExcludeLocations).trim().slice(0, 300),
-    carpoolExcludeEventTypes: String(src.carpoolExcludeEventTypes ?? DEFAULT_APP_SETTINGS.carpoolExcludeEventTypes).trim().slice(0, 300),
-    enablePhoneLogin: Boolean(src.enablePhoneLogin === true || String(src.enablePhoneLogin).toLowerCase() === 'true'),
-    sessionMaxAgeDays: clampIntSetting(src.sessionMaxAgeDays, DEFAULT_APP_SETTINGS.sessionMaxAgeDays, 1, 365),
-    setupCompletedAt: src.setupCompletedAt ? String(src.setupCompletedAt).trim().slice(0, 64) : null,
-    notifPromptCooldownDays: clampIntSetting(src.notifPromptCooldownDays, DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 0, 90),
-    notifNearTermDays: clampIntSetting(src.notifNearTermDays, DEFAULT_APP_SETTINGS.notifNearTermDays, 1, 60),
-    notifDefaultDeadlineDaysBefore: clampIntSetting(src.notifDefaultDeadlineDaysBefore, DEFAULT_APP_SETTINGS.notifDefaultDeadlineDaysBefore, 1, 90),
-    notifDefaultInAppStartDays: clampIntSetting(src.notifDefaultInAppStartDays, DEFAULT_APP_SETTINGS.notifDefaultInAppStartDays, 0, 365),
-    notifDefaultPushStartDays: clampIntSetting(src.notifDefaultPushStartDays, DEFAULT_APP_SETTINGS.notifDefaultPushStartDays, 0, 365),
-    notifDefaultEmailStartDays: clampIntSetting(src.notifDefaultEmailStartDays, DEFAULT_APP_SETTINGS.notifDefaultEmailStartDays, 0, 365),
-    notifFarTermCooldownDays: clampIntSetting(src.notifFarTermCooldownDays, DEFAULT_APP_SETTINGS.notifFarTermCooldownDays, 1, 90),
-    notifNearTermCooldownDays: clampIntSetting(src.notifNearTermCooldownDays, DEFAULT_APP_SETTINGS.notifNearTermCooldownDays, 1, 30),
-    notifDigestIntervalDays: (() => {
-      if (src.notifDigestIntervalDays !== undefined && src.notifDigestIntervalDays !== null && src.notifDigestIntervalDays !== '') {
-        return clampIntSetting(src.notifDigestIntervalDays, DEFAULT_APP_SETTINGS.notifDigestIntervalDays, 0, 30);
-      }
-      const leg = String(src.notifDigestCadence || '').toLowerCase();
-      if (leg === 'off') return 0;
-      if (leg === 'weekly') return 7;
-      if (leg === 'daily') return 1;
-      return DEFAULT_APP_SETTINGS.notifDigestIntervalDays;
-    })(),
-    notifDigestCadence: (() => {
-      if (src.notifDigestIntervalDays !== undefined && src.notifDigestIntervalDays !== null && src.notifDigestIntervalDays !== '') {
-        const iv = clampIntSetting(src.notifDigestIntervalDays, DEFAULT_APP_SETTINGS.notifDigestIntervalDays, 0, 30);
-        return iv === 0 ? 'off' : (iv === 7 ? 'weekly' : 'daily');
-      }
-      return ['off', 'daily', 'weekly'].includes(String(src.notifDigestCadence || '').toLowerCase())
-        ? String(src.notifDigestCadence).toLowerCase()
-        : DEFAULT_APP_SETTINGS.notifDigestCadence;
-    })(),
-    notifDigestTime: /^\d{2}:\d{2}$/.test(String(src.notifDigestTime || '').trim())
-      && Number(String(src.notifDigestTime).slice(0, 2)) >= 0
-      && Number(String(src.notifDigestTime).slice(0, 2)) <= 23
-      && Number(String(src.notifDigestTime).slice(3, 5)) >= 0
-      && Number(String(src.notifDigestTime).slice(3, 5)) <= 59
-      ? String(src.notifDigestTime).trim()
-      : DEFAULT_APP_SETTINGS.notifDigestTime,
-    notifWeeklyDigestDay: clampIntSetting(src.notifWeeklyDigestDay, DEFAULT_APP_SETTINGS.notifWeeklyDigestDay, 0, 6),
-    notifQuietHoursEnabled: src.notifQuietHoursEnabled === undefined
-      ? DEFAULT_APP_SETTINGS.notifQuietHoursEnabled
-      : Boolean(src.notifQuietHoursEnabled === true || String(src.notifQuietHoursEnabled).toLowerCase() === 'true'),
-    notifQuietHoursStart: /^\d{2}:\d{2}$/.test(String(src.notifQuietHoursStart || '').trim())
-      && Number(String(src.notifQuietHoursStart).slice(0, 2)) >= 0
-      && Number(String(src.notifQuietHoursStart).slice(0, 2)) <= 23
-      && Number(String(src.notifQuietHoursStart).slice(3, 5)) >= 0
-      && Number(String(src.notifQuietHoursStart).slice(3, 5)) <= 59
-      ? String(src.notifQuietHoursStart).trim()
-      : DEFAULT_APP_SETTINGS.notifQuietHoursStart,
-    notifQuietHoursEnd: /^\d{2}:\d{2}$/.test(String(src.notifQuietHoursEnd || '').trim())
-      && Number(String(src.notifQuietHoursEnd).slice(0, 2)) >= 0
-      && Number(String(src.notifQuietHoursEnd).slice(0, 2)) <= 23
-      && Number(String(src.notifQuietHoursEnd).slice(3, 5)) >= 0
-      && Number(String(src.notifQuietHoursEnd).slice(3, 5)) <= 59
-      ? String(src.notifQuietHoursEnd).trim()
-      : DEFAULT_APP_SETTINGS.notifQuietHoursEnd,
-    notifSweepCheckMinutes: clampIntSetting(src.notifSweepCheckMinutes, DEFAULT_APP_SETTINGS.notifSweepCheckMinutes, 1, 1440),
-    notifComplianceCooldownDays: clampIntSetting(src.notifComplianceCooldownDays, DEFAULT_APP_SETTINGS.notifComplianceCooldownDays, 1, 90),
-    notifPushCollapseThreshold: clampIntSetting(src.notifPushCollapseThreshold, DEFAULT_APP_SETTINGS.notifPushCollapseThreshold, 1, 10),
-    notifPastEventCutoffDays: clampIntSetting(src.notifPastEventCutoffDays, DEFAULT_APP_SETTINGS.notifPastEventCutoffDays, 0, 30),
-    notifAdoptionPreset: ['conservative', 'standard'].includes(String(src.notifAdoptionPreset || '').toLowerCase())
-      ? String(src.notifAdoptionPreset).toLowerCase()
-      : DEFAULT_APP_SETTINGS.notifAdoptionPreset,
-    notifRolloutScope: ['admins_only', 'admins_coordinators', 'allowlist', 'all_members'].includes(String(src.notifRolloutScope || '').toLowerCase())
-      ? String(src.notifRolloutScope).toLowerCase()
-      : DEFAULT_APP_SETTINGS.notifRolloutScope,
-    notifRolloutAllowlist: String(src.notifRolloutAllowlist ?? DEFAULT_APP_SETTINGS.notifRolloutAllowlist).trim().slice(0, 1000),
-    devNotifAllowlist: String(src.devNotifAllowlist ?? DEFAULT_APP_SETTINGS.devNotifAllowlist).trim().slice(0, 1000),
-    devNotifRedirectToOwner: src.devNotifRedirectToOwner === undefined
-      ? DEFAULT_APP_SETTINGS.devNotifRedirectToOwner
-      : Boolean(src.devNotifRedirectToOwner),
-    notifTypePolicies: (() => {
-      const allowedModes = new Set(['always_all', 'always_email', 'push_first', 'daily_digest', 'digest_near', 'digest_only', 'push_only', 'banner_only', 'footer_and_manual']);
-      const allowedAnchors = new Set(['immediate', 'event_start', 'signup_deadline', 'event_end']);
-      const allowedPushModes = new Set(['off', 'immediate', 'digest', 'digest_near']);
-      const allowedEmailModes = new Set(['off', 'immediate', 'fallback', 'digest', 'digest_near', 'footer_only']);
-      const cloneRule = (def) => ({
-        enabled: def.enabled,
-        mode: def.mode,
-        anchor: def.anchor,
-        stopAfterDays: def.stopAfterDays,
-        urgent: def.urgent,
-        includeComplianceFooter: def.includeComplianceFooter,
-        inApp: { ...def.inApp },
-        push: { ...def.push },
-        email: { ...def.email },
-        sms: { ...def.sms },
-      });
-      const deriveChannelsFromLegacyMode = (target, legacyMode) => {
-        if (legacyMode === 'always_all') {
-          target.push.enabled = true; target.push.mode = 'immediate';
-          target.email.enabled = true; target.email.mode = 'immediate';
-        } else if (legacyMode === 'always_email') {
-          target.push.enabled = false; target.push.mode = 'off';
-          target.email.enabled = true; target.email.mode = 'immediate';
-        } else if (legacyMode === 'push_first') {
-          target.push.enabled = true; target.push.mode = 'immediate';
-          target.email.enabled = true; target.email.mode = 'fallback';
-        } else if (legacyMode === 'daily_digest' || legacyMode === 'digest_only') {
-          target.push.enabled = false; target.push.mode = 'off';
-          target.email.enabled = true; target.email.mode = 'digest';
-        } else if (legacyMode === 'digest_near') {
-          target.push.enabled = true; target.push.mode = 'digest_near';
-          target.email.enabled = true; target.email.mode = 'digest_near';
-        } else if (legacyMode === 'push_only') {
-          target.push.enabled = true; target.push.mode = 'immediate';
-          target.email.enabled = false; target.email.mode = 'off';
-        } else if (legacyMode === 'banner_only') {
-          target.inApp.enabled = true;
-          target.push.enabled = false; target.push.mode = 'off';
-          target.email.enabled = false; target.email.mode = 'off';
-        } else if (legacyMode === 'footer_and_manual') {
-          target.push.enabled = false; target.push.mode = 'off';
-          target.email.enabled = true; target.email.mode = 'footer_only';
-        }
-      };
-      const base = {};
-      for (const [k, def] of Object.entries(DEFAULT_APP_SETTINGS.notifTypePolicies)) {
-        base[k] = cloneRule(def);
-      }
-      const raw = src.notifTypePolicies && typeof src.notifTypePolicies === 'object' ? src.notifTypePolicies : {};
-      for (const [k, v] of Object.entries(raw)) {
-        if (!Object.prototype.hasOwnProperty.call(base, k)) continue;
-        const target = base[k];
-        if (typeof v === 'string' && allowedModes.has(v)) {
-          target.mode = v;
-          deriveChannelsFromLegacyMode(target, v);
-        } else if (v && typeof v === 'object') {
-          if (v.enabled !== undefined) target.enabled = Boolean(v.enabled);
-          if (allowedModes.has(String(v.mode || ''))) {
-            target.mode = String(v.mode);
-            if (!v.push && !v.email) deriveChannelsFromLegacyMode(target, target.mode);
-          }
-          if (allowedAnchors.has(String(v.anchor || ''))) target.anchor = String(v.anchor);
-          if (v.stopAfterDays === null || v.stopAfterDays === '') {
-            target.stopAfterDays = null;
-          } else if (v.stopAfterDays !== undefined && Number.isFinite(Number(v.stopAfterDays))) {
-            target.stopAfterDays = clampIntSetting(v.stopAfterDays, 0, 0, 365);
-          }
-          if (v.urgent !== undefined) target.urgent = Boolean(v.urgent);
-          if (v.includeComplianceFooter !== undefined) {
-            target.includeComplianceFooter = Boolean(v.includeComplianceFooter);
-            target.email.includeComplianceFooter = Boolean(v.includeComplianceFooter);
-          }
-          if (v.inApp && typeof v.inApp === 'object') {
-            if (v.inApp.enabled !== undefined) target.inApp.enabled = Boolean(v.inApp.enabled);
-            if (v.inApp.startDaysBefore !== undefined) target.inApp.startDaysBefore = clampIntSetting(v.inApp.startDaysBefore, target.inApp.startDaysBefore, 0, 365);
-            if (v.inApp.dismissable !== undefined) target.inApp.dismissable = Boolean(v.inApp.dismissable);
-          }
-          if (v.push && typeof v.push === 'object') {
-            if (v.push.enabled !== undefined) target.push.enabled = Boolean(v.push.enabled);
-            if (v.push.startDaysBefore !== undefined) target.push.startDaysBefore = clampIntSetting(v.push.startDaysBefore, target.push.startDaysBefore, 0, 365);
-            if (allowedPushModes.has(String(v.push.mode || ''))) target.push.mode = String(v.push.mode);
-            if (!target.push.enabled) target.push.mode = 'off';
-            else if (target.push.mode === 'off') target.push.enabled = false;
-          }
-          if (v.email && typeof v.email === 'object') {
-            if (v.email.enabled !== undefined) target.email.enabled = Boolean(v.email.enabled);
-            if (v.email.startDaysBefore !== undefined) target.email.startDaysBefore = clampIntSetting(v.email.startDaysBefore, target.email.startDaysBefore, 0, 365);
-            if (allowedEmailModes.has(String(v.email.mode || ''))) target.email.mode = String(v.email.mode);
-            if (v.email.includeComplianceFooter !== undefined) {
-              target.email.includeComplianceFooter = Boolean(v.email.includeComplianceFooter);
-              target.includeComplianceFooter = Boolean(v.email.includeComplianceFooter);
-            }
-            if (!target.email.enabled) target.email.mode = 'off';
-            else if (target.email.mode === 'off') target.email.enabled = false;
-          }
-          // SMS stays a disabled placeholder until Phase 4 SMS provider is configured
-          target.sms = { enabled: false, startDaysBefore: clampIntSetting(v.sms?.startDaysBefore, target.sms.startDaysBefore, 0, 365), mode: 'off' };
-        }
-      }
-      base.security = cloneRule(DEFAULT_APP_SETTINGS.notifTypePolicies.security);
-      return base;
-    })(),
-  };
-}
+const activeTwhMemberIdPromises = new Map();
 
 function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {}) {
   const norm = normalizeAppSettings(settings);
@@ -1288,234 +774,6 @@ async function refreshRuntimeConfig({ forceRefresh = false } = {}) {
   runtimeSecrets = secrets;
   applyAppSettingsToRuntime(settings);
   return { settings, secrets, decryptErrors };
-}
-
-function evaluatePhase1EnvChecks(env = process.env) {
-  const mk = getRawMasterKey(env);
-  let masterKey;
-  if (!mk) {
-    masterKey = {
-      ok: false,
-      status: 'missing',
-      message: 'APP_SECRETS_MASTER_KEY is not set in host environment variables.',
-    };
-  } else if (mk.length < 16) {
-    masterKey = {
-      ok: false,
-      status: 'invalid',
-      message: 'APP_SECRETS_MASTER_KEY must be at least 16 characters (64-char hex recommended).',
-    };
-  } else {
-    masterKey = {
-      ok: true,
-      status: 'ok',
-      message: 'Master encryption key is configured.',
-    };
-  }
-
-  const rawOwner = String(env?.OWNER_EMAIL || '').trim();
-  const validOwner = getOwnerEmail(env);
-  let ownerEmail;
-  if (!rawOwner) {
-    ownerEmail = {
-      ok: false,
-      status: 'missing',
-      maskedEmail: '',
-      message: 'OWNER_EMAIL is not set in host environment variables.',
-    };
-  } else if (!validOwner) {
-    ownerEmail = {
-      ok: false,
-      status: 'invalid',
-      maskedEmail: '',
-      message: 'OWNER_EMAIL is not a valid email address.',
-    };
-  } else {
-    ownerEmail = {
-      ok: true,
-      status: 'ok',
-      maskedEmail: maskEmail(validOwner),
-      message: `Bootstrap owner email set (${maskEmail(validOwner)}).`,
-    };
-  }
-
-  // Email env check (strict enc:v1: required on RESEND_API_KEY, SMTP_PASS, GMAIL_APP_PASSWORD)
-  const forcedProvider = String(env?.EMAIL_PROVIDER || '').trim().toLowerCase();
-  const resendCheck = inspectEncryptedEnvVar(env?.RESEND_API_KEY, mk, { strict: true });
-  const smtpPassCheck = inspectEncryptedEnvVar(env?.SMTP_PASS, mk, { strict: true });
-  const gmailPassCheck = inspectEncryptedEnvVar(env?.GMAIL_APP_PASSWORD, mk, { strict: true });
-
-  const gmailUser = String(env?.GMAIL_USER || '').trim();
-  const smtpUser = String(env?.SMTP_USER || gmailUser || '').trim();
-  const isGmailUser = smtpUser.toLowerCase().endsWith('@gmail.com') || Boolean(gmailUser);
-  const smtpHost = String(env?.SMTP_HOST || (isGmailUser ? 'smtp.gmail.com' : '')).trim();
-
-  const resendOk = resendCheck.status === 'ok';
-  const smtpPassOk = smtpPassCheck.status === 'ok';
-  const gmailPassOk = gmailPassCheck.status === 'ok';
-  const smtpCompleteOk = Boolean(smtpHost && smtpUser && (smtpPassOk || gmailPassOk));
-
-  const relevanceChecks = [];
-  if (forcedProvider === 'resend') {
-    relevanceChecks.push(['RESEND_API_KEY', resendCheck]);
-  } else if (forcedProvider === 'smtp' || forcedProvider === 'gmail') {
-    relevanceChecks.push(['SMTP_PASS', smtpPassCheck], ['GMAIL_APP_PASSWORD', gmailPassCheck]);
-  } else {
-    relevanceChecks.push(['RESEND_API_KEY', resendCheck], ['SMTP_PASS', smtpPassCheck], ['GMAIL_APP_PASSWORD', gmailPassCheck]);
-  }
-
-  const plaintextVars = relevanceChecks.filter(([, chk]) => chk.status === 'plaintext_rejected').map(([name]) => name);
-  const decryptFailedVars = relevanceChecks.filter(([, chk]) => chk.status === 'decrypt_failed').map(([name]) => name);
-
-  let activeEmailProvider = null;
-  if (forcedProvider === 'none' || forcedProvider === 'in-app') {
-    activeEmailProvider = null;
-  } else if (forcedProvider === 'resend') {
-    if (resendOk) activeEmailProvider = 'resend';
-  } else if (forcedProvider === 'smtp' || forcedProvider === 'gmail') {
-    if (smtpCompleteOk) activeEmailProvider = 'smtp';
-  } else if (resendOk) {
-    activeEmailProvider = 'resend';
-  } else if (smtpCompleteOk) {
-    activeEmailProvider = 'smtp';
-  }
-
-  let email;
-  if (plaintextVars.length > 0 && !activeEmailProvider) {
-    email = {
-      ok: false,
-      status: 'plaintext_rejected',
-      provider: null,
-      invalidVars: plaintextVars,
-      message: `Plaintext secret rejected for ${plaintextVars.join(', ')}. Encrypt to ${ENV_ENC_PREFIX}... before saving.`,
-    };
-  } else if (plaintextVars.length > 0 && activeEmailProvider) {
-    // Reject even if another fallback exists when the supplied secret var was left plaintext
-    email = {
-      ok: false,
-      status: 'plaintext_rejected',
-      provider: activeEmailProvider,
-      invalidVars: plaintextVars,
-      message: `Plaintext secret detected in ${plaintextVars.join(', ')}. All secret email env vars must be encrypted (${ENV_ENC_PREFIX}...).`,
-    };
-  } else if (decryptFailedVars.length > 0) {
-    email = {
-      ok: false,
-      status: 'decrypt_failed',
-      provider: activeEmailProvider,
-      invalidVars: decryptFailedVars,
-      message: `Could not decrypt ${decryptFailedVars.join(', ')} with the current APP_SECRETS_MASTER_KEY.`,
-    };
-  } else if (activeEmailProvider) {
-    email = {
-      ok: true,
-      status: 'ok',
-      provider: activeEmailProvider,
-      invalidVars: [],
-      message: activeEmailProvider === 'resend'
-        ? 'Encrypted Resend email transport is configured.'
-        : `Encrypted SMTP transport is configured (${smtpHost}).`,
-    };
-  } else if (forcedProvider === 'none' || forcedProvider === 'in-app') {
-    email = {
-      ok: false,
-      status: 'missing',
-      provider: 'in-app',
-      invalidVars: [],
-      message: 'EMAIL_PROVIDER is disabled (none/in-app). Phase 2 requires an outbound email provider for Owner Email verification.',
-    };
-  } else {
-    const hint = (smtpPassOk || gmailPassOk)
-      ? 'Encrypted SMTP password is present, but SMTP_HOST / SMTP_USER (or GMAIL_USER) is missing.'
-      : 'Outbound email transport is not configured (set encrypted RESEND_API_KEY or SMTP/Gmail credentials).';
-    email = {
-      ok: false,
-      status: 'missing',
-      provider: null,
-      invalidVars: [],
-      message: hint,
-    };
-  }
-
-  // Persistent Storage env check (strict enc:v1: required on GITHUB_DATA_TOKEN)
-  const dataDir = String(env?.DATA_DIR || '').trim();
-  const githubRepo = String(env?.GITHUB_DATA_REPO || '').trim();
-  const ghCheck = inspectEncryptedEnvVar(env?.GITHUB_DATA_TOKEN, mk, { strict: true });
-  const hasFs = Boolean(dataDir);
-  const hasGhRepo = Boolean(githubRepo);
-  const hasGhRawToken = Boolean(String(env?.GITHUB_DATA_TOKEN || '').trim());
-
-  let storageCheck;
-  if (hasGhRepo || hasGhRawToken) {
-    const mode = hasFs ? 'hybrid' : 'github';
-    if (ghCheck.status === 'plaintext_rejected') {
-      storageCheck = {
-        ok: false,
-        status: 'plaintext_rejected',
-        mode,
-        invalidVars: ['GITHUB_DATA_TOKEN'],
-        message: `GITHUB_DATA_TOKEN is stored in plaintext. Encrypt it to ${ENV_ENC_PREFIX}... using your Master Key below.`,
-      };
-    } else if (ghCheck.status === 'decrypt_failed') {
-      storageCheck = {
-        ok: false,
-        status: 'decrypt_failed',
-        mode,
-        invalidVars: ['GITHUB_DATA_TOKEN'],
-        message: 'Could not decrypt GITHUB_DATA_TOKEN with the current APP_SECRETS_MASTER_KEY.',
-      };
-    } else if (hasGhRepo && ghCheck.status === 'missing') {
-      storageCheck = {
-        ok: false,
-        status: 'missing',
-        mode,
-        invalidVars: ['GITHUB_DATA_TOKEN'],
-        message: `GITHUB_DATA_REPO is set (${githubRepo}), but encrypted GITHUB_DATA_TOKEN (${ENV_ENC_PREFIX}...) is missing.`,
-      };
-    } else if (!hasGhRepo && ghCheck.status === 'ok') {
-      storageCheck = {
-        ok: false,
-        status: 'missing',
-        mode,
-        invalidVars: ['GITHUB_DATA_REPO'],
-        message: 'GITHUB_DATA_TOKEN is set, but GITHUB_DATA_REPO (owner/repo) is missing.',
-      };
-    } else {
-      storageCheck = {
-        ok: true,
-        status: 'ok',
-        mode,
-        invalidVars: [],
-        message: mode === 'hybrid'
-          ? `GitHub + Local disk storage configured (${githubRepo} & ${dataDir}).`
-          : `GitHub persistent storage configured (${githubRepo}).`,
-      };
-    }
-  } else if (hasFs) {
-    storageCheck = {
-      ok: true,
-      status: 'ok',
-      mode: 'fs',
-      invalidVars: [],
-      message: `Local disk persistent storage configured (${dataDir}).`,
-    };
-  } else {
-    storageCheck = {
-      ok: false,
-      status: 'missing',
-      mode: 'memory',
-      invalidVars: ['DATA_DIR', 'GITHUB_DATA_REPO', 'GITHUB_DATA_TOKEN'],
-      message: 'Persistent storage is not configured (set GITHUB_DATA_REPO + encrypted GITHUB_DATA_TOKEN, or DATA_DIR).',
-    };
-  }
-
-  return {
-    masterKey,
-    ownerEmail,
-    email,
-    storage: storageCheck,
-    phase1Ready: Boolean(masterKey.ok && ownerEmail.ok && email.ok && storageCheck.ok),
-  };
 }
 
 function buildHostEnvSummary() {
@@ -1658,7 +916,7 @@ async function saveAppSettings(patch = {}, actor = {}, { allowSetupComplete = fa
     }
   }
   if (changes.length > 0) {
-    storage.appendAuditEntry('event-settings', {
+    storage.appendAuditEntry('settings', {
       eventId: 'app-settings',
       entryType: 'setting',
       action: 'app_settings_update',
@@ -1738,15 +996,16 @@ app.use((req, res, next) => {
       const full = Buffer.concat(chunks);
       res.vary('Accept-Encoding');
       if (full.length >= 1024 && !res.headersSent) {
-        try {
-          const gzipped = zlib.gzipSync(full, { level: 6 });
-          res.removeHeader('Content-Length');
-          res.setHeader('Content-Encoding', 'gzip');
-          res.setHeader('Content-Length', gzipped.length);
-          return origEnd(gzipped, cb);
-        } catch {
-          // Fall back to uncompressed body on unexpected zlib error
-        }
+        zlib.gzip(full, { level: 6 }, (err, gzipped) => {
+          if (!err && gzipped && !res.headersSent) {
+            res.removeHeader('Content-Length');
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Content-Length', gzipped.length);
+            return origEnd(gzipped, cb);
+          }
+          return origEnd(full, cb);
+        });
+        return true;
       }
       return origEnd(full, cb);
     }
@@ -1834,23 +1093,36 @@ app.use(express.static(path.join(__dirname, 'public'), {
   },
 }));
 
-app.get(['/healthz', '/api/health'], (req, res) => {
-  maybeRunOpportunisticJobs(req);
+app.get(['/healthz', '/api/health'], async (req, res) => {
+  const sweepPromise = maybeRunOpportunisticJobs(req);
+  const ua = String(req.headers?.['user-agent'] || '');
+  const isGoogleProbe = /^GoogleHC\b/i.test(ua);
+  // Keep Cloud Run startup/liveness probes fast; external uptime monitors wait for a due sweep
+  // so scale-to-zero containers keep CPU allocated until notifications/digests finish.
+  if (sweepPromise && !isGoogleProbe) {
+    await Promise.race([
+      sweepPromise,
+      new Promise((resolve) => {
+        const t = setTimeout(resolve, 20000);
+        if (t.unref) t.unref();
+      }),
+    ]);
+  }
   res.status(200).send('OK');
 });
 
-// Host-agnostic opportunistic background notification & compliance sweep hook (non-blocking)
+// Host-agnostic opportunistic background notification sweep hook (zero-cron)
 let lastOpportunisticCheckMs = 0;
 let activeOpportunisticSweepPromise = null;
 
 function maybeRunOpportunisticJobs(req) {
-  if (!req || req.method !== 'GET') return;
+  if (!req || req.method !== 'GET') return null;
   const p = req.path || '';
   if (p === '/manifest.webmanifest' || p.startsWith('/shared/') || p.startsWith('/icons/') || p.startsWith('/setup') || p.startsWith('/login')) {
-    return;
+    return null;
   }
   if (isTestEnvironment && process.env.ALLOW_OPPORTUNISTIC_JOBS_IN_TEST !== 'true') {
-    return;
+    return null;
   }
   const now = Date.now();
   const checkIntervalMs = clampIntSetting(
@@ -1859,27 +1131,25 @@ function maybeRunOpportunisticJobs(req) {
     1,
     1440,
   ) * 60 * 1000;
-  if (activeOpportunisticSweepPromise || now - lastOpportunisticCheckMs < checkIntervalMs) {
-    return;
+  if (activeOpportunisticSweepPromise) {
+    return activeOpportunisticSweepPromise;
+  }
+  if (now - lastOpportunisticCheckMs < checkIntervalMs) {
+    return null;
   }
   lastOpportunisticCheckMs = now;
   activeOpportunisticSweepPromise = (async () => {
     try {
-      const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-      // 1. Unified notification & scheduled morning digest sweep (self-gated by digestTime PT + ledger)
+      await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+      // Unified notification & scheduled morning digest sweep (self-gated by digestTime PT + ledger)
       await runNotificationSweep({ source: 'opportunistic', dryRun: false, req }).catch(() => null);
-      // 2. Legacy standalone compliance reminder email sweep (only when explicitly enabled)
-      if (!appSettings.enableAutoReminderEmails) return;
-      const jobsState = await readJobsState();
-      const lastTs = jobsState.lastSweepAt ? Date.parse(jobsState.lastSweepAt) : 0;
-      if (lastTs && now - lastTs < 24 * 3600 * 1000) return;
-      await runReminderSweep({ source: 'opportunistic', dryRun: false, req });
     } catch {
       // Never impact live user requests
     } finally {
       activeOpportunisticSweepPromise = null;
     }
   })();
+  return activeOpportunisticSweepPromise;
 }
 
 app.use((req, _res, next) => {
@@ -2202,222 +1472,6 @@ function getFirstAndLast(rawName) {
   return { first: parts.slice(0, parts.length - 1).join(' ') || '', last: parts[parts.length - 1] || '' };
 }
 
-const NICKNAMES = {
-  tom: ['thomas', 'tommy'],
-  thomas: ['tom', 'tommy'],
-  tommy: ['tom', 'thomas'],
-  mike: ['michael', 'mikey'],
-  michael: ['mike', 'mikey'],
-  mikey: ['mike', 'michael'],
-  chris: ['christopher', 'christina', 'christine'],
-  christopher: ['chris'],
-  dan: ['daniel', 'danny'],
-  daniel: ['dan', 'danny'],
-  dave: ['david', 'davey'],
-  david: ['dave', 'davey'],
-  matt: ['matthew'],
-  matthew: ['matt'],
-  ben: ['benjamin', 'benny'],
-  benjamin: ['ben', 'benny'],
-  alex: ['alexander', 'alexandra', 'alexis'],
-  alexander: ['alex'],
-  alexandra: ['alex', 'ally', 'allie'],
-  sam: ['samuel', 'samantha', 'sammy'],
-  samuel: ['sam', 'sammy'],
-  samantha: ['sam', 'sammy'],
-  nick: ['nicholas'],
-  nicholas: ['nick'],
-  kate: ['katherine', 'catherine', 'katie'],
-  katie: ['katherine', 'catherine', 'kate'],
-  katherine: ['kate', 'katie', 'kathy'],
-  catherine: ['kate', 'katie', 'cathy'],
-  liz: ['elizabeth', 'lizzie', 'beth', 'ellie'],
-  beth: ['elizabeth'],
-  ellie: ['elizabeth', 'eleanor', 'ellen'],
-  elizabeth: ['liz', 'lizzie', 'beth', 'ellie'],
-  jen: ['jennifer', 'jenny'],
-  jenny: ['jennifer', 'jen'],
-  jennifer: ['jen', 'jenny'],
-  em: ['emily', 'emma'],
-  emily: ['em'],
-  emma: ['em'],
-  madi: ['madison', 'madelaine', 'madeline', 'maddie', 'maddy'],
-  maddie: ['madison', 'madelaine', 'madeline', 'madi', 'maddy'],
-  maddy: ['madison', 'madelaine', 'madeline', 'maddie', 'madi'],
-  madison: ['madi', 'maddie', 'maddy'],
-  madeline: ['madi', 'maddie', 'maddy'],
-  madelaine: ['madi', 'maddie', 'maddy'],
-  will: ['william', 'bill', 'billy', 'liam'],
-  bill: ['william', 'will', 'billy'],
-  william: ['will', 'bill', 'billy', 'liam'],
-  rob: ['robert', 'bob', 'bobby'],
-  bob: ['robert', 'rob', 'bobby'],
-  robert: ['rob', 'bob', 'bobby'],
-  jim: ['james', 'jimmy'],
-  james: ['jim', 'jimmy'],
-  joe: ['joseph', 'joey'],
-  joseph: ['joe', 'joey'],
-  jon: ['jonathan', 'john'],
-  john: ['jon', 'johnny', 'jonathan'],
-  jonathan: ['jon', 'john'],
-  greg: ['gregory'],
-  gregory: ['greg'],
-  steve: ['steven', 'stephen'],
-  steven: ['steve'],
-  stephen: ['steve'],
-  andy: ['andrew', 'drew'],
-  andrew: ['andy', 'drew'],
-  zach: ['zachary', 'zack'],
-  zachary: ['zach', 'zack'],
-  josh: ['joshua'],
-  joshua: ['josh'],
-  tim: ['timothy', 'timmy'],
-  timothy: ['tim', 'timmy'],
-  ken: ['kenneth', 'kenny'],
-  kenneth: ['ken', 'kenny'],
-  tony: ['anthony'],
-  anthony: ['tony'],
-  cindy: ['cynthia'],
-  cynthia: ['cindy'],
-  chuck: ['charles'],
-  charles: ['chuck'],
-  sandy: ['sandra'],
-  sandra: ['sandy'],
-  kim: ['kimberly'],
-  kimberly: ['kim'],
-  jackie: ['jacqueline'],
-  jacqueline: ['jackie'],
-  penny: ['penelope'],
-  penelope: ['penny'],
-  katrina: ['ekaterina'],
-  ekaterina: ['katrina'],
-};
-
-function normalizeFullName(name) {
-  return (name || '').toLowerCase().replace(/[^a-z0-9]/g, ' ').trim().replace(/\s+/g, ' ');
-}
-
-function toDisplayName(rawName) {
-  if (!rawName) return '';
-  const trimmed = rawName.trim();
-  if (trimmed.includes(',')) {
-    const parts = trimmed.split(',').map((s) => s.trim());
-    const last = parts[0] || '';
-    const first = parts.slice(1).join(' ') || '';
-    return `${first} ${last}`.trim();
-  }
-  return trimmed;
-}
-
-function cleanAndDedupePhones(...phoneInputs) {
-  const rawList = phoneInputs.filter(Boolean).join(' ');
-  if (!rawList) return '';
-
-  const phoneRegex = /(?:([HCW]):\s*)?(\+?1?[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4})/gi;
-  const found = [];
-  let match;
-  while ((match = phoneRegex.exec(rawList)) !== null) {
-    const rawNum = match[2];
-    const digits = rawNum.replace(/\D/g, '').slice(-10);
-    if (digits.length === 10) {
-      found.push({ rawNum: rawNum.trim(), digits });
-    }
-  }
-
-  if (found.length === 0) {
-    return rawList.replace(/\s+/g, ' ').trim();
-  }
-
-  const seenDigits = new Set();
-  const unique = [];
-  for (const item of found) {
-    if (!seenDigits.has(item.digits)) {
-      seenDigits.add(item.digits);
-      const formatted = `(${item.digits.slice(0, 3)}) ${item.digits.slice(3, 6)}-${item.digits.slice(6)}`;
-      unique.push(formatted);
-    }
-  }
-  return unique.join(' / ');
-}
-
-function areExactSamePersonName(nameA, nameB) {
-  if (!nameA || !nameB) return false;
-  const tokensA = normalizeFullName(nameA).split(' ').filter(Boolean).sort();
-  const tokensB = normalizeFullName(nameB).split(' ').filter(Boolean).sort();
-  if (tokensA.length === 0 || tokensB.length === 0) return false;
-  if (tokensA.length !== tokensB.length) return false;
-  return tokensA.every((t, i) => t === tokensB[i]);
-}
-
-function getNameVariations(rawName) {
-  if (!rawName) return [];
-  const trimmed = rawName.trim();
-  const set = new Set();
-
-  function addPair(last, first) {
-    if (!last && !first) return;
-    if (last && first) {
-      set.add(normalizeFullName(`${last} ${first}`));
-      set.add(normalizeFullName(`${first} ${last}`));
-    } else if (last) {
-      set.add(normalizeFullName(last));
-    }
-  }
-
-  // Raw normalized representation
-  set.add(normalizeFullName(trimmed));
-
-  // Extract quoted nicknames (e.g. Rivera, Cynthia "Cindy" or Miller, Charles "Chuck "Sunny"")
-  const nicknames = [];
-  const quoteRegex = /"([^"]+)"/g;
-  let qMatch;
-  while ((qMatch = quoteRegex.exec(trimmed)) !== null) {
-    const n = qMatch[1].trim();
-    if (n) nicknames.push(n);
-  }
-
-  const unquoted = trimmed.replace(/"[^"]*"/g, ' ').replace(/\s+/g, ' ').trim();
-
-  let lastName = '';
-  let firstName = '';
-  if (unquoted.includes(',')) {
-    const parts = unquoted.split(',').map((s) => s.trim());
-    lastName = parts[0] || '';
-    firstName = parts.slice(1).join(' ') || '';
-    addPair(lastName, firstName);
-  } else {
-    const parts = unquoted.split(/\s+/);
-    if (parts.length >= 2) {
-      lastName = parts[parts.length - 1];
-      firstName = parts.slice(0, -1).join(' ');
-      addPair(lastName, firstName);
-    }
-  }
-
-  // Add variations for each quoted nickname
-  for (const nick of nicknames) {
-    const cleanNicks = nick.replace(/"/g, ' ').split(/\s+/).filter(Boolean);
-    for (const cn of cleanNicks) {
-      if (lastName) {
-        addPair(lastName, cn);
-      }
-    }
-  }
-
-  // Add variations for known dictionary nicknames
-  if (firstName && lastName) {
-    const fnTokens = firstName.toLowerCase().split(/\s+/);
-    for (const tok of fnTokens) {
-      const aliases = NICKNAMES[tok] || [];
-      for (const alias of aliases) {
-        addPair(lastName, alias);
-      }
-    }
-  }
-
-  return Array.from(set).filter(Boolean);
-}
-
 async function downloadReportExport({ client, rootUrl, loginUrl }, menuItemId) {
   let lastError;
 
@@ -2516,102 +1570,6 @@ async function fetchRosterFromTroopWebHost(config) {
   }
 }
 
-function getOrderedNameLookupKeys(rawName) {
-  if (!rawName) return [];
-  const trimmed = String(rawName).trim();
-  if (!trimmed) return [];
-  const out = [];
-  const seen = new Set();
-  const add = (k) => {
-    const clean = String(k || '').trim();
-    if (clean && !seen.has(clean)) {
-      seen.add(clean);
-      out.push(clean);
-    }
-  };
-
-  // 1. Exact raw string
-  add(trimmed.toLowerCase());
-
-  // 2. Quoted nicknames before unquoted legal name (e.g. 'Diaz, Isabel "Izzy"' -> prefer 'Diaz, Izzy')
-  const commaIdx = trimmed.indexOf(',');
-  const firstQ = trimmed.indexOf('"');
-  const lastQ = trimmed.lastIndexOf('"');
-  if (commaIdx !== -1 && firstQ > commaIdx && lastQ > firstQ) {
-    const lastPart = trimmed.slice(0, commaIdx).trim();
-    const lastLower = lastPart.toLowerCase();
-    const nickTokens = trimmed.slice(firstQ + 1, lastQ).split(/["\s]+/).map((t) => t.trim()).filter(Boolean);
-    for (const nt of nickTokens) {
-      add(`${lastLower}, ${nt.toLowerCase()}`);
-      add(normalizeFullName(`${lastPart} ${nt}`));
-      add(normalizeFullName(`${nt} ${lastPart}`));
-    }
-  }
-
-  // 3. Remaining normalized/dictionary variations
-  for (const v of getNameVariations(trimmed)) {
-    add(v);
-  }
-  return out;
-}
-
-function buildRoleAwareNameIndex(membersByName, membersList = null) {
-  const adults = new Map();
-  const scouts = new Map();
-  const all = new Map();
-  const unique = Array.isArray(membersList)
-    ? membersList
-    : (membersByName instanceof Map ? Array.from(new Set(membersByName.values())) : []);
-
-  const put = (m, rawKey) => {
-    const key = String(rawKey || '').trim();
-    if (!key) return;
-    if (m.isAdult !== false && !adults.has(key)) adults.set(key, m);
-    if (m.isAdult !== true && !scouts.has(key)) scouts.set(key, m);
-    if (!all.has(key)) all.set(key, m);
-  };
-
-  // Pass 1: exact canonical roster name
-  for (const m of unique) {
-    if (m?.name) put(m, String(m.name).trim().toLowerCase());
-  }
-  // Pass 2: variations derived from m.name
-  for (const m of unique) {
-    if (!m?.name) continue;
-    for (const v of getNameVariations(m.name)) put(m, v);
-  }
-  // Pass 3: variations derived from legal firstName + lastName
-  for (const m of unique) {
-    if (!m?.firstName || !m?.lastName) continue;
-    for (const v of getNameVariations(`${m.lastName}, ${m.firstName}`)) put(m, v);
-    for (const v of getNameVariations(`${m.firstName} ${m.lastName}`)) put(m, v);
-  }
-
-  return { adults, scouts, all };
-}
-
-function lookupMemberInRoleIndex(roleIndex, rawName, expectedIsAdult = null, fallbackMembersByName = null) {
-  if (!rawName) return null;
-  const keys = getOrderedNameLookupKeys(rawName);
-  const targetMap = expectedIsAdult === true
-    ? roleIndex.adults
-    : (expectedIsAdult === false ? roleIndex.scouts : roleIndex.all);
-
-  for (const k of keys) {
-    if (targetMap.has(k)) return targetMap.get(k);
-  }
-  if (fallbackMembersByName instanceof Map) {
-    for (const k of keys) {
-      if (!fallbackMembersByName.has(k)) continue;
-      const hit = fallbackMembersByName.get(k);
-      if (expectedIsAdult === null || hit?.isAdult == null || Boolean(hit.isAdult) === expectedIsAdult) {
-        return hit;
-      }
-    }
-  }
-  return null;
-}
-
 function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, membersByName, membersList = null) {
   const scoutToParents = new Map();
   const adultToScouts = new Map();
@@ -2707,24 +1665,6 @@ function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buffer, mem
   }
 
   return { scoutToParents, adultToScouts };
-}
-
-function extract10DigitPhones(...values) {
-  const nums = new Set();
-  for (const val of values) {
-    if (!val) continue;
-    const parts = String(val).split(/[\/,;]+/);
-    for (const p of parts) {
-      let digits = p.replace(/\D/g, '');
-      if (digits.length === 11 && digits.startsWith('1')) {
-        digits = digits.slice(1);
-      }
-      if (digits.length === 10) {
-        nums.add(digits);
-      }
-    }
-  }
-  return Array.from(nums);
 }
 
 /**
@@ -3100,85 +2040,6 @@ function computeRosterSummary(
   };
 }
 
-function isCanonicalMemberIdString(val) {
-  return /^(adult|scout):\d+$|^user:[^\s]+$|^bsa:\d+$/i.test(String(val || '').trim());
-}
-
-function normalizeMemberRef(memberRef) {
-  if (!memberRef) return { memberId: '', twhMemberId: '', userId: '', name: '' };
-  if (typeof memberRef === 'string') {
-    const s = memberRef.trim();
-    if (isCanonicalMemberIdString(s)) {
-      return {
-        memberId: /^(adult|scout):\d+$/i.test(s)
-          ? s.toLowerCase()
-          : (/^user:/i.test(s) ? `user:${s.slice(5).toLowerCase()}` : s),
-        twhMemberId: /^(adult|scout):\d+$/i.test(s) ? s.toLowerCase() : '',
-        userId: /^user:/i.test(s) ? s.slice(5) : '',
-        name: '',
-      };
-    }
-    return { memberId: '', twhMemberId: '', userId: '', name: s };
-  }
-  const rawMemberId = String(memberRef.memberId || memberRef.driverId || memberRef.riderId || '').trim();
-  const rawTwhId = String(memberRef.twhMemberId || '').trim();
-  const normTwhId = /^(adult|scout):\d+$/i.test(rawTwhId)
-    ? rawTwhId.toLowerCase()
-    : (/^(adult|scout):\d+$/i.test(rawMemberId) ? rawMemberId.toLowerCase() : '');
-  const rawUserId = String(memberRef.userId || '').trim();
-  const normMemberId = normTwhId
-    || (rawUserId && /^user:/i.test(rawMemberId) ? `user:${rawUserId.toLowerCase()}` : rawMemberId);
-  return {
-    memberId: normMemberId,
-    twhMemberId: normTwhId,
-    userId: rawUserId || (/^user:/i.test(rawMemberId) ? rawMemberId.slice(5) : ''),
-    name: String(
-      memberRef.name
-      || memberRef.driverName
-      || memberRef.riderName
-      || memberRef.matchedName
-      || memberRef.originalName
-      || memberRef.displayName
-      || '',
-    ).trim(),
-  };
-}
-
-function matchesMemberIdentity(a, b) {
-  if (!a || !b) return false;
-  const refA = normalizeMemberRef(a);
-  const refB = normalizeMemberRef(b);
-  if (refA.twhMemberId && refB.twhMemberId) {
-    return refA.twhMemberId === refB.twhMemberId;
-  }
-  if (refA.memberId && refB.memberId && isCanonicalMemberIdString(refA.memberId) && isCanonicalMemberIdString(refB.memberId)) {
-    if (refA.memberId === refB.memberId) return true;
-    if (/^(adult|scout):\d+$/i.test(refA.memberId) && /^(adult|scout):\d+$/i.test(refB.memberId)) {
-      return false;
-    }
-  }
-  if ((refA.twhMemberId && refB.memberId === refA.twhMemberId)
-    || (refB.twhMemberId && refA.memberId === refB.twhMemberId)) {
-    return true;
-  }
-  if (refA.userId && refB.userId) {
-    return refA.userId.toLowerCase() === refB.userId.toLowerCase();
-  }
-  if (refA.name && refB.name) {
-    return areExactSamePersonName(refA.name, refB.name);
-  }
-  return false;
-}
-
-function buildCanonicalMemberId(member) {
-  if (!member || typeof member !== 'object') return '';
-  if (member.twhMemberId) return String(member.twhMemberId).trim();
-  if (member.userId) return `user:${String(member.userId).trim().toLowerCase()}`;
-  const bsaDigits = String(member.bsaId || '').replace(/\D/g, '');
-  if (bsaDigits) return `bsa:${bsaDigits}`;
-  return normalizeFullName(member.name || member.displayName || '');
-}
-
 function attachTwhMemberIdsToRosterSummary(summary) {
   if (!summary?.membersByName || !(cache.twhMemberIdMap instanceof Map) || cache.twhMemberIdMap.size === 0) {
     return summary;
@@ -3186,9 +2047,11 @@ function attachTwhMemberIdsToRosterSummary(summary) {
   if (!(summary.membersById instanceof Map)) summary.membersById = new Map();
   if (!(summary.membersByUserId instanceof Map)) summary.membersByUserId = new Map();
 
-  const uniqueMembers = Array.isArray(summary.members)
-    ? summary.members
-    : Array.from(new Set(summary.membersByName.values()));
+  const allMembers = new Set(Array.isArray(summary.members) ? summary.members : []);
+  for (const m of summary.membersByName.values()) {
+    if (m) allMembers.add(m);
+  }
+  const uniqueMembers = Array.from(allMembers);
   for (const memberObj of uniqueMembers) {
     if (!memberObj || !memberObj.name) continue;
     const entry = lookupTwhMemberIdEntry(cache.twhMemberIdMap, memberObj.name, Boolean(memberObj.isAdult));
@@ -3242,93 +2105,34 @@ function attachTwhMemberIdsToRosterSummary(summary) {
   return summary;
 }
 
-function resolveRosterMemberByIdentity(rosterSummary, ref, { isAdult = null } = {}) {
-  if (!rosterSummary || !ref) return null;
-  const lookupByName = (candidateName) => {
-    const membersByName = rosterSummary.membersByName;
-    if (!candidateName) return null;
-    const keys = getOrderedNameLookupKeys(candidateName);
-    if (isAdult !== null) {
-      if (membersByName instanceof Map) {
-        for (const k of keys) {
-          if (!membersByName.has(k)) continue;
-          const hit = membersByName.get(k);
-          if (hit && Boolean(hit.isAdult) === Boolean(isAdult)) return hit;
-        }
-      }
-      const uniqueList = Array.isArray(rosterSummary.members)
-        ? rosterSummary.members
-        : (membersByName instanceof Map ? Array.from(new Set(membersByName.values())) : []);
-      const roleIndex = buildRoleAwareNameIndex(membersByName, uniqueList);
-      return lookupMemberInRoleIndex(roleIndex, candidateName, Boolean(isAdult), membersByName);
-    }
-    if (!(membersByName instanceof Map)) return null;
-    for (const k of keys) {
-      if (membersByName.has(k)) return membersByName.get(k);
-    }
-    return null;
-  };
-  if (typeof ref === 'string') {
-    const s = ref.trim();
-    if (isCanonicalMemberIdString(s)) {
-      const byIdHit = rosterSummary.membersById?.get(s) || rosterSummary.membersById?.get(s.toLowerCase());
-      if (byIdHit) return byIdHit;
-      if (/^user:/i.test(s)) {
-        const uidHit = rosterSummary.membersByUserId?.get(s.slice(5).toLowerCase());
-        if (uidHit) return uidHit;
-      }
-    }
-    return lookupByName(s);
-  }
-  const norm = normalizeMemberRef(ref);
-  const byId = rosterSummary.membersById;
-  if (byId instanceof Map) {
-    if (norm.twhMemberId && byId.has(norm.twhMemberId)) return byId.get(norm.twhMemberId);
-    if (norm.memberId && byId.has(norm.memberId)) return byId.get(norm.memberId);
-  }
-  const byUid = rosterSummary.membersByUserId;
-  if (norm.userId && byUid instanceof Map && byUid.has(norm.userId.toLowerCase())) {
-    return byUid.get(norm.userId.toLowerCase());
-  }
-  if ((norm.twhMemberId || norm.memberId || norm.userId) && rosterSummary.membersByName instanceof Map) {
-    for (const m of rosterSummary.membersByName.values()) {
-      if (!m) continue;
-      if (norm.twhMemberId && m.twhMemberId === norm.twhMemberId) return m;
-      if (norm.memberId && (m.memberId === norm.memberId || m.twhMemberId === norm.memberId)) return m;
-      if (norm.userId && m.userId && String(m.userId).trim().toLowerCase() === norm.userId.toLowerCase()) return m;
-    }
-  }
-  if (norm.name) {
-    return lookupByName(norm.name);
-  }
-  return null;
-}
+let lastRosterBundleHash = null;
 
-function resolveCanonicalStorageId(ref, rosterSummary = null) {
-  if (!ref) return '';
-  const rosterRec = rosterSummary ? resolveRosterMemberByIdentity(rosterSummary, ref) : null;
-  if (rosterRec) {
-    return rosterRec.twhMemberId || rosterRec.memberId || buildCanonicalMemberId(rosterRec);
-  }
-  if (typeof ref === 'string') {
-    const s = ref.trim();
-    if (isCanonicalMemberIdString(s)) return normalizeMemberRef(s).memberId;
-    return normalizeFullName(s);
-  }
-  const norm = normalizeMemberRef(ref);
-  if (norm.twhMemberId) return norm.twhMemberId;
-  if (norm.memberId) return norm.memberId;
-  if (norm.userId) return `user:${norm.userId.toLowerCase()}`;
-  const bsaDigits = String(ref.bsaId || '').replace(/\D/g, '');
-  if (bsaDigits) return `bsa:${bsaDigits}`;
-  return normalizeFullName(norm.name);
+function computeRosterBundleHash({
+  rosterCsv = '',
+  crossRef52053Csv = null,
+  crossRef52055Csv = null,
+  userPerm45973Csv = null,
+  taskRole46073Csv = null,
+} = {}) {
+  return crypto
+    .createHash('sha256')
+    .update(String(rosterCsv || ''))
+    .update('\0')
+    .update(String(crossRef52053Csv || ''))
+    .update('\0')
+    .update(String(crossRef52055Csv || ''))
+    .update('\0')
+    .update(String(userPerm45973Csv || ''))
+    .update('\0')
+    .update(String(taskRole46073Csv || ''))
+    .digest('hex');
 }
 
 async function hydrateRosterFromStorage() {
   try {
     const bundle = await storage.getCache('roster-bundle');
     if (!bundle || !bundle.rosterCsv) return null;
-    if (cache.twhMemberIdRolesLoaded.size === 0) {
+    if (cache.twhMemberIdRolesLoaded.size < 2) {
       await hydrateTwhMemberIdMapFromStorage().catch(() => false);
     }
     const rosterBuffer = Buffer.from(bundle.rosterCsv, 'utf8');
@@ -3336,6 +2140,7 @@ async function hydrateRosterFromStorage() {
     const crossRef52055Buffer = bundle.crossRef52055Csv ? Buffer.from(bundle.crossRef52055Csv, 'utf8') : null;
     const userPerm45973Buffer = bundle.userPerm45973Csv ? Buffer.from(bundle.userPerm45973Csv, 'utf8') : null;
     const taskRole46073Buffer = bundle.taskRole46073Csv ? Buffer.from(bundle.taskRole46073Csv, 'utf8') : null;
+    lastRosterBundleHash = bundle.contentHash || computeRosterBundleHash(bundle);
     const summary = computeRosterSummary(
       rosterBuffer,
       crossRef52053Buffer,
@@ -3344,6 +2149,9 @@ async function hydrateRosterFromStorage() {
       taskRole46073Buffer,
     );
     attachTwhMemberIdsToRosterSummary(summary);
+    if (!isTestEnvironment && (!cache.twhMemberIdRolesLoaded.has('adult') || !cache.twhMemberIdRolesLoaded.has('scout'))) {
+      getTwhMemberIdMap({ role: 'all', forceRefresh: false }).catch(() => {});
+    }
     const ts = bundle.cachedAt ? new Date(bundle.cachedAt).getTime() : Date.now();
     cache.rosterBuffer = rosterBuffer;
     cache.crossRef52053Buffer = crossRef52053Buffer;
@@ -3413,10 +2221,13 @@ async function getRosterData(forceRefresh = false) {
       userPerm45973Buffer,
       taskRole46073Buffer,
     );
-    if (cache.twhMemberIdRolesLoaded.size === 0 && !isTestEnvironment) {
+    if (cache.twhMemberIdRolesLoaded.size < 2 && !isTestEnvironment) {
       await hydrateTwhMemberIdMapFromStorage().catch(() => false);
     }
     attachTwhMemberIdsToRosterSummary(summary);
+    if (!isTestEnvironment && (!cache.twhMemberIdRolesLoaded.has('adult') || !cache.twhMemberIdRolesLoaded.has('scout'))) {
+      getTwhMemberIdMap({ role: 'all', forceRefresh: false }).catch(() => {});
+    }
 
     cache.rosterBuffer = rosterBuffer;
     cache.crossRef52053Buffer = crossRef52053Buffer;
@@ -3427,18 +2238,24 @@ async function getRosterData(forceRefresh = false) {
     cache.rosterTimestamp = Date.now();
 
     const cachedAtIso = new Date(cache.rosterTimestamp).toISOString();
-
-    // Persist warm cache bundle to storage.js (best-effort, non-fatal)
-    storage.setCache('roster-bundle', {
+    const rosterBundlePayload = {
       cachedAt: cachedAtIso,
       rosterCsv: rosterBuffer.toString('utf8'),
       crossRef52053Csv: crossRef52053Buffer ? crossRef52053Buffer.toString('utf8') : null,
       crossRef52055Csv: crossRef52055Buffer ? crossRef52055Buffer.toString('utf8') : null,
       userPerm45973Csv: userPerm45973Buffer ? userPerm45973Buffer.toString('utf8') : null,
       taskRole46073Csv: taskRole46073Buffer ? taskRole46073Buffer.toString('utf8') : null,
-    }).catch((err) => {
-      console.warn('[Storage] Failed to persist roster-bundle cache:', err.message);
-    });
+    };
+    const nextBundleHash = computeRosterBundleHash(rosterBundlePayload);
+    rosterBundlePayload.contentHash = nextBundleHash;
+
+    // Content-hash gate: skip persisting unchanged roster bundles (avoids noisy 379 KB GitHub commits)
+    if (nextBundleHash !== lastRosterBundleHash) {
+      lastRosterBundleHash = nextBundleHash;
+      storage.setCache('roster-bundle', rosterBundlePayload).catch((err) => {
+        console.warn('[Storage] Failed to persist roster-bundle cache:', err.message);
+      });
+    }
 
     return {
       buffer: rosterBuffer,
@@ -3455,23 +2272,11 @@ async function getRosterData(forceRefresh = false) {
   }
 }
 
-function evaluateStateTrainingStatus(trainingInfo) {
-  if (!trainingInfo) return 'None';
-  if (trainingInfo.hasAb506 && trainingInfo.hasLiveScan) {
-    return 'Current';
-  }
-  if (trainingInfo.hasAb506 || trainingInfo.hasLiveScan) {
-    return 'Incomplete';
-  }
-  return 'None';
-}
-
 // ============================================================
 // Domain Storage Models & Compliance Engine (v0.3.1-alpha)
 // ============================================================
 const FAQS_PATH = 'config/faqs.json';
 const MEMBER_PROFILES_PATH = 'users/member-profiles.json';
-const JOBS_STATE_PATH = 'config/jobs-state.json';
 
 const DEFAULT_FAQS = [
   {
@@ -3698,7 +2503,7 @@ function getMemberProfileEntry(profilesDoc, memberRef) {
     name: raw.name || ref.name,
     venmoShareConsent: consent,
     venmoHandle: consent ? normalizeVenmoHandle(raw.venmoHandle || '') : '',
-    boosterStatus: ['needs_booster', 'passes_5step'].includes(raw.boosterStatus) ? raw.boosterStatus : '',
+    boosterStatus: raw.boosterStatus === 'needs_booster' ? 'needs_booster' : '',
     dismissedNotifications: (raw.dismissedNotifications && typeof raw.dismissedNotifications === 'object')
       ? raw.dismissedNotifications
       : {},
@@ -3722,508 +2527,85 @@ async function updateMemberProfileEntry({
   const fallbackKey = normalizeFullName(ref.name);
   if (!canonicalIdKey && !fallbackKey) throw new Error('Member ID or name is required.');
 
-  const doc = await readMemberProfiles();
-  const existingKey = findMemberProfileKey(doc, ref);
-  const prev = getMemberProfileEntry(doc, ref);
-  const preferredKey = canonicalIdKey || existingKey || fallbackKey;
-  const nowIso = new Date().toISOString();
-
-  const nextConsent = patch.venmoShareConsent !== undefined
-    ? Boolean(patch.venmoShareConsent)
-    : prev.venmoShareConsent;
-  const rawHandle = patch.venmoHandle !== undefined ? patch.venmoHandle : prev.venmoHandle;
-  const nextHandle = nextConsent ? normalizeVenmoHandle(rawHandle) : '';
-  const nextBooster = patch.boosterStatus !== undefined
-    ? (['needs_booster', 'passes_5step'].includes(patch.boosterStatus) ? patch.boosterStatus : '')
-    : prev.boosterStatus;
-  const nextDismissed = (patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object')
-    ? { ...prev.dismissedNotifications, ...patch.dismissedNotifications }
-    : prev.dismissedNotifications;
-  const nextNotifPrefs = (patch.notificationPrefs && typeof patch.notificationPrefs === 'object')
-    ? { ...(prev.notificationPrefs || {}), ...patch.notificationPrefs }
-    : (prev.notificationPrefs || {});
-
-  const consentChanged = nextConsent !== prev.venmoShareConsent;
-  const handleChanged = nextHandle !== prev.venmoHandle;
-  const boosterChanged = nextBooster !== prev.boosterStatus;
-  const dismissedChanged = Boolean(
-    patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object'
-    && Object.keys(patch.dismissedNotifications).some((dk) => prev.dismissedNotifications[dk] !== nextDismissed[dk]),
-  );
-  const notifChanged = Boolean(
-    patch.notificationPrefs && typeof patch.notificationPrefs === 'object'
-    && JSON.stringify(prev.notificationPrefs || {}) !== JSON.stringify(nextNotifPrefs),
-  );
-
-  const needsMigration = Boolean(existingKey && preferredKey && existingKey !== preferredKey);
-  if (existingKey && !needsMigration && !consentChanged && !handleChanged && !boosterChanged && !dismissedChanged && !notifChanged) {
-    return prev;
-  }
-
-  const entry = {
-    memberId: canonicalIdKey || prev.memberId || preferredKey,
-    twhMemberId: ref.twhMemberId || prev.twhMemberId || null,
-    userId: ref.userId || prev.userId || null,
-    name: prev.name || ref.name || '',
-    venmoShareConsent: nextConsent,
-    venmoHandle: nextHandle,
-    boosterStatus: nextBooster,
-    dismissedNotifications: nextDismissed,
-    notificationPrefs: nextNotifPrefs,
-    updatedAt: nowIso,
-    updatedBy: {
-      userId: actor?.userId || null,
-      displayName: actor?.displayName || actor?.name || ref.name || canonicalIdKey,
-    },
-  };
-
-  if (needsMigration) {
-    delete doc.members[existingKey];
-  }
-  doc.members[preferredKey] = entry;
-  doc.updatedAt = nowIso;
-  await storage.writeJson(
+  let resultEntry = null;
+  await storage.updateJson(
     MEMBER_PROFILES_PATH,
-    doc,
-    `users: update profile for ${entry.name || preferredKey}`,
-  );
-  return entry;
-}
+    (latestDoc) => {
+      const doc = (latestDoc && typeof latestDoc === 'object')
+        ? { members: { ...(latestDoc.members && typeof latestDoc.members === 'object' ? latestDoc.members : {}) }, updatedAt: latestDoc.updatedAt || null }
+        : { members: {}, updatedAt: null };
+      const existingKey = findMemberProfileKey(doc, ref);
+      const prev = getMemberProfileEntry(doc, ref);
+      const preferredKey = canonicalIdKey || existingKey || fallbackKey;
+      const nowIso = new Date().toISOString();
 
-async function readJobsState() {
-  try {
-    const data = await storage.readJson(JOBS_STATE_PATH);
-    if (data && typeof data === 'object') {
-      return {
-        lastSweepAt: data.lastSweepAt || null,
-        lastRunSource: data.lastRunSource || null,
-        sentKeys: (data.sentKeys && typeof data.sentKeys === 'object') ? data.sentKeys : {},
-        history: Array.isArray(data.history) ? data.history : [],
+      const nextConsent = patch.venmoShareConsent !== undefined
+        ? Boolean(patch.venmoShareConsent)
+        : prev.venmoShareConsent;
+      const rawHandle = patch.venmoHandle !== undefined ? patch.venmoHandle : prev.venmoHandle;
+      const nextHandle = nextConsent ? normalizeVenmoHandle(rawHandle) : '';
+      const nextBooster = patch.boosterStatus !== undefined
+        ? (patch.boosterStatus === 'needs_booster' ? 'needs_booster' : '')
+        : prev.boosterStatus;
+      const nextDismissed = (patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object')
+        ? { ...prev.dismissedNotifications, ...patch.dismissedNotifications }
+        : prev.dismissedNotifications;
+      // Prune stale notification dismissals older than 90 days to keep profile storage compact
+      const dismissCutoffMs = Date.now() - 90 * 86400000;
+      for (const [dk, dv] of Object.entries(nextDismissed)) {
+        const ts = dv?.dismissedAt ? Date.parse(dv.dismissedAt) : (typeof dv === 'string' ? Date.parse(dv) : NaN);
+        if (Number.isFinite(ts) && ts < dismissCutoffMs) delete nextDismissed[dk];
+      }
+      const nextNotifPrefs = (patch.notificationPrefs && typeof patch.notificationPrefs === 'object')
+        ? { ...(prev.notificationPrefs || {}), ...patch.notificationPrefs }
+        : (prev.notificationPrefs || {});
+
+      const consentChanged = nextConsent !== prev.venmoShareConsent;
+      const handleChanged = nextHandle !== prev.venmoHandle;
+      const boosterChanged = nextBooster !== prev.boosterStatus;
+      const dismissedChanged = Boolean(
+        patch.dismissedNotifications && typeof patch.dismissedNotifications === 'object'
+        && Object.keys(patch.dismissedNotifications).some((dk) => prev.dismissedNotifications[dk] !== nextDismissed[dk]),
+      );
+      const notifChanged = Boolean(
+        patch.notificationPrefs && typeof patch.notificationPrefs === 'object'
+        && JSON.stringify(prev.notificationPrefs || {}) !== JSON.stringify(nextNotifPrefs),
+      );
+
+      const needsMigration = Boolean(existingKey && preferredKey && existingKey !== preferredKey);
+      if (existingKey && !needsMigration && !consentChanged && !handleChanged && !boosterChanged && !dismissedChanged && !notifChanged) {
+        resultEntry = prev;
+        return undefined; // No change — skip write
+      }
+
+      const entry = {
+        memberId: canonicalIdKey || prev.memberId || preferredKey,
+        twhMemberId: ref.twhMemberId || prev.twhMemberId || null,
+        userId: ref.userId || prev.userId || null,
+        name: prev.name || ref.name || '',
+        venmoShareConsent: nextConsent,
+        venmoHandle: nextHandle,
+        boosterStatus: nextBooster,
+        dismissedNotifications: nextDismissed,
+        notificationPrefs: nextNotifPrefs,
+        updatedAt: nowIso,
+        updatedBy: {
+          userId: actor?.userId || null,
+          displayName: actor?.displayName || actor?.name || ref.name || canonicalIdKey,
+        },
       };
-    }
-  } catch {
-    // Fallback empty state
-  }
-  return { lastSweepAt: null, lastRunSource: null, sentKeys: {}, history: [] };
-}
 
-async function saveJobsState(state) {
-  const payload = {
-    lastSweepAt: state.lastSweepAt || null,
-    lastRunSource: state.lastRunSource || null,
-    sentKeys: state.sentKeys || {},
-    history: Array.isArray(state.history) ? state.history.slice(-30) : [],
-    updatedAt: new Date().toISOString(),
-  };
-  await storage.writeJson(JOBS_STATE_PATH, payload, 'config: update reminder jobs state');
-  return payload;
-}
-
-function normalizeEventLogistics(raw = {}, defaultGasCostPerMile = DEFAULT_APP_SETTINGS.defaultGasCostPerMile) {
-  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
-  const rate = clampFloatSetting(defaultGasCostPerMile, DEFAULT_APP_SETTINGS.defaultGasCostPerMile, 0, 5, 2);
-
-  let expectedMiles = null;
-  if (src.expectedMiles !== undefined && src.expectedMiles !== null && String(src.expectedMiles).trim() !== '') {
-    const n = Number(src.expectedMiles);
-    if (Number.isFinite(n) && n >= 0) {
-      expectedMiles = Math.round(Math.min(5000, n) * 10) / 10;
-    }
-  }
-
-  let projectedGasCost = null;
-  if (src.projectedGasCost !== undefined && src.projectedGasCost !== null && String(src.projectedGasCost).trim() !== '') {
-    const n = Number(src.projectedGasCost);
-    if (Number.isFinite(n) && n >= 0) {
-      projectedGasCost = Math.round(Math.min(2000, n) * 100) / 100;
-    }
-  }
-
-  const computedGasCost = projectedGasCost !== null
-    ? projectedGasCost
-    : (expectedMiles !== null && expectedMiles > 0 ? Math.round(expectedMiles * rate * 100) / 100 : null);
-
-  const rawGear = Array.isArray(src.gearRequirements)
-    ? src.gearRequirements
-    : (typeof src.gearRequirements === 'string' ? src.gearRequirements.split(',') : []);
-  const gearRequirements = Array.from(new Set(
-    rawGear.map((g) => String(g || '').trim().slice(0, 60)).filter(Boolean),
-  )).slice(0, 12);
-
-  const driverDeadline = String(src.driverDeadline || '').trim().slice(0, 32);
-  let minExtraSeats = null;
-  if (src.minExtraSeats !== undefined && src.minExtraSeats !== null && String(src.minExtraSeats).trim() !== '') {
-    const m = Number(src.minExtraSeats);
-    if (Number.isFinite(m) && m >= 0) {
-      minExtraSeats = Math.min(50, Math.round(m));
-    }
-  }
-
-  return {
-    expectedMiles,
-    projectedGasCost,
-    computedGasCost,
-    gasRatePerMile: rate,
-    gearRequirements,
-    gearNotes: String(src.gearNotes || '').trim().slice(0, 500),
-    driverDeadline,
-    minExtraSeats,
-    updatedAt: src.updatedAt || null,
-    updatedBy: src.updatedBy || null,
-  };
-}
-
-function parseComplianceDate(raw) {
-  if (!raw) return null;
-  if (raw instanceof Date) {
-    return isNaN(raw.getTime()) ? null : new Date(raw.getFullYear(), raw.getMonth(), raw.getDate(), 12, 0, 0);
-  }
-  const s = String(raw).trim();
-  if (!s || /^(none|n\/a|pending|no date)$/i.test(s)) return null;
-  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (isoMatch) {
-    const y = parseInt(isoMatch[1], 10);
-    const m = parseInt(isoMatch[2], 10) - 1;
-    const d = parseInt(isoMatch[3], 10);
-    const dt = new Date(y, m, d, 12, 0, 0);
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-  const slashMatch = s.match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/);
-  if (slashMatch) {
-    const m = parseInt(slashMatch[1], 10) - 1;
-    const d = parseInt(slashMatch[2], 10);
-    let y = parseInt(slashMatch[3], 10);
-    if (y < 100) y += y < 70 ? 2000 : 1900;
-    const dt = new Date(y, m, d, 12, 0, 0);
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-  const parsed = new Date(s);
-  if (isNaN(parsed.getTime())) return null;
-  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), 12, 0, 0);
-}
-
-function formatShortDate(dt) {
-  if (!dt || isNaN(dt.getTime())) return '';
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${m}/${d}/${dt.getFullYear()}`;
-}
-
-function computeMedFormExpiryDate(completedDate) {
-  if (!completedDate || isNaN(completedDate.getTime())) return null;
-  // BSA AHMR Parts A, B, and C expire at the end of the 12th month after completion.
-  return new Date(completedDate.getFullYear() + 1, completedDate.getMonth() + 1, 0, 23, 59, 59);
-}
-
-function evaluateExpiryStatus(expiryDate, targetDate, nowDate = new Date()) {
-  if (!expiryDate || isNaN(expiryDate.getTime())) {
-    return { status: 'missing', expiredBeforeTarget: true, alreadyExpired: false, expiresBeforeTarget: false, daysRemaining: null, expiresAt: '' };
-  }
-  const expEnd = new Date(expiryDate.getFullYear(), expiryDate.getMonth(), expiryDate.getDate(), 23, 59, 59, 999);
-  const nowStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 0, 0, 0, 0);
-  const targetStart = targetDate
-    ? new Date(targetDate.getFullYear(), targetDate.getMonth(), targetDate.getDate(), 0, 0, 0, 0)
-    : nowStart;
-  const soonCutoff = new Date(targetStart.getTime() + 30 * 86400000);
-  const daysRemaining = Math.ceil((expEnd.getTime() - targetStart.getTime()) / 86400000);
-
-  if (expEnd < nowStart) {
-    return {
-      status: 'expired',
-      expiredBeforeTarget: true,
-      alreadyExpired: true,
-      expiresBeforeTarget: false,
-      daysRemaining,
-      expiresAt: formatShortDate(expEnd),
-    };
-  }
-  if (expEnd < targetStart) {
-    return {
-      status: 'expired',
-      expiredBeforeTarget: true,
-      alreadyExpired: false,
-      expiresBeforeTarget: true,
-      daysRemaining,
-      expiresAt: formatShortDate(expEnd),
-    };
-  }
-  if (expEnd <= soonCutoff) {
-    return {
-      status: 'expiring_soon',
-      expiredBeforeTarget: false,
-      alreadyExpired: false,
-      expiresBeforeTarget: false,
-      daysRemaining,
-      expiresAt: formatShortDate(expEnd),
-    };
-  }
-  return {
-    status: 'current',
-    expiredBeforeTarget: false,
-    alreadyExpired: false,
-    expiresBeforeTarget: false,
-    daysRemaining,
-    expiresAt: formatShortDate(expEnd),
-  };
-}
-
-function evaluateMemberCompliance(member = {}, opts = {}) {
-  const nowDate = opts.nowDate instanceof Date ? opts.nowDate : new Date();
-  const targetDate = opts.targetDate instanceof Date ? opts.targetDate : nowDate;
-  const eventDurationHours = Number(opts.eventDurationHours) || 0;
-  const annualMedFormDeadline = String(opts.annualMedFormDeadline || '').trim();
-  const adultTrainingInfo = opts.adultTrainingInfo || null;
-  const trainingDataLoaded = opts.trainingDataLoaded !== false;
-  const isAdult = Boolean(member?.isAdult);
-
-  // 1. BSA Registration
-  const bsaRaw = String(member?.bsaRegistrationEnds || '').trim();
-  const bsaEndsDt = parseComplianceDate(bsaRaw);
-  const bsaEval = bsaEndsDt
-    ? evaluateExpiryStatus(bsaEndsDt, targetDate, nowDate)
-    : (String(member?.registered || '').toLowerCase() === 'yes' || member?.bsaId
-      ? { status: 'current', expiredBeforeTarget: false, alreadyExpired: false, expiresBeforeTarget: false, daysRemaining: null, expiresAt: bsaRaw }
-      : { status: 'missing', expiredBeforeTarget: true, alreadyExpired: false, expiresBeforeTarget: false, daysRemaining: null, expiresAt: '' });
-
-  // 2. Medical Forms Parts A, B, C
-  function evalMedPart(rawDateStr) {
-    const compDt = parseComplianceDate(rawDateStr);
-    if (!compDt) {
-      return {
-        raw: String(rawDateStr || '').trim(),
-        completedAt: '',
-        expiresAt: '',
-        status: 'missing',
-        expiredBeforeTarget: true,
-        alreadyExpired: false,
-        expiresBeforeTarget: false,
-      };
-    }
-    const expDt = computeMedFormExpiryDate(compDt);
-    const res = evaluateExpiryStatus(expDt, targetDate, nowDate);
-    return {
-      raw: String(rawDateStr || '').trim(),
-      completedAt: formatShortDate(compDt),
-      expiresAt: res.expiresAt,
-      status: res.status,
-      expiredBeforeTarget: res.expiredBeforeTarget,
-      alreadyExpired: res.alreadyExpired,
-      expiresBeforeTarget: res.expiresBeforeTarget,
-      daysRemaining: res.daysRemaining,
-    };
-  }
-
-  const partA = evalMedPart(member?.medicalPartA);
-  const partB = evalMedPart(member?.medicalPartB);
-  const partC = evalMedPart(member?.medicalPartC);
-  const partCRequired = eventDurationHours > 72;
-
-  let annualMedDeadlineDue = false;
-  let annualMedDeadlineLabel = '';
-  if (annualMedFormDeadline) {
-    let dlDt = null;
-    if (/^\d{4}-\d{2}-\d{2}$/.test(annualMedFormDeadline)) {
-      dlDt = parseComplianceDate(annualMedFormDeadline);
-    } else if (/^\d{2}-\d{2}$/.test(annualMedFormDeadline)) {
-      const [mm, dd] = annualMedFormDeadline.split('-').map((n) => parseInt(n, 10));
-      const thisYear = new Date(nowDate.getFullYear(), mm - 1, dd, 12, 0, 0);
-      const diffFromNow = (thisYear.getTime() - nowDate.getTime()) / 86400000;
-      dlDt = diffFromNow < -90
-        ? new Date(nowDate.getFullYear() + 1, mm - 1, dd, 12, 0, 0)
-        : thisYear;
-    }
-    if (dlDt) {
-      annualMedDeadlineLabel = formatShortDate(dlDt);
-      const daysUntil = Math.ceil((dlDt.getTime() - nowDate.getTime()) / 86400000);
-      if (daysUntil <= 45 && daysUntil >= -60) {
-        const aMissingOrExpiredBefore = partA.status === 'missing'
-          || (parseComplianceDate(partA.expiresAt) && parseComplianceDate(partA.expiresAt) <= dlDt);
-        const bMissingOrExpiredBefore = partB.status === 'missing'
-          || (parseComplianceDate(partB.expiresAt) && parseComplianceDate(partB.expiresAt) <= dlDt);
-        if (aMissingOrExpiredBefore || bMissingOrExpiredBefore) {
-          annualMedDeadlineDue = true;
-        }
+      if (needsMigration) {
+        delete doc.members[existingKey];
       }
-    }
-  }
-
-  const medWorst = (partA.status === 'missing' || partA.status === 'expired' || partB.status === 'missing' || partB.status === 'expired' || (partCRequired && (partC.status === 'missing' || partC.status === 'expired')))
-    ? ((partA.status === 'expired' || partB.status === 'expired' || (partCRequired && partC.status === 'expired')) ? 'expired' : 'missing')
-    : ((partA.status === 'expiring_soon' || partB.status === 'expiring_soon' || (partCRequired && partC.status === 'expiring_soon')) ? 'expiring_soon' : 'current');
-
-  // 3. Adult Training (SYT, AB-506, Live Scan)
-  let training = null;
-  if (isAdult) {
-    const courses = Array.isArray(adultTrainingInfo?.courses) ? adultTrainingInfo.courses : [];
-    const findCourse = (regex) => courses.find((c) => regex.test(String(c?.training || '')));
-    const sytCourse = findCourse(/syt|ypt|youth protection|safeguarding youth/i);
-    const ab506Course = findCourse(/ab-?506|mandated reporter/i);
-    const liveScanCourse = findCourse(/live\s*scan|finger\s*print/i);
-
-    function evalTrainingItem(courseObj, fallbackBool, fallbackCompleted, fallbackStatusStr) {
-      if (courseObj?.expires) {
-        const expDt = parseComplianceDate(courseObj.expires);
-        if (expDt) {
-          const ev = evaluateExpiryStatus(expDt, targetDate, nowDate);
-          return { ...ev, completedAt: String(courseObj.completed || fallbackCompleted || '').trim() };
-        }
-      }
-      if (courseObj?.completed || fallbackBool || String(fallbackStatusStr || '').toLowerCase() === 'current') {
-        return {
-          status: 'current',
-          expiredBeforeTarget: false,
-          alreadyExpired: false,
-          expiresBeforeTarget: false,
-          daysRemaining: null,
-          expiresAt: String(courseObj?.expires || '').trim(),
-          completedAt: String(courseObj?.completed || fallbackCompleted || '').trim(),
-        };
-      }
-      if (!trainingDataLoaded) {
-        return {
-          status: 'pending',
-          expiredBeforeTarget: false,
-          alreadyExpired: false,
-          expiresBeforeTarget: false,
-          daysRemaining: null,
-          expiresAt: '',
-          completedAt: '',
-        };
-      }
-      return {
-        status: 'missing',
-        expiredBeforeTarget: true,
-        alreadyExpired: false,
-        expiresBeforeTarget: false,
-        daysRemaining: null,
-        expiresAt: '',
-        completedAt: '',
-      };
-    }
-
-    const rosterSytObj = (member?.sytExpires || member?.sytCompleted)
-      ? { expires: member.sytExpires || '', completed: member.sytCompleted || '' }
-      : null;
-    const syt = evalTrainingItem(sytCourse || rosterSytObj, false, member?.sytCompleted || '', member?.sytStatus);
-    const ab506 = evalTrainingItem(ab506Course, Boolean(adultTrainingInfo?.hasAb506), adultTrainingInfo?.ab506Completed, '');
-    const liveScan = evalTrainingItem(liveScanCourse, Boolean(adultTrainingInfo?.hasLiveScan), adultTrainingInfo?.liveScanCompleted, '');
-    const allItems = [syt, ab506, liveScan];
-    const overallTraining = allItems.some((x) => x.status === 'expired')
-      ? 'expired'
-      : allItems.some((x) => x.status === 'missing')
-        ? 'missing'
-        : allItems.some((x) => x.status === 'expiring_soon')
-          ? 'expiring_soon'
-          : allItems.some((x) => x.status === 'pending')
-            ? 'pending'
-            : 'current';
-
-    training = { syt, ab506, liveScan, overall: overallTraining };
-  }
-
-  // 4. Swim Test (informational annual)
-  const swimLevel = String(member?.swimLevel || member?.swimTest || '').trim();
-  const swimDt = parseComplianceDate(member?.swimDate);
-  let swimStatus = 'none';
-  if (swimLevel) {
-    if (swimDt) {
-      const swimExp = computeMedFormExpiryDate(swimDt);
-      swimStatus = (swimExp && swimExp < nowDate) ? 'expired' : 'current';
-    } else {
-      swimStatus = 'current';
-    }
-  }
-  const swim = {
-    level: swimLevel,
-    date: String(member?.swimDate || '').trim(),
-    status: swimStatus,
-  };
-
-  // 4b. Booster Plan (informational, non-blocking — CA AB 435)
-  const rawBoosterStatus = String(member?.boosterStatus || member?.profile?.boosterStatus || '').trim();
-  const booster = member?.isAdult
-    ? null
-    : {
-      status: rawBoosterStatus === 'needs_booster' || rawBoosterStatus === 'passes_5step' ? rawBoosterStatus : 'unset',
-      label: rawBoosterStatus === 'needs_booster'
-        ? 'Needs Booster'
-        : (rawBoosterStatus === 'passes_5step' ? 'Passes 5-Step' : ''),
-    };
-
-  // 5. Contact Completeness
-  const phones = extract10DigitPhones(member?.cellPhone, member?.homePhone, member?.workPhone, member?.phone);
-  const emails = [member?.email, member?.email2]
-    .filter(Boolean)
-    .flatMap((v) => String(v).split(/[,;\s]+/))
-    .map((e) => e.trim())
-    .filter((e) => e && e.includes('@'));
-  const missingPhone = phones.length === 0;
-  const missingEmail = emails.length === 0;
-  const contact = {
-    missingPhone,
-    missingEmail,
-    status: (missingPhone || missingEmail) ? 'warning' : 'ok',
-  };
-
-  const warnings = [];
-  if (bsaEval.status === 'expired' || bsaEval.status === 'missing') {
-    warnings.push(
-      bsaEval.expiresBeforeTarget
-        ? `BSA registration expires ${bsaEval.expiresAt} (before event ends)`
-        : (bsaEval.status === 'expired' ? `BSA registration expired ${bsaEval.expiresAt}` : 'BSA registration date missing'),
-    );
-  }
-  if (partA.status === 'expired' || partB.status === 'expired') {
-    const expStr = partA.status === 'expired' ? partA.expiresAt : partB.expiresAt;
-    const beforeEnd = (partA.expiresBeforeTarget || partB.expiresBeforeTarget);
-    warnings.push(beforeEnd ? `Med Forms A/B expire ${expStr} (before event ends)` : `Med Forms A/B expired (${expStr})`);
-  } else if (partA.status === 'missing' || partB.status === 'missing') {
-    warnings.push('Medical Forms Parts A & B missing');
-  }
-  if (partCRequired && (partC.status === 'missing' || partC.status === 'expired')) {
-    warnings.push(partC.status === 'expired'
-      ? `Medical Part C expired (${partC.expiresAt}) for >72h trip`
-      : 'Medical Part C (physician exam) required for >72h trip');
-  }
-  if (training) {
-    if (training.syt.status === 'expired' || training.syt.status === 'missing') {
-      warnings.push(training.syt.expiresBeforeTarget
-        ? `SYT expires ${training.syt.expiresAt} (before event ends)`
-        : (training.syt.status === 'expired' ? `SYT expired ${training.syt.expiresAt}` : 'SYT missing'));
-    }
-    if (training.ab506.status === 'expired' || training.ab506.status === 'missing') {
-      warnings.push(training.ab506.status === 'expired' ? `AB-506 expired ${training.ab506.expiresAt}` : 'AB-506 missing');
-    }
-    if (training.liveScan.status === 'expired' || training.liveScan.status === 'missing') {
-      warnings.push(training.liveScan.status === 'expired' ? `Live Scan expired ${training.liveScan.expiresAt}` : 'Live Scan missing');
-    }
-  }
-
-  const medicalExpiredBeforeEnd = partA.status === 'expired' || partB.status === 'expired' || partA.status === 'missing' || partB.status === 'missing' || (partCRequired && (partC.status === 'expired' || partC.status === 'missing'));
-  const trainingExpiredBeforeEnd = Boolean(training && training.overall !== 'current' && training.overall !== 'expiring_soon' && training.overall !== 'pending');
-  const bsaExpiredBeforeEnd = bsaEval.status === 'expired' || bsaEval.status === 'missing';
-
-  return {
-    bsa: { ...bsaEval, endsRaw: bsaRaw },
-    medical: {
-      partA,
-      partB,
-      partC,
-      partCRequired,
-      annualMedDeadlineDue,
-      annualMedDeadlineLabel,
-      overall: medWorst,
+      doc.members[preferredKey] = entry;
+      doc.updatedAt = nowIso;
+      resultEntry = entry;
+      return doc;
     },
-    training,
-    swim,
-    booster,
-    contact,
-    warnings,
-    medicalExpiredBeforeEnd,
-    trainingExpiredBeforeEnd,
-    bsaExpiredBeforeEnd,
-    hasBlockingIssues: medicalExpiredBeforeEnd || trainingExpiredBeforeEnd || bsaExpiredBeforeEnd,
-  };
+    `users: update profile for ${ref.name || canonicalIdKey}`,
+  );
+  return resultEntry;
 }
 
 async function getAdultTrainingData(forceRefresh = false) {
@@ -4898,33 +3280,40 @@ function rebuildTwhMemberIdMapFromItems() {
   return map;
 }
 
-async function hydrateTwhMemberIdMapFromStorage() {
+async function hydrateTwhMemberIdMapFromStorage({ replace = false } = {}) {
   try {
     const saved = await storage.getCache('twh-member-ids');
     if (!saved || !Array.isArray(saved.items) || saved.items.length === 0) return false;
     const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
     if (!savedAtMs || Date.now() - savedAtMs >= TWH_MEMBER_IDS_TTL_MS) return false;
 
-    cache.twhMemberIdItemsByKey.clear();
-    cache.twhMemberIdRolesLoaded.clear();
+    if (replace) {
+      cache.twhMemberIdItemsByKey.clear();
+      cache.twhMemberIdRolesLoaded.clear();
+    }
+    const storedRoles = new Set(
+      Array.isArray(saved.roles)
+        ? saved.roles.filter((r) => r === 'adult' || r === 'scout')
+        : [],
+    );
     for (const item of saved.items) {
       if (!item || !item.memberId || !item.name) continue;
       const rk = item.isAdult ? 'adult' : 'scout';
-      cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
+      const key = `${rk}:${item.memberId}`;
+      // Merge without clobbering already-loaded in-memory roles
+      if (replace || !cache.twhMemberIdRolesLoaded.has(rk) || !cache.twhMemberIdItemsByKey.has(key)) {
+        cache.twhMemberIdItemsByKey.set(key, item);
+      }
       if (!Array.isArray(saved.roles)) {
-        cache.twhMemberIdRolesLoaded.add(rk);
+        storedRoles.add(rk);
       }
     }
-    if (Array.isArray(saved.roles)) {
-      for (const r of saved.roles) {
-        if (r === 'adult' || r === 'scout') {
-          cache.twhMemberIdRolesLoaded.add(r);
-        }
-      }
+    for (const r of storedRoles) {
+      cache.twhMemberIdRolesLoaded.add(r);
     }
     if (cache.twhMemberIdItemsByKey.size === 0) return false;
     rebuildTwhMemberIdMapFromItems();
-    cache.twhMemberIdMapTimestamp = savedAtMs;
+    cache.twhMemberIdMapTimestamp = Math.max(cache.twhMemberIdMapTimestamp || 0, savedAtMs);
     if (cache.rosterSummary) {
       attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
     }
@@ -5103,6 +3492,7 @@ async function getTwhMemberIdMap(opts = false) {
     ? { forceRefresh: opts, role: 'all' }
     : (opts || {});
 
+  const normalizedRole = (role === 'adult' || role === 'scout') ? role : 'all';
   const hasNeededRoles = (r) => (
     r === 'all'
       ? (cache.twhMemberIdRolesLoaded.has('adult') && cache.twhMemberIdRolesLoaded.has('scout'))
@@ -5114,20 +3504,20 @@ async function getTwhMemberIdMap(opts = false) {
   );
 
   if (!forceRefresh) {
-    if (isFreshInMem() && (hasNeededRoles(role) || cache.twhMemberIdRolesLoaded.size === 0 && role === 'all')) {
-      if (hasNeededRoles(role)) return cache.twhMemberIdMap;
+    if (isFreshInMem() && hasNeededRoles(normalizedRole)) {
+      return cache.twhMemberIdMap;
     }
-    if (cache.twhMemberIdRolesLoaded.size === 0) {
+    if (cache.twhMemberIdRolesLoaded.size < 2) {
       await hydrateTwhMemberIdMapFromStorage();
     }
-    if (isFreshInMem() && hasNeededRoles(role)) {
+    if (isFreshInMem() && hasNeededRoles(normalizedRole)) {
       return cache.twhMemberIdMap;
     }
   }
 
-  const wantRoles = role === 'adult'
+  const wantRoles = normalizedRole === 'adult'
     ? ['adult']
-    : (role === 'scout' ? ['scout'] : ['adult', 'scout']);
+    : (normalizedRole === 'scout' ? ['scout'] : ['adult', 'scout']);
   const rolesToFetch = forceRefresh
     ? wantRoles
     : wantRoles.filter((rk) => !cache.twhMemberIdRolesLoaded.has(rk) || !isFreshInMem());
@@ -5136,51 +3526,63 @@ async function getTwhMemberIdMap(opts = false) {
     return cache.twhMemberIdMap;
   }
 
-  const config = getTroopWebHostConfig();
-  let session = await authenticateTroopWebHost(config);
-
-  const runFetch = async (sess) => Promise.all(
-    rolesToFetch.map((rk) => (
-      rk === 'adult'
-        ? fetchAllFormListMembers(sess.client, sess.loginUrl, sess.rootUrl, { isAdult: true, menuItemId: 45883, formId: 127 })
-        : fetchAllFormListMembers(sess.client, sess.loginUrl, sess.rootUrl, { isAdult: false, menuItemId: 45882, formId: 110 })
-    )),
-  );
-
-  let results;
-  try {
-    results = await runFetch(session);
-  } catch (err) {
-    if (!err?.isSessionExpired) throw err;
-    invalidateTwhSession();
-    session = await authenticateTroopWebHost(config, true);
-    results = await runFetch(session);
+  const dedupeKey = `${normalizedRole}:${forceRefresh ? 'force' : 'fill'}`;
+  if (activeTwhMemberIdPromises.has(dedupeKey)) {
+    return activeTwhMemberIdPromises.get(dedupeKey);
   }
 
-  if (forceRefresh && role === 'all') {
-    cache.twhMemberIdItemsByKey.clear();
-    cache.twhMemberIdRolesLoaded.clear();
-  }
+  const promise = (async () => {
+    const config = getTroopWebHostConfig();
+    let session = await authenticateTroopWebHost(config);
 
-  rolesToFetch.forEach((rk, idx) => {
-    for (const existingKey of Array.from(cache.twhMemberIdItemsByKey.keys())) {
-      if (existingKey.startsWith(`${rk}:`)) {
-        cache.twhMemberIdItemsByKey.delete(existingKey);
+    const runFetch = async (sess) => Promise.all(
+      rolesToFetch.map((rk) => (
+        rk === 'adult'
+          ? fetchAllFormListMembers(sess.client, sess.loginUrl, sess.rootUrl, { isAdult: true, menuItemId: 45883, formId: 127 })
+          : fetchAllFormListMembers(sess.client, sess.loginUrl, sess.rootUrl, { isAdult: false, menuItemId: 45882, formId: 110 })
+      )),
+    );
+
+    let results;
+    try {
+      results = await runFetch(session);
+    } catch (err) {
+      if (!err?.isSessionExpired) throw err;
+      invalidateTwhSession();
+      session = await authenticateTroopWebHost(config, true);
+      results = await runFetch(session);
+    }
+
+    if (forceRefresh && normalizedRole === 'all') {
+      cache.twhMemberIdItemsByKey.clear();
+      cache.twhMemberIdRolesLoaded.clear();
+    }
+
+    rolesToFetch.forEach((rk, idx) => {
+      for (const existingKey of Array.from(cache.twhMemberIdItemsByKey.keys())) {
+        if (existingKey.startsWith(`${rk}:`)) {
+          cache.twhMemberIdItemsByKey.delete(existingKey);
+        }
       }
+      for (const item of results[idx] || []) {
+        cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
+      }
+      cache.twhMemberIdRolesLoaded.add(rk);
+    });
+
+    const map = rebuildTwhMemberIdMapFromItems();
+    cache.twhMemberIdMapTimestamp = Date.now();
+    if (cache.rosterSummary) {
+      attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
     }
-    for (const item of results[idx] || []) {
-      cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
-    }
-    cache.twhMemberIdRolesLoaded.add(rk);
+    persistTwhMemberIdMapToStorage();
+    return map;
+  })().finally(() => {
+    activeTwhMemberIdPromises.delete(dedupeKey);
   });
 
-  const map = rebuildTwhMemberIdMapFromItems();
-  cache.twhMemberIdMapTimestamp = Date.now();
-  if (cache.rosterSummary) {
-    attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
-  }
-  persistTwhMemberIdMapToStorage();
-  return map;
+  activeTwhMemberIdPromises.set(dedupeKey, promise);
+  return promise;
 }
 
 function lookupTwhMemberIdEntry(idMap, memberName, isAdult) {
@@ -5485,24 +3887,6 @@ async function updateMemberProfileInTWH({
   };
 }
 
-function parseEventDate(dateStr) {
-  if (!dateStr) return null;
-  const match = dateStr.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?/i);
-  if (!match) return null;
-  let [, month, day, year, hour, min, ampm] = match;
-  month = parseInt(month, 10) - 1;
-  day = parseInt(day, 10);
-  year = parseInt(year, 10);
-  if (year < 100) year += 2000;
-  hour = hour ? parseInt(hour, 10) : 0;
-  min = min ? parseInt(min, 10) : 0;
-  if (ampm) {
-    if (ampm.toUpperCase() === 'PM' && hour < 12) hour += 12;
-    if (ampm.toUpperCase() === 'AM' && hour === 12) hour = 0;
-  }
-  return new Date(year, month, day, hour, min);
-}
-
 function parseKeywordList(raw, fallback = []) {
   const s = String(raw ?? '').trim();
   if (!s) return fallback;
@@ -5758,1641 +4142,6 @@ async function fetchPlannedFutureParticipation({ eventsList = [], menuItemId } =
   } finally {
     activeParticipationPromise = null;
   }
-}
-
-function firstMatches(token, candidateFirst) {
-  if (!token || !candidateFirst) return false;
-  const t = token.toLowerCase();
-  const c = candidateFirst.toLowerCase();
-  if (t === c) return true;
-  const n1 = NICKNAMES[t] || [];
-  if (n1.includes(c)) return true;
-  const n2 = NICKNAMES[c] || [];
-  if (n2.includes(t)) return true;
-  return false;
-}
-
-
-function levenshteinDistance(s1, s2) {
-  if (s1 === s2) return 0;
-  if (!s1.length) return s2.length;
-  if (!s2.length) return s1.length;
-  const d = [];
-  for (let i = 0; i <= s1.length; i++) d[i] = [i];
-  for (let j = 0; j <= s2.length; j++) d[0][j] = j;
-  for (let i = 1; i <= s1.length; i++) {
-    for (let j = 1; j <= s2.length; j++) {
-      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
-      d[i][j] = Math.min(
-        d[i - 1][j] + 1,
-        d[i - 1][j - 1] + cost,
-        d[i][j - 1] + 1
-      );
-    }
-  }
-  return d[s1.length][s2.length];
-}
-
-function isLastNameMatch(candidateStr, actualLast) {
-  if (!candidateStr || !actualLast) return false;
-  const cNorm = candidateStr.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  const aNorm = actualLast.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!cNorm || !aNorm) return false;
-
-  // Exact match
-  if (cNorm === aNorm) return true;
-
-  // Space-collapsed match (e.g. "dipasqualucci" vs "di pasqualucci")
-  const cNoSpace = cNorm.replace(/\s+/g, '');
-  const aNoSpace = aNorm.replace(/\s+/g, '');
-  if (cNoSpace === aNoSpace) return true;
-
-  // Suffix/main surname word for compound surnames (e.g. "pasqualucci" or "pasqulucci" vs "di pasqualucci")
-  const aWords = aNorm.split(/\s+/);
-  if (aWords.length > 1) {
-    const mainWord = aWords[aWords.length - 1];
-    if (cNorm === mainWord) return true;
-    if (mainWord.length >= 6 && levenshteinDistance(cNorm, mainWord) <= 1) return true;
-  }
-
-  // Levenshtein distance on full / no-space string (minor typos)
-  const minLen = Math.min(cNoSpace.length, aNoSpace.length);
-  const maxLen = Math.max(cNoSpace.length, aNoSpace.length);
-  if (minLen >= 5 && Math.abs(cNoSpace.length - aNoSpace.length) <= 1) {
-    const dist = levenshteinDistance(cNoSpace, aNoSpace);
-    if (dist <= 1) return true;
-    if (maxLen >= 10 && dist <= 2) return true;
-  }
-
-  return false;
-}
-
-/**
- * Normalizes and splits a member name into clean first name, clean surname,
- * single-character initial, and display name.
- * Handles "Last, First [Middle]" and "First [Middle] Last" (including compound surnames like De La Cruz).
- */
-function parseNameComponents(nameStr) {
-  if (!nameStr || typeof nameStr !== 'string') return null;
-  let raw = nameStr.trim();
-  if (!raw || raw.startsWith('⚠️')) return null;
-
-  // Remove leading "Scout " or "Scouts " if present
-  raw = raw.replace(/^scouts?\s*:\s*/i, '').replace(/^scouts?\s+/i, '').trim();
-
-  let first = '';
-  let last = '';
-  let middle = '';
-
-  if (raw.includes(',')) {
-    const [lastPart, ...firstParts] = raw.split(',');
-    last = lastPart.trim();
-    const firstTokens = firstParts.join(' ').trim().split(/\s+/).filter(Boolean);
-    first = firstTokens[0] || '';
-    if (firstTokens.length > 1) {
-      middle = firstTokens.slice(1).join(' ');
-    }
-  } else {
-    const parts = raw.split(/\s+/).filter(Boolean);
-    if (parts.length >= 3 && /^(?:di|de|van|von|la|le|del|dos)$/i.test(parts[parts.length - 2])) {
-      last = parts.slice(parts.length - 2).join(' ');
-      first = parts[0] || '';
-      if (parts.length > 3) {
-        middle = parts.slice(1, parts.length - 2).join(' ');
-      }
-    } else if (parts.length > 1) {
-      last = parts.pop() || '';
-      first = parts[0] || '';
-      if (parts.length > 1) {
-        middle = parts.slice(1).join(' ');
-      }
-    } else {
-      first = parts[0] || '';
-    }
-  }
-
-  // Capitalize first name token
-  const cleanFirst = first ? (first[0].toUpperCase() + first.slice(1).toLowerCase()) : '';
-
-  // Clean surname and compute single-letter surname initial (without period)
-  // Compound surnames like "De La Cruz" take the first letter "D"
-  let cleanLast = last.trim();
-  let surnameInitial = '';
-  if (cleanLast) {
-    const match = cleanLast.match(/[a-zA-Z]/);
-    surnameInitial = match ? match[0].toUpperCase() : cleanLast[0].toUpperCase();
-  }
-
-  const displayName = cleanLast ? `${cleanFirst} ${cleanLast}` : cleanFirst;
-
-  return {
-    raw,
-    cleanFirst,
-    cleanLast,
-    surnameInitial,
-    displayName,
-    middle,
-  };
-}
-
-/**
- * Builds a deterministic dictionary of member names across the troop roster/attendees.
- * Outputs:
- * - compactName: "First L" (no period in initial, compound surnames abbreviated to "D")
- * - If collision exists for `${First} ${L}`, disambiguates to Full Name "First Last"
- * - tokens: comprehensive list of name representations for clean note stripping
- */
-function buildNameDictionary(persons = []) {
-  const records = [];
-  const seenRaw = new Set();
-
-  for (const item of persons) {
-    if (!item) continue;
-    const nameStr = typeof item === 'string' ? item : (item.name || item.Participant || '');
-    if (!nameStr || nameStr.startsWith('⚠️')) continue;
-    const lowerKey = nameStr.toLowerCase().trim();
-    if (seenRaw.has(lowerKey)) continue;
-    seenRaw.add(lowerKey);
-
-    const parsed = parseNameComponents(nameStr);
-    if (!parsed || !parsed.cleanFirst) continue;
-
-    const isAdult = typeof item === 'object' ? Boolean(item.isAdult || item.leadership) : false;
-    records.push({
-      originalName: nameStr.trim(),
-      parsed,
-      isAdult,
-    });
-  }
-
-  // Collision map based on key: `${cleanFirst.toLowerCase()} ${surnameInitial.toLowerCase()}`
-  const initialCollisionMap = new Map();
-  for (const r of records) {
-    if (!r.parsed.surnameInitial) continue;
-    const key = `${r.parsed.cleanFirst.toLowerCase()} ${r.parsed.surnameInitial.toLowerCase()}`;
-    const list = initialCollisionMap.get(key) || [];
-    list.push(r);
-    initialCollisionMap.set(key, list);
-  }
-
-  const dictionary = new Map();
-  const plainObj = {};
-
-  for (const r of records) {
-    const { cleanFirst, cleanLast, surnameInitial, displayName } = r.parsed;
-    const raw = r.originalName;
-    let compactName = cleanFirst;
-
-    if (surnameInitial) {
-      const key = `${cleanFirst.toLowerCase()} ${surnameInitial.toLowerCase()}`;
-      const group = initialCollisionMap.get(key) || [];
-      // Only 2 representations:
-      // Either "First L" (no period) or "First Last" (full name if collision)
-      if (group.length > 1) {
-        compactName = displayName;
-      } else {
-        compactName = `${cleanFirst} ${surnameInitial}`;
-      }
-    }
-
-    // Comprehensive token set for driver comment & note stripping
-    const tokens = [];
-    if (displayName) tokens.push(displayName);
-    if (raw && raw !== displayName) tokens.push(raw);
-    if (cleanFirst && cleanLast) {
-      tokens.push(`${cleanFirst} ${cleanLast}`);
-      tokens.push(`${cleanLast}, ${cleanFirst}`);
-      tokens.push(`${cleanLast} ${cleanFirst}`);
-    }
-    if (compactName && !tokens.includes(compactName)) tokens.push(compactName);
-    if (surnameInitial) tokens.push(`${cleanFirst} ${surnameInitial}.`);
-    if (cleanFirst && cleanFirst.length > 1 && !tokens.includes(cleanFirst)) {
-      tokens.push(cleanFirst);
-    }
-
-    // Common adult nicknames
-    if (cleanFirst.toLowerCase() === 'thomas') {
-      tokens.push('Tom');
-      tokens.push('Tom ' + cleanLast);
-    }
-    if (cleanFirst.toLowerCase() === 'william') {
-      tokens.push('Bill', 'Will', 'Bill ' + cleanLast, 'Will ' + cleanLast);
-    }
-    if (cleanFirst.toLowerCase() === 'robert') {
-      tokens.push('Bob', 'Rob', 'Bob ' + cleanLast, 'Rob ' + cleanLast);
-    }
-    if (cleanFirst.toLowerCase() === 'richard') {
-      tokens.push('Rick', 'Dick', 'Rick ' + cleanLast, 'Dick ' + cleanLast);
-    }
-    if (cleanFirst.toLowerCase() === 'james') {
-      tokens.push('Jim', 'Jim ' + cleanLast);
-    }
-
-    const uniqueTokens = Array.from(new Set(tokens.filter(Boolean))).sort((a, b) => b.length - a.length);
-
-    const entry = {
-      originalName: raw,
-      displayName,
-      compactName,
-      first: cleanFirst,
-      last: cleanLast,
-      initial: surnameInitial,
-      isAdult: r.isAdult,
-      tokens: uniqueTokens,
-    };
-
-    dictionary.set(raw, entry);
-    dictionary.set(raw.toLowerCase(), entry);
-    if (displayName) dictionary.set(displayName.toLowerCase(), entry);
-    if (compactName) dictionary.set(compactName.toLowerCase(), entry);
-
-    plainObj[raw] = entry;
-    plainObj[raw.toLowerCase()] = entry;
-    if (displayName) plainObj[displayName.toLowerCase()] = entry;
-    if (compactName) plainObj[compactName.toLowerCase()] = entry;
-  }
-
-  dictionary.toPlainObject = () => plainObj;
-  return dictionary;
-}
-
-function matchAttendeesInText(text, driverFirst, driverLast, scoutEntries, adultEntries, firstNameFrequency, rosterScoutEntries = [], rosterAdultEntries = [], nameDictionary = null, driverRelatedScouts = []) {
-  if (!text || typeof text !== 'string') {
-    return { matchedScouts: [], matchedAdults: [], ambiguousNotes: [] };
-  }
-
-  const matchedScouts = [];
-  const matchedAdults = [];
-  const matchedAdultObjects = [];
-  const ambiguousNotes = [];
-  const checkedFirstNames = new Set();
-  const checkedFirstInitials = new Set();
-
-  // Helper to determine if a scout candidate has an official relationship connection to the driver
-  function isOfficialConnectedScout(candidate) {
-    if (!candidate || !driverRelatedScouts || driverRelatedScouts.length === 0) return false;
-    const candOriginal = (candidate.originalName || '').toLowerCase();
-    const candDisplay = (candidate.displayName || '').toLowerCase();
-
-    for (const rel of driverRelatedScouts) {
-      if (!rel) continue;
-      if (typeof rel === 'string') {
-        const rLow = rel.toLowerCase();
-        if (rLow === candOriginal || rLow === candDisplay) return true;
-        const vars = getNameVariations(rel);
-        if (vars.some((v) => v.toLowerCase() === candOriginal || v.toLowerCase() === candDisplay)) return true;
-      } else {
-        const relName = (rel.name || rel.originalName || '').toLowerCase();
-        const relDisplay = (rel.displayName || '').toLowerCase();
-        if (relName && (relName === candOriginal || relName === candDisplay)) return true;
-        if (relDisplay && (relDisplay === candOriginal || relDisplay === candDisplay)) return true;
-        const vars = getNameVariations(rel.name || rel.originalName || rel.displayName || '');
-        if (vars.some((v) => v.toLowerCase() === candOriginal || v.toLowerCase() === candDisplay)) return true;
-      }
-    }
-    return false;
-  }
-
-  function isDriverFamilyScout(candidate) {
-    if (!candidate) return false;
-    // 1. Authoritative relationship cross-reference (works across different last names)
-    if (isOfficialConnectedScout(candidate)) return true;
-    // 2. Shared surname fallback (when official relationship data is absent)
-    if (driverLast && candidate.last && candidate.last.toLowerCase() === driverLast.toLowerCase()) {
-      return true;
-    }
-    return false;
-  }
-
-  function escapeRegExp(s) {
-    return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function findTokenPosition(tok, occurrenceIndex = 0) {
-    if (!tok) return 999;
-    const r = new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'gi');
-    let m;
-    let count = 0;
-    while ((m = r.exec(text)) !== null) {
-      if (count === occurrenceIndex) return m.index;
-      count++;
-    }
-    return 999;
-  }
-
-  function countTokenOccurrences(str, token) {
-    if (!str || !token) return 0;
-    const escaped = escapeRegExp(token);
-    const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-    const matches = str.match(regex);
-    return matches ? matches.length : 0;
-  }
-
-  const consumedCounts = new Map();
-
-  function getConsumedCount(tok) {
-    return consumedCounts.get(tok.toLowerCase()) || 0;
-  }
-
-  function recordConsumedToken(tok) {
-    if (!tok) return;
-    const t = tok.toLowerCase();
-    consumedCounts.set(t, (consumedCounts.get(t) || 0) + 1);
-  }
-
-  function isTokenAvailable(tok) {
-    if (!tok) return false;
-    const t = tok.toLowerCase();
-    return countTokenOccurrences(text, t) > getConsumedCount(t);
-  }
-
-  function findAdjacentFullName(firstTok, lastTarget) {
-    if (!firstTok || !lastTarget || !isTokenAvailable(firstTok)) return null;
-    const r = new RegExp(`\\b${escapeRegExp(firstTok)}\\b`, 'gi');
-    let m;
-    while ((m = r.exec(text)) !== null) {
-      // 1. Check after firstTok: e.g. "Jordan De La Vega"
-      const afterSlice = text.slice(m.index + m[0].length);
-      const afterWordsMatch = afterSlice.match(/^\s+([a-zA-Z'-]+(?:\s+[a-zA-Z'-]+){0,2})/);
-      if (afterWordsMatch) {
-        const words = afterWordsMatch[1].split(/\s+/);
-        for (let numWords = words.length; numWords >= 1; numWords--) {
-          const candidate = words.slice(0, numWords).join(' ');
-          if (isLastNameMatch(candidate, lastTarget)) {
-            return {
-              textIndex: m.index,
-              matchedFirst: m[0],
-              matchedLast: candidate,
-              fullMatchText: `${m[0]} ${candidate}`,
-            };
-          }
-        }
-      }
-
-      // 2. Check before firstTok: e.g. "De La Vega, Jordan" or "De La Vega Jordan"
-      const beforeSlice = text.slice(0, m.index);
-      const beforeWordsMatch = beforeSlice.match(/([a-zA-Z'-]+(?:\s+[a-zA-Z'-]+){0,2})[,\s]*$/);
-      if (beforeWordsMatch) {
-        const words = beforeWordsMatch[1].split(/\s+/);
-        for (let numWords = 1; numWords <= words.length; numWords++) {
-          const candidate = words.slice(-numWords).join(' ');
-          if (isLastNameMatch(candidate, lastTarget)) {
-            return {
-              textIndex: m.index - candidate.length,
-              matchedFirst: m[0],
-              matchedLast: candidate,
-              fullMatchText: `${candidate} ${m[0]}`,
-            };
-          }
-        }
-      }
-    }
-    return null;
-  }
-
-  // Consume self-referential driver tokens present in text so driver isn't matched as passenger
-  const selfTokens = ['myself', 'me', 'i', 'self', 'driver'];
-  selfTokens.forEach((tok) => {
-    if (tok && isTokenAvailable(tok)) {
-      recordConsumedToken(tok);
-    }
-  });
-
-  // If driver wrote their own full name (e.g. "Jordan Parker"), consume those tokens
-  if (driverLast && isTokenAvailable(driverLast) && isTokenAvailable(driverFirst)) {
-    const adj = findAdjacentFullName(driverFirst, driverLast);
-    if (adj) {
-      recordConsumedToken(driverFirst);
-      recordConsumedToken(driverLast);
-    }
-  }
-
-  const matchedScoutOriginals = new Set();
-  const matchedAdultNames = new Set();
-
-  // -------------------------------------------------------------
-  // PASS 1A: Exact Primary Full Name Matches (First + Last)
-  // -------------------------------------------------------------
-  for (const sc of scoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (!sc.last || !sc.first) continue;
-
-    let adjacentMatch = null;
-    if (isTokenAvailable(sc.last) && isTokenAvailable(sc.first)) {
-      recordConsumedToken(sc.last);
-      recordConsumedToken(sc.first);
-      checkedFirstNames.add(sc.first);
-      matchedScoutOriginals.add(sc.originalName);
-
-      let idx = findTokenPosition(`${sc.first} ${sc.last}`);
-      if (idx === 999) idx = findTokenPosition(`${sc.last} ${sc.first}`);
-      if (idx === 999) idx = findTokenPosition(sc.first);
-
-      matchedScouts.push({
-        name: sc.displayName,
-        originalName: sc.originalName,
-        status: 'confirmed',
-        note: 'Full name matched',
-        textIndex: idx,
-      });
-    } else if ((adjacentMatch = findAdjacentFullName(sc.first, sc.last)) !== null) {
-      recordConsumedToken(sc.first);
-      adjacentMatch.matchedLast.toLowerCase().split(/\s+/).forEach((w) => recordConsumedToken(w));
-      recordConsumedToken(sc.last);
-      checkedFirstNames.add(sc.first);
-      matchedScoutOriginals.add(sc.originalName);
-
-      matchedScouts.push({
-        name: sc.displayName,
-        originalName: sc.originalName,
-        status: 'confirmed',
-        note: 'Full name matched',
-        textIndex: adjacentMatch.textIndex,
-      });
-    }
-  }
-
-  // Exact Primary Full Name matches for adults
-  for (const ad of adultEntries) {
-    if (ad.first === driverFirst && ad.last === driverLast) continue;
-    if (matchedScoutOriginals.has(ad.originalName) || matchedScouts.some((m) => m.name === ad.displayName)) continue;
-    if (!ad.last || !ad.first) continue;
-
-    let adjacentMatch = null;
-    if (isTokenAvailable(ad.last) && isTokenAvailable(ad.first)) {
-      recordConsumedToken(ad.last);
-      recordConsumedToken(ad.first);
-      matchedAdultNames.add(ad.displayName);
-      matchedAdults.push(ad.displayName);
-
-      let idx = findTokenPosition(`${ad.first} ${ad.last}`);
-      if (idx === 999) idx = findTokenPosition(`${ad.last} ${ad.first}`);
-      if (idx === 999) idx = findTokenPosition(ad.first);
-
-      matchedAdultObjects.push({
-        name: ad.displayName,
-        textIndex: idx,
-      });
-    } else if ((adjacentMatch = findAdjacentFullName(ad.first, ad.last)) !== null) {
-      recordConsumedToken(ad.first);
-      adjacentMatch.matchedLast.toLowerCase().split(/\s+/).forEach((w) => recordConsumedToken(w));
-      recordConsumedToken(ad.last);
-      matchedAdultNames.add(ad.displayName);
-      matchedAdults.push(ad.displayName);
-
-      matchedAdultObjects.push({
-        name: ad.displayName,
-        textIndex: adjacentMatch.textIndex,
-      });
-    }
-  }
-
-  // -------------------------------------------------------------
-  // PASS 1B: Nickname Full Name Matches (Nickname + Last)
-  // -------------------------------------------------------------
-  for (const sc of scoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (matchedScoutOriginals.has(sc.originalName)) continue;
-    if (!sc.last) continue;
-
-    const nickTokens = (NICKNAMES[sc.first] || []);
-    let matchedNick = null;
-    let adjacentMatch = null;
-
-    if (isTokenAvailable(sc.last)) {
-      matchedNick = nickTokens.find((n) => n && isTokenAvailable(n));
-    }
-    if (!matchedNick) {
-      for (const n of nickTokens) {
-        if (n && isTokenAvailable(n)) {
-          const adj = findAdjacentFullName(n, sc.last);
-          if (adj) {
-            matchedNick = n;
-            adjacentMatch = adj;
-            break;
-          }
-        }
-      }
-    }
-
-    if (matchedNick) {
-      recordConsumedToken(sc.last);
-      recordConsumedToken(matchedNick);
-      if (adjacentMatch) {
-        adjacentMatch.matchedLast.toLowerCase().split(/\s+/).forEach((w) => recordConsumedToken(w));
-      }
-      checkedFirstNames.add(sc.first);
-      matchedScoutOriginals.add(sc.originalName);
-
-      let idx = adjacentMatch ? adjacentMatch.textIndex : findTokenPosition(`${matchedNick} ${sc.last}`);
-      if (idx === 999) idx = findTokenPosition(matchedNick);
-
-      matchedScouts.push({
-        name: sc.displayName,
-        originalName: sc.originalName,
-        status: 'confirmed',
-        note: 'Full name matched (nickname)',
-        textIndex: idx,
-      });
-    }
-  }
-
-  for (const ad of adultEntries) {
-    if (ad.first === driverFirst && ad.last === driverLast) continue;
-    if (matchedAdultNames.has(ad.displayName) || matchedScoutOriginals.has(ad.originalName) || matchedScouts.some((m) => m.name === ad.displayName)) continue;
-    if (!ad.last) continue;
-
-    const nickTokens = (NICKNAMES[ad.first] || []);
-    let matchedNick = null;
-    let adjacentMatch = null;
-
-    if (isTokenAvailable(ad.last)) {
-      matchedNick = nickTokens.find((n) => n && isTokenAvailable(n));
-    }
-    if (!matchedNick) {
-      for (const n of nickTokens) {
-        if (n && isTokenAvailable(n)) {
-          const adj = findAdjacentFullName(n, ad.last);
-          if (adj) {
-            matchedNick = n;
-            adjacentMatch = adj;
-            break;
-          }
-        }
-      }
-    }
-
-    if (matchedNick) {
-      recordConsumedToken(ad.last);
-      recordConsumedToken(matchedNick);
-      if (adjacentMatch) {
-        adjacentMatch.matchedLast.toLowerCase().split(/\s+/).forEach((w) => recordConsumedToken(w));
-      }
-      matchedAdultNames.add(ad.displayName);
-      matchedAdults.push(ad.displayName);
-
-      let idx = adjacentMatch ? adjacentMatch.textIndex : findTokenPosition(`${matchedNick} ${ad.last}`);
-      if (idx === 999) idx = findTokenPosition(matchedNick);
-
-      matchedAdultObjects.push({
-        name: ad.displayName,
-        textIndex: idx,
-      });
-    }
-  }
-
-  // After full-name passes, consume remaining driver first-name token so driver isn't matched as bare first-name passenger
-  const driverFirstTokens = [driverFirst, ...(NICKNAMES[driverFirst] || [])];
-  driverFirstTokens.forEach((tok) => {
-    if (tok && isTokenAvailable(tok)) {
-      recordConsumedToken(tok);
-    }
-  });
-
-  // -------------------------------------------------------------
-  // PASS 2: Primary First Name + Last Initial (e.g. "Iris K." or "Iris K")
-  // -------------------------------------------------------------
-  for (const sc of scoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (matchedScoutOriginals.has(sc.originalName)) continue;
-
-    const initialPattern = sc.last ? sc.last[0] : '';
-    const initialKey = initialPattern ? `${sc.first}_${initialPattern}` : '';
-    if (!initialKey || checkedFirstInitials.has(initialKey)) continue;
-
-    if (!isTokenAvailable(sc.first)) continue;
-    const regex = new RegExp(`\\b${escapeRegExp(sc.first)}\\s+${initialPattern}\\.?\\b`, 'i');
-    if (!regex.test(text)) continue;
-
-    checkedFirstInitials.add(initialKey);
-    checkedFirstNames.add(sc.first);
-    recordConsumedToken(sc.first);
-
-    const allWithFirst = firstNameFrequency.get(sc.first) || [];
-    const matchingInitials = allWithFirst.filter((c) => c.last && c.last[0] === initialPattern);
-    const idx = findTokenPosition(sc.first);
-
-    if (matchingInitials.length === 1) {
-      const singleScout = matchingInitials[0];
-      if (!matchedScouts.some((m) => m.name === singleScout.displayName)) {
-        matchedScoutOriginals.add(singleScout.originalName);
-        matchedScouts.push({
-          name: singleScout.displayName,
-          originalName: singleScout.originalName,
-          status: 'confirmed',
-          note: 'First name and last initial matched',
-          textIndex: idx,
-        });
-      }
-    } else if (matchingInitials.length > 1) {
-      const candidateNames = matchingInitials.map((c) => c.displayName);
-      const displayTok = sc.first.charAt(0).toUpperCase() + sc.first.slice(1);
-      const tokenLabel = `${displayTok} ${initialPattern.toUpperCase()}.`;
-      const warningMsg = `Ambiguous "${tokenLabel}": matches ${candidateNames.length} attending scouts (${candidateNames.join(', ')}). Driver clarification needed.`;
-      ambiguousNotes.push({
-        token: tokenLabel,
-        candidates: candidateNames,
-        candidateScouts: matchingInitials,
-        note: warningMsg,
-        textIndex: idx,
-      });
-    }
-  }
-
-  // -------------------------------------------------------------
-  // PASS 3A: Exact Primary First Name Matches
-  // Prioritize the actual primary name used for the scout in TWH.
-  // If a commented name exactly matches exactly one scout's primary name,
-  // it MUST always be derived as that scout.
-  // -------------------------------------------------------------
-  for (const sc of scoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (matchedScoutOriginals.has(sc.originalName)) continue;
-    if (sc.first.length <= 2 || checkedFirstNames.has(sc.first)) continue;
-
-    if (isTokenAvailable(sc.first)) {
-      checkedFirstNames.add(sc.first);
-      recordConsumedToken(sc.first);
-      const candidates = firstNameFrequency.get(sc.first) || [];
-      const idx = findTokenPosition(sc.first);
-
-      if (candidates.length === 1) {
-        const singleScout = candidates[0];
-        if (!matchedScouts.some((m) => m.name === singleScout.displayName)) {
-          matchedScoutOriginals.add(singleScout.originalName);
-          matchedScouts.push({
-            name: singleScout.displayName,
-            originalName: singleScout.originalName,
-            status: 'unique_first',
-            note: 'Unique first name',
-            textIndex: idx,
-          });
-        }
-      } else {
-        // Collision: multiple candidates share exact primary first name
-        const officialMatches = candidates.filter((c) => isOfficialConnectedScout(c));
-        let familyCandidate = null;
-        if (officialMatches.length === 1) {
-          familyCandidate = officialMatches[0];
-        } else if (officialMatches.length === 0) {
-          const surnameMatches = candidates.filter((c) => driverLast && c.last && c.last.toLowerCase() === driverLast.toLowerCase());
-          if (surnameMatches.length === 1) {
-            familyCandidate = surnameMatches[0];
-          }
-        }
-
-        if (familyCandidate) {
-          if (!matchedScouts.some((m) => m.name === familyCandidate.displayName)) {
-            matchedScoutOriginals.add(familyCandidate.originalName);
-            matchedScouts.push({
-              name: familyCandidate.displayName,
-              originalName: familyCandidate.originalName,
-              status: 'family_match',
-              note: `Family match with driver`,
-              textIndex: idx,
-            });
-          }
-        } else {
-          // Ambiguous collision
-          const candidateNames = candidates.map((c) => c.displayName);
-          const displayTok = sc.first.charAt(0).toUpperCase() + sc.first.slice(1);
-          const warningMsg = `Ambiguous "${displayTok}": matches ${candidateNames.length} attending scouts (${candidateNames.join(', ')}). Driver clarification needed.`;
-          ambiguousNotes.push({
-            token: sc.first,
-            candidates: candidateNames,
-            candidateScouts: candidates,
-            note: warningMsg,
-            textIndex: idx,
-          });
-        }
-      }
-    }
-  }
-
-  // -------------------------------------------------------------
-  // PASS 3B: Nickname Matches for Scouts (Fallback only when NO exact primary match exists)
-  // -------------------------------------------------------------
-  for (const sc of scoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (matchedScoutOriginals.has(sc.originalName)) continue;
-    if (checkedFirstNames.has(sc.first)) continue;
-
-    const nickTokens = (NICKNAMES[sc.first] || []);
-    const matchedNick = nickTokens.find((tok) => tok && isTokenAvailable(tok));
-
-    if (matchedNick) {
-      checkedFirstNames.add(sc.first);
-      recordConsumedToken(matchedNick);
-
-      const allCandidates = scoutEntries.filter((c) =>
-        !(c.first === driverFirst && c.last === driverLast) &&
-        (c.first === matchedNick || (NICKNAMES[c.first] || []).includes(matchedNick))
-      );
-
-      const hasAlreadyMatched = allCandidates.some((c) => matchedScoutOriginals.has(c.originalName));
-      const idx = findTokenPosition(matchedNick);
-
-      if (allCandidates.length === 1 && !hasAlreadyMatched) {
-        const singleScout = allCandidates[0];
-        if (!matchedScouts.some((m) => m.name === singleScout.displayName)) {
-          matchedScoutOriginals.add(singleScout.originalName);
-          matchedScouts.push({
-            name: singleScout.displayName,
-            originalName: singleScout.originalName,
-            status: 'unique_first',
-            note: 'Unique nickname match',
-            textIndex: idx,
-          });
-        }
-      } else if (allCandidates.length > 1 && !hasAlreadyMatched) {
-        const officialMatches = allCandidates.filter((c) => isOfficialConnectedScout(c));
-        let familyCandidate = null;
-        if (officialMatches.length === 1) {
-          familyCandidate = officialMatches[0];
-        } else if (officialMatches.length === 0) {
-          const surnameMatches = allCandidates.filter((c) => driverLast && c.last && c.last.toLowerCase() === driverLast.toLowerCase());
-          if (surnameMatches.length === 1) {
-            familyCandidate = surnameMatches[0];
-          }
-        }
-
-        if (familyCandidate) {
-          if (!matchedScouts.some((m) => m.name === familyCandidate.displayName)) {
-            matchedScoutOriginals.add(familyCandidate.originalName);
-            matchedScouts.push({
-              name: familyCandidate.displayName,
-              originalName: familyCandidate.originalName,
-              status: 'family_match',
-              note: `Family match with driver (nickname)`,
-              textIndex: idx,
-            });
-          }
-        } else {
-          const candidateNames = allCandidates.map((c) => c.displayName);
-          const displayTok = matchedNick.charAt(0).toUpperCase() + matchedNick.slice(1);
-          const warningMsg = `Ambiguous "${displayTok}": matches ${candidateNames.length} attending scouts (${candidateNames.join(', ')}). Driver clarification needed.`;
-          ambiguousNotes.push({
-            token: displayTok,
-            candidates: candidateNames,
-            candidateScouts: allCandidates,
-            note: warningMsg,
-            textIndex: idx,
-          });
-        }
-      } else {
-        // Token matches a scout who is already claimed—flag as ambiguous repeated mention
-        const candidateNames = allCandidates.map((c) => c.displayName);
-        const displayTok = matchedNick.charAt(0).toUpperCase() + matchedNick.slice(1);
-        const warningMsg = `Ambiguous "${displayTok}": matches ${candidateNames.length} attending scouts (${candidateNames.join(', ')}). Driver clarification needed.`;
-        ambiguousNotes.push({
-          token: displayTok,
-          candidates: candidateNames,
-          candidateScouts: allCandidates,
-          note: warningMsg,
-          textIndex: idx,
-        });
-      }
-    }
-  }
-
-  // -------------------------------------------------------------
-  // PASS 4: Attending Adults by Primary Name or Nickname
-  // -------------------------------------------------------------
-  for (const ad of adultEntries) {
-    if (ad.first === driverFirst && ad.last === driverLast) continue;
-    if (matchedAdultNames.has(ad.displayName) || matchedScoutOriginals.has(ad.originalName) || matchedScouts.some((m) => m.name === ad.displayName)) continue;
-
-    const adFirst = ad.first;
-    const adLast = ad.last;
-    const isFamily = adLast && adLast === driverLast;
-
-    const possibleNames = [adFirst, ...(NICKNAMES[adFirst] || [])];
-    for (const pName of possibleNames) {
-      if (pName.length < 2) continue;
-      if (!isTokenAvailable(pName)) continue;
-
-      const adultCandidates = adultEntries.filter(
-        (other) => !matchedAdultNames.has(other.displayName) &&
-                   (other.first === adFirst || (NICKNAMES[other.first] || []).includes(pName) || firstMatches(pName, other.first)) &&
-                   !(other.first === driverFirst && other.last === driverLast)
-      );
-
-      if (adultCandidates.length === 1 || isFamily) {
-        matchedAdultNames.add(ad.displayName);
-        matchedAdults.push(ad.displayName);
-        matchedAdultObjects.push({
-          name: ad.displayName,
-          textIndex: findTokenPosition(pName),
-        });
-        recordConsumedToken(pName);
-        break;
-      }
-    }
-  }
-
-  // -------------------------------------------------------------
-  // PASS 5A: Repeated First Names (e.g. "Madison W.. Madison")
-  // -------------------------------------------------------------
-  for (const sc of scoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (sc.first.length <= 2) continue;
-
-    while (isTokenAvailable(sc.first)) {
-      const occIndex = getConsumedCount(sc.first);
-      recordConsumedToken(sc.first);
-      const candidates = scoutEntries.filter((c) =>
-        c.first === sc.first ||
-        (NICKNAMES[c.first] || []).includes(sc.first) ||
-        (NICKNAMES[sc.first] || []).includes(c.first)
-      );
-      const candidateNames = candidates.map((c) => c.displayName);
-      const displayTok = sc.first.charAt(0).toUpperCase() + sc.first.slice(1);
-      const idx = findTokenPosition(sc.first, occIndex);
-      ambiguousNotes.push({
-        token: displayTok,
-        candidates: candidateNames,
-        candidateScouts: candidates,
-        note: `Ambiguous "${displayTok}" (repeated mention): matches ${candidateNames.length} attending scout${candidateNames.length > 1 ? 's' : ''} (${candidateNames.join(', ')}). Driver clarification needed.`,
-        textIndex: idx,
-      });
-    }
-  }
-
-  // -------------------------------------------------------------
-  // PASS 5B: Unknown First Name + Attending Scout Surname (e.g. "Ren Carter")
-  // -------------------------------------------------------------
-  for (const sc of scoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (matchedScoutOriginals.has(sc.originalName)) continue;
-    if (!sc.last || sc.last.length <= 2) continue;
-
-    if (isTokenAvailable(sc.last)) {
-      const rIdx = findTokenPosition(sc.last);
-      if (rIdx !== 999) {
-        const beforeSlice = text.slice(0, rIdx).trim();
-        const precedingMatch = beforeSlice.match(/([a-zA-Z'-]+)[,\s]*$/);
-        const precedingWord = precedingMatch ? precedingMatch[1] : '';
-        const stopwords = new Set([
-          'and', 'or', 'to', 'from', 'for', 'with', 'taking', 'takes', 'take',
-          'driving', 'drives', 'drive', 'myself', 'me', 'i', 'self', 'driver', 'car', 'both', 'only'
-        ]);
-
-        let candidateToken = sc.last.charAt(0).toUpperCase() + sc.last.slice(1);
-        let tokenIdx = rIdx;
-        if (precedingWord && !stopwords.has(precedingWord.toLowerCase()) && isTokenAvailable(precedingWord)) {
-          candidateToken = `${precedingWord} ${candidateToken}`;
-          tokenIdx = rIdx - precedingWord.length;
-          recordConsumedToken(precedingWord);
-        }
-        recordConsumedToken(sc.last);
-
-        const sameLastScouts = scoutEntries.filter((c) => c.last === sc.last);
-        const candidateNames = sameLastScouts.map((c) => c.displayName);
-        ambiguousNotes.push({
-          token: candidateToken,
-          candidates: candidateNames,
-          candidateScouts: sameLastScouts,
-          note: `Ambiguous "${candidateToken}": surname matches ${candidateNames.length} attending scout${candidateNames.length > 1 ? 's' : ''} (${candidateNames.join(', ')}). Driver clarification needed.`,
-          textIndex: tokenIdx,
-        });
-      }
-    }
-  }
-
-  // -------------------------------------------------------------
-  // PASS 6: Non-Attending Troop Roster Members (Fallback for drivers claiming roster members not registered on event)
-  // E.g. Jordan Baker claiming "Chris & Alina" or Dan Miller claiming "Lucy and Madeline" (Maddy Miller)
-  // -------------------------------------------------------------
-  for (const sc of rosterScoutEntries) {
-    if (sc.first === driverFirst && sc.last === driverLast) continue;
-    if (matchedScoutOriginals.has(sc.originalName)) continue;
-
-    const isFamily = isDriverFamilyScout(sc);
-    let matched = false;
-    let idx = 999;
-
-    const firstTokens = [sc.first, ...(NICKNAMES[sc.first] || [])];
-    const availableFirst = firstTokens.find((tok) => tok && isTokenAvailable(tok));
-
-    if (isTokenAvailable(sc.last) && availableFirst) {
-      matched = true;
-      recordConsumedToken(sc.last);
-      recordConsumedToken(availableFirst);
-      idx = findTokenPosition(`${availableFirst} ${sc.last}`);
-      if (idx === 999) idx = findTokenPosition(availableFirst);
-    } else if (isFamily && availableFirst) {
-      matched = true;
-      recordConsumedToken(availableFirst);
-      idx = findTokenPosition(availableFirst);
-    }
-
-    if (matched) {
-      matchedScoutOriginals.add(sc.originalName);
-      matchedScouts.push({
-        name: sc.displayName,
-        originalName: sc.originalName,
-        status: 'confirmed',
-        notAttending: true,
-        note: 'Troop member (not registered on event)',
-        textIndex: idx,
-      });
-    }
-  }
-
-  for (const ad of rosterAdultEntries) {
-    if (ad.first === driverFirst && ad.last === driverLast) continue;
-    if (matchedAdultNames.has(ad.displayName) || matchedScoutOriginals.has(ad.originalName)) continue;
-
-    const isFamily = ad.last && ad.last === driverLast;
-    let matched = false;
-    let idx = 999;
-
-    const firstTokens = [ad.first, ...(NICKNAMES[ad.first] || [])];
-    const availableFirst = firstTokens.find((tok) => tok && isTokenAvailable(tok));
-
-    if (isTokenAvailable(ad.last) && availableFirst) {
-      matched = true;
-      recordConsumedToken(ad.last);
-      recordConsumedToken(availableFirst);
-      idx = findTokenPosition(`${availableFirst} ${ad.last}`);
-      if (idx === 999) idx = findTokenPosition(availableFirst);
-    } else if (isFamily && availableFirst) {
-      matched = true;
-      recordConsumedToken(availableFirst);
-      idx = findTokenPosition(availableFirst);
-    }
-
-    if (matched) {
-      matchedAdultNames.add(ad.displayName);
-      matchedAdults.push(ad.displayName);
-      matchedAdultObjects.push({
-        name: ad.displayName,
-        notAttending: true,
-        textIndex: idx,
-      });
-    }
-  }
-
-  // Sort matched attendees by textIndex to strictly preserve the original comment order
-  matchedScouts.sort((a, b) => (a.textIndex ?? 999) - (b.textIndex ?? 999));
-  matchedAdults.sort((a, b) => {
-    const aObj = matchedAdultObjects.find((o) => o.name === a);
-    const bObj = matchedAdultObjects.find((o) => o.name === b);
-    return ((aObj && aObj.textIndex) ?? 999) - ((bObj && bObj.textIndex) ?? 999);
-  });
-  ambiguousNotes.sort((a, b) => (a.textIndex ?? 999) - (b.textIndex ?? 999));
-
-  // Unified list of all claimed riders in comment order
-  const matchedRiders = [
-    ...matchedScouts.map((s) => {
-      const entry = nameDictionary ? (nameDictionary.get(s.originalName) || nameDictionary.get(s.name) || nameDictionary.get((s.name || '').toLowerCase())) : null;
-      return {
-        name: s.name,
-        originalName: s.originalName,
-        type: 'scout',
-        status: s.status,
-        notAttending: Boolean(s.notAttending),
-        textIndex: s.textIndex ?? 999,
-        compactName: entry ? entry.compactName : (s.displayName || s.name),
-        displayName: entry ? entry.displayName : (s.displayName || s.name),
-        tokens: entry ? entry.tokens : [s.name],
-      };
-    }),
-    ...matchedAdultObjects.map((a) => {
-      const entry = nameDictionary ? (nameDictionary.get(a.name) || nameDictionary.get((a.name || '').toLowerCase())) : null;
-      return {
-        name: a.name,
-        type: 'adult',
-        notAttending: Boolean(a.notAttending),
-        textIndex: a.textIndex ?? 999,
-        compactName: entry ? entry.compactName : a.name,
-        displayName: entry ? entry.displayName : a.name,
-        tokens: entry ? entry.tokens : [a.name],
-      };
-    }),
-    ...ambiguousNotes.map((an) => ({
-      name: `⚠️ Ambiguous: "${an.token}"`,
-      type: 'ambiguous',
-      token: an.token,
-      candidates: an.candidates,
-      note: an.note,
-      textIndex: an.textIndex ?? 999,
-      compactName: an.token,
-      displayName: an.token,
-      tokens: [an.token],
-    })),
-  ].sort((a, b) => a.textIndex - b.textIndex);
-
-  return { matchedScouts, matchedAdults, ambiguousNotes, matchedRiders };
-}
-
-function toTwhDrivingDirection(val) {
-  const s = String(val || '').trim();
-  if (!s || /^not\s*driving$/i.test(s)) return '';
-  if (/^to(\s*only)?$/i.test(s)) return 'To';
-  if (/^from(\s*only)?$/i.test(s)) return 'From';
-  if (/^(both|to\s*(and|&|\/)\s*from)$/i.test(s)) return 'Both';
-  return s;
-}
-
-function getDrivingLegFlags(val) {
-  const s = String(val || '').trim();
-  if (/^not\s*driving$/i.test(s)) return { drivesTo: false, drivesFrom: false };
-  if (/^to(\s*only)?$/i.test(s)) return { drivesTo: true, drivesFrom: false };
-  if (/^from(\s*only)?$/i.test(s)) return { drivesTo: false, drivesFrom: true };
-  return { drivesTo: true, drivesFrom: true };
-}
-
-function parseDriverComments(drivers, scouts, adults, rosterMembers = [], existingNameDictionary = null) {
-  const nameDictionary = existingNameDictionary || buildNameDictionary([
-    ...(rosterMembers || []),
-    ...(scouts || []),
-    ...(adults || []),
-    ...(drivers || []),
-  ]);
-  const scoutEntries = scouts.map((s) => {
-    const parts = s.name.split(',').map((p) => p.trim());
-    const first = parts.length > 1 ? parts[1].split(' ')[0] : parts[0].split(' ')[0];
-    const last = parts.length > 1 ? parts[0] : '';
-    const full = parts.length > 1 ? `${parts[1]} ${parts[0]}` : s.name;
-    return {
-      originalName: s.name,
-      displayName: full,
-      first: first.toLowerCase(),
-      last: last.toLowerCase(),
-    };
-  });
-
-  // Track first-name frequency to detect collisions
-  const firstNameFrequency = new Map();
-  scoutEntries.forEach((sc) => {
-    const list = firstNameFrequency.get(sc.first) || [];
-    list.push(sc);
-    firstNameFrequency.set(sc.first, list);
-  });
-
-  const adultEntries = adults.map((a) => {
-    const parts = a.name.split(',').map((p) => p.trim());
-    const first = parts.length > 1 ? parts[1].split(' ')[0] : parts[0].split(' ')[0];
-    const last = parts.length > 1 ? parts[0] : '';
-    const full = parts.length > 1 ? `${parts[1]} ${parts[0]}` : a.name;
-    return {
-      originalName: a.name,
-      displayName: full,
-      first: first.toLowerCase(),
-      last: last.toLowerCase(),
-    };
-  });
-
-  const rosterScoutEntries = [];
-  const rosterAdultEntries = [];
-  (rosterMembers || []).forEach((m) => {
-    const mName = m.name || '';
-    const parts = mName.split(',').map((p) => p.trim());
-    const first = parts.length > 1 ? parts[1].split(' ')[0] : parts[0].split(' ')[0];
-    const last = parts.length > 1 ? parts[0] : '';
-    const full = parts.length > 1 ? `${parts[1]} ${parts[0]}` : mName;
-    const entry = {
-      originalName: mName,
-      displayName: full,
-      first: first.toLowerCase(),
-      last: last.toLowerCase(),
-      patrol: m.patrol || '',
-    };
-    if (m.isAdult) {
-      rosterAdultEntries.push(entry);
-    } else {
-      rosterScoutEntries.push(entry);
-    }
-  });
-
-  const scoutRideMap = new Map();
-  const scoutAmbiguousMentions = new Map();
-  const claimedAdultsSet = new Set();
-  const allClarifications = [];
-  const scoutDriversTo = new Map();   // originalName -> array of driver names
-  const scoutDriversFrom = new Map(); // originalName -> array of driver names
-
-  const enrichedDrivers = drivers.map((d) => {
-    const comment = (d.comment || '').trim();
-    // TWH seats represent total seatbelts; available passenger seats is 1 less (excluding driver)
-    const passengerCapacity = d.seats > 0 ? Math.max(0, d.seats - 1) : 0;
-
-    if (!comment) {
-      const isAttending = d.attending === 'Y';
-      const { drivesTo, drivesFrom } = getDrivingLegFlags(d.drivingToFrom);
-      const toSeats = drivesTo ? passengerCapacity : 0;
-      const fromSeats = drivesFrom ? passengerCapacity : 0;
-      return {
-        ...d,
-        claimedScouts: [],
-        claimedAdults: [],
-        claimedScoutsTo: [],
-        claimedScoutsFrom: [],
-        claimedAdultsTo: [],
-        claimedAdultsFrom: [],
-        toSeats,
-        fromSeats,
-        openSeatsTo: isAttending ? toSeats : 0,
-        openSeatsFrom: isAttending ? fromSeats : 0,
-        ambiguousNotes: [],
-        openSeats: isAttending ? passengerCapacity : 0,
-        explicitOpenNote: '',
-        cleanNote: '',
-      };
-    }
-
-    const dParts = d.name.split(',').map((p) => p.trim());
-    const driverFirst = (dParts.length > 1 ? dParts[1].split(' ')[0] : dParts[0].split(' ')[0]).toLowerCase();
-    const driverLast = (dParts.length > 1 ? dParts[0] : '').toLowerCase();
-    let driverRelatedScouts = d.relatedScouts || [];
-    if (driverRelatedScouts.length === 0 && rosterMembers && rosterMembers.length > 0) {
-      const dVars = getNameVariations(d.name).map((v) => v.toLowerCase());
-      for (const rm of rosterMembers) {
-        if (!rm.isAdult && rm.parentNames) {
-          const pNames = rm.parentNames.toLowerCase();
-          if (dVars.some((v) => pNames.includes(v))) {
-            driverRelatedScouts.push({
-              name: rm.name,
-              displayName: rm.displayName || rm.name,
-              originalName: rm.originalName || rm.name,
-            });
-          }
-        }
-      }
-    }
-
-    // Check if the comment follows structured discrete TO/FROM/Both notation (must have colon)
-    const hasDiscrete = /(?:(?:TO|FROM|Both)(?:\s*only)?(?:\s*\([^)]*\))?\s*:)/i.test(comment);
-
-    let matchedScouts = [];
-    let matchedAdults = [];
-    let claimedScoutsTo = [];
-    let claimedScoutsFrom = [];
-    let claimedAdultsTo = [];
-    let claimedAdultsFrom = [];
-    let claimedRidersTo = [];
-    let claimedRidersFrom = [];
-    let toSeats = passengerCapacity;
-    let fromSeats = passengerCapacity;
-    let ambiguousNotes = [];
-    let cleanNote = '';
-
-    if (hasDiscrete) {
-      // Discrete parser: Both (...): ... TO (...): ... FROM (...): ...
-      let bothText = '';
-      let toText = '';
-      let fromText = '';
-
-      // Check for prefix note before Both/TO/FROM (e.g. "Returning sunday evening.")
-      const prefixMatch = comment.match(/^([^]*?)(?=(?:Both|TO|FROM)(?:\s*only)?(?:\s*\([^)]*\))?\s*:)/i);
-      if (prefixMatch && prefixMatch[1] && prefixMatch[1].trim()) {
-        cleanNote = prefixMatch[1].trim().replace(/[.,;]+$/, '').trim();
-      }
-
-      const bothBlockMatch = comment.match(/Both(?:\s*only)?(?:\s*\(([^)]*)\))?\s*:\s*([^]*?)(?=(?:TO|FROM)(?:\s*only)?(?:\s*\([^)]*\))?\s*:|$)/i);
-      if (bothBlockMatch) {
-        if (bothBlockMatch[1]) {
-          const numMatch = bothBlockMatch[1].match(/(\d+)/);
-          if (numMatch) {
-            toSeats = parseInt(numMatch[1], 10);
-            fromSeats = toSeats;
-          }
-        }
-        const rawBoth = (bothBlockMatch[2] || '').trim();
-        bothText = rawBoth;
-        const dotSplit = rawBoth.match(/^(.*?\.)\s+([^.]*.*)$/);
-        if (dotSplit) {
-          const testMatch = matchAttendeesInText(dotSplit[2], driverFirst, driverLast, scoutEntries, adultEntries, firstNameFrequency, rosterScoutEntries, rosterAdultEntries, nameDictionary, driverRelatedScouts);
-          if (testMatch.matchedScouts.length === 0 && testMatch.matchedAdults.length === 0 && testMatch.ambiguousNotes.length === 0) {
-            if (!cleanNote) cleanNote = dotSplit[2].trim();
-            else cleanNote = `${cleanNote}. ${dotSplit[2].trim()}`;
-          }
-        }
-      }
-
-      const fromBlockMatch = comment.match(/FROM(?:\s*only)?(?:\s*\(([^)]*)\))?\s*:\s*([^]*?)$/i);
-      if (fromBlockMatch) {
-        if (fromBlockMatch[1]) {
-          const numMatch = fromBlockMatch[1].match(/(\d+)/);
-          if (numMatch) fromSeats = parseInt(numMatch[1], 10);
-        }
-        const rawFrom = (fromBlockMatch[2] || '').trim();
-        fromText = rawFrom;
-        const dotSplit = rawFrom.match(/^(.*?\.)\s+([^.]*.*)$/);
-        if (dotSplit) {
-          const testMatch = matchAttendeesInText(dotSplit[2], driverFirst, driverLast, scoutEntries, adultEntries, firstNameFrequency, rosterScoutEntries, rosterAdultEntries, nameDictionary, driverRelatedScouts);
-          if (testMatch.matchedScouts.length === 0 && testMatch.matchedAdults.length === 0 && testMatch.ambiguousNotes.length === 0) {
-            cleanNote = cleanNote ? `${cleanNote}. ${dotSplit[2].trim()}` : dotSplit[2].trim();
-          }
-        }
-      }
-
-      const toBlockMatch = comment.match(/TO(?:\s*only)?(?:\s*\(([^)]*)\))?\s*:\s*([^]*?)(?=(?:FROM(?:\s*only)?(?:\s*\([^)]*\))?\s*:|$))/i);
-      if (toBlockMatch) {
-        if (toBlockMatch[1]) {
-          const numMatch = toBlockMatch[1].match(/(\d+)/);
-          if (numMatch) toSeats = parseInt(numMatch[1], 10);
-        }
-        const rawTo = (toBlockMatch[2] || '').trim();
-        toText = rawTo;
-        if (!fromBlockMatch) {
-          const dotSplit = rawTo.match(/^(.*?\.)\s+([^.]*.*)$/);
-          if (dotSplit) {
-            const testMatch = matchAttendeesInText(dotSplit[2], driverFirst, driverLast, scoutEntries, adultEntries, firstNameFrequency, rosterScoutEntries, rosterAdultEntries, nameDictionary, driverRelatedScouts);
-            if (testMatch.matchedScouts.length === 0 && testMatch.matchedAdults.length === 0 && testMatch.ambiguousNotes.length === 0) {
-              cleanNote = cleanNote ? `${cleanNote}. ${dotSplit[2].trim()}` : dotSplit[2].trim();
-            }
-          }
-        }
-      }
-
-      if (/^open\.?$/i.test(bothText.trim())) bothText = '';
-      if (/^open\.?$/i.test(toText.trim())) toText = '';
-      if (/^open\.?$/i.test(fromText.trim())) fromText = '';
-      bothText = bothText.replace(/^taking\s+/i, '');
-      toText = toText.replace(/^taking\s+/i, '');
-      fromText = fromText.replace(/^taking\s+/i, '');
-
-      const fullToText = [bothText, toText].filter(Boolean).join(', ');
-      const fullFromText = [bothText, fromText].filter(Boolean).join(', ');
-
-      const toMatch = matchAttendeesInText(fullToText, driverFirst, driverLast, scoutEntries, adultEntries, firstNameFrequency, rosterScoutEntries, rosterAdultEntries, nameDictionary, driverRelatedScouts);
-      const fromMatch = matchAttendeesInText(fullFromText, driverFirst, driverLast, scoutEntries, adultEntries, firstNameFrequency, rosterScoutEntries, rosterAdultEntries, nameDictionary, driverRelatedScouts);
-
-      claimedScoutsTo = toMatch.matchedScouts;
-      claimedAdultsTo = toMatch.matchedAdults;
-      claimedScoutsFrom = fromMatch.matchedScouts;
-      claimedAdultsFrom = fromMatch.matchedAdults;
-      claimedRidersTo = toMatch.matchedRiders || [];
-      claimedRidersFrom = fromMatch.matchedRiders || [];
-
-      // Register TO scouts in scoutRideMap
-      claimedScoutsTo.forEach((sc) => {
-        const cur = scoutRideMap.get(sc.originalName) || { driverNameTo: null, driverNameFrom: null, statusTo: null, statusFrom: null };
-        cur.driverNameTo = d.name;
-        cur.statusTo = sc.status;
-        scoutRideMap.set(sc.originalName, cur);
-
-        const list = scoutDriversTo.get(sc.originalName) || [];
-        if (!list.includes(d.name)) list.push(d.name);
-        scoutDriversTo.set(sc.originalName, list);
-      });
-
-      // Register FROM scouts in scoutRideMap
-      claimedScoutsFrom.forEach((sc) => {
-        const cur = scoutRideMap.get(sc.originalName) || { driverNameTo: null, driverNameFrom: null, statusTo: null, statusFrom: null };
-        cur.driverNameFrom = d.name;
-        cur.statusFrom = sc.status;
-        scoutRideMap.set(sc.originalName, cur);
-
-        const list = scoutDriversFrom.get(sc.originalName) || [];
-        if (!list.includes(d.name)) list.push(d.name);
-        scoutDriversFrom.set(sc.originalName, list);
-      });
-
-      // Combine matched scouts & adults for backwards-compatible arrays
-      const scoutNameSet = new Set();
-      [...claimedScoutsTo, ...claimedScoutsFrom].forEach((sc) => {
-        if (!scoutNameSet.has(sc.name)) {
-          scoutNameSet.add(sc.name);
-          matchedScouts.push(sc);
-        }
-      });
-
-      const adultNameSet = new Set();
-      [...claimedAdultsTo, ...claimedAdultsFrom].forEach((ad) => {
-        if (!adultNameSet.has(ad)) {
-          adultNameSet.add(ad);
-          matchedAdults.push(ad);
-          claimedAdultsSet.add(ad);
-        }
-      });
-
-      const seenAmbTokens = new Set();
-      ambiguousNotes = [];
-      [...toMatch.ambiguousNotes, ...fromMatch.ambiguousNotes].forEach((amb) => {
-        if (!seenAmbTokens.has(amb.token)) {
-          seenAmbTokens.add(amb.token);
-          ambiguousNotes.push(amb);
-        }
-      });
-
-      ambiguousNotes.forEach((amb) => {
-        allClarifications.push({
-          driverName: d.name,
-          token: amb.token,
-          candidates: amb.candidates,
-          note: amb.note,
-        });
-        (amb.candidateScouts || []).forEach((c) => {
-          const mentions = scoutAmbiguousMentions.get(c.originalName) || [];
-          mentions.push(d.name);
-          scoutAmbiguousMentions.set(c.originalName, mentions);
-        });
-      });
-    } else {
-      // Standard / unified parser
-      const match = matchAttendeesInText(comment, driverFirst, driverLast, scoutEntries, adultEntries, firstNameFrequency, rosterScoutEntries, rosterAdultEntries, nameDictionary, driverRelatedScouts);
-      matchedScouts = match.matchedScouts;
-      matchedAdults = match.matchedAdults;
-      ambiguousNotes = match.ambiguousNotes;
-
-      // Extract clean note if comment starts with "Taking: ... ." or "Both (...): ... ."
-      const takingMatch = comment.match(/^(?:Taking|Both(?:\s*\(\d+\))?):\s*([^.]+)\.?(.*)$/i);
-      if (takingMatch) {
-        cleanNote = (takingMatch[2] || '').trim();
-      } else {
-        // Strip matched rider names, driver name/surname, and boilerplate words to extract clean driver notes
-        const riderWords = new Set();
-        matchedScouts.forEach((sc) => {
-          const scName = (typeof sc === 'string' ? sc : (sc.name || sc.displayName || '')).toLowerCase();
-          scName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean).forEach((w) => {
-            riderWords.add(w);
-            (NICKNAMES[w] || []).forEach((n) => riderWords.add(n));
-          });
-          if (sc.originalName) {
-            sc.originalName.toLowerCase().replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean).forEach((w) => {
-              riderWords.add(w);
-              (NICKNAMES[w] || []).forEach((n) => riderWords.add(n));
-            });
-          }
-        });
-        matchedAdults.forEach((ad) => {
-          const adName = (typeof ad === 'string' ? ad : (ad.name || ad.displayName || '')).toLowerCase();
-          adName.replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean).forEach((w) => {
-            riderWords.add(w);
-            (NICKNAMES[w] || []).forEach((n) => riderWords.add(n));
-          });
-        });
-
-        // Add driver's own name components so driver full name or surname is never treated as a special instruction
-        if (driverFirst) {
-          riderWords.add(driverFirst);
-          (NICKNAMES[driverFirst] || []).forEach((n) => riderWords.add(n));
-        }
-        if (driverLast) {
-          riderWords.add(driverLast);
-        }
-        if (d.name) {
-          d.name.toLowerCase().replace(/[^a-z0-9]/g, ' ').split(/\s+/).filter(Boolean).forEach((w) => riderWords.add(w));
-        }
-
-        const boilerplate = new Set([
-          'to', 'from', 'taking', 'takes', 'take', 'driving', 'drives', 'drive', 'with', 'and', 'seats',
-          'seat', 'room', 'space', 'more', 'spots', 'spot', 'both', 'ways', 'way', 'only',
-          'car', 'rides', 'ride', 'riding', 'for', 'scouts', 'scout', 'open', 'myself', 'self',
-          'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
-          'available', 'avaliable', 'return', 'trip', 'inbound', 'outbound', 'none', 'full', 'no',
-          'driver', 'me', 'i', 'mom', 'dad', 'parent', 'chaperone', 'kids', 'kid', 'son', 'sons',
-          'daughter', 'daughters', 'child', 'children', 'family', 'his', 'her', 'my', 'our', 'their',
-        ]);
-
-        function isFuzzyNameMatch(word, target) {
-          if (!word || !target || word.length < 4 || target.length < 4) return false;
-          if (word === target) return true;
-          // Levenshtein distance 1 for typo tolerance (e.g. christana vs christina)
-          if (Math.abs(word.length - target.length) > 1) return false;
-          let diffs = 0;
-          let i = 0, j = 0;
-          while (i < word.length && j < target.length) {
-            if (word[i] !== target[j]) {
-              diffs++;
-              if (diffs > 1) return false;
-              if (word.length > target.length) i++;
-              else if (target.length > word.length) j++;
-              else { i++; j++; }
-            } else {
-              i++; j++;
-            }
-          }
-          return true;
-        }
-
-        const sentences = comment.split(/(?<=[.!?])\s+/);
-        const nonRiderSentences = [];
-        for (const s of sentences) {
-          const sNorm = s.toLowerCase().replace(/[^a-z0-9]/g, ' ');
-          const words = sNorm.split(/\s+/).filter((w) => w.length > 2);
-          const meaningfulWords = words.filter((w) => {
-            if (boilerplate.has(w) || riderWords.has(w)) return false;
-            if (driverFirst && isFuzzyNameMatch(w, driverFirst)) return false;
-            if (driverLast && isFuzzyNameMatch(w, driverLast)) return false;
-            return true;
-          });
-          if (meaningfulWords.length > 0) {
-            nonRiderSentences.push(s.trim());
-          }
-        }
-        cleanNote = nonRiderSentences.join(' ').replace(/^[.\s,;:]+|[.\s,;:]+$/g, '').trim();
-      }
-
-      const { drivesTo, drivesFrom } = getDrivingLegFlags(d.drivingToFrom);
-
-      const bothSeatsMatch = comment.match(/^Both\s*\((?:(\d+)(?:\s*seats?)?)?\)/i);
-      const effectiveCap = (bothSeatsMatch && bothSeatsMatch[1]) ? parseInt(bothSeatsMatch[1], 10) : passengerCapacity;
-      toSeats = drivesTo ? effectiveCap : 0;
-      fromSeats = drivesFrom ? effectiveCap : 0;
-
-      claimedScoutsTo = drivesTo ? matchedScouts : [];
-      claimedScoutsFrom = drivesFrom ? matchedScouts : [];
-      claimedAdultsTo = drivesTo ? matchedAdults : [];
-      claimedAdultsFrom = drivesFrom ? matchedAdults : [];
-      claimedRidersTo = drivesTo ? (match.matchedRiders || []) : [];
-      claimedRidersFrom = drivesFrom ? (match.matchedRiders || []) : [];
-
-      matchedScouts.forEach((sc) => {
-        const cur = scoutRideMap.get(sc.originalName) || { driverNameTo: null, driverNameFrom: null, statusTo: null, statusFrom: null };
-        if (drivesTo) {
-          cur.driverNameTo = d.name;
-          cur.statusTo = sc.status;
-          const list = scoutDriversTo.get(sc.originalName) || [];
-          if (!list.includes(d.name)) list.push(d.name);
-          scoutDriversTo.set(sc.originalName, list);
-        }
-        if (drivesFrom) {
-          cur.driverNameFrom = d.name;
-          cur.statusFrom = sc.status;
-          const list = scoutDriversFrom.get(sc.originalName) || [];
-          if (!list.includes(d.name)) list.push(d.name);
-          scoutDriversFrom.set(sc.originalName, list);
-        }
-        scoutRideMap.set(sc.originalName, cur);
-      });
-
-      matchedAdults.forEach((ad) => claimedAdultsSet.add(ad));
-
-      ambiguousNotes.forEach((amb) => {
-        allClarifications.push({
-          driverName: d.name,
-          token: amb.token,
-          candidates: amb.candidates,
-          note: amb.note,
-        });
-        (amb.candidateScouts || []).forEach((c) => {
-          const mentions = scoutAmbiguousMentions.get(c.originalName) || [];
-          mentions.push(d.name);
-          scoutAmbiguousMentions.set(c.originalName, mentions);
-        });
-      });
-    }
-
-    // Explicit open seats note check
-    let explicitOpen = null;
-    let explicitOpenNote = '';
-    const openMatch = comment.match(/(?:and\s+)?(\d+)\s+(?:more|open|spots|extra|available|avaliable)/i)
-      || comment.match(/(?:room|space)\s+for\s+(\d+)/i)
-      || comment.match(/(\d+)\s+open\s+seats?/i)
-      || comment.match(/(\d+)\s+seats?\s+(?:open|available|avaliable)/i);
-    if (openMatch) {
-      explicitOpen = parseInt(openMatch[1], 10);
-      explicitOpenNote = openMatch[0];
-    }
-
-    const openSeatsTo = Math.max(0, toSeats - (claimedScoutsTo.length + claimedAdultsTo.length));
-    const openSeatsFrom = Math.max(0, fromSeats - (claimedScoutsFrom.length + claimedAdultsFrom.length));
-    const totalFilled = matchedScouts.length + matchedAdults.length + ambiguousNotes.length;
-    const openSeats = explicitOpen !== null ? explicitOpen : Math.max(0, passengerCapacity - totalFilled);
-
-    return {
-      ...d,
-      claimedScouts: matchedScouts,
-      claimedAdults: matchedAdults,
-      claimedScoutsTo,
-      claimedScoutsFrom,
-      claimedAdultsTo,
-      claimedAdultsFrom,
-      claimedRidersTo,
-      claimedRidersFrom,
-      claimedRiders: [...claimedRidersTo, ...claimedRidersFrom],
-      toSeats,
-      fromSeats,
-      openSeatsTo: d.attending === 'Y' ? openSeatsTo : 0,
-      openSeatsFrom: d.attending === 'Y' ? openSeatsFrom : 0,
-      ambiguousNotes,
-      openSeats: d.attending === 'Y' ? openSeats : 0,
-      explicitOpenNote,
-      cleanNote,
-    };
-  });
-
-  const duplicateClaimsMap = new Map();
-  scoutDriversTo.forEach((driversList, origName) => {
-    if (driversList.length > 1) {
-      const cur = duplicateClaimsMap.get(origName) || { scoutName: origName, driversTo: [], driversFrom: [] };
-      cur.driversTo = driversList;
-      duplicateClaimsMap.set(origName, cur);
-    }
-  });
-  scoutDriversFrom.forEach((driversList, origName) => {
-    if (driversList.length > 1) {
-      const cur = duplicateClaimsMap.get(origName) || { scoutName: origName, driversTo: [], driversFrom: [] };
-      cur.driversFrom = driversList;
-      duplicateClaimsMap.set(origName, cur);
-    }
-  });
-
-  const duplicateRiderClaims = Array.from(duplicateClaimsMap.values()).map((item) => {
-    const isBoth = item.driversTo.length > 1 && item.driversFrom.length > 1;
-    const direction = isBoth ? 'Both' : (item.driversTo.length > 1 ? 'TO' : 'FROM');
-    const allDrivers = Array.from(new Set([...item.driversTo, ...item.driversFrom]));
-    return {
-      scoutName: item.scoutName,
-      direction,
-      drivers: allDrivers,
-      driversTo: item.driversTo,
-      driversFrom: item.driversFrom,
-    };
-  });
-
-  const baseScoutOriginalNames = new Set(scouts.map((s) => s.name));
-  const nonAttendingRosterScouts = [];
-
-  scoutRideMap.forEach((rideInfo, scName) => {
-    if (!baseScoutOriginalNames.has(scName)) {
-      const rosterEntry = rosterScoutEntries.find((r) => r.originalName === scName);
-      nonAttendingRosterScouts.push({
-        name: scName,
-        patrol: rosterEntry ? rosterEntry.patrol : '',
-        comment: '',
-        permissionGiven: '',
-        medicalNeeded: '',
-        bsaRegistered: 'Current',
-        attending: 'N',
-      });
-    }
-  });
-
-  const allScoutsForEnrichment = [...scouts, ...nonAttendingRosterScouts];
-
-  const enrichedScouts = allScoutsForEnrichment.map((s) => {
-    const rideInfo = scoutRideMap.get(s.name);
-    const ambiguousDrivers = scoutAmbiguousMentions.get(s.name);
-    const driversToList = scoutDriversTo.get(s.name) || [];
-    const driversFromList = scoutDriversFrom.get(s.name) || [];
-    const isDuplicate = driversToList.length > 1 || driversFromList.length > 1;
-
-    let rideStatus = 'unassigned';
-    let assignedDriver = null;
-    let assignedDriverTo = null;
-    let assignedDriverFrom = null;
-    let rideDirection = 'None';
-    let rideNote = s.attending === 'N' ? 'Not Attending' : '';
-
-    if (rideInfo) {
-      assignedDriverTo = driversToList.join(' and ') || rideInfo.driverNameTo;
-      assignedDriverFrom = driversFromList.join(' and ') || rideInfo.driverNameFrom;
-
-      if (assignedDriverTo && assignedDriverFrom) {
-        rideDirection = 'Both';
-        rideStatus = isDuplicate ? 'duplicate' : (rideInfo.statusTo || rideInfo.statusFrom || 'confirmed');
-        assignedDriver = assignedDriverTo === assignedDriverFrom
-          ? assignedDriverTo
-          : `${assignedDriverTo} / ${assignedDriverFrom}`;
-      } else if (assignedDriverTo) {
-        rideDirection = 'To';
-        rideStatus = isDuplicate ? 'duplicate' : (rideInfo.statusTo || 'confirmed');
-        assignedDriver = assignedDriverTo;
-      } else if (assignedDriverFrom) {
-        rideDirection = 'From';
-        rideStatus = isDuplicate ? 'duplicate' : (rideInfo.statusFrom || 'confirmed');
-        assignedDriver = assignedDriverFrom;
-      }
-    } else if (ambiguousDrivers && ambiguousDrivers.length > 0) {
-      rideStatus = 'ambiguous';
-      rideNote = `Mentioned without last name by ${ambiguousDrivers.join(', ')}`;
-    }
-
-    const nameEntry = nameDictionary ? (nameDictionary.get(s.name) || nameDictionary.get((s.name || '').toLowerCase())) : null;
-
-    return {
-      ...s,
-      compactName: nameEntry ? nameEntry.compactName : s.name,
-      displayName: nameEntry ? nameEntry.displayName : (s.displayName || s.name),
-      assignedDriver,
-      assignedDriverTo,
-      assignedDriverFrom,
-      rideDirection,
-      rideStatus,
-      rideNote,
-      isDuplicate,
-      duplicateDriversTo: driversToList.length > 1 ? driversToList : [],
-      duplicateDriversFrom: driversFromList.length > 1 ? driversFromList : [],
-    };
-  });
-
-  const assignedAttendingScoutsCount = Array.from(scoutRideMap.keys()).filter((name) => baseScoutOriginalNames.has(name)).length;
-
-  return {
-    enrichedDrivers,
-    enrichedScouts,
-    adultRidersCount: claimedAdultsSet.size,
-    assignedScoutsCount: assignedAttendingScoutsCount,
-    clarificationsNeeded: allClarifications,
-    duplicateRiderClaims,
-    nameMap: nameDictionary ? nameDictionary.toPlainObject() : {},
-    nameDictionary,
-  };
 }
 
 async function fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId, sectionId }) {
@@ -7705,22 +4454,100 @@ async function fetchEventCarpoolDetails({
       ...baseDrivers,
     ]);
 
-    const {
-      enrichedDrivers: drivers,
-      enrichedScouts: scouts,
-      adultRidersCount,
-      assignedScoutsCount,
-      clarificationsNeeded,
-      duplicateRiderClaims,
+    const twhCommentImportEnabled = appSettings?.twhCommentImportEnabled !== false;
+    let drivers;
+    let scouts;
+    let adultRidersCount = 0;
+    let assignedScoutsCount = 0;
+    let clarificationsNeeded = [];
+    let duplicateRiderClaims = [];
+    let nameMap = nameDictionary ? nameDictionary.toPlainObject() : {};
+
+    if (twhCommentImportEnabled) {
+      const parsed = parseDriverComments(baseDrivers, baseScouts, adults, rosterMembers, nameDictionary);
+      drivers = parsed.enrichedDrivers;
+      scouts = parsed.enrichedScouts;
+      adultRidersCount = parsed.adultRidersCount;
+      assignedScoutsCount = parsed.assignedScoutsCount;
+      clarificationsNeeded = parsed.clarificationsNeeded;
+      duplicateRiderClaims = parsed.duplicateRiderClaims;
+      nameMap = parsed.nameMap;
+    } else {
+      drivers = baseDrivers.map((d) => {
+        const isNotDrv = /not\s+driving/i.test(String(d.drivingToFrom || ''));
+        const isToOnly = /^to(\s*only)?$/i.test(String(d.drivingToFrom || '').trim());
+        const isFromOnly = /^from(\s*only)?$/i.test(String(d.drivingToFrom || '').trim());
+        const passSeats = isNotDrv ? 0 : Math.max(0, (Number(d.seats) || 0) - 1);
+        const toSeats = (isNotDrv || isFromOnly) ? 0 : passSeats;
+        const fromSeats = (isNotDrv || isToOnly) ? 0 : passSeats;
+        const openSeatsTo = d.attending === 'Y' ? toSeats : 0;
+        const openSeatsFrom = d.attending === 'Y' ? fromSeats : 0;
+        return {
+          ...d,
+          passengerSeats: passSeats,
+          toSeats,
+          fromSeats,
+          openSeatsTo,
+          openSeatsFrom,
+          openSeats: isToOnly ? openSeatsTo : (isFromOnly ? openSeatsFrom : Math.min(openSeatsTo, openSeatsFrom)),
+          claimedRidersTo: [],
+          claimedRidersFrom: [],
+          claimedScoutsTo: [],
+          claimedScoutsFrom: [],
+          assignedScoutsTo: [],
+          assignedScoutsFrom: [],
+          claimedAdultsTo: [],
+          claimedAdultsFrom: [],
+          clarificationNeeded: false,
+          clarificationReasons: [],
+          cleanNote: '',
+        };
+      });
+      scouts = baseScouts.map((s) => {
+        const nameEntry = nameDictionary ? (nameDictionary.get(s.name) || nameDictionary.get((s.name || '').toLowerCase())) : null;
+        return {
+          ...s,
+          compactName: nameEntry ? nameEntry.compactName : s.name,
+          displayName: nameEntry ? nameEntry.displayName : (s.displayName || s.name),
+          assignedDriver: '',
+          assignedDriverTo: '',
+          assignedDriverFrom: '',
+          rideDirection: '',
+          rideStatus: 'Unassigned',
+          rideNote: '',
+          isDuplicate: false,
+          duplicateDriversTo: [],
+          duplicateDriversFrom: [],
+        };
+      });
+    }
+
+    const canonicalMerged = mergeCanonicalDriverStateIntoCarpool({
+      drivers,
+      scouts,
+      adults,
+      eventState,
+      rosterSummary,
       nameMap,
-    } = parseDriverComments(baseDrivers, baseScouts, adults, rosterMembers, nameDictionary);
+      twhCommentImportEnabled,
+      areCommentsFunctionallyEquivalent,
+    });
+    if (canonicalMerged) {
+      drivers = canonicalMerged.drivers;
+      scouts = canonicalMerged.scouts;
+      totalSeatsOffered = canonicalMerged.totalSeatsOffered;
+      adultRidersCount = canonicalMerged.adultRidersCount;
+      assignedScoutsCount = canonicalMerged.assignedScoutsCount;
+      clarificationsNeeded = canonicalMerged.clarificationsNeeded;
+      duplicateRiderClaims = canonicalMerged.duplicateRiderClaims;
+    }
 
     const totalAttendingScouts = scouts.filter((s) => s.attending !== 'N').length;
     const totalAttendingAdults = adults.length;
     const totalAttendees = totalAttendingScouts + totalAttendingAdults;
     const unassignedScoutsCount = Math.max(0, totalAttendingScouts - assignedScoutsCount);
     const totalOpenSeats = drivers
-      .filter((d) => d.attending === 'Y')
+      .filter((d) => d.attending === 'Y' && !/not\s+driving/i.test(String(d.drivingToFrom || '')))
       .reduce((sum, d) => sum + (d.openSeats || 0), 0);
 
     const nonCompliantDriversCount = drivers
@@ -8080,8 +4907,10 @@ async function fetchEventCarpoolDetails({
       hasTraining: Boolean(!skipTraining || trainingAlreadyFresh),
       hasDetails: Boolean(includeDetails),
     });
-    // Non-blocking audit state snapshot (records initial baseline or external TWH changes)
-    maybeRecordEventStateSnapshot(evKey, drivers).catch(() => {});
+    // Only record audit state snapshot on explicit forceRefresh (avoid GitHub commits on passive GETs)
+    if (forceRefresh) {
+      maybeRecordEventStateSnapshot(evKey, drivers).catch(() => {});
+    }
     return result;
   })();
 
@@ -8205,8 +5034,10 @@ function issueOwnerEmailSession(res, ownerEmail) {
 }
 
 const emailOtpChallenges = new Map();
+const consumedOtpJtis = new Map(); // jti -> expiresAt (replay protection for stateless OTP cookies)
 const emailRateByAddr = new Map();
 const emailRateByIp = new Map();
+const twhLoginRateByKey = new Map();
 const AUTH_MAP_MAX_ENTRIES = 2000;
 const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
 
@@ -8216,7 +5047,10 @@ function pruneAuthMaps(now = Date.now()) {
       emailOtpChallenges.delete(key);
     }
   }
-  for (const store of [emailRateByAddr, emailRateByIp]) {
+  for (const [jti, exp] of consumedOtpJtis.entries()) {
+    if (!exp || now > exp) consumedOtpJtis.delete(jti);
+  }
+  for (const store of [emailRateByAddr, emailRateByIp, twhLoginRateByKey]) {
     for (const [key, hits] of store.entries()) {
       const fresh = Array.isArray(hits) ? hits.filter((ts) => now - ts < AUTH_RATE_WINDOW_MS) : [];
       if (fresh.length === 0) store.delete(key);
@@ -8224,7 +5058,7 @@ function pruneAuthMaps(now = Date.now()) {
     }
   }
   // Safety cap against memory spikes on small containers
-  for (const store of [emailOtpChallenges, emailRateByAddr, emailRateByIp]) {
+  for (const store of [emailOtpChallenges, consumedOtpJtis, emailRateByAddr, emailRateByIp, twhLoginRateByKey]) {
     while (store.size > AUTH_MAP_MAX_ENTRIES) {
       const oldestKey = store.keys().next().value;
       if (oldestKey === undefined) break;
@@ -8238,8 +5072,10 @@ if (authPruneInterval.unref) authPruneInterval.unref();
 
 function resetAuthRateLimits() {
   emailOtpChallenges.clear();
+  consumedOtpJtis.clear();
   emailRateByAddr.clear();
   emailRateByIp.clear();
+  twhLoginRateByKey.clear();
 }
 
 function getClientIp(req) {
@@ -8446,7 +5282,7 @@ app.post('/api/setup/owner-email/start', async (req, res) => {
           <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This 6-digit one-time passcode (OTP) expires in 15 minutes and can only be used once.</p>
         </div>
       `.trim(),
-      threadKey: 'login',
+      threadKey: 'otp',
       threadTopic: `${brandName} Sign-In`,
     });
 
@@ -8516,7 +5352,7 @@ app.post('/api/setup/owner-email/verify', async (req, res) => {
     emailOtpChallenges.delete(addrKey);
     const { user } = issueOwnerEmailSession(res, ownerEmail);
 
-    await storage.appendAuditEntry('event-settings', {
+    await storage.appendAuditEntry('settings', {
       eventId: 'app-settings',
       entryType: 'setting',
       action: 'owner_email_verified',
@@ -8618,7 +5454,7 @@ app.post('/api/setup/twh', async (req, res) => {
 
     if (passwordInput.trim()) {
       await secretsVault.saveSecrets({ twhPassword: passwordInput }, { actor });
-      await storage.appendAuditEntry('event-settings', {
+      await storage.appendAuditEntry('settings', {
         eventId: 'app-settings',
         entryType: 'setting',
         action: 'app_secrets_update',
@@ -8712,15 +5548,12 @@ app.get('/api/auth/config', async (_req, res) => {
   try {
     const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
     const enableEmailLogin = Boolean(notifier.getStatus(appSettings.coordinatorNotifyEmails).emailEnabled);
-    const enablePhoneLogin = Boolean(appSettings.enablePhoneLogin);
     const methods = [];
     if (enableEmailLogin) methods.push('email');
     methods.push('twh');
-    if (enablePhoneLogin) methods.push('phone');
     return res.json({
       enableDemoLogin: process.env.ENABLE_DEMO_LOGIN === 'true',
       enableEmailLogin,
-      enablePhoneLogin,
       sessionMaxAgeDays: getEffectiveSessionMaxAgeDays(),
       branding: getAppBranding(appSettings),
       methods,
@@ -8729,7 +5562,6 @@ app.get('/api/auth/config', async (_req, res) => {
     return res.json({
       enableDemoLogin: process.env.ENABLE_DEMO_LOGIN === 'true',
       enableEmailLogin: false,
-      enablePhoneLogin: false,
       sessionMaxAgeDays: SESSION_MAX_AGE_DAYS,
       branding: getAppBranding(DEFAULT_APP_SETTINGS),
       methods: ['twh'],
@@ -8879,9 +5711,12 @@ app.post('/api/auth/login/email/start', async (req, res) => {
 
     const code = String(crypto.randomInt(100000, 1000000));
     const codeHash = crypto.createHmac('sha256', getActiveSessionSecret()).update(`${email}:${code}`).digest();
+    const jti = crypto.randomBytes(12).toString('hex');
+    const expiresAt = now + 15 * 60 * 1000;
     emailOtpChallenges.set(email, {
+      jti,
       codeHash,
-      expiresAt: now + 15 * 60 * 1000,
+      expiresAt,
       attempts: 0,
       createdAt: now,
     });
@@ -8908,7 +5743,7 @@ app.post('/api/auth/login/email/start', async (req, res) => {
           <p style="margin:14px 0 0;font-size:13px;color:#64748b;">This 6-digit one-time passcode (OTP) expires in 15 minutes and can only be used once. If you did not request it, you can ignore this email.</p>
         </div>
       `.trim(),
-      threadKey: 'login',
+      threadKey: 'otp',
       threadTopic: `${brandName} Sign-In`,
     });
 
@@ -8918,6 +5753,16 @@ app.post('/api/auth/login/email/start', async (req, res) => {
         error: sendRes?.error || sendRes?.skippedReason || 'Unable to deliver verification email.',
       });
     }
+
+    // Stateless signed HttpOnly challenge cookie survives rolling container restarts / cold starts
+    const otpCookieToken = createSignedToken({
+      purpose: 'email_otp',
+      email,
+      jti,
+      codeHashHex: codeHash.toString('hex'),
+      exp: expiresAt,
+    });
+    setScopedCookie(res, EMAIL_OTP_COOKIE_NAME, otpCookieToken, 900);
 
     prevAddrHits.push(now);
     emailRateByAddr.set(email, prevAddrHits);
@@ -8940,10 +5785,36 @@ app.post('/api/auth/login/email/verify', async (req, res) => {
     return res.status(400).json({ error: 'Valid email address and 6-digit code are required.' });
   }
 
-  const challenge = emailOtpChallenges.get(email);
+  const cookies = parseCookies(req);
+  const rawOtpCookie = cookies[EMAIL_OTP_COOKIE_NAME];
+  const cookiePayload = rawOtpCookie ? verifySignedToken(rawOtpCookie) : null;
+  const memChallenge = emailOtpChallenges.get(email) || null;
+  let challenge = memChallenge;
+  let fromCookieOnly = false;
+
+  if (!challenge && cookiePayload && cookiePayload.purpose === 'email_otp' && cookiePayload.email === email && cookiePayload.codeHashHex && cookiePayload.jti) {
+    if (consumedOtpJtis.has(cookiePayload.jti)) {
+      clearScopedCookie(res, EMAIL_OTP_COOKIE_NAME);
+      return res.status(401).json({ error: 'Verification code has already been used. Please request a new code.' });
+    }
+    challenge = {
+      jti: cookiePayload.jti,
+      codeHash: Buffer.from(cookiePayload.codeHashHex, 'hex'),
+      expiresAt: cookiePayload.exp,
+      attempts: 0,
+    };
+    fromCookieOnly = true;
+  }
+
   if (!challenge || Date.now() > challenge.expiresAt) {
-    if (challenge) emailOtpChallenges.delete(email);
+    if (memChallenge) emailOtpChallenges.delete(email);
+    clearScopedCookie(res, EMAIL_OTP_COOKIE_NAME);
     return res.status(401).json({ error: 'Verification code is invalid or expired. Please request a new code.' });
+  }
+  if (challenge.jti && consumedOtpJtis.has(challenge.jti)) {
+    emailOtpChallenges.delete(email);
+    clearScopedCookie(res, EMAIL_OTP_COOKIE_NAME);
+    return res.status(401).json({ error: 'Verification code has already been used. Please request a new code.' });
   }
 
   const expectedHash = crypto.createHmac('sha256', getActiveSessionSecret()).update(`${email}:${code}`).digest();
@@ -8952,15 +5823,24 @@ app.post('/api/auth/login/email/verify', async (req, res) => {
 
   if (!matchesCode) {
     challenge.attempts += 1;
+    if (fromCookieOnly) {
+      emailOtpChallenges.set(email, challenge);
+    }
     if (challenge.attempts >= 5) {
+      if (challenge.jti) consumedOtpJtis.set(challenge.jti, challenge.expiresAt || (Date.now() + 15 * 60 * 1000));
       emailOtpChallenges.delete(email);
+      clearScopedCookie(res, EMAIL_OTP_COOKIE_NAME);
       return res.status(429).json({ error: 'Too many incorrect code attempts. Please request a new 6-digit code.' });
     }
     return res.status(401).json({ error: 'Incorrect 6-digit code. Please check your email and try again.' });
   }
 
   // Single-use: consume challenge immediately on successful verification
+  if (challenge.jti) {
+    consumedOtpJtis.set(challenge.jti, challenge.expiresAt || (Date.now() + 15 * 60 * 1000));
+  }
   emailOtpChallenges.delete(email);
+  clearScopedCookie(res, EMAIL_OTP_COOKIE_NAME);
 
   try {
     const ownerEmail = getOwnerEmail();
@@ -9071,6 +5951,15 @@ app.post('/api/auth/login/twh', async (req, res) => {
     return res.status(400).json({ error: 'TroopWebHost User ID and password are required.' });
   }
 
+  const clientIp = getClientIp(req);
+  const rl = checkSlidingRateLimit(twhLoginRateByKey, `${clientIp}:${username.toLowerCase()}`, 10, AUTH_RATE_WINDOW_MS);
+  if (!rl.allowed) {
+    return res.status(429).json({
+      error: `Too many sign-in attempts. Please wait ${Math.ceil(rl.retryAfterSeconds / 60)} minute(s) and try again.`,
+      retryAfterSeconds: rl.retryAfterSeconds,
+    });
+  }
+
   let config;
   try {
     config = getTroopWebHostConfig();
@@ -9114,93 +6003,6 @@ app.post('/api/auth/login/twh', async (req, res) => {
     return res.json({ ok: true, status: 'authenticated', user });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'TroopWebHost login verification failed.' });
-  }
-});
-
-app.post('/api/auth/login/phone/start', async (req, res) => {
-  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-  if (!appSettings.enablePhoneLogin) {
-    return res.status(403).json({
-      error: 'Phone number login is disabled. Please sign in with your email code or TroopWebHost account.',
-    });
-  }
-  const rawPhone = String(req.body?.phone || '').trim();
-  const digitsList = extract10DigitPhones(rawPhone);
-  if (digitsList.length === 0) {
-    return res.status(400).json({ error: 'Please enter a valid 10-digit phone number.' });
-  }
-  const phone = digitsList[0];
-
-  try {
-    const rosterData = await getRosterData(false);
-    const security = rosterData.summary.security;
-    const crossRef = rosterData.summary.crossRef;
-    const matches = security?.usersByPhone?.get(phone) || [];
-
-    if (matches.length === 0) {
-      return res.status(404).json({
-        error: 'No troop account found for that phone number. Try signing in with your TroopWebHost User ID & password instead.',
-      });
-    }
-
-    if (matches.length === 1) {
-      const { user } = issueUserSession(res, matches[0], security, crossRef, 'phone');
-      return res.json({ ok: true, status: 'authenticated', user });
-    }
-
-    // Multiple accounts share this number (e.g., spouses or parent + scout): return disambiguation list
-    return res.json({
-      ok: true,
-      status: 'disambiguate',
-      phone,
-      matches: matches.map((u) => {
-        const caps = resolveUserCapabilities(u, security);
-        const primaryRole = getPrimaryRoleInfo(caps);
-        return {
-          userId: u.userId,
-          displayName: u.displayName,
-          isAdult: Boolean(u.isAdult),
-          primaryRole,
-          roleLabel: primaryRole.label,
-        };
-      }),
-    });
-  } catch (error) {
-    return res.status(500).json({ error: error.message || 'Unable to look up phone number.' });
-  }
-});
-
-app.post('/api/auth/login/phone/select', async (req, res) => {
-  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-  if (!appSettings.enablePhoneLogin) {
-    return res.status(403).json({
-      error: 'Phone number login is disabled. Please sign in with your email code or TroopWebHost account.',
-    });
-  }
-  const rawPhone = String(req.body?.phone || '').trim();
-  const userId = String(req.body?.userId || '').trim();
-  const digitsList = extract10DigitPhones(rawPhone);
-
-  if (digitsList.length === 0 || !userId) {
-    return res.status(400).json({ error: 'Phone number and selected userId are required.' });
-  }
-  const phone = digitsList[0];
-
-  try {
-    const rosterData = await getRosterData(false);
-    const security = rosterData.summary.security;
-    const crossRef = rosterData.summary.crossRef;
-    const matches = security?.usersByPhone?.get(phone) || [];
-    const selected = matches.find((u) => u.userId.toLowerCase() === userId.toLowerCase());
-
-    if (!selected) {
-      return res.status(403).json({ error: 'Selected account does not match the provided phone number.' });
-    }
-
-    const { user } = issueUserSession(res, selected, security, crossRef, 'phone');
-    return res.json({ ok: true, status: 'authenticated', user });
-  } catch (error) {
-    return res.status(500).json({ error: error.message || 'Unable to complete phone sign-in.' });
   }
 });
 
@@ -9265,10 +6067,13 @@ app.post('/api/auth/login/demo', (req, res) => {
   return res.json({ ok: true, status: 'authenticated', user: payload });
 });
 
-// Programmatic Read-Only Viewer Token Exchange (appKey only)
+// Dormant programmatic app-key token exchange (disabled unless TROOP_APP_KEY is explicitly configured)
 app.post('/api/auth/token', (req, res) => {
+  const expectedKey = String(process.env.TROOP_APP_KEY || TROOP_APP_KEY || '').trim();
+  if (!expectedKey) {
+    return res.status(403).json({ error: 'Programmatic app-key authentication is not configured.' });
+  }
   const { appKey } = req.body || {};
-  const expectedKey = process.env.TROOP_APP_KEY || TROOP_APP_KEY;
 
   if (!appKey || typeof appKey !== 'string') {
     return res.status(400).json({ error: 'appKey is required.' });
@@ -9305,7 +6110,7 @@ app.post('/api/auth/token', (req, res) => {
   });
 });
 
-app.post('/api/export-roster', requireAppAuth, async (req, res) => {
+app.post('/api/export-roster', requireAdminAuth, async (req, res) => {
   const { forceRefresh } = req.body || {};
 
   try {
@@ -9342,11 +6147,14 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
 
     const photosPromise = forceRefresh
       ? getMemberPhotosMap({ forceRefresh: true }).catch(() => null)
-      : (() => {
-        if (!isTestEnvironment) {
-          getMemberPhotosMap({ forceRefresh: false }).catch(() => {});
+      : (async () => {
+        if (!cache.memberPhotosTimestamp) {
+          const hydrated = await hydrateMemberPhotosFromStorage().catch(() => false);
+          if (!hydrated && !isTestEnvironment) {
+            getMemberPhotosMap({ forceRefresh: false }).catch(() => {});
+          }
         }
-        return Promise.resolve(null);
+        return null;
       })();
 
     const [profilesDoc, appSettings] = await Promise.all([
@@ -9517,7 +6325,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
   }
 });
 
-app.get(['/api/roster/summary', '/api/roster-summary'], requireAppAuth, async (req, res) => {
+app.get(['/api/roster/summary', '/api/roster-summary'], requireUserAuth, async (req, res) => {
   const { forceRefresh } = req.query;
 
   try {
@@ -9552,24 +6360,6 @@ async function readEventSettings() {
   }
 }
 
-function formatCompactDisplayName(fullName, nameMap = {}) {
-  const raw = String(fullName || '').trim();
-  if (!raw) return '';
-  const mapped = nameMap?.[raw];
-  if (typeof mapped === 'string' && mapped.trim()) return mapped.trim();
-  if (mapped && typeof mapped === 'object') {
-    const s = mapped.compact || mapped.short || mapped.shortName || mapped.display || '';
-    if (typeof s === 'string' && s.trim()) return s.trim();
-  }
-  if (raw.includes(',')) {
-    const [l, f] = raw.split(',').map((x) => x.trim());
-    const first = (f || '').split(/\s+/)[0] || '';
-    return first && l ? `${first} ${l[0]}.` : raw;
-  }
-  const parts = raw.split(/\s+/);
-  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : raw;
-}
-
 function getUserMatchIdentity(user) {
   const myName = String(user?.name || user?.displayName || '').trim();
   const myTwhId = String(user?.twhMemberId || '').trim();
@@ -9601,254 +6391,7 @@ function enrichEventsWithCarpoolSettings(rawEvents, settings = {}) {
   });
 }
 
-function findDriverSidecarKey(eventState, identity) {
-  const drivers = eventState?.drivers;
-  if (!drivers || typeof drivers !== 'object' || !identity) return null;
-  const ref = normalizeMemberRef(identity);
-  if (!ref.twhMemberId && !ref.memberId && !ref.userId && !ref.name) return null;
-
-  if (ref.twhMemberId && Object.prototype.hasOwnProperty.call(drivers, ref.twhMemberId)) {
-    return ref.twhMemberId;
-  }
-  if (ref.memberId && Object.prototype.hasOwnProperty.call(drivers, ref.memberId)) {
-    return ref.memberId;
-  }
-  if (ref.userId) {
-    const uidKey = `user:${ref.userId.toLowerCase()}`;
-    if (Object.prototype.hasOwnProperty.call(drivers, uidKey)) {
-      return uidKey;
-    }
-  }
-
-  for (const [k, entry] of Object.entries(drivers)) {
-    if (!entry || typeof entry !== 'object') continue;
-    if (ref.twhMemberId && (entry.twhMemberId === ref.twhMemberId || entry.driverId === ref.twhMemberId)) return k;
-    if (ref.memberId && (entry.driverId === ref.memberId || entry.twhMemberId === ref.memberId)) return k;
-    const entryUid = String(entry.userId || entry.updatedBy?.userId || '').trim().toLowerCase();
-    if (ref.userId && entryUid && entryUid === ref.userId.toLowerCase()) return k;
-  }
-
-  if (!ref.name) return null;
-  for (const [k, entry] of Object.entries(drivers)) {
-    const candidateName = entry?.driverName || (!isCanonicalMemberIdString(k) ? k : '');
-    if (candidateName && areExactSamePersonName(candidateName, ref.name)) {
-      return k;
-    }
-  }
-  return null;
-}
-
-function findDriverSidecar(eventState, identity) {
-  const key = findDriverSidecarKey(eventState, identity);
-  return key && eventState?.drivers ? eventState.drivers[key] : null;
-}
-
-function findMemberMapKey(memberMap, member) {
-  if (!memberMap || typeof memberMap !== 'object' || !member) return null;
-  const ref = normalizeMemberRef(member);
-  if (ref.twhMemberId && Object.prototype.hasOwnProperty.call(memberMap, ref.twhMemberId)) {
-    return ref.twhMemberId;
-  }
-  if (ref.memberId && Object.prototype.hasOwnProperty.call(memberMap, ref.memberId)) {
-    return ref.memberId;
-  }
-  if (ref.userId) {
-    const uidKey = `user:${ref.userId.toLowerCase()}`;
-    if (Object.prototype.hasOwnProperty.call(memberMap, uidKey)) {
-      return uidKey;
-    }
-  }
-  for (const [k, entry] of Object.entries(memberMap)) {
-    if (!entry || typeof entry !== 'object') continue;
-    if (ref.twhMemberId && (entry.twhMemberId === ref.twhMemberId || entry.memberId === ref.twhMemberId)) return k;
-    if (ref.memberId && (entry.memberId === ref.memberId || entry.twhMemberId === ref.memberId)) return k;
-  }
-  if (!ref.name) return null;
-  const legacyNormKey = normalizeFullName(ref.name);
-  if (legacyNormKey && Object.prototype.hasOwnProperty.call(memberMap, legacyNormKey)) {
-    return legacyNormKey;
-  }
-  for (const [k, entry] of Object.entries(memberMap)) {
-    const candidateName = entry?.name || (!isCanonicalMemberIdString(k) ? k : '');
-    if (candidateName && areExactSamePersonName(candidateName, ref.name)) {
-      return k;
-    }
-  }
-  return null;
-}
-
-function findFamilyAttendanceKey(savedFamAtt, member) {
-  return findMemberMapKey(savedFamAtt, member);
-}
-
-function findFamilyAttendanceEntry(savedFamAtt, member) {
-  const key = findMemberMapKey(savedFamAtt, member);
-  return key && savedFamAtt ? savedFamAtt[key] : null;
-}
-
-function findScoutTravelKey(scoutTravelMap, member) {
-  return findMemberMapKey(scoutTravelMap, member);
-}
-
-function findScoutTravelEntry(scoutTravelMap, member) {
-  const key = findMemberMapKey(scoutTravelMap, member);
-  return key && scoutTravelMap ? scoutTravelMap[key] : null;
-}
-
-function normalizeLegTravelPlan(v) {
-  const clean = String(v || '').trim().toLowerCase();
-  if (clean === 'own_ride' || clean === 'own') return 'own_ride';
-  if (clean === 'needs_ride' || clean === 'needs') return 'needs_ride';
-  return '';
-}
-
-function buildDefaultTravelPlanView(rawEntry = null) {
-  const toPlan = normalizeLegTravelPlan(rawEntry?.toPlan);
-  const fromPlan = normalizeLegTravelPlan(rawEntry?.fromPlan);
-  const answered = Boolean(rawEntry && (toPlan || fromPlan));
-  return {
-    answered,
-    toPlan: toPlan || 'needs_ride',
-    fromPlan: fromPlan || 'needs_ride',
-    ownRideTo: toPlan === 'own_ride',
-    ownRideFrom: fromPlan === 'own_ride',
-    ownRideBoth: toPlan === 'own_ride' && fromPlan === 'own_ride',
-    note: String(rawEntry?.note || '').trim(),
-    updatedAt: rawEntry?.updatedAt || null,
-  };
-}
-
-function normalizeSeatRequestsList(rawList) {
-  if (!Array.isArray(rawList)) return [];
-  return rawList
-    .filter((r) => r && typeof r === 'object' && r.id)
-    .map((r) => ({
-      id: String(r.id),
-      scoutMemberId: r.scoutMemberId || null,
-      scoutTwhMemberId: r.scoutTwhMemberId || null,
-      scoutName: String(r.scoutName || '').trim(),
-      requestedByUserId: r.requestedByUserId || null,
-      requestedByName: String(r.requestedByName || '').trim(),
-      requestedByPhone: String(r.requestedByPhone || '').trim(),
-      requestedByEmail: String(r.requestedByEmail || '').trim(),
-      driverKey: r.driverKey || null,
-      driverId: r.driverId || null,
-      driverTwhMemberId: r.driverTwhMemberId || null,
-      driverName: String(r.driverName || '').trim(),
-      legs: Array.isArray(r.legs)
-        ? r.legs.map((l) => String(l || '').trim().toUpperCase()).filter((l) => l === 'TO' || l === 'FROM')
-        : [],
-      note: String(r.note || '').trim(),
-      status: ['pending', 'accepted', 'declined', 'cancelled'].includes(r.status) ? r.status : 'pending',
-      createdAt: r.createdAt || null,
-      updatedAt: r.updatedAt || null,
-      resolvedAt: r.resolvedAt || null,
-      resolvedBy: r.resolvedBy || null,
-      responseNote: String(r.responseNote || '').trim(),
-    }));
-}
-
-function getPendingSeatRequestsForScout(seatRequests, scoutRef, assignedToDriver = '', assignedFromDriver = '') {
-  const list = normalizeSeatRequestsList(seatRequests);
-  return list
-    .filter((r) => r.status === 'pending' && matchesMemberIdentity({
-      memberId: r.scoutMemberId,
-      twhMemberId: r.scoutTwhMemberId,
-      name: r.scoutName,
-    }, scoutRef))
-    .map((r) => {
-      const remainingLegs = (r.legs || []).filter((leg) => (leg === 'TO' ? !assignedToDriver : !assignedFromDriver));
-      return { ...r, remainingLegs };
-    })
-    .filter((r) => r.remainingLegs.length > 0);
-}
-
-function getPendingSeatRequestsForDriver(seatRequests, driverRef) {
-  const list = normalizeSeatRequestsList(seatRequests);
-  return list.filter((r) => r.status === 'pending' && matchesMemberIdentity({
-    memberId: r.driverId || r.driverKey,
-    twhMemberId: r.driverTwhMemberId,
-    name: r.driverName,
-  }, driverRef));
-}
-
-function applyScoutTravelAndComputeStats({
-  scouts = [],
-  drivers = [],
-  eventState = null,
-  rosterSummary = null,
-  totalSeatsOffered = 0,
-  adultRidersCount = 0,
-} = {}) {
-  const scoutTravelMap = (eventState?.scoutTravel && typeof eventState.scoutTravel === 'object')
-    ? eventState.scoutTravel
-    : {};
-  const seatRequests = normalizeSeatRequestsList(eventState?.seatRequests);
-
-  let totalAttendingScouts = 0;
-  let assignedScoutsCount = 0;
-  let unassignedScoutsCount = 0;
-  let ownRideScoutsCount = 0;
-
-  for (const s of scouts) {
-    if (!s || typeof s !== 'object') continue;
-    const rosterRec = (!s.memberId || !s.twhMemberId) && rosterSummary
-      ? resolveRosterMemberByIdentity(rosterSummary, s)
-      : null;
-    if (rosterRec) {
-      s.memberId = s.memberId || rosterRec.memberId || null;
-      s.twhMemberId = s.twhMemberId || rosterRec.twhMemberId || null;
-    }
-    const rawTravel = findScoutTravelEntry(scoutTravelMap, s);
-    s.travelPlan = buildDefaultTravelPlanView(rawTravel);
-
-    const hasTo = Boolean(
-      s.assignedDriverTo
-      || (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'To')),
-    );
-    const hasFrom = Boolean(
-      s.assignedDriverFrom
-      || (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'From')),
-    );
-
-    s.pendingSeatRequests = getPendingSeatRequestsForScout(
-      seatRequests,
-      s,
-      hasTo ? (s.assignedDriverTo || s.assignedDriver || 'assigned') : '',
-      hasFrom ? (s.assignedDriverFrom || s.assignedDriver || 'assigned') : '',
-    );
-
-    if (s.attending === 'N') continue;
-    totalAttendingScouts += 1;
-
-    if (hasTo || hasFrom) {
-      assignedScoutsCount += 1;
-    }
-
-    const needsTo = !hasTo && !s.travelPlan.ownRideTo;
-    const needsFrom = !hasFrom && !s.travelPlan.ownRideFrom;
-    if (needsTo || needsFrom) {
-      unassignedScoutsCount += 1;
-    }
-    if (s.travelPlan.ownRideBoth && !hasTo && !hasFrom) {
-      ownRideScoutsCount += 1;
-    }
-  }
-
-  const scoutsNeedingCarpoolSeats = Math.max(0, totalAttendingScouts - ownRideScoutsCount);
-  const seatBalance = totalSeatsOffered - (scoutsNeedingCarpoolSeats + adultRidersCount);
-
-  return {
-    totalAttendingScouts,
-    assignedScoutsCount,
-    unassignedScoutsCount,
-    ownRideScoutsCount,
-    scoutsNeedingCarpoolSeats,
-    seatBalance,
-  };
-}
-
-app.get('/api/events', requireAppAuth, async (req, res) => {
+app.get('/api/events', requireUserAuth, async (req, res) => {
   const appSettings = await getAppSettings();
   const days = req.query.days ? parseInt(req.query.days, 10) : appSettings.eventHorizonDays;
   const forceRefresh = req.query.forceRefresh === 'true';
@@ -9918,80 +6461,6 @@ app.get('/api/events', requireAppAuth, async (req, res) => {
     return res.status(500).json({ error: error.message || 'Failed to retrieve upcoming events.' });
   }
 });
-
-function buildCanonicalMyCarSummary({
-  myDriver = null,
-  myAdult = null,
-  mySidecar = null,
-  eventMeta = null,
-  nameMap = {},
-  defaultDepartureLocation = DEFAULT_APP_SETTINGS.defaultDepartureLocation,
-} = {}) {
-  if (!myDriver && !mySidecar) {
-    return { myCar: null, isDriving: false };
-  }
-
-  const fallbackPlace = String(defaultDepartureLocation || DEFAULT_APP_SETTINGS.defaultDepartureLocation).trim() || 'Scout Cabin';
-  const rawPlan = String(mySidecar?.drivingToFrom || myDriver?.drivingToFrom || 'To and From').trim();
-  const isNotDriving = /^not\s*driving$/i.test(rawPlan);
-  const isToOnly = /^to(\s*only)?$/i.test(rawPlan);
-  const isFromOnly = /^from(\s*only)?$/i.test(rawPlan);
-  const canonicalPlan = isNotDriving
-    ? 'Not Driving'
-    : (isToOnly ? 'To Only' : (isFromOnly ? 'From Only' : 'To and From'));
-  const isDriving = !isNotDriving;
-
-  const rawAtt = mySidecar?.attending ?? myDriver?.attending ?? myAdult?.attending ?? 'Y';
-  const attending = String(rawAtt).toUpperCase() === 'N' ? 'N' : 'Y';
-
-  const unwrapRiderName = (r) => (typeof r === 'string' ? r : (r?.name || r?.originalName || r?.matchedName || '')).trim();
-  const toRidersRaw = (isNotDriving || isFromOnly
-    ? []
-    : (myDriver?.claimedRidersTo || myDriver?.claimedScoutsTo || myDriver?.assignedScoutsTo || mySidecar?.toRiders || [])
-  ).map(unwrapRiderName).filter(Boolean);
-  const fromRidersRaw = (isNotDriving || isToOnly
-    ? []
-    : (myDriver?.claimedRidersFrom || myDriver?.claimedScoutsFrom || myDriver?.assignedScoutsFrom || mySidecar?.fromRiders || [])
-  ).map(unwrapRiderName).filter(Boolean);
-
-  const baseSeats = myDriver ? Math.max(0, (parseInt(myDriver.seatBelts, 10) || parseInt(myDriver.seats, 10) || 0) - 1) : 0;
-  const toSeats = isNotDriving || isFromOnly
-    ? 0
-    : (Number.isFinite(mySidecar?.toSeats) ? mySidecar.toSeats : (Number.isFinite(myDriver?.toSeats) ? myDriver.toSeats : baseSeats));
-  const fromSeats = isNotDriving || isToOnly
-    ? 0
-    : (Number.isFinite(mySidecar?.fromSeats) ? mySidecar.fromSeats : (Number.isFinite(myDriver?.fromSeats) ? myDriver.fromSeats : baseSeats));
-
-  const openSeatsTo = isNotDriving || isFromOnly ? 0 : Math.max(0, toSeats - toRidersRaw.length);
-  const openSeatsFrom = isNotDriving || isToOnly ? 0 : Math.max(0, fromSeats - fromRidersRaw.length);
-
-  const defaultStart = String(eventMeta?.start || '').trim();
-  const defaultEnd = String(eventMeta?.end || '').trim();
-  const departureToPlace = String(mySidecar?.departureToPlace || '').trim() || fallbackPlace;
-  const departureFromPlace = String(mySidecar?.departureFromPlace || '').trim() || fallbackPlace;
-  const departureToTime = String(mySidecar?.departureToTime || '').trim() || defaultStart;
-  const departureFromTime = String(mySidecar?.departureFromTime || '').trim() || defaultEnd;
-
-  return {
-    isDriving,
-    myCar: {
-      drivingToFrom: canonicalPlan,
-      attending,
-      toSeats,
-      fromSeats,
-      toRiders: toRidersRaw.map((n) => ({ name: n, compact: formatCompactDisplayName(n, nameMap) })),
-      fromRiders: fromRidersRaw.map((n) => ({ name: n, compact: formatCompactDisplayName(n, nameMap) })),
-      openSeatsTo,
-      openSeatsFrom,
-      departureToTime,
-      departureToPlace,
-      departureFromTime,
-      departureFromPlace,
-      cargoNotes: String(mySidecar?.cargoNotes || '').trim(),
-      note: String(mySidecar?.extendedNotes || myDriver?.cleanNote || '').trim(),
-    },
-  };
-}
 
 app.get('/api/events/my-signups', requireUserAuth, async (req, res) => {
   const appSettings = await getAppSettings();
@@ -10240,46 +6709,47 @@ app.post('/api/events/:id/carpool-setting', requireCoordinatorAuth, async (req, 
   }
 
   try {
-    const settings = await readEventSettings();
-    const prevSetting = settings[eventId] || null;
-    const prevValue = typeof prevSetting?.carpoolEnabled === 'boolean' ? prevSetting.carpoolEnabled : null;
     const nowIso = new Date().toISOString();
     const actor = {
       userId: req.user?.userId || null,
       displayName: req.user?.displayName || req.user?.name || 'Coordinator',
       authMethod: req.user?.authMethod || 'session',
     };
-
-    if (rawEnabled === null) {
-      if (prevSetting?.pinned) {
-        settings[eventId] = {
-          pinned: true,
-          pinnedTitle: prevSetting.pinnedTitle || '',
-          pinnedAt: prevSetting.pinnedAt || null,
-          pinnedBy: prevSetting.pinnedBy || null,
-          updatedAt: nowIso,
-          updatedBy: actor,
-        };
-      } else {
-        delete settings[eventId];
-      }
-    } else {
-      settings[eventId] = {
-        ...prevSetting,
-        carpoolEnabled: rawEnabled,
-        updatedAt: nowIso,
-        updatedBy: actor,
-      };
-    }
-
-    await storage.writeJson(
+    let prevValue = null;
+    await storage.updateJson(
       EVENT_SETTINGS_PATH,
-      settings,
+      (latest) => {
+        const settings = (latest && typeof latest === 'object' && !Array.isArray(latest)) ? { ...latest } : {};
+        const prevSetting = settings[eventId] || null;
+        prevValue = typeof prevSetting?.carpoolEnabled === 'boolean' ? prevSetting.carpoolEnabled : null;
+        if (rawEnabled === null) {
+          if (prevSetting?.pinned) {
+            settings[eventId] = {
+              pinned: true,
+              pinnedTitle: prevSetting.pinnedTitle || '',
+              pinnedAt: prevSetting.pinnedAt || null,
+              pinnedBy: prevSetting.pinnedBy || null,
+              updatedAt: nowIso,
+              updatedBy: actor,
+            };
+          } else {
+            delete settings[eventId];
+          }
+        } else {
+          settings[eventId] = {
+            ...prevSetting,
+            carpoolEnabled: rawEnabled,
+            updatedAt: nowIso,
+            updatedBy: actor,
+          };
+        }
+        return settings;
+      },
       `events: set carpoolEnabled=${rawEnabled} for event ${eventId} by ${actor.displayName}`,
     );
 
-    // Record timestamped, actor-attributed audit entry in top-level audit/audit-event-settings.jsonl
-    storage.appendAuditEntry('settings', {
+    // Record timestamped, actor-attributed audit entry in top-level audit/audit-event-event-settings.jsonl
+    storage.appendAuditEntry('event-settings', {
       eventId,
       entryType: 'change',
       action: 'carpool_setting_update',
@@ -10317,92 +6787,6 @@ app.post('/api/events/:id/carpool-setting', requireCoordinatorAuth, async (req, 
  * Strip group-wide compliance fields from an event carpool payload unless the viewer is a Coordinator or Site Admin.
  * Own-family records remain intact so Parents/Drivers see their own warnings in Family Spotlight.
  */
-function sanitizeCarpoolForViewer(carpool, user) {
-  const canViewGroupCompliance = Boolean(user?.capabilities?.canCoordinate || user?.capabilities?.canAdmin);
-  if (canViewGroupCompliance || !carpool || typeof carpool !== 'object') {
-    return { ...carpool, canViewGroupCompliance };
-  }
-
-  const myName = String(user?.name || user?.displayName || '').trim();
-  const myEmail = String(user?.verifiedEmail || user?.email || '').trim().toLowerCase();
-  const linked = Array.isArray(user?.relatedScouts) ? user.relatedScouts : [];
-  const isFamilyPerson = (name, parents) => {
-    if (myName && areExactSamePersonName(name, myName)) return true;
-    if (linked.some((sc) => areExactSamePersonName(typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || ''), name))) {
-      return true;
-    }
-    if (Array.isArray(parents)) {
-      return parents.some((p) => (
-        (myName && areExactSamePersonName(p.name, myName))
-        || (myEmail && String(p.email || '').trim().toLowerCase() === myEmail)
-      ));
-    }
-    return false;
-  };
-
-  const sanitizeDriver = (d) => {
-    if (isFamilyPerson(d.name)) return d;
-    const {
-      eventCompliance: _ec,
-      sytStatus: _syt,
-      stateTraining: _st,
-      bsaRegistered: _bsa,
-      bsaRegistrationEnds: _bsaEnd,
-      ...rest
-    } = d;
-    return { ...rest, isCompliant: true, isCompliantForEvent: true };
-  };
-  const sanitizeAdult = (a) => {
-    if (isFamilyPerson(a.name)) return a;
-    const {
-      eventCompliance: _ec,
-      sytStatus: _syt,
-      stateTraining: _st,
-      registered: _reg,
-      ...rest
-    } = a;
-    return rest;
-  };
-  const sanitizeScout = (s) => {
-    if (isFamilyPerson(s.name, s.parents)) return s;
-    const {
-      eventCompliance: _ec,
-      permissionGiven: _perm,
-      medicalNeeded: _medNeed,
-      medicalPartA: _medA,
-      medicalPartB: _medB,
-      medicalPartC: _medC,
-      bsaRegistered: _bsa,
-      bsaRegistrationEnds: _bsaEnd,
-      // Safer privacy policy: non-coordinators see parent/guardian contact info, not scout direct contact info
-      phone: _ph,
-      cellPhone: _cp,
-      homePhone: _hp,
-      workPhone: _wp,
-      email: _em,
-      email2: _em2,
-      ...rest
-    } = s;
-    return rest;
-  };
-
-  return {
-    ...carpool,
-    canViewGroupCompliance: false,
-    drivers: Array.isArray(carpool.drivers) ? carpool.drivers.map(sanitizeDriver) : [],
-    adults: Array.isArray(carpool.adults) ? carpool.adults.map(sanitizeAdult) : [],
-    scouts: Array.isArray(carpool.scouts) ? carpool.scouts.map(sanitizeScout) : [],
-    seatRequests: Array.isArray(carpool.seatRequests)
-      ? carpool.seatRequests.filter((r) => (
-        isFamilyPerson(r.scoutName)
-        || isFamilyPerson(r.driverName)
-        || (user?.userId && r.requestedByUserId === user.userId)
-      ))
-      : [],
-    stats: carpool.stats ? { ...carpool.stats, nonCompliantDriversCount: 0 } : carpool.stats,
-  };
-}
-
 function extractNumericTwhMemberId(ref) {
   if (!ref) return '';
   const candidates = typeof ref === 'string'
@@ -10715,11 +7099,20 @@ function buildEventMySummary({
 
     if (isStoredNewerThanWarmup) {
       attending = storedAtt;
-    } else if (participationMap && m.name) {
-      for (const v of getNameVariations(m.name)) {
-        if (participationMap.has(v)) {
-          attending = participationMap.get(v);
+    } else if (participationMap) {
+      const idCandidates = [m.twhMemberId, m.memberId].filter(Boolean);
+      for (const idKey of idCandidates) {
+        if (participationMap.has(idKey)) {
+          attending = participationMap.get(idKey);
           break;
+        }
+      }
+      if (!attending && m.name) {
+        for (const v of getNameVariations(m.name)) {
+          if (participationMap.has(v)) {
+            attending = participationMap.get(v);
+            break;
+          }
         }
       }
     }
@@ -10785,7 +7178,7 @@ function buildEventMySummary({
   };
 }
 
-app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
+app.get('/api/events/:id/carpool', requireUserAuth, async (req, res) => {
   const eventId = req.params.id;
   const forceAll = req.query.forceAll === 'true';
   const forceRefresh = req.query.forceRefresh === 'true' || forceAll;
@@ -10861,7 +7254,7 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
     const isCarpoolCandidate = carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic;
     const warmedEntry = cachedEventForms.get(evKey);
     let fallbackPart = cache.participationByEventId.get(evKey) || null;
-    if (!warmedEntry && !fallbackPart && !isTestEnvironment && (storage.mode === 'fs' || storage.mode === 'hybrid')) {
+    if (!warmedEntry && !fallbackPart && !isTestEnvironment) {
       const diskPart = await storage.getCache(`event-participation-${evKey}`).catch(() => null);
       if (diskPart && diskPart.map && typeof diskPart.map === 'object') {
         fallbackPart = diskPart;
@@ -10913,7 +7306,7 @@ app.get('/api/events/:id/carpool', requireAppAuth, async (req, res) => {
   }
 });
 
-app.get('/api/events/:id/carpool.xlsx', requireAppAuth, async (req, res) => {
+app.get('/api/events/:id/carpool.xlsx', requireCoordinatorAuth, async (req, res) => {
   const eventId = req.params.id;
   const forceRefresh = req.query.forceRefresh === 'true';
 
@@ -10950,7 +7343,7 @@ app.get('/api/events/:id/carpool.xlsx', requireAppAuth, async (req, res) => {
   }
 });
 
-app.post('/api/events/:id/carpool.xlsx', requireAppAuth, async (req, res) => {
+app.post('/api/events/:id/carpool.xlsx', requireCoordinatorAuth, async (req, res) => {
   const eventId = req.params.id;
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
@@ -10986,7 +7379,7 @@ app.post('/api/events/:id/carpool.xlsx', requireAppAuth, async (req, res) => {
   }
 });
 
-app.get('/api/events/:id/tabular.xlsx', requireAppAuth, async (req, res) => {
+app.get('/api/events/:id/tabular.xlsx', requireCoordinatorAuth, async (req, res) => {
   const eventId = req.params.id;
   const forceRefresh = req.query.forceRefresh === 'true';
 
@@ -11033,7 +7426,7 @@ app.get('/api/events/:id/tabular.xlsx', requireAppAuth, async (req, res) => {
   }
 });
 
-app.post('/api/events/:id/tabular.xlsx', requireAppAuth, async (req, res) => {
+app.post('/api/events/:id/tabular.xlsx', requireCoordinatorAuth, async (req, res) => {
   const eventId = req.params.id;
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
@@ -11074,24 +7467,6 @@ app.post('/api/events/:id/tabular.xlsx', requireAppAuth, async (req, res) => {
     return res.status(500).json({ error: error.message || 'Failed to generate tabular carpool spreadsheet.' });
   }
 });
-
-function normalizeCommentForComparison(c) {
-  if (!c || typeof c !== 'string') return '';
-  return c
-    .trim()
-    .replace(/\s+/g, ' ')                          // collapse multiple whitespace
-    .replace(/\.{2,}/g, '.')                       // collapse .. to .
-    .replace(/\b([A-Za-z]+ [A-Z])\.(?=[,\s]|$)/g, '$1') // normalize initial period (Iris K. -> Iris K)
-    .replace(/[.,;:]+$/, '')                       // strip trailing punctuation
-    .replace(/\b(both|to|from)\b/gi, (m) => m.toUpperCase()) // normalize trip leg casing
-    .trim();
-}
-
-function areCommentsFunctionallyEquivalent(c1, c2) {
-  if (!c1 && !c2) return true;
-  if (!c1 || !c2) return false;
-  return normalizeCommentForComparison(c1).toLowerCase() === normalizeCommentForComparison(c2).toLowerCase();
-}
 
 const cachedEventForms = new Map(); // eventId -> { eventId, html, actionUrl, signupDetailUrl, fetchedAt, durationMs }
 const activeWarmupPromises = new Map(); // eventId -> Promise
@@ -11169,13 +7544,27 @@ async function getWarmedEventForm(eventId, forceFresh = false) {
       cachedEventForms.set(normId, warmed);
       try {
         const partMap = parseTwhEventFormParticipationMap(warmed.html);
+        // Slim cache: store only explicit Y/N entries keyed by canonical twhMemberId when known
+        const slimObj = {};
+        for (const [k, v] of partMap.entries()) {
+          if (v !== 'Y' && v !== 'N') continue;
+          const resolved = resolveRosterMemberByIdentity(cache.rosterSummary, { name: k });
+          const outKey = resolved?.twhMemberId || k;
+          slimObj[outKey] = v;
+        }
+        const sortedEntries = Object.entries(slimObj).sort(([a], [b]) => a.localeCompare(b));
+        const normalizedSlim = Object.fromEntries(sortedEntries);
+        const contentHash = crypto.createHash('sha256').update(JSON.stringify(normalizedSlim)).digest('hex');
+        const prevPart = cache.participationByEventId.get(normId);
         const partBundle = {
           eventId: normId,
           fetchedAt: warmed.fetchedAt,
-          map: Object.fromEntries(partMap.entries()),
+          slim: true,
+          contentHash,
+          map: normalizedSlim,
         };
         cache.participationByEventId.set(normId, partBundle);
-        if (!isTestEnvironment && (storage.mode === 'fs' || storage.mode === 'hybrid')) {
+        if (!isTestEnvironment && prevPart?.contentHash !== contentHash) {
           storage.setCache(`event-participation-${normId}`, partBundle).catch(() => {});
         }
       } catch {
@@ -11475,27 +7864,6 @@ function normalizeAuditDriverKey(name) {
 /**
  * Normalize TroopWebHost and in-app driving direction aliases onto a single vocabulary.
  */
-function normalizeAuditDrivingDirection(val) {
-  const s = String(val || '').trim().toLowerCase();
-  if (!s) return '';
-  if (s === 'both' || s === 'to and from' || s === 'to/from' || s === 'round trip' || s === 'roundtrip') return 'Both';
-  if (s === 'to' || s === 'to only' || s === 'outbound') return 'To Only';
-  if (s === 'from' || s === 'from only' || s === 'return') return 'From Only';
-  if (s === 'not driving' || s === 'none' || s === 'no' || s === 'not') return 'Not Driving';
-  return String(val || '').trim();
-}
-
-/**
- * Convert TroopWebHost total seatbelts (includes driver seat) to passenger seats.
- */
-function normalizeTwhTotalSeatsToPassengerSeats(rawSeats, drivingToFrom = '') {
-  if (rawSeats === null || rawSeats === undefined || rawSeats === '') return null;
-  const n = Number(rawSeats);
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  if (normalizeAuditDrivingDirection(drivingToFrom) === 'Not Driving') return 0;
-  return Math.max(0, Math.round(n) - 1);
-}
-
 function normalizeAuditComment(comment) {
   return String(comment || '').trim().replace(/\s+/g, ' ');
 }
@@ -12164,50 +8532,78 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
     baselineSeats,
     baselineDrivingToFrom,
     force,
+    toRiderIds,
+    fromRiderIds,
+    toRiders,
+    fromRiders,
+    toSeats,
+    fromSeats,
+    departureToTime,
+    departureToPlace,
+    departureFromTime,
+    departureFromPlace,
+    cargoNotes,
+    extendedNotes,
+    shortNote,
+    attending,
   } = req.body || {};
+
+  if (!cache.rosterSummary) {
+    await hydrateRosterFromStorage().catch(() => null);
+  }
 
   let driverName = String(rawDriverName || '').trim();
   const requestedDriverId = String(driverId || '').trim();
-  if (requestedDriverId) {
-    if (!cache.rosterSummary) {
-      await hydrateRosterFromStorage().catch(() => null);
-    }
-    const rosterDrv = resolveRosterMemberByIdentity(cache.rosterSummary, requestedDriverId);
-    if (rosterDrv?.name) {
-      driverName = rosterDrv.name;
-    }
+  const rosterDrv = requestedDriverId
+    ? resolveRosterMemberByIdentity(cache.rosterSummary, requestedDriverId)
+    : (driverName ? resolveRosterMemberByIdentity(cache.rosterSummary, { name: driverName }) : null);
+  if (rosterDrv?.name) {
+    driverName = rosterDrv.name;
   }
 
   if (!driverName) {
     return res.status(400).json({ error: 'driverId or driverName is required.' });
   }
 
-  if (updatedComment && typeof updatedComment === 'string' && updatedComment.length > 100) {
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const writebackEnabled = appSettings.twhCommentWritebackEnabled !== false;
+  const importEnabled = appSettings.twhCommentImportEnabled !== false;
+
+  if (writebackEnabled && updatedComment && typeof updatedComment === 'string' && updatedComment.length > 100) {
     return res.status(400).json({
       error: `Comment length (${updatedComment.length} characters) exceeds TroopWebHost's 100-character maximum limit. Please trim the comment.`,
     });
   }
 
-  try {
-    getTroopWebHostConfig();
-  } catch (error) {
-    return res.status(500).json({ error: error.message });
+  if (writebackEnabled) {
+    try {
+      getTroopWebHostConfig();
+    } catch (error) {
+      return res.status(500).json({ error: error.message });
+    }
   }
 
   try {
-    const result = await updateEventDriverInTWH({
-      eventId,
+    let result = {
+      success: true,
       driverName,
-      updatedComment,
-      passengerSeats,
-      drivingToFrom,
-      isDriver,
-      baselineComment,
-      force: Boolean(force),
-    });
-
-    if (result.conflict) {
-      return res.status(409).json(result);
+      updatedComment: typeof updatedComment === 'string' ? updatedComment : '',
+      skippedTwhWriteback: !writebackEnabled,
+    };
+    if (writebackEnabled) {
+      result = await updateEventDriverInTWH({
+        eventId,
+        driverName,
+        updatedComment,
+        passengerSeats,
+        drivingToFrom,
+        isDriver,
+        baselineComment,
+        force: Boolean(force),
+      });
+      if (result.conflict) {
+        return res.status(409).json(result);
+      }
     }
 
     // Derive baseline seats/direction from request or cached carpool state so diffs avoid "? -> N"
@@ -12225,11 +8621,164 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
       ? baselineDrivingToFrom
       : (cachedDrv ? cachedDrv.drivingToFrom : undefined);
 
+    // Derive canonical structured riders either from explicit arrays or parsed comment (when enabled)
+    const dirNorm = isDriver === false ? 'Not Driving' : (drivingToFrom || cachedDrv?.drivingToFrom || 'To and From');
+    const isNotDrv = /not\s+driving/i.test(String(dirNorm));
+    const clampSeats = (v) => Math.max(0, Math.min(15, parseInt(v, 10) || 0));
+    const maxPassSeats = isNotDrv
+      ? 0
+      : (passengerSeats !== undefined ? clampSeats(passengerSeats) : Math.max(0, Number(beforeSeats) || 0));
+    const canonToSeats = isNotDrv ? 0 : (toSeats !== undefined ? clampSeats(toSeats) : maxPassSeats);
+    const canonFromSeats = isNotDrv ? 0 : (fromSeats !== undefined ? clampSeats(fromSeats) : maxPassSeats);
+
+    const resolveExplicitRiderList = (rawIds, rawNames) => {
+      const ids = [];
+      const names = [];
+      const seen = new Set();
+      const pushRec = (rec, fallbackId, fallbackName) => {
+        const id = rec?.twhMemberId || rec?.memberId || fallbackId || '';
+        const nm = rec?.name || fallbackName || '';
+        const dk = (id || normalizeFullName(nm)).toLowerCase();
+        if (!dk || seen.has(dk)) return;
+        seen.add(dk);
+        if (id) ids.push(id);
+        if (nm) names.push(nm);
+      };
+      for (const rid of (Array.isArray(rawIds) ? rawIds : [])) {
+        const clean = String(rid || '').trim();
+        if (!clean) continue;
+        const rec = resolveRosterMemberByIdentity(cache.rosterSummary, clean);
+        pushRec(rec, clean, rec?.name || '');
+      }
+      for (const nm of (Array.isArray(rawNames) ? rawNames : [])) {
+        const clean = String(nm || '').trim();
+        if (!clean) continue;
+        const rec = isCanonicalMemberIdString(clean)
+          ? resolveRosterMemberByIdentity(cache.rosterSummary, clean)
+          : resolveRosterMemberByIdentity(cache.rosterSummary, { name: clean });
+        pushRec(rec, isCanonicalMemberIdString(clean) ? clean : '', isCanonicalMemberIdString(clean) ? (rec?.name || '') : clean);
+      }
+      return { ids, names };
+    };
+
+    const hasExplicitRiders = Array.isArray(toRiderIds) || Array.isArray(fromRiderIds) || Array.isArray(toRiders) || Array.isArray(fromRiders);
+    let parsedTo = { ids: [], names: [] };
+    let parsedFrom = { ids: [], names: [] };
+    let afterRidersForNotify = [];
+
+    if (hasExplicitRiders) {
+      parsedTo = isNotDrv ? { ids: [], names: [] } : resolveExplicitRiderList(toRiderIds, toRiders);
+      parsedFrom = isNotDrv ? { ids: [], names: [] } : resolveExplicitRiderList(fromRiderIds, fromRiders);
+      afterRidersForNotify = [...parsedTo.names, ...parsedFrom.names];
+    } else if (importEnabled && cache.rosterSummary && updatedComment && !isNotDrv) {
+      const afterMeta = parseDriverComments(
+        [{ name: targetDrvName, attending: 'Y', seats: maxPassSeats + 1, drivingToFrom: dirNorm || 'Both', comment: updatedComment }],
+        [],
+        [],
+        Array.from(new Set(cache.rosterSummary.membersByName.values())),
+      );
+      const afterDrv = afterMeta?.enrichedDrivers?.[0];
+      const mapRiderArr = (arr) => {
+        const ids = [];
+        const names = [];
+        for (const r of (Array.isArray(arr) ? arr : [])) {
+          const rName = (typeof r === 'string' ? r : (r?.originalName || r?.name || '')).trim();
+          if (!rName) continue;
+          const rec = resolveRosterMemberByIdentity(cache.rosterSummary, { name: rName });
+          ids.push(rec?.twhMemberId || rec?.memberId || normalizeFullName(rName));
+          names.push(rec?.name || rName);
+        }
+        return { ids, names };
+      };
+      parsedTo = mapRiderArr([...(afterDrv?.claimedScoutsTo || []), ...(afterDrv?.claimedAdultsTo || [])]);
+      parsedFrom = mapRiderArr([...(afterDrv?.claimedScoutsFrom || []), ...(afterDrv?.claimedAdultsFrom || [])]);
+      afterRidersForNotify = [...(afterDrv?.claimedScoutsTo || []), ...(afterDrv?.claimedScoutsFrom || [])]
+        .map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || '')))
+        .filter(Boolean);
+    }
+
+    // Persist canonical schemaVersion: 2, source: 'app' record alongside TWH update
+    const canonDriverKey = resolveCanonicalStorageId(
+      {
+        twhMemberId: rosterDrv?.twhMemberId || cachedDrv?.twhMemberId || (isTwhMemberIdString(requestedDriverId) ? requestedDriverId : ''),
+        memberId: rosterDrv?.memberId || requestedDriverId || cachedDrv?.memberId || '',
+        userId: rosterDrv?.userId || cachedDrv?.userId || '',
+        name: targetDrvName,
+      },
+      cache.rosterSummary,
+    ) || normalizeFullName(targetDrvName);
+    const actor = req.user || req.coordinator || {};
+    const nowIso = new Date().toISOString();
+    const projectedComment = String(updatedComment ?? result.updatedComment ?? '').trim();
+
+    await storage.updateEventState(eventId, (prevState) => {
+      const base = prevState && typeof prevState === 'object' ? { ...prevState } : { eventId: String(eventId), drivers: {} };
+      const driversMap = { ...(base.drivers || {}) };
+      const oldKey = findDriverSidecarKey(base, {
+        twhMemberId: rosterDrv?.twhMemberId || (isTwhMemberIdString(canonDriverKey) ? canonDriverKey : ''),
+        memberId: canonDriverKey,
+        userId: rosterDrv?.userId || '',
+        name: targetDrvName,
+      });
+      const prevRec = oldKey ? driversMap[oldKey] : null;
+      if (oldKey && oldKey !== canonDriverKey) {
+        delete driversMap[oldKey];
+      }
+      driversMap[canonDriverKey] = {
+        ...(prevRec && typeof prevRec === 'object' ? prevRec : {}),
+        schemaVersion: 2,
+        source: 'app',
+        driverId: canonDriverKey,
+        twhMemberId: isTwhMemberIdString(canonDriverKey) ? canonDriverKey : (prevRec?.twhMemberId || rosterDrv?.twhMemberId || null),
+        userId: rosterDrv?.userId || prevRec?.userId || null,
+        driverName: targetDrvName,
+        attending: attending !== undefined ? (String(attending).toUpperCase() === 'N' ? 'N' : 'Y') : (prevRec?.attending || cachedDrv?.attending || 'Y'),
+        drivingToFrom: dirNorm,
+        passengerSeats: maxPassSeats,
+        toSeats: canonToSeats,
+        fromSeats: canonFromSeats,
+        toRiderIds: hasExplicitRiders || (importEnabled && updatedComment !== undefined) ? parsedTo.ids : (prevRec?.toRiderIds || []),
+        fromRiderIds: hasExplicitRiders || (importEnabled && updatedComment !== undefined) ? parsedFrom.ids : (prevRec?.fromRiderIds || []),
+        toRiders: hasExplicitRiders || (importEnabled && updatedComment !== undefined) ? parsedTo.names : (prevRec?.toRiders || []),
+        fromRiders: hasExplicitRiders || (importEnabled && updatedComment !== undefined) ? parsedFrom.names : (prevRec?.fromRiders || []),
+        ...(departureToTime !== undefined ? { departureToTime: String(departureToTime || '').trim().slice(0, 120) } : {}),
+        ...(departureToPlace !== undefined ? { departureToPlace: String(departureToPlace || '').trim().slice(0, 160) } : {}),
+        ...(departureFromTime !== undefined ? { departureFromTime: String(departureFromTime || '').trim().slice(0, 120) } : {}),
+        ...(departureFromPlace !== undefined ? { departureFromPlace: String(departureFromPlace || '').trim().slice(0, 160) } : {}),
+        ...(cargoNotes !== undefined ? { cargoNotes: String(cargoNotes || '').trim().slice(0, 300) } : {}),
+        ...(extendedNotes !== undefined ? { extendedNotes: String(extendedNotes || '').trim().slice(0, 600) } : {}),
+        ...(shortNote !== undefined ? { shortNote: String(shortNote || '').trim().slice(0, 100) } : {}),
+        twhComment: projectedComment,
+        twhProjection: {
+          lastSyncedAt: writebackEnabled ? nowIso : (prevRec?.twhProjection?.lastSyncedAt || null),
+          lastProjectedComment: projectedComment,
+          writebackSkipped: !writebackEnabled,
+          writebackError: null,
+        },
+        updatedAt: nowIso,
+        updatedBy: {
+          userId: actor.userId || null,
+          memberId: actor.twhMemberId || actor.memberId || null,
+          name: actor.name || actor.displayName || 'Coordinator',
+          role: actor.primaryRole?.label || 'Coordinator',
+        },
+      };
+      return {
+        ...base,
+        eventId: String(eventId),
+        updatedAt: nowIso,
+        drivers: driversMap,
+      };
+    }, `Update driver ${targetDrvName} for event ${eventId}`).catch((err) => {
+      console.warn('[Storage] Failed to persist canonical driver state on /driver-update:', err?.message || err);
+    });
+    cache.carpoolByEventId.delete(String(eventId));
+
     // Record structured audit entry (best-effort, non-blocking to response)
     const auditEntry = buildDriverAuditChangeEntry({
       eventId,
-      actor: req.user || req.coordinator || {},
-      driverId: requestedDriverId || cachedDrv?.twhMemberId || cachedDrv?.memberId || null,
+      actor,
+      driverId: canonDriverKey || requestedDriverId || cachedDrv?.twhMemberId || cachedDrv?.memberId || null,
       driverName: targetDrvName,
       before: {
         comment: baselineComment !== undefined ? baselineComment : cachedDrv?.comment,
@@ -12252,19 +8801,7 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
       const beforeRiders = cachedDrv
         ? [...(cachedDrv.claimedScoutsTo || []), ...(cachedDrv.claimedScoutsFrom || [])].map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || ''))).filter(Boolean)
         : [];
-      const afterMeta = cache.rosterSummary && updatedComment
-        ? parseDriverComments(
-          [{ name: targetDrvName, attending: 'Y', seats: passengerSeats ?? 0, drivingToFrom: drivingToFrom || 'Both', comment: updatedComment }],
-          [],
-          [],
-          Array.from(new Set(cache.rosterSummary.membersByName.values())),
-        )
-        : null;
-      const afterDrv = afterMeta?.enrichedDrivers?.[0];
-      const afterRiders = afterDrv
-        ? [...(afterDrv.claimedScoutsTo || []), ...(afterDrv.claimedScoutsFrom || [])].map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || ''))).filter(Boolean)
-        : [];
-      if (beforeRiders.length || afterRiders.length) {
+      if (beforeRiders.length || afterRidersForNotify.length) {
         const evMeta = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
         notifyRiderAssignmentDiff({
           eventId,
@@ -12272,8 +8809,8 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
           eventStartDate: evMeta?.start || null,
           driverName: targetDrvName,
           beforeRiders,
-          afterRiders,
-          actor: req.user || req.coordinator || {},
+          afterRiders: afterRidersForNotify,
+          actor,
           req,
         }).catch(() => {});
       }
@@ -12286,152 +8823,457 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
 });
 
 // ============================================================
-// Milestone 3: Driver Self-Service Helpers & Endpoint
+// Milestone 3 / Step B3: Unified Canonical Driver Plan Service & Routes
 // ============================================================
 
-function formatShortRiderLabel(fullName, useInitial = false) {
-  const raw = String(fullName || '').trim();
-  if (!raw) return '';
-  let first = '';
-  let last = '';
-  if (raw.includes(',')) {
-    const [l, f] = raw.split(',').map((s) => s.trim());
-    first = (f || '').split(/\s+/)[0] || '';
-    last = l || '';
-  } else {
-    const parts = raw.split(/\s+/);
-    first = parts[0] || '';
-    last = parts.length > 1 ? parts[parts.length - 1] : '';
-  }
-  if (!first) return raw;
-  if (!last) return first;
-  return useInitial ? `${first} ${last[0]}.` : `${first} ${last}`;
-}
-
-function formatDriverSelfServiceComment({
-  toRiders = [],
-  fromRiders = [],
-  toSeats,
-  fromSeats,
-  drivingToFrom = 'To and From',
-  shortNote = '',
+async function upsertEventDriverPlan({
+  eventId,
+  targetDriverRef,
+  payload = {},
+  actor = {},
+  source = 'driver_self_service',
+  req = null,
+  strictTwhWriteback = false,
 } = {}) {
-  const cleanNote = String(shortNote || '').replace(/\s+/g, ' ').trim();
-  const dir = String(drivingToFrom || 'To and From').trim();
-  if (/not\s+driving/i.test(dir)) {
-    return cleanNote.slice(0, 100);
+  if (!cache.rosterSummary) {
+    await hydrateRosterFromStorage().catch(() => null);
+  }
+  const targetRoster = resolveRosterMemberByIdentity(cache.rosterSummary, targetDriverRef);
+  const driverName = targetRoster?.name || String(targetDriverRef?.name || '').trim();
+  const targetTwhId = targetRoster?.twhMemberId || targetDriverRef?.twhMemberId || '';
+  const targetUserId = targetRoster?.userId || targetDriverRef?.userId || '';
+  const canonicalDriverKey = targetTwhId
+    || targetRoster?.memberId
+    || targetDriverRef?.memberId
+    || (targetUserId ? `user:${targetUserId.toLowerCase()}` : '')
+    || normalizeFullName(driverName);
+
+  if (!driverName && !canonicalDriverKey) {
+    return { status: 403, body: { error: 'Target driver profile is missing a member identity.' } };
   }
 
-  const normList = (arr) => Array.from(new Set(
-    (Array.isArray(arr) ? arr : [])
-      .map((s) => String(s || '').trim())
-      .filter(Boolean),
-  ));
+  const {
+    attending = 'Y',
+    drivingToFrom = 'To and From',
+    passengerSeats = 0,
+    toSeats,
+    fromSeats,
+    toRiders = [],
+    fromRiders = [],
+    toRiderIds = [],
+    fromRiderIds = [],
+    departureToTime = '',
+    departureToPlace = '',
+    departureFromTime = '',
+    departureFromPlace = '',
+    cargoNotes = '',
+    extendedNotes = '',
+    shortNote = '',
+    baselineComment,
+    confirmReassignment = false,
+  } = payload || {};
 
-  const toList = normList(toRiders);
-  const fromList = normList(fromRiders);
-  const isToOnly = /^to(\s*only)?$/i.test(dir);
-  const isFromOnly = /^from(\s*only)?$/i.test(dir);
+  const isNotDriving = /not\s+driving/i.test(String(drivingToFrom || ''));
+  const isToOnly = /^to(\s*only)?$/i.test(String(drivingToFrom || '').trim());
+  const isFromOnly = /^from(\s*only)?$/i.test(String(drivingToFrom || '').trim());
+  const clampSeats = (v) => Math.max(0, Math.min(15, parseInt(v, 10) || 0));
 
-  const hasSplitSeats = !isToOnly && !isFromOnly
-    && toSeats !== undefined && fromSeats !== undefined
-    && Number(toSeats) !== Number(fromSeats);
+  const fallbackSeats = isNotDriving ? 0 : clampSeats(passengerSeats);
+  const normalizedToSeats = (isNotDriving || isFromOnly)
+    ? 0
+    : (toSeats !== undefined ? clampSeats(toSeats) : fallbackSeats);
+  const normalizedFromSeats = (isNotDriving || isToOnly)
+    ? 0
+    : (fromSeats !== undefined ? clampSeats(fromSeats) : fallbackSeats);
+  const normalizedSeats = isNotDriving ? 0 : Math.max(normalizedToSeats, normalizedFromSeats);
 
-  const sameLegs = !isToOnly && !isFromOnly && !hasSplitSeats
-    && toList.length === fromList.length
-    && toList.every((n, i) => areExactSamePersonName(n, fromList[i]));
+  const resolveRiderList = (rawIds, rawNames) => {
+    if (isNotDriving) return { ids: [], names: [], refs: [] };
+    const ids = [];
+    const names = [];
+    const refs = [];
+    const seenIds = new Set();
+    const seenNames = new Set();
 
-  function buildBody(useInitial) {
-    const fmt = (list) => list.map((n) => formatShortRiderLabel(n, useInitial)).filter(Boolean).join(', ');
-    if (isToOnly) return fmt(toList);
-    if (isFromOnly) return fmt(fromList);
-    if (sameLegs) return fmt(toList);
+    const pushItem = (rec, fallbackId, fallbackName) => {
+      const rId = rec?.twhMemberId || rec?.memberId || fallbackId || '';
+      const rName = rec?.name || fallbackName || '';
+      if (!rId && !rName) return;
+      const nameKey = rName ? normalizeFullName(rName) : '';
+      if (rId && seenIds.has(rId)) return;
+      if (!rId && nameKey && seenNames.has(nameKey)) return;
+      if (nameKey && seenNames.has(nameKey)) return;
+      if (rId) seenIds.add(rId);
+      if (nameKey) seenNames.add(nameKey);
+      if (rId) ids.push(rId);
+      if (rName) names.push(rName);
+      refs.push({
+        memberId: rId || null,
+        twhMemberId: rec?.twhMemberId || (isTwhMemberIdString(rId) ? rId.toLowerCase() : null),
+        name: rName,
+      });
+    };
 
-    if (hasSplitSeats) {
-      const toPart = `TO (${Number(toSeats)}): ${fmt(toList) || 'Open'}.`;
-      const fromPart = `FROM (${Number(fromSeats)}): ${fmt(fromList) || 'Open'}.`;
-      return `${toPart} ${fromPart}`;
+    for (const rawId of (Array.isArray(rawIds) ? rawIds : [])) {
+      const cleanId = String(rawId || '').trim();
+      if (!cleanId) continue;
+      const rec = resolveRosterMemberByIdentity(cache.rosterSummary, cleanId);
+      pushItem(rec, cleanId, rec?.name || '');
     }
-
-    const parts = [];
-    if (toList.length > 0) parts.push(`TO: ${fmt(toList)}`);
-    if (fromList.length > 0) parts.push(`FROM: ${fmt(fromList)}`);
-    return parts.join(' | ');
-  }
-
-  let body = buildBody(false);
-  if (body.length > 100 || (cleanNote && `${body} ${cleanNote}`.length > 100)) {
-    body = buildBody(true);
-  }
-
-  if (cleanNote) {
-    const sep = body.endsWith('.') ? ' ' : ' - ';
-    const combined = body ? `${body}${sep}${cleanNote}` : cleanNote;
-    if (combined.length <= 100) return combined;
-    if (body.length <= 96) {
-      const avail = 100 - body.length - sep.length;
-      return avail > 3 ? `${body}${sep}${cleanNote.slice(0, avail)}` : body;
+    for (const rawNm of (Array.isArray(rawNames) ? rawNames : [])) {
+      const cleanNm = String(rawNm || '').trim();
+      if (!cleanNm) continue;
+      const rec = isCanonicalMemberIdString(cleanNm)
+        ? resolveRosterMemberByIdentity(cache.rosterSummary, cleanNm)
+        : resolveRosterMemberByIdentity(cache.rosterSummary, { name: cleanNm });
+      pushItem(rec, isCanonicalMemberIdString(cleanNm) ? cleanNm : '', isCanonicalMemberIdString(cleanNm) ? (rec?.name || '') : cleanNm);
     }
-  }
-
-  return body.slice(0, 100).trim();
-}
-
-function detectDriverRiderConflicts({
-  driverId = '',
-  driverName = '',
-  toRiders = [],
-  fromRiders = [],
-  existingDrivers = [],
-} = {}) {
-  const conflicts = [];
-  const seen = new Set();
-  const selfRef = {
-    memberId: driverId,
-    twhMemberId: /^(adult|scout):\d+$/i.test(String(driverId || '').trim()) ? String(driverId).trim().toLowerCase() : '',
-    name: driverName,
+    return { ids, names, refs };
   };
 
-  const checkLeg = (requestedList, legKeys, legLabel) => {
-    for (const rider of (Array.isArray(requestedList) ? requestedList : [])) {
-      const rRef = normalizeMemberRef(rider);
-      const cleanRider = rRef.name || rRef.memberId;
-      if (!cleanRider) continue;
-      for (const drv of (Array.isArray(existingDrivers) ? existingDrivers : [])) {
-        if (!drv || (!drv.name && !drv.memberId && !drv.twhMemberId)) continue;
-        if (matchesMemberIdentity(drv, selfRef)) continue;
-        const legAssigned = legKeys.flatMap((k) => (Array.isArray(drv[k]) ? drv[k] : []));
-        const match = legAssigned.find((assigned) => {
-          if (!assigned) return false;
-          if (typeof assigned === 'object') {
-            return matchesMemberIdentity(assigned, rRef);
-          }
-          const assignedName = String(assigned || '').trim();
-          return Boolean(assignedName && rRef.name && areExactSamePersonName(assignedName, rRef.name));
-        });
-        if (match) {
-          const dedupId = (rRef.twhMemberId || rRef.memberId || cleanRider).toLowerCase();
-          const drvDedupId = (drv.twhMemberId || drv.memberId || drv.name || '').toLowerCase();
-          const key = `${dedupId}|${legLabel}|${drvDedupId}`;
-          if (!seen.has(key)) {
-            seen.add(key);
-            conflicts.push({
-              riderId: rRef.twhMemberId || rRef.memberId || null,
-              riderName: rRef.name || cleanRider,
-              leg: legLabel,
-              previousDriverId: drv.twhMemberId || drv.memberId || null,
-              previousDriver: drv.name || '',
-            });
-          }
-        }
+  const resolvedTo = resolveRiderList(toRiderIds, toRiders);
+  const resolvedFrom = resolveRiderList(fromRiderIds, fromRiders);
+  const cleanToRiders = resolvedTo.names;
+  const cleanFromRiders = resolvedFrom.names;
+
+  // Always <= 100 chars via clean boundary ellipsis truncation; never blocks canonical save
+  const updatedComment = formatDriverSelfServiceComment({
+    toRiders: cleanToRiders,
+    fromRiders: cleanFromRiders,
+    toSeats: normalizedToSeats,
+    fromSeats: normalizedFromSeats,
+    drivingToFrom,
+    shortNote,
+  });
+
+  const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  const writebackEnabled = appSettings.twhCommentWritebackEnabled !== false;
+
+  // Load current carpool state to check for rider reassignment conflicts
+  let carpool = null;
+  try {
+    carpool = await fetchEventCarpoolDetails({ eventId, forceRefresh: false });
+  } catch {
+    carpool = null;
+  }
+
+  const existingDrivers = carpool?.drivers || [];
+  const conflicts = detectDriverRiderConflicts({
+    driverId: canonicalDriverKey,
+    driverName,
+    toRiders: resolvedTo.refs.length ? resolvedTo.refs : cleanToRiders,
+    fromRiders: resolvedFrom.refs.length ? resolvedFrom.refs : cleanFromRiders,
+    existingDrivers,
+  });
+
+  if (conflicts.length > 0 && !confirmReassignment) {
+    return {
+      status: 409,
+      body: {
+        conflict: true,
+        requiresConfirmation: true,
+        conflicts,
+        message: `Reassignment confirmation required: ${conflicts.length} selected scout(s) are already assigned to another driver.`,
+      },
+    };
+  }
+
+  // Best-effort TWH writeback projection (never blocks canonical app save unless strictTwhWriteback is true)
+  const nowIso = new Date().toISOString();
+  let twhResult = null;
+  let twhWriteback = { ok: true, skipped: !writebackEnabled, error: null, projectedComment: updatedComment };
+  let twhProjection = {
+    lastSyncedAt: null,
+    lastProjectedComment: updatedComment,
+    writebackSkipped: !writebackEnabled,
+    writebackError: null,
+  };
+
+  if (writebackEnabled) {
+    try {
+      getTroopWebHostConfig();
+      twhResult = await updateEventDriverInTWH({
+        eventId,
+        driverName,
+        updatedComment,
+        passengerSeats: normalizedSeats,
+        drivingToFrom: isNotDriving ? '' : toTwhDrivingDirection(drivingToFrom),
+        isDriver: !isNotDriving,
+        attending,
+        baselineComment,
+        force: true,
+      });
+      twhProjection.lastSyncedAt = nowIso;
+    } catch (err) {
+      if (strictTwhWriteback) {
+        return { status: 500, body: { error: err?.message || 'Failed to update driver in TroopWebHost.' } };
       }
+      twhWriteback = { ok: false, skipped: false, error: err?.message || 'TWH writeback failed', projectedComment: updatedComment };
+      twhProjection.writebackError = twhWriteback.error;
     }
-  };
+  }
 
-  checkLeg(toRiders, ['claimedRidersTo', 'claimedScoutsTo', 'assignedScoutsTo'], 'TO');
-  checkLeg(fromRiders, ['claimedRidersFrom', 'claimedScoutsFrom', 'assignedScoutsFrom'], 'FROM');
-  return conflicts;
+  const canonicalDriverName = twhResult?.driverName || driverName;
+  let prevDriverSidecar = null;
+  let nextDriverSidecar = null;
+
+  await storage.updateEventState(eventId, (prevState) => {
+    const base = prevState && typeof prevState === 'object' ? { ...prevState } : { eventId: String(eventId), drivers: {} };
+    const driversSidecar = { ...(base.drivers || {}) };
+    const existingSidecarKey = findDriverSidecarKey(base, {
+      twhMemberId: targetTwhId,
+      memberId: canonicalDriverKey,
+      userId: targetUserId,
+      name: canonicalDriverName,
+    });
+    prevDriverSidecar = existingSidecarKey ? driversSidecar[existingSidecarKey] : null;
+    if (existingSidecarKey && existingSidecarKey !== canonicalDriverKey) {
+      delete driversSidecar[existingSidecarKey];
+    }
+    nextDriverSidecar = {
+      schemaVersion: 2,
+      source: 'app',
+      driverId: canonicalDriverKey,
+      twhMemberId: targetTwhId || prevDriverSidecar?.twhMemberId || null,
+      userId: targetUserId || prevDriverSidecar?.userId || null,
+      driverName: canonicalDriverName,
+      attending: String(attending).toUpperCase() === 'N' ? 'N' : 'Y',
+      drivingToFrom: isNotDriving ? 'Not Driving' : drivingToFrom,
+      passengerSeats: normalizedSeats,
+      toSeats: normalizedToSeats,
+      fromSeats: normalizedFromSeats,
+      toRiderIds: resolvedTo.ids,
+      fromRiderIds: resolvedFrom.ids,
+      toRiders: cleanToRiders,
+      fromRiders: cleanFromRiders,
+      departureToTime: String(departureToTime || '').trim().slice(0, 120),
+      departureToPlace: String(departureToPlace || '').trim().slice(0, 160),
+      departureFromTime: String(departureFromTime || '').trim().slice(0, 120),
+      departureFromPlace: String(departureFromPlace || '').trim().slice(0, 160),
+      cargoNotes: String(cargoNotes || '').trim().slice(0, 300),
+      extendedNotes: String(extendedNotes || '').trim().slice(0, 600),
+      shortNote: String(shortNote || '').trim().slice(0, 100),
+      twhComment: updatedComment,
+      twhProjection,
+      conflicts,
+      updatedAt: nowIso,
+      updatedBy: {
+        userId: actor.userId || null,
+        memberId: actor.twhMemberId || actor.memberId || canonicalDriverKey,
+        name: actor.name || actor.displayName || canonicalDriverName,
+        role: actor.primaryRole?.label || (source === 'coordinator' ? 'Coordinator' : 'Driver'),
+      },
+    };
+    driversSidecar[canonicalDriverKey] = nextDriverSidecar;
+    return {
+      ...base,
+      eventId: String(eventId),
+      updatedAt: nowIso,
+      drivers: driversSidecar,
+    };
+  }, `Update driver plan ${canonicalDriverKey} for event ${eventId}`);
+
+  cache.carpoolByEventId.delete(String(eventId));
+
+  // Dispatch conflict notification via unified dispatchNotification() (non-blocking)
+  let notification = null;
+  const evMetaForNotify = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
+  const evTitleForNotify = carpool?.meta?.title || evMetaForNotify?.title || `Event #${eventId}`;
+  const evStartForNotify = carpool?.meta?.start || evMetaForNotify?.start || null;
+  if (conflicts.length > 0) {
+    const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
+    const coordLink = appBaseUrl ? `${appBaseUrl}/coordinator.html?id=${encodeURIComponent(eventId)}` : `/coordinator.html?id=${encodeURIComponent(eventId)}`;
+    const conflictLines = conflicts.map((c) => `• ${c.riderName || 'Scout'} (${c.leg || 'Both'}) — already claimed by ${c.previousDriver || 'another driver'}`);
+    const coordEmails = Array.from(new Set(
+      String(appSettings.coordinatorNotifyEmails || '')
+        .split(/[,;\s]+/)
+        .map((e) => e.trim())
+        .filter((e) => e.includes('@')),
+    ));
+    const targets = coordEmails.length > 0 ? coordEmails : [''];
+    const outcomes = [];
+    for (const email of targets) {
+      const resOut = await dispatchNotification({
+        type: 'driver_conflict',
+        eventId: String(eventId),
+        eventStartDate: evStartForNotify,
+        recipient: {
+          email,
+          isCoordinatorOrAdmin: true,
+          displayName: 'Coordinator',
+        },
+        title: `⚠️ Carpool Conflict: ${evTitleForNotify}`,
+        body: `${toDisplayName(canonicalDriverName)} updated their carpool and claimed scout(s) already assigned to another driver:\n${conflictLines.join('\n')}`,
+        customHtml: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:560px;"><h2 style="color:#b91c1c;margin:0 0 10px;">⚠️ Carpool Reassignment Conflict</h2><p><strong>${escapeHtml(toDisplayName(canonicalDriverName))}</strong> updated their carpool for <strong>${escapeHtml(evTitleForNotify)}</strong> and claimed scout(s) already assigned to another driver:</p><ul>${conflicts.map((c) => `<li><strong>${escapeHtml(c.riderName || 'Scout')}</strong> (${escapeHtml(c.leg || 'Both')}) — already claimed by ${escapeHtml(c.previousDriver || 'another driver')}</li>`).join('')}</ul><p><a href="${escapeHtml(coordLink)}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Review in Coordinator View &rarr;</a></p></div>`,
+        url: `/coordinator.html?id=${encodeURIComponent(eventId)}`,
+        tag: `driver-conflict:${eventId}:${canonicalDriverKey}`,
+        threadKey: `event-${eventId}`,
+        threadTopic: `${getAppBranding(appSettings).displayName} — ${evTitleForNotify}`,
+        skipCooldown: true,
+        req,
+      }).catch(() => null);
+      if (resOut) outcomes.push(resOut);
+    }
+    notification = outcomes.find((o) => o?.email?.delivered)?.email
+      || outcomes[0]?.email
+      || { delivered: false, skippedReason: 'No coordinator email configured or filtered by policy.', outcomes };
+  }
+
+  // Best-effort ride_assignment / rider_moved dispatch for scout rider changes
+  const prevDrvKey = normalizeAuditDriverKey(canonicalDriverName);
+  const prevCarpoolDriver = existingDrivers.find((d) =>
+    (targetTwhId && d.twhMemberId === targetTwhId) ||
+    (canonicalDriverKey && (d.memberId === canonicalDriverKey || d.twhMemberId === canonicalDriverKey)) ||
+    (prevDrvKey && normalizeAuditDriverKey(d.name) === prevDrvKey),
+  ) || null;
+  const beforeRiders = prevDriverSidecar
+    ? [...(prevDriverSidecar.toRiders || []), ...(prevDriverSidecar.fromRiders || [])]
+    : (prevCarpoolDriver ? [...(prevCarpoolDriver.claimedScoutsTo || []), ...(prevCarpoolDriver.claimedScoutsFrom || [])].map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || ''))).filter(Boolean) : []);
+  const afterRiders = isNotDriving ? [] : [...cleanToRiders, ...cleanFromRiders];
+  if (beforeRiders.length || afterRiders.length) {
+    notifyRiderAssignmentDiff({
+      eventId,
+      eventTitle: evTitleForNotify,
+      eventStartDate: evStartForNotify,
+      driverName: canonicalDriverName,
+      beforeRiders,
+      afterRiders,
+      actor,
+      req,
+    }).catch(() => {});
+  }
+
+  const knownEventTitle = resolveKnownEventTitle(eventId);
+  const auditEntry = buildDriverAuditChangeEntry({
+    eventId,
+    ...(knownEventTitle ? { eventTitle: knownEventTitle } : {}),
+    actor,
+    driverId: canonicalDriverKey,
+    driverName: canonicalDriverName,
+    before: {
+      comment: baselineComment !== undefined
+        ? baselineComment
+        : (prevDriverSidecar?.twhComment ?? prevCarpoolDriver?.comment ?? ''),
+      seats: prevDriverSidecar
+        ? prevDriverSidecar.passengerSeats
+        : (prevCarpoolDriver ? normalizeTwhTotalSeatsToPassengerSeats(prevCarpoolDriver.seats, prevCarpoolDriver.drivingToFrom) : undefined),
+      drivingToFrom: prevDriverSidecar
+        ? prevDriverSidecar.drivingToFrom
+        : prevCarpoolDriver?.drivingToFrom,
+    },
+    after: {
+      comment: updatedComment,
+      seats: normalizedSeats,
+      drivingToFrom: isNotDriving ? 'Not Driving' : drivingToFrom,
+    },
+    source,
+  });
+  if (conflicts.length > 0) {
+    auditEntry.conflicts = conflicts;
+    auditEntry.notification = notification;
+  }
+  if (knownEventTitle && !auditEntry.eventTitle) auditEntry.eventTitle = knownEventTitle;
+  storage.appendAuditEntry(eventId, auditEntry).catch((err) => {
+    console.warn('[Audit] Failed to append driver plan audit entry:', err.message);
+  });
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      driverId: canonicalDriverKey,
+      driverName: canonicalDriverName,
+      driver: nextDriverSidecar,
+      updatedComment,
+      twhComment: updatedComment,
+      passengerSeats: normalizedSeats,
+      drivingToFrom: nextDriverSidecar.drivingToFrom,
+      conflicts,
+      notification,
+      sidecar: nextDriverSidecar,
+      twh: twhResult,
+      twhWriteback,
+    },
+  };
 }
+
+app.put('/api/events/:id/drivers/:driverId', requireDriverAuth, async (req, res) => {
+  const eventId = req.params.id;
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
+  }
+  const rawDriverParam = String(req.params.driverId || '').trim();
+  if (!rawDriverParam) {
+    return res.status(400).json({ error: 'Valid driverId is required.' });
+  }
+
+  if (!cache.rosterSummary) {
+    await hydrateRosterFromStorage().catch(() => null);
+  }
+  const user = req.user || {};
+  const rawUserName = String(user.name || user.displayName || '').trim();
+  const selfRoster = resolveRosterMemberByIdentity(cache.rosterSummary, {
+    twhMemberId: user.twhMemberId,
+    memberId: user.memberId,
+    userId: user.userId,
+    name: rawUserName,
+  });
+  const selfTwhId = selfRoster?.twhMemberId || user.twhMemberId || '';
+  const selfUserId = selfRoster?.userId || user.userId || '';
+  const selfDriverId = selfTwhId
+    || selfRoster?.memberId
+    || user.memberId
+    || (selfUserId ? `user:${selfUserId.toLowerCase()}` : '')
+    || normalizeFullName(selfRoster?.name || rawUserName);
+
+  const isMeAlias = rawDriverParam.toLowerCase() === 'me';
+  const matchesSelf = isMeAlias || Boolean(
+    (selfTwhId && rawDriverParam.toLowerCase() === selfTwhId.toLowerCase())
+    || (selfDriverId && rawDriverParam === selfDriverId)
+    || (user.twhMemberId && rawDriverParam.toLowerCase() === String(user.twhMemberId).toLowerCase())
+    || (user.memberId && rawDriverParam === user.memberId)
+    || (selfUserId && rawDriverParam.toLowerCase() === `user:${selfUserId.toLowerCase()}`),
+  );
+
+  if (!matchesSelf && !user.capabilities?.canCoordinate) {
+    return res.status(403).json({
+      error: `Drivers may only modify their own entry (${selfDriverId}). Coordinator access is required to modify ${rawDriverParam}.`,
+    });
+  }
+
+  let targetDriverRef;
+  if (matchesSelf) {
+    targetDriverRef = {
+      twhMemberId: selfTwhId,
+      memberId: selfDriverId,
+      userId: selfUserId,
+      name: selfRoster?.name || rawUserName,
+    };
+  } else {
+    const resolvedTarget = resolveRosterMemberByIdentity(cache.rosterSummary, rawDriverParam);
+    targetDriverRef = {
+      twhMemberId: resolvedTarget?.twhMemberId || (isTwhMemberIdString(rawDriverParam) ? rawDriverParam.toLowerCase() : ''),
+      memberId: resolvedTarget?.memberId || rawDriverParam,
+      userId: resolvedTarget?.userId || '',
+      name: resolvedTarget?.name || String(req.body?.driverName || '').trim(),
+    };
+  }
+
+  try {
+    const out = await upsertEventDriverPlan({
+      eventId,
+      targetDriverRef,
+      payload: req.body || {},
+      actor: user,
+      source: matchesSelf ? 'driver_self_service' : 'coordinator',
+      req,
+      strictTwhWriteback: false,
+    });
+    return res.status(out.status).json(out.body);
+  } catch (error) {
+    return res.status(500).json({ error: error.message || 'Failed to save driver plan.' });
+  }
+});
 
 app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res) => {
   const eventId = req.params.id;
@@ -12487,333 +9329,22 @@ app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res)
     }
   }
 
-  const {
-    attending = 'Y',
-    drivingToFrom = 'To and From',
-    passengerSeats = 0,
-    toSeats,
-    fromSeats,
-    toRiders = [],
-    fromRiders = [],
-    toRiderIds = [],
-    fromRiderIds = [],
-    departureToTime = '',
-    departureToPlace = '',
-    departureFromTime = '',
-    departureFromPlace = '',
-    cargoNotes = '',
-    extendedNotes = '',
-    shortNote = '',
-    baselineComment,
-    confirmReassignment = false,
-  } = body;
-
-  const isNotDriving = /not\s+driving/i.test(String(drivingToFrom || ''));
-  const isToOnly = /^to(\s*only)?$/i.test(String(drivingToFrom || '').trim());
-  const isFromOnly = /^from(\s*only)?$/i.test(String(drivingToFrom || '').trim());
-  const clampSeats = (v) => Math.max(0, Math.min(15, parseInt(v, 10) || 0));
-
-  const fallbackSeats = isNotDriving ? 0 : clampSeats(passengerSeats);
-  const normalizedToSeats = (isNotDriving || isFromOnly)
-    ? 0
-    : (toSeats !== undefined ? clampSeats(toSeats) : fallbackSeats);
-  const normalizedFromSeats = (isNotDriving || isToOnly)
-    ? 0
-    : (fromSeats !== undefined ? clampSeats(fromSeats) : fallbackSeats);
-  const normalizedSeats = isNotDriving ? 0 : Math.max(normalizedToSeats, normalizedFromSeats);
-
-  const resolveRiderList = (rawIds, rawNames) => {
-    if (isNotDriving) return { ids: [], names: [], refs: [] };
-    const ids = [];
-    const names = [];
-    const refs = [];
-    const seenIds = new Set();
-    const seenNames = new Set();
-
-    const pushItem = (rec, fallbackId, fallbackName) => {
-      const rId = rec?.twhMemberId || rec?.memberId || fallbackId || '';
-      const rName = rec?.name || fallbackName || '';
-      if (!rId && !rName) return;
-      const nameKey = rName ? normalizeFullName(rName) : '';
-      if (rId && seenIds.has(rId)) return;
-      if (!rId && nameKey && seenNames.has(nameKey)) return;
-      if (nameKey && seenNames.has(nameKey)) return;
-      if (rId) seenIds.add(rId);
-      if (nameKey) seenNames.add(nameKey);
-      if (rId) ids.push(rId);
-      if (rName) names.push(rName);
-      refs.push({
-        memberId: rId || null,
-        twhMemberId: rec?.twhMemberId || (/^(adult|scout):\d+$/i.test(rId) ? rId.toLowerCase() : null),
-        name: rName,
-      });
-    };
-
-    for (const rawId of (Array.isArray(rawIds) ? rawIds : [])) {
-      const cleanId = String(rawId || '').trim();
-      if (!cleanId) continue;
-      const rec = resolveRosterMemberByIdentity(cache.rosterSummary, cleanId);
-      pushItem(rec, cleanId, rec?.name || '');
-    }
-    for (const rawNm of (Array.isArray(rawNames) ? rawNames : [])) {
-      const cleanNm = String(rawNm || '').trim();
-      if (!cleanNm) continue;
-      const rec = isCanonicalMemberIdString(cleanNm)
-        ? resolveRosterMemberByIdentity(cache.rosterSummary, cleanNm)
-        : resolveRosterMemberByIdentity(cache.rosterSummary, { name: cleanNm });
-      pushItem(rec, isCanonicalMemberIdString(cleanNm) ? cleanNm : '', isCanonicalMemberIdString(cleanNm) ? (rec?.name || '') : cleanNm);
-    }
-    return { ids, names, refs };
-  };
-
-  const resolvedTo = resolveRiderList(toRiderIds, toRiders);
-  const resolvedFrom = resolveRiderList(fromRiderIds, fromRiders);
-  const cleanToRiders = resolvedTo.names;
-  const cleanFromRiders = resolvedFrom.names;
-
-  const updatedComment = formatDriverSelfServiceComment({
-    toRiders: cleanToRiders,
-    fromRiders: cleanFromRiders,
-    toSeats: normalizedToSeats,
-    fromSeats: normalizedFromSeats,
-    drivingToFrom,
-    shortNote,
-  });
-
-  if (updatedComment.length > 100) {
-    return res.status(400).json({
-      error: `Generated TWH comment (${updatedComment.length} chars) exceeds the 100-character limit.`,
-    });
-  }
-
   try {
-    getTroopWebHostConfig();
-  } catch (error) {
-    return res.status(500).json({ error: error.message });
-  }
-
-  try {
-    // Load current carpool state to check for rider reassignment conflicts
-    let carpool = null;
-    try {
-      carpool = await fetchEventCarpoolDetails({ eventId, forceRefresh: false });
-    } catch {
-      carpool = null;
-    }
-
-    const existingDrivers = carpool?.drivers || [];
-    const conflicts = detectDriverRiderConflicts({
-      driverId: selfDriverId,
-      driverName: userName,
-      toRiders: resolvedTo.refs.length ? resolvedTo.refs : cleanToRiders,
-      fromRiders: resolvedFrom.refs.length ? resolvedFrom.refs : cleanFromRiders,
-      existingDrivers,
-    });
-
-    if (conflicts.length > 0 && !confirmReassignment) {
-      return res.status(409).json({
-        conflict: true,
-        requiresConfirmation: true,
-        conflicts,
-        message: `Reassignment confirmation required: ${conflicts.length} selected scout(s) are already assigned to another driver.`,
-      });
-    }
-
-    // Write compact summary & driving fields to TroopWebHost (supports both existing & newly-registering drivers)
-    const twhResult = await updateEventDriverInTWH({
+    const out = await upsertEventDriverPlan({
       eventId,
-      driverName: userName,
-      updatedComment,
-      passengerSeats: normalizedSeats,
-      drivingToFrom: isNotDriving ? '' : toTwhDrivingDirection(drivingToFrom),
-      isDriver: !isNotDriving,
-      attending,
-      baselineComment,
-      force: true,
-    });
-
-    const canonicalDriverName = twhResult.driverName || userName;
-    const canonicalDriverKey = selfTwhId || selfDriverId || normalizeFullName(canonicalDriverName);
-
-    // Persist rich ID-keyed per-leg sidecar details in storage.js -> events/event-<id>-state.json
-    const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
-    const driversSidecar = { ...(prevState.drivers || {}) };
-    const existingSidecarKey = findDriverSidecarKey(prevState, {
-      twhMemberId: selfTwhId,
-      memberId: selfDriverId,
-      userId: selfUserId,
-      name: canonicalDriverName,
-    });
-    const prevDriverSidecar = existingSidecarKey ? driversSidecar[existingSidecarKey] : null;
-    if (existingSidecarKey && existingSidecarKey !== canonicalDriverKey) {
-      delete driversSidecar[existingSidecarKey];
-    }
-    const nextDriverSidecar = {
-      driverId: canonicalDriverKey,
-      twhMemberId: selfTwhId || prevDriverSidecar?.twhMemberId || null,
-      userId: selfUserId || prevDriverSidecar?.userId || null,
-      driverName: canonicalDriverName,
-      attending: String(attending).toUpperCase() === 'N' ? 'N' : 'Y',
-      drivingToFrom: isNotDriving ? 'Not Driving' : drivingToFrom,
-      passengerSeats: normalizedSeats,
-      toSeats: normalizedToSeats,
-      fromSeats: normalizedFromSeats,
-      toRiderIds: resolvedTo.ids,
-      fromRiderIds: resolvedFrom.ids,
-      toRiders: cleanToRiders,
-      fromRiders: cleanFromRiders,
-      departureToTime: String(departureToTime || '').trim().slice(0, 120),
-      departureToPlace: String(departureToPlace || '').trim().slice(0, 160),
-      departureFromTime: String(departureFromTime || '').trim().slice(0, 120),
-      departureFromPlace: String(departureFromPlace || '').trim().slice(0, 160),
-      cargoNotes: String(cargoNotes || '').trim().slice(0, 300),
-      extendedNotes: String(extendedNotes || '').trim().slice(0, 600),
-      shortNote: String(shortNote || '').trim().slice(0, 100),
-      twhComment: updatedComment,
-      conflicts,
-      updatedAt: new Date().toISOString(),
-      updatedBy: {
-        userId: selfUserId || user.userId || null,
-        memberId: canonicalDriverKey,
+      targetDriverRef: {
+        twhMemberId: selfTwhId,
+        memberId: selfDriverId,
+        userId: selfUserId,
         name: userName,
-        role: user.primaryRole?.label || 'Driver',
       },
-    };
-    driversSidecar[canonicalDriverKey] = nextDriverSidecar;
-
-    const nextState = {
-      ...prevState,
-      eventId: String(eventId),
-      updatedAt: nextDriverSidecar.updatedAt,
-      drivers: driversSidecar,
-    };
-    await storage.saveEventState(eventId, nextState);
-    cache.carpoolByEventId.delete(String(eventId));
-
-    // Dispatch conflict notification via unified dispatchNotification() (non-blocking if email fails)
-    let notification = null;
-    const evMetaForNotify = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
-    const evTitleForNotify = carpool?.meta?.title || evMetaForNotify?.title || `Event #${eventId}`;
-    const evStartForNotify = carpool?.meta?.start || evMetaForNotify?.start || null;
-    if (conflicts.length > 0) {
-      const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-      const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
-      const coordLink = appBaseUrl ? `${appBaseUrl}/coordinator.html?id=${encodeURIComponent(eventId)}` : `/coordinator.html?id=${encodeURIComponent(eventId)}`;
-      const conflictLines = conflicts.map((c) => `• ${c.scoutName} (${c.legs?.join(' & ') || 'Both'}) — already claimed by ${c.otherDriverName}`);
-      const coordEmails = Array.from(new Set(
-        String(appSettings.coordinatorNotifyEmails || '')
-          .split(/[,;\s]+/)
-          .map((e) => e.trim())
-          .filter((e) => e.includes('@')),
-      ));
-      const targets = coordEmails.length > 0 ? coordEmails : [''];
-      const outcomes = [];
-      for (const email of targets) {
-        const resOut = await dispatchNotification({
-          type: 'driver_conflict',
-          eventId: String(eventId),
-          eventStartDate: evStartForNotify,
-          recipient: {
-            email,
-            isCoordinatorOrAdmin: true,
-            displayName: 'Coordinator',
-          },
-          title: `⚠️ Carpool Conflict: ${evTitleForNotify}`,
-          body: `${toDisplayName(canonicalDriverName)} updated their carpool and claimed scout(s) already assigned to another driver:\n${conflictLines.join('\n')}`,
-          customHtml: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:560px;"><h2 style="color:#b91c1c;margin:0 0 10px;">⚠️ Carpool Reassignment Conflict</h2><p><strong>${escapeHtml(toDisplayName(canonicalDriverName))}</strong> updated their carpool for <strong>${escapeHtml(evTitleForNotify)}</strong> and claimed scout(s) already assigned to another driver:</p><ul>${conflicts.map((c) => `<li><strong>${escapeHtml(c.scoutName)}</strong> (${escapeHtml((c.legs || []).join(' & ') || 'Both')}) — already claimed by ${escapeHtml(c.otherDriverName)}</li>`).join('')}</ul><p><a href="${escapeHtml(coordLink)}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Review in Coordinator View &rarr;</a></p></div>`,
-          url: `/coordinator.html?id=${encodeURIComponent(eventId)}`,
-          tag: `driver-conflict:${eventId}:${canonicalDriverKey}`,
-          threadKey: `event-${eventId}`,
-          threadTopic: `${getAppBranding(appSettings).displayName} — ${evTitleForNotify}`,
-          skipCooldown: true,
-          req,
-        }).catch(() => null);
-        if (resOut) outcomes.push(resOut);
-      }
-      notification = outcomes.find((o) => o?.email?.delivered)?.email
-        || outcomes[0]?.email
-        || { delivered: false, skippedReason: 'No coordinator email configured or filtered by policy.', outcomes };
-    }
-
-    // Best-effort ride_assignment / rider_moved dispatch for scout rider changes
-    const prevSelfCarpoolDrv = existingDrivers.find((d) =>
-      (selfTwhId && d.twhMemberId === selfTwhId) ||
-      (selfDriverId && (d.memberId === selfDriverId || d.twhMemberId === selfDriverId)) ||
-      (normalizeAuditDriverKey(canonicalDriverName) && normalizeAuditDriverKey(d.name) === normalizeAuditDriverKey(canonicalDriverName)),
-    ) || null;
-    const beforeSelfRiders = prevDriverSidecar
-      ? [...(prevDriverSidecar.toRiders || []), ...(prevDriverSidecar.fromRiders || [])]
-      : (prevSelfCarpoolDrv ? [...(prevSelfCarpoolDrv.claimedScoutsTo || []), ...(prevSelfCarpoolDrv.claimedScoutsFrom || [])].map((r) => (typeof r === 'string' ? r : (r?.originalName || r?.name || ''))).filter(Boolean) : []);
-    const afterSelfRiders = isNotDriving ? [] : [...cleanToRiders, ...cleanFromRiders];
-    if (beforeSelfRiders.length || afterSelfRiders.length) {
-      notifyRiderAssignmentDiff({
-        eventId,
-        eventTitle: evTitleForNotify,
-        eventStartDate: evStartForNotify,
-        driverName: canonicalDriverName,
-        beforeRiders: beforeSelfRiders,
-        afterRiders: afterSelfRiders,
-        actor: user,
-        req,
-      }).catch(() => {});
-    }
-
-    // Append structured, actor-attributed change entry to audit/audit-event-<id>.jsonl
-    const selfDrvKey = normalizeAuditDriverKey(canonicalDriverName);
-    const prevCarpoolDriver = !prevDriverSidecar
-      ? existingDrivers.find((d) =>
-        (selfTwhId && d.twhMemberId === selfTwhId) ||
-        (selfDriverId && (d.memberId === selfDriverId || d.twhMemberId === selfDriverId)) ||
-        (selfDrvKey && normalizeAuditDriverKey(d.name) === selfDrvKey),
-      ) || null
-      : null;
-
-    const knownEventTitle = resolveKnownEventTitle(eventId);
-    const auditEntry = buildDriverAuditChangeEntry({
-      eventId,
-      ...(knownEventTitle ? { eventTitle: knownEventTitle } : {}),
+      payload: body,
       actor: user,
-      driverId: canonicalDriverKey,
-      driverName: canonicalDriverName,
-      before: {
-        comment: baselineComment !== undefined
-          ? baselineComment
-          : (prevDriverSidecar?.twhComment ?? prevCarpoolDriver?.comment ?? ''),
-        seats: prevDriverSidecar
-          ? prevDriverSidecar.passengerSeats
-          : (prevCarpoolDriver ? normalizeTwhTotalSeatsToPassengerSeats(prevCarpoolDriver.seats, prevCarpoolDriver.drivingToFrom) : undefined),
-        drivingToFrom: prevDriverSidecar
-          ? prevDriverSidecar.drivingToFrom
-          : prevCarpoolDriver?.drivingToFrom,
-      },
-      after: {
-        comment: updatedComment,
-        seats: normalizedSeats,
-        drivingToFrom: isNotDriving ? 'Not Driving' : drivingToFrom,
-      },
       source: 'driver_self_service',
+      req,
+      strictTwhWriteback: false,
     });
-    if (conflicts.length > 0) {
-      auditEntry.conflicts = conflicts;
-      auditEntry.notification = notification;
-    }
-    if (knownEventTitle && !auditEntry.eventTitle) auditEntry.eventTitle = knownEventTitle;
-    storage.appendAuditEntry(eventId, auditEntry).catch((err) => {
-      console.warn('[Audit] Failed to append driver self-service audit entry:', err.message);
-    });
-
-    return res.json({
-      success: true,
-      driverId: canonicalDriverKey,
-      driverName: canonicalDriverName,
-      updatedComment,
-      passengerSeats: normalizedSeats,
-      drivingToFrom: nextDriverSidecar.drivingToFrom,
-      conflicts,
-      notification,
-      sidecar: nextDriverSidecar,
-      twh: twhResult,
-    });
+    return res.status(out.status).json(out.body);
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to save driver self-service update.' });
   }
@@ -12926,11 +9457,18 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
     if (cachedPart && cachedPart.map && typeof cachedPart.map === 'object') {
       cachedPart.fetchedAt = Date.now();
       for (const u of canonicalUpdates) {
-        for (const v of getNameVariations(u.memberName)) {
-          cachedPart.map[v] = u.attending;
+        const targetKey = u.twhMemberId || u.memberId || normalizeFullName(u.memberName);
+        if (!targetKey) continue;
+        if (cachedPart.slim) {
+          if (u.attending === 'Y' || u.attending === 'N') cachedPart.map[targetKey] = u.attending;
+          else delete cachedPart.map[targetKey];
+        } else {
+          for (const v of getNameVariations(u.memberName)) {
+            cachedPart.map[v] = u.attending;
+          }
         }
       }
-      if (!isTestEnvironment && (storage.mode === 'fs' || storage.mode === 'hybrid')) {
+      if (!isTestEnvironment) {
         storage.setCache(`event-participation-${evKey}`, cachedPart).catch(() => {});
       }
     }
@@ -13718,192 +10256,6 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
 // Event Signup Deadline Parsing & Audit Log Title Enrichment
 // ============================================================
 
-const DEFAULT_TROOP_TIMEZONE = 'America/Los_Angeles';
-
-function getZonedYmd(date, timeZone = DEFAULT_TROOP_TIMEZONE) {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(date);
-  } catch {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-  }
-}
-
-function zonedLocalToEpochMs(year, month1, day, hour = 0, minute = 0, second = 0, timeZone = DEFAULT_TROOP_TIMEZONE) {
-  const approxUtc = Date.UTC(year, month1 - 1, day, hour, minute, second);
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      hour12: false,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-    }).formatToParts(new Date(approxUtc));
-    const map = {};
-    for (const p of parts) map[p.type] = p.value;
-    const hVal = Number(map.hour) === 24 ? 0 : Number(map.hour);
-    const tzAsUtc = Date.UTC(
-      Number(map.year),
-      Number(map.month) - 1,
-      Number(map.day),
-      hVal,
-      Number(map.minute),
-      Number(map.second),
-    );
-    const offsetMs = tzAsUtc - approxUtc;
-    return approxUtc - offsetMs;
-  } catch {
-    return approxUtc;
-  }
-}
-
-function parseTwhSignupDate(raw, { timeZone = DEFAULT_TROOP_TIMEZONE } = {}) {
-  const s = String(raw || '').replace(/\s+/g, ' ').trim();
-  if (!s) return null;
-
-  const isoMatch = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
-  if (isoMatch) {
-    const y = parseInt(isoMatch[1], 10);
-    const m = parseInt(isoMatch[2], 10);
-    const d = parseInt(isoMatch[3], 10);
-    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-    const hasTime = isoMatch[4] !== undefined;
-    let hh = hasTime ? parseInt(isoMatch[4], 10) : 0;
-    const mm = hasTime ? parseInt(isoMatch[5], 10) : 0;
-    const ss = hasTime && isoMatch[6] ? parseInt(isoMatch[6], 10) : 0;
-    const ap = (isoMatch[7] || '').toUpperCase();
-    if (ap === 'PM' && hh < 12) hh += 12;
-    if (ap === 'AM' && hh === 12) hh = 0;
-    const ymd = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    return {
-      raw: s,
-      ymd,
-      hasTime,
-      epochMs: hasTime ? zonedLocalToEpochMs(y, m, d, hh, mm, ss, timeZone) : null,
-    };
-  }
-
-  const slashMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})(?:\s+(?:at\s+)?(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i);
-  if (slashMatch) {
-    const m = parseInt(slashMatch[1], 10);
-    const d = parseInt(slashMatch[2], 10);
-    let y = parseInt(slashMatch[3], 10);
-    if (y < 100) y += y < 70 ? 2000 : 1900;
-    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-    const hasTime = slashMatch[4] !== undefined;
-    let hh = hasTime ? parseInt(slashMatch[4], 10) : 0;
-    const mm = hasTime ? parseInt(slashMatch[5], 10) : 0;
-    const ss = hasTime && slashMatch[6] ? parseInt(slashMatch[6], 10) : 0;
-    const ap = (slashMatch[7] || '').toUpperCase();
-    if (ap === 'PM' && hh < 12) hh += 12;
-    if (ap === 'AM' && hh === 12) hh = 0;
-    const ymd = `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-    return {
-      raw: s,
-      ymd,
-      hasTime,
-      epochMs: hasTime ? zonedLocalToEpochMs(y, m, d, hh, mm, ss, timeZone) : null,
-    };
-  }
-
-  const parsedMs = Date.parse(s);
-  if (!Number.isFinite(parsedMs)) return null;
-  const parsedDate = new Date(parsedMs);
-  const hasTime = /\d{1,2}:\d{2}/.test(s);
-  return {
-    raw: s,
-    ymd: getZonedYmd(parsedDate, timeZone),
-    hasTime,
-    epochMs: hasTime ? parsedMs : null,
-  };
-}
-
-function evaluateEventSignupWindow(
-  twhDetails,
-  { now = new Date(), isCoordinator = false, timeZone = DEFAULT_TROOP_TIMEZONE, eventStartDate = '', eventEndDate = '' } = {},
-) {
-  const signupStartDate = String(twhDetails?.signupStartDate || '').trim();
-  const signupDeadline = String(twhDetails?.signupDeadline || '').trim();
-  const nowDate = now instanceof Date ? now : new Date(now);
-  const nowYmd = getZonedYmd(nowDate, timeZone);
-  const nowMs = nowDate.getTime();
-
-  const startParsed = parseTwhSignupDate(signupStartDate, { timeZone });
-  const deadlineParsed = parseTwhSignupDate(signupDeadline, { timeZone });
-  const evEndParsed = parseTwhSignupDate(eventEndDate || eventStartDate, { timeZone });
-
-  let isBeforeStart = false;
-  if (startParsed) {
-    isBeforeStart = startParsed.hasTime && startParsed.epochMs !== null
-      ? nowMs < startParsed.epochMs
-      : nowYmd < startParsed.ymd;
-  }
-
-  let isPastDeadline = false;
-  if (deadlineParsed) {
-    isPastDeadline = deadlineParsed.hasTime && deadlineParsed.epochMs !== null
-      ? nowMs > deadlineParsed.epochMs
-      : nowYmd > deadlineParsed.ymd;
-  }
-
-  let isPastEvent = false;
-  if (evEndParsed) {
-    isPastEvent = evEndParsed.hasTime && evEndParsed.epochMs !== null
-      ? nowMs > evEndParsed.epochMs
-      : nowYmd > evEndParsed.ymd;
-  }
-
-  const isClosed = Boolean(isPastDeadline || isBeforeStart || isPastEvent);
-  const canEditAttendance = Boolean(!isClosed || isCoordinator);
-  const coordinatorOverride = Boolean(isClosed && isCoordinator);
-
-  let status = 'no_deadline';
-  let message = '';
-  if (isPastDeadline) {
-    status = 'past_deadline';
-    message = isCoordinator
-      ? `Sign-up deadline (${signupDeadline}) has passed. Coordinator override is enabled.`
-      : `Sign-up deadline (${signupDeadline}) has passed. Contact a coordinator to change attendance.`;
-  } else if (isPastEvent) {
-    status = 'event_ended';
-    const endedLabel = String(eventEndDate || eventStartDate || '').trim();
-    message = isCoordinator
-      ? `This event has ended${endedLabel ? ` (${endedLabel})` : ''}. Coordinator override is enabled.`
-      : `This event has ended${endedLabel ? ` (${endedLabel})` : ''}. Attendance can no longer be changed.`;
-  } else if (isBeforeStart) {
-    status = 'before_start';
-    message = isCoordinator
-      ? `Sign-ups do not open until ${signupStartDate}. Coordinator override is enabled.`
-      : `Sign-ups open on ${signupStartDate}. Contact a coordinator if you need help early.`;
-  } else if (deadlineParsed) {
-    status = 'open';
-    message = `Sign-up deadline: ${signupDeadline}`;
-  }
-
-  return {
-    signupStartDate,
-    signupDeadline,
-    isBeforeStart,
-    isPastDeadline,
-    isPastEvent,
-    isClosed,
-    canEditAttendance,
-    coordinatorOverride,
-    status,
-    message,
-  };
-}
-
 function resolveKnownEventTitle(eventId) {
   const key = String(eventId || '').trim();
   if (!key || !/^\d+$/.test(key)) return '';
@@ -14024,22 +10376,22 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       auditFiles,
       configFiles,
       usersFiles,
+      notificationsFiles,
       eventSettings,
       runtimeCfg,
       secretsStatus,
       faqsList,
-      jobsState,
     ] = await Promise.all([
       isSiteAdmin ? storage.listFiles('cache') : Promise.resolve([]),
       storage.listFiles('events'),
       storage.listFiles('audit'),
       isSiteAdmin ? storage.listFiles('config') : Promise.resolve([]),
       isSiteAdmin ? storage.listFiles('users') : Promise.resolve([]),
+      isSiteAdmin ? storage.listFiles('notifications') : Promise.resolve([]),
       readEventSettings(),
       isSiteAdmin ? refreshRuntimeConfig() : Promise.resolve({ settings: await getAppSettings() }),
       isSiteAdmin ? secretsVault.getPublicStatus() : Promise.resolve(null),
       readFaqs().catch(() => DEFAULT_FAQS),
-      readJobsState().catch(() => ({ lastSweepAt: null, sentKeys: {}, history: [] })),
     ]);
     const appSettings = runtimeCfg.settings || DEFAULT_APP_SETTINGS;
     const branding = getAppBranding(appSettings);
@@ -14154,17 +10506,12 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       branding,
       docsBaseUrl: getDocsBaseUrl(),
       files: isSiteAdmin
-        ? { cache: cacheFiles, events: eventFiles, audit: enrichedAuditFiles, config: configFiles, users: usersFiles }
+        ? { cache: cacheFiles, events: eventFiles, audit: enrichedAuditFiles, config: configFiles, users: usersFiles, notifications: notificationsFiles }
         : { audit: enrichedAuditFiles },
       auditFilesCount: enrichedAuditFiles.length,
       pinnedEvents,
       eventLogisticsById,
       faqsCount: Array.isArray(faqsList) ? faqsList.length : 0,
-      remindersSummary: {
-        autoEnabled: Boolean(appSettings.enableAutoReminderEmails),
-        lastSweepAt: jobsState.lastSweepAt || null,
-        sentKeysCount: Object.keys(jobsState.sentKeys || {}).length,
-      },
       appSettings: isSiteAdmin
         ? appSettings
         : {
@@ -14308,20 +10655,28 @@ app.post('/api/admin/event-settings/prune', requireCoordinatorAuth, async (req, 
     }
 
     const upcomingIds = new Set(upcomingEvents.map((e) => String(e.id)));
-    const current = await readEventSettings();
-    const kept = {};
-    const prunedIds = [];
-
-    for (const [id, cfg] of Object.entries(current || {})) {
-      if (upcomingIds.has(String(id)) || cfg?.pinned) {
-        kept[id] = cfg;
-      } else {
-        prunedIds.push(id);
-      }
-    }
+    let kept = {};
+    let prunedIds = [];
+    await storage.updateJson(
+      EVENT_SETTINGS_PATH,
+      (latest) => {
+        const current = (latest && typeof latest === 'object' && !Array.isArray(latest)) ? latest : {};
+        kept = {};
+        prunedIds = [];
+        for (const [id, cfg] of Object.entries(current)) {
+          if (upcomingIds.has(String(id)) || cfg?.pinned) {
+            kept[id] = cfg;
+          } else {
+            prunedIds.push(id);
+          }
+        }
+        if (prunedIds.length === 0) return undefined;
+        return kept;
+      },
+      'events: prune past event settings',
+    );
 
     if (prunedIds.length > 0) {
-      await storage.writeJson(EVENT_SETTINGS_PATH, kept);
       const actor = req.user || {};
       await storage.appendAuditEntry('event-settings', {
         timestamp: new Date().toISOString(),
@@ -14385,7 +10740,7 @@ app.post('/api/admin/settings', requireAdminAuth, async (req, res) => {
         }
         const actor = req.user || {};
         const actorName = actor.displayName || actor.name || 'Site Admin';
-        await storage.appendAuditEntry('event-settings', {
+        await storage.appendAuditEntry('settings', {
           eventId: 'app-settings',
           entryType: 'setting',
           action: 'app_secrets_update',
@@ -14587,295 +10942,6 @@ app.post('/api/storage/push', requireAdminAuth, async (req, res) => {
 // ============================================================
 // Member Home, Notifications, Self-Service Profile, FAQs, Pinning, Logistics & Reminders (v0.3.1-alpha)
 // ============================================================
-
-function resolveAdultTrainingInfo(trainingMap, memberName) {
-  if (!(trainingMap instanceof Map) || !memberName) return null;
-  const direct = trainingMap.get(String(memberName).trim().toLowerCase());
-  if (direct) return direct;
-  for (const v of getNameVariations(memberName)) {
-    const hit = trainingMap.get(String(v).toLowerCase());
-    if (hit) return hit;
-  }
-  for (const val of trainingMap.values()) {
-    if (val?.name && areExactSamePersonName(val.name, memberName)) {
-      return val;
-    }
-  }
-  return null;
-}
-
-function buildDueReminders({
-  rosterSummary = null,
-  adultTrainingMap = null,
-  appSettings = DEFAULT_APP_SETTINGS,
-  jobsState = { sentKeys: {} },
-  nowDate = new Date(),
-} = {}) {
-  const uniqueMembers = Array.isArray(rosterSummary?.members)
-    ? rosterSummary.members
-    : (rosterSummary?.membersByName instanceof Map
-      ? Array.from(new Set(rosterSummary.membersByName.values()))
-      : []);
-  const crossRef = rosterSummary?.crossRef || { scoutToParents: new Map() };
-  const trainingMap = adultTrainingMap instanceof Map ? adultTrainingMap : new Map();
-  const sentKeys = (jobsState && jobsState.sentKeys && typeof jobsState.sentKeys === 'object') ? jobsState.sentKeys : {};
-  const dedupeMs = clampIntSetting(appSettings?.notifComplianceCooldownDays, DEFAULT_APP_SETTINGS.notifComplianceCooldownDays, 1, 90) * 86400000;
-  const nowMs = nowDate.getTime();
-  const dueReminders = [];
-  let skippedRecentlySentCount = 0;
-
-  for (const m of uniqueMembers) {
-    if (!m || !m.name) continue;
-    const tInfo = m.isAdult ? resolveAdultTrainingInfo(trainingMap, m.name) : null;
-    const comp = evaluateMemberCompliance(m, {
-      adultTrainingInfo: tInfo,
-      targetDate: nowDate,
-      annualMedFormDeadline: appSettings.annualMedFormDeadline,
-    });
-
-    // Resolve recipient emails: member's own emails, or for Scouts also parent emails via crossRef
-    const recipEmails = new Set();
-    for (const rawE of [m.email, m.email2]) {
-      for (const e of String(rawE || '').split(/[,;\s]+/)) {
-        const clean = e.trim().toLowerCase();
-        if (clean && clean.includes('@')) recipEmails.add(clean);
-      }
-    }
-    if (!m.isAdult && crossRef?.scoutToParents instanceof Map) {
-      for (const sv of getNameVariations(m.name)) {
-        const parents = crossRef.scoutToParents.get(sv);
-        if (Array.isArray(parents)) {
-          for (const p of parents) {
-            for (const e of String(p.email || '').split(/[,;\s]+/)) {
-              const clean = e.trim().toLowerCase();
-              if (clean && clean.includes('@')) recipEmails.add(clean);
-            }
-          }
-          break;
-        }
-      }
-    }
-    if (recipEmails.size === 0) continue;
-
-    const reasons = [];
-    if (comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' || comp.medical.partA.status === 'missing' || comp.medical.partB.status === 'missing') {
-      reasons.push({ category: 'med_forms', label: comp.medical.partA.status === 'expired' || comp.medical.partB.status === 'expired' ? 'Medical Forms Parts A & B expired' : 'Medical Forms Parts A & B missing' });
-    } else if (comp.medical.annualMedDeadlineDue) {
-      reasons.push({ category: 'med_forms', label: `Annual Medical Form renewal due (${comp.medical.annualMedDeadlineLabel})` });
-    }
-    if (comp.bsa.status === 'expired' || comp.bsa.status === 'expiring_soon') {
-      reasons.push({ category: 'bsa_reg', label: comp.bsa.status === 'expired' ? `BSA registration expired (${comp.bsa.expiresAt})` : `BSA registration expiring soon (${comp.bsa.expiresAt})` });
-    }
-    if (m.isAdult && comp.training && comp.training.overall !== 'current') {
-      const gaps = ['syt', 'ab506', 'liveScan']
-        .filter((k) => comp.training[k].status === 'expired' || comp.training[k].status === 'missing')
-        .map((k) => (k === 'syt' ? 'SYT' : k === 'ab506' ? 'AB-506' : 'Live Scan'));
-      if (gaps.length > 0) {
-        reasons.push({ category: 'adult_training', label: `Adult training needed: ${gaps.join(', ')}` });
-      }
-    }
-    if (reasons.length === 0) continue;
-
-    const cats = reasons.map((r) => r.category).sort().join('+');
-    const memberIdKey = m.twhMemberId || m.memberId || buildCanonicalMemberId(m);
-    const key = `rem:${cats}:${memberIdKey}`;
-    const legacyKey = `rem:${cats}:${normalizeFullName(m.name)}`;
-    const prevSent = sentKeys[key] || sentKeys[legacyKey];
-    const prevTs = prevSent?.sentAt ? Date.parse(prevSent.sentAt) : (typeof prevSent === 'string' ? Date.parse(prevSent) : 0);
-    if (prevTs && nowMs - prevTs < dedupeMs) {
-      skippedRecentlySentCount += 1;
-      continue;
-    }
-
-    dueReminders.push({
-      key,
-      memberId: memberIdKey,
-      twhMemberId: m.twhMemberId || null,
-      memberName: m.name,
-      displayName: m.displayName || toDisplayName(m.name),
-      isAdult: Boolean(m.isAdult),
-      recipients: Array.from(recipEmails),
-      reasons,
-      summary: reasons.map((r) => r.label).join('; '),
-    });
-  }
-
-  return { dueReminders, skippedRecentlySentCount };
-}
-
-async function runReminderSweep({ source = 'manual', keys = null, dryRun = false, actor = null, req = null } = {}) {
-  const [appSettings, jobsState] = await Promise.all([
-    getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
-    readJobsState(),
-  ]);
-  const branding = getAppBranding(appSettings);
-
-  if (!cache.rosterSummary) {
-    await hydrateRosterFromStorage().catch(() => null);
-  }
-  const hasTrainingInCache = cache.adultTrainingMap instanceof Map && cache.adultTrainingMap.size > 0;
-  const isTrainingFresh = hasTrainingInCache && (Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs);
-  if (!isTrainingFresh) {
-    try {
-      getTroopWebHostConfig();
-      await getAdultTrainingData(false);
-    } catch {
-      // Best-effort offline/test safety
-    }
-  }
-  const summary = cache.rosterSummary;
-  const trainingMap = cache.adultTrainingMap || new Map();
-
-  const { dueReminders, skippedRecentlySentCount } = buildDueReminders({
-    rosterSummary: summary,
-    adultTrainingMap: trainingMap,
-    appSettings,
-    jobsState,
-  });
-
-  const targetList = Array.isArray(keys) && keys.length > 0
-    ? dueReminders.filter((r) => keys.includes(r.key))
-    : dueReminders;
-
-  const emailStatus = notifier.getStatus(appSettings.coordinatorNotifyEmails);
-  if (dryRun) {
-    return {
-      ok: true,
-      dryRun: true,
-      autoEnabled: Boolean(appSettings.enableAutoReminderEmails),
-      emailEnabled: Boolean(emailStatus.emailEnabled),
-      provider: emailStatus.provider,
-      lastSweepAt: jobsState.lastSweepAt || null,
-      dueCount: targetList.length,
-      skippedRecentlySentCount,
-      dueReminders: targetList,
-      history: jobsState.history || [],
-    };
-  }
-
-  const baseUrl = getRequestBaseUrl(req, appSettings);
-  const homeLink = baseUrl ? `${baseUrl}/` : '/';
-  const nowIso = new Date().toISOString();
-  let sentCount = 0;
-  let failedCount = 0;
-  const errors = [];
-
-  for (const rem of targetList) {
-    const bulletLines = rem.reasons.map((r) => `  - ${r.label}`).join('\n');
-    const htmlBullets = rem.reasons.map((r) => `<li>${escapeHtml(r.label)}</li>`).join('');
-    const customText = [
-      `Hello,`,
-      '',
-      `The following troop compliance items for ${rem.displayName} need attention:`,
-      bulletLines,
-      '',
-      `View your Compliance Hub and update details on ${branding.displayName}: ${homeLink}`,
-    ].join('\n');
-    const customHtml = `
-      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:520px;">
-        <h2 style="margin:0 0 10px;color:#1e3a8a;">${escapeHtml(branding.displayName)} — Compliance Reminder</h2>
-        <p style="margin:0 0 10px;">The following compliance items for <strong>${escapeHtml(rem.displayName)}</strong> need attention:</p>
-        <ul>${htmlBullets}</ul>
-        ${baseUrl ? `<p style="margin-top:14px;"><a href="${escapeHtml(homeLink)}">Open Compliance Hub &rarr;</a></p>` : ''}
-      </div>
-    `.trim();
-    const recipList = Array.from(new Set(
-      (Array.isArray(rem.recipients) ? rem.recipients : [rem.recipients])
-        .map((e) => String(e || '').trim())
-        .filter(Boolean),
-    ));
-    let anyDelivered = false;
-    let lastSendRes = null;
-    let anySkippedRollout = false;
-    for (let idx = 0; idx < recipList.length; idx++) {
-      const out = await dispatchNotification({
-        type: 'compliance',
-        recipient: {
-          memberId: rem.memberId || '',
-          name: rem.memberName || '',
-          displayName: rem.displayName || rem.memberName || '',
-          email: recipList[idx],
-          bypassRollout: source === 'manual',
-        },
-        title: `Compliance Update Needed for ${rem.displayName}`,
-        body: bulletLines,
-        customText,
-        customHtml,
-        url: '/',
-        threadKey: 'general',
-        threadTopic: `${branding.displayName} Compliance Reminders`,
-        forceEmail: true,
-        suppressPush: idx > 0,
-        skipCooldown: true,
-        skipQuietHours: source === 'manual',
-        req,
-      });
-      if (out?.email) lastSendRes = out.email;
-      if (out?.email?.delivered) anyDelivered = true;
-      if (out?.skippedRollout) anySkippedRollout = true;
-    }
-    if (anyDelivered) {
-      sentCount += 1;
-      jobsState.sentKeys[rem.key] = {
-        sentAt: nowIso,
-        memberName: rem.memberName,
-        recipients: recipList,
-        summary: rem.summary,
-      };
-    } else {
-      failedCount += 1;
-      if (lastSendRes?.error || lastSendRes?.skippedReason) {
-        errors.push(`${rem.displayName}: ${lastSendRes.error || lastSendRes.skippedReason}`);
-      } else if (anySkippedRollout) {
-        errors.push(`${rem.displayName}: Skipped by notification rollout audience.`);
-      }
-    }
-  }
-
-  jobsState.lastSweepAt = nowIso;
-  jobsState.lastRunSource = source;
-  jobsState.history = [
-    ...(Array.isArray(jobsState.history) ? jobsState.history : []),
-    {
-      at: nowIso,
-      source,
-      actor: actor?.displayName || actor?.name || (source === 'opportunistic' ? 'Auto-Sweeper' : 'Coordinator'),
-      attempted: targetList.length,
-      sent: sentCount,
-      failed: failedCount,
-    },
-  ].slice(-30);
-  await saveJobsState(jobsState);
-
-  if (sentCount > 0 || source === 'manual') {
-    const actorName = actor?.displayName || actor?.name || (source === 'opportunistic' ? 'Auto-Sweeper' : 'Coordinator');
-    storage.appendAuditEntry('event-settings', {
-      eventId: 'reminders',
-      entryType: 'reminder',
-      action: 'compliance_reminder_sweep',
-      timestamp: nowIso,
-      actor: {
-        userId: actor?.userId || null,
-        displayName: actorName,
-        authMethod: actor?.authMethod || source,
-      },
-      sentCount,
-      failedCount,
-      attemptedCount: targetList.length,
-      summary: `${actorName} ran ${source} reminder sweep: sent ${sentCount} of ${targetList.length} due reminder(s)`,
-    }).catch(() => {});
-  }
-
-  return {
-    ok: true,
-    dryRun: false,
-    sentCount,
-    failedCount,
-    attemptedCount: targetList.length,
-    errors,
-    lastSweepAt: jobsState.lastSweepAt,
-  };
-}
 
 app.get('/api/home', requireUserAuth, async (req, res) => {
   try {
@@ -15478,11 +11544,19 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         const famAttVal = ['Y', 'N', '?'].includes(famAttEntry?.attending) ? famAttEntry.attending : '';
         const famAttMs = famAttEntry?.updatedAt ? Date.parse(famAttEntry.updatedAt) : NaN;
         let formAttVal = '';
-        if (cachedParticipation && scoutRec.name) {
-          for (const v of getNameVariations(scoutRec.name)) {
-            if (cachedParticipation.has(v)) {
-              formAttVal = cachedParticipation.get(v);
+        if (cachedParticipation) {
+          for (const idKey of [scoutRec.twhMemberId, scoutRec.memberId].filter(Boolean)) {
+            if (cachedParticipation.has(idKey)) {
+              formAttVal = cachedParticipation.get(idKey);
               break;
+            }
+          }
+          if (!formAttVal && scoutRec.name) {
+            for (const v of getNameVariations(scoutRec.name)) {
+              if (cachedParticipation.has(v)) {
+                formAttVal = cachedParticipation.get(v);
+                break;
+              }
             }
           }
         }
@@ -16124,7 +12198,7 @@ app.post('/api/me/email-change-request', requireUserAuth, async (req, res) => {
   }
 });
 
-app.get('/api/faqs', requireAppAuth, async (_req, res) => {
+app.get('/api/faqs', requireUserAuth, async (_req, res) => {
   try {
     const faqs = await readFaqs();
     const categories = Array.from(new Set(faqs.map((f) => f.category || 'General')));
@@ -16212,7 +12286,7 @@ app.post('/api/faqs', requireCoordinatorAuth, async (req, res) => {
   }
 });
 
-app.post('/api/events/:id/pin', requireCoordinatorAuth, async (req, res) => {
+app.post('/api/events/:id/pin', requireAdminAuth, async (req, res) => {
   const eventId = String(req.params.id || '').trim();
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
@@ -16221,37 +12295,40 @@ app.post('/api/events/:id/pin', requireCoordinatorAuth, async (req, res) => {
   const customTitle = String(req.body?.title || '').trim().slice(0, 140);
 
   try {
-    const settings = await readEventSettings();
-    const prev = settings[eventId] || {};
     const nowIso = new Date().toISOString();
     const actor = {
       userId: req.user?.userId || null,
-      displayName: req.user?.displayName || req.user?.name || 'Coordinator',
+      displayName: req.user?.displayName || req.user?.name || 'Site Admin',
       authMethod: req.user?.authMethod || 'session',
     };
-
     const cachedEv = (Array.isArray(cache.events) ? cache.events : []).find((e) => String(e.id) === eventId);
-    const nextTitle = customTitle || prev.pinnedTitle || cachedEv?.title || '';
-
-    if (!pinned && typeof prev.carpoolEnabled !== 'boolean') {
-      delete settings[eventId];
-    } else {
-      settings[eventId] = {
-        ...prev,
-        pinned,
-        pinnedTitle: pinned ? nextTitle : '',
-        pinnedAt: pinned ? nowIso : null,
-        pinnedBy: pinned ? actor : null,
-        updatedAt: nowIso,
-        updatedBy: actor,
-      };
-    }
-
-    await storage.writeJson(
+    let nextTitle = '';
+    let updatedSettings = {};
+    await storage.updateJson(
       EVENT_SETTINGS_PATH,
-      settings,
+      (latest) => {
+        const settings = (latest && typeof latest === 'object' && !Array.isArray(latest)) ? { ...latest } : {};
+        const prev = settings[eventId] || {};
+        nextTitle = customTitle || prev.pinnedTitle || cachedEv?.title || '';
+        if (!pinned && typeof prev.carpoolEnabled !== 'boolean') {
+          delete settings[eventId];
+        } else {
+          settings[eventId] = {
+            ...prev,
+            pinned,
+            pinnedTitle: pinned ? nextTitle : '',
+            pinnedAt: pinned ? nowIso : null,
+            pinnedBy: pinned ? actor : null,
+            updatedAt: nowIso,
+            updatedBy: actor,
+          };
+        }
+        updatedSettings = settings;
+        return settings;
+      },
       `events: ${pinned ? 'pin' : 'unpin'} event ${eventId} by ${actor.displayName}`,
     );
+    const settings = updatedSettings;
 
     storage.appendAuditEntry('event-settings', {
       eventId,
@@ -16386,32 +12463,6 @@ app.post('/api/events/:id/logistics', requireCoordinatorAuth, async (req, res) =
   }
 });
 
-app.get('/api/reminders/preview', requireCoordinatorAuth, async (req, res) => {
-  try {
-    const preview = await runReminderSweep({ source: 'preview', dryRun: true, req });
-    return res.json(preview);
-  } catch (error) {
-    return res.status(500).json({ error: error.message || 'Failed to preview compliance reminders.' });
-  }
-});
-
-app.post('/api/reminders/send', requireCoordinatorAuth, async (req, res) => {
-  try {
-    const dryRun = req.body?.dryRun === true;
-    const keys = Array.isArray(req.body?.keys) ? req.body.keys : null;
-    const result = await runReminderSweep({
-      source: 'manual',
-      keys,
-      dryRun,
-      actor: req.user,
-      req,
-    });
-    return res.json(result);
-  } catch (error) {
-    return res.status(500).json({ error: error.message || 'Failed to send compliance reminders.' });
-  }
-});
-
 app.get('/api/events/:id/audit', requireCoordinatorAuth, async (req, res) => {
   const eventId = req.params.id;
   if (!eventId || !/^\d+$/.test(eventId)) {
@@ -16500,7 +12551,7 @@ app.post('/api/events/:id/warmup', requireCoordinatorAuth, async (req, res) => {
   }
 });
 
-app.get('/api/events/:id/twh-status', requireAppAuth, async (req, res) => {
+app.get('/api/events/:id/twh-status', requireUserAuth, async (req, res) => {
   const eventId = req.params.id;
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
@@ -16752,22 +12803,32 @@ async function readDispatchLedger() {
 }
 
 async function writeDispatchLedger(doc) {
-  const payload = {
-    entries: (doc?.entries && typeof doc.entries === 'object') ? doc.entries : {},
-    lastSweepAt: doc?.lastSweepAt || null,
-    lastDigestAt: doc?.lastDigestAt || null,
-    lastDigestDatePT: doc?.lastDigestDatePT || null,
-    lastSweepSummary: doc?.lastSweepSummary || null,
-    updatedAt: new Date().toISOString(),
-  };
-  // Trim very old entries (>180 days) to keep storage compact
   const cutoffMs = Date.now() - 180 * 86400000;
-  for (const [k, v] of Object.entries(payload.entries)) {
-    const ts = v?.lastSentAt ? Date.parse(v.lastSentAt) : 0;
-    if (ts && ts < cutoffMs) delete payload.entries[k];
-  }
-  await storage.writeJson(DISPATCH_LEDGER_PATH, payload);
-  return payload;
+  let saved = null;
+  await storage.updateJson(
+    DISPATCH_LEDGER_PATH,
+    (latest) => {
+      const mergedEntries = {
+        ...((latest?.entries && typeof latest.entries === 'object') ? latest.entries : {}),
+        ...((doc?.entries && typeof doc.entries === 'object') ? doc.entries : {}),
+      };
+      for (const [k, v] of Object.entries(mergedEntries)) {
+        const ts = v?.lastSentAt ? Date.parse(v.lastSentAt) : 0;
+        if (ts && ts < cutoffMs) delete mergedEntries[k];
+      }
+      saved = {
+        entries: mergedEntries,
+        lastSweepAt: doc?.lastSweepAt || latest?.lastSweepAt || null,
+        lastDigestAt: doc?.lastDigestAt || latest?.lastDigestAt || null,
+        lastDigestDatePT: doc?.lastDigestDatePT || latest?.lastDigestDatePT || null,
+        lastSweepSummary: doc?.lastSweepSummary || latest?.lastSweepSummary || null,
+        updatedAt: new Date().toISOString(),
+      };
+      return saved;
+    },
+    'notifications: update dispatch ledger',
+  );
+  return saved || doc;
 }
 
 function canSendWithCooldown(ledger, key, { isNearTerm = false, appSettings = DEFAULT_APP_SETTINGS, nowMs = Date.now() } = {}) {
@@ -16878,16 +12939,66 @@ async function getOrCreateVapidKeys() {
     cachedVapidKeys = { publicKey: envPub, privateKey: envPriv };
     return cachedVapidKeys;
   }
+
+  let savedPub = '';
+  let legacySaved = null;
   try {
-    const saved = await storage.readJson(VAPID_KEYS_PATH);
-    if (saved && saved.publicKey && saved.privateKey) {
-      cachedVapidKeys = { publicKey: saved.publicKey, privateKey: saved.privateKey };
-      return cachedVapidKeys;
+    legacySaved = await storage.readJson(VAPID_KEYS_PATH);
+    if (legacySaved && legacySaved.publicKey) {
+      savedPub = String(legacySaved.publicKey).trim();
     }
   } catch {}
+
+  // Preferred: encrypted private key in secretsVault paired with public key in VAPID_KEYS_PATH
+  if (secretsVault.hasMasterKey()) {
+    try {
+      const dec = await secretsVault.getAllDecryptedSecrets({ forceRefresh: false });
+      const vaultPriv = String(dec?.secrets?.vapidPrivateKey || '').trim();
+      if (savedPub && vaultPriv) {
+        // Strip legacy plaintext privateKey if still lingering on disk
+        if (legacySaved?.privateKey) {
+          await storage.writeJson(VAPID_KEYS_PATH, {
+            publicKey: savedPub,
+            migratedToVaultAt: new Date().toISOString(),
+          }, 'security: remove plaintext VAPID private key after vault migration').catch(() => {});
+        }
+        cachedVapidKeys = { publicKey: savedPub, privateKey: vaultPriv };
+        return cachedVapidKeys;
+      }
+      // Auto-migrate legacy plaintext privateKey into encrypted secretsVault
+      if (savedPub && legacySaved?.privateKey) {
+        const priv = String(legacySaved.privateKey).trim();
+        await secretsVault.saveSecrets(
+          { vapidPrivateKey: priv },
+          { actor: { userId: 'system', displayName: 'System Migration' } },
+        );
+        await storage.writeJson(VAPID_KEYS_PATH, {
+          publicKey: savedPub,
+          migratedToVaultAt: new Date().toISOString(),
+        }, 'security: migrate VAPID private key to encrypted vault').catch(() => {});
+        cachedVapidKeys = { publicKey: savedPub, privateKey: priv };
+        return cachedVapidKeys;
+      }
+    } catch {}
+  } else if (savedPub && legacySaved?.privateKey) {
+    cachedVapidKeys = { publicKey: savedPub, privateKey: String(legacySaved.privateKey).trim() };
+    return cachedVapidKeys;
+  }
+
   const generated = webpush.generateVAPIDKeys();
   cachedVapidKeys = generated;
-  await storage.writeJson(VAPID_KEYS_PATH, { ...generated, createdAt: new Date().toISOString() }).catch(() => {});
+  if (secretsVault.hasMasterKey()) {
+    await secretsVault.saveSecrets(
+      { vapidPrivateKey: generated.privateKey },
+      { actor: { userId: 'system', displayName: 'System' } },
+    ).catch(() => {});
+    await storage.writeJson(VAPID_KEYS_PATH, {
+      publicKey: generated.publicKey,
+      createdAt: new Date().toISOString(),
+    }, 'config: store VAPID public key').catch(() => {});
+  } else {
+    await storage.writeJson(VAPID_KEYS_PATH, { ...generated, createdAt: new Date().toISOString() }).catch(() => {});
+  }
   return generated;
 }
 
@@ -17005,10 +13116,15 @@ async function sendWebPushToUser({ memberId = '', userId = '', title, body, url 
 
 async function queueDigestItem(item) {
   try {
-    const doc = await storage.readJson(DIGEST_QUEUE_PATH).catch(() => null);
-    const items = Array.isArray(doc?.items) ? doc.items : [];
-    items.push({ ...item, queuedAt: new Date().toISOString() });
-    await storage.writeJson(DIGEST_QUEUE_PATH, { items: items.slice(-500), updatedAt: new Date().toISOString() });
+    await storage.updateJson(
+      DIGEST_QUEUE_PATH,
+      (latest) => {
+        const items = Array.isArray(latest?.items) ? [...latest.items] : [];
+        items.push({ ...item, queuedAt: new Date().toISOString() });
+        return { items: items.slice(-500), updatedAt: new Date().toISOString() };
+      },
+      'notifications: queue digest item',
+    );
   } catch {}
 }
 
@@ -17270,6 +13386,15 @@ async function runNotificationSweep({
   now = new Date(),
 } = {}) {
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  // Cold-start hydration for zero-cron scale-to-zero containers: ensure events & roster are loaded
+  if (!isTestEnvironment) {
+    if (!cache.rosterSummary) {
+      await getRosterData(false).catch(() => null);
+    }
+    if (!Array.isArray(cache.events) || cache.events.length === 0) {
+      await fetchUpcomingEvents(false).catch(() => null);
+    }
+  }
   const [digestDoc, profilesDoc, ledger] = await Promise.all([
     storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] })),
     readMemberProfiles().catch(() => ({ members: {} })),
@@ -17995,20 +14120,28 @@ app.post('/api/notifications/push-subscription', requireUserAuth, async (req, re
     const id = hashPushEndpoint(sub.endpoint);
     const nowIso = new Date().toISOString();
     const deviceLabel = String(req.body?.deviceLabel || req.headers['user-agent'] || 'Browser').slice(0, 80);
-    const doc = await readPushSubscriptions();
-    const filtered = doc.items.filter((x) => x.id !== id);
-    filtered.push({
-      id,
-      userId: user.userId || null,
-      memberId: user.twhMemberId || user.memberId || user.userId || null,
-      endpoint: sub.endpoint,
-      keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
-      deviceLabel,
-      createdAt: nowIso,
-      lastSeenAt: nowIso,
-    });
-    await writePushSubscriptions({ items: filtered });
-    return res.json({ ok: true, id, deviceCount: filtered.filter((x) => x.userId === (user.userId || null)).length });
+    let deviceCount = 0;
+    await storage.updateJson(
+      PUSH_SUBSCRIPTIONS_PATH,
+      (latest) => {
+        const items = Array.isArray(latest?.items) ? latest.items : [];
+        const filtered = items.filter((x) => x.id !== id);
+        filtered.push({
+          id,
+          userId: user.userId || null,
+          memberId: user.twhMemberId || user.memberId || user.userId || null,
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth },
+          deviceLabel,
+          createdAt: nowIso,
+          lastSeenAt: nowIso,
+        });
+        deviceCount = filtered.filter((x) => x.userId === (user.userId || null)).length;
+        return { items: filtered, updatedAt: nowIso };
+      },
+      'users: save push subscription',
+    );
+    return res.json({ ok: true, id, deviceCount });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to save push subscription.' });
   }
@@ -18016,13 +14149,43 @@ app.post('/api/notifications/push-subscription', requireUserAuth, async (req, re
 
 app.delete('/api/notifications/push-subscription', requireUserAuth, async (req, res) => {
   try {
+    const user = req.user || {};
     const endpoint = String(req.body?.endpoint || '').trim();
     const id = String(req.body?.id || (endpoint ? hashPushEndpoint(endpoint) : '')).trim();
     if (!id) return res.status(400).json({ error: 'Subscription id or endpoint is required.' });
-    const doc = await readPushSubscriptions();
-    const next = doc.items.filter((x) => x.id !== id);
-    await writePushSubscriptions({ items: next });
-    return res.json({ ok: true, removed: doc.items.length - next.length });
+    const isAdmin = Boolean(user.capabilities?.canAdmin);
+    const reqUserId = user.userId ? String(user.userId).toLowerCase() : '';
+    const reqMemberIds = new Set(
+      [user.twhMemberId, user.memberId, user.userId].filter(Boolean).map((v) => String(v).toLowerCase()),
+    );
+    let found = false;
+    let forbidden = false;
+    let removed = 0;
+    await storage.updateJson(
+      PUSH_SUBSCRIPTIONS_PATH,
+      (latest) => {
+        const items = Array.isArray(latest?.items) ? latest.items : [];
+        const target = items.find((x) => x.id === id);
+        if (!target) return undefined;
+        found = true;
+        const ownerUserId = target.userId ? String(target.userId).toLowerCase() : '';
+        const ownerMemberId = target.memberId ? String(target.memberId).toLowerCase() : '';
+        const isOwner = (reqUserId && ownerUserId && reqUserId === ownerUserId)
+          || (ownerMemberId && reqMemberIds.has(ownerMemberId));
+        if (!isAdmin && !isOwner) {
+          forbidden = true;
+          return undefined;
+        }
+        const next = items.filter((x) => x.id !== id);
+        removed = items.length - next.length;
+        return { items: next, updatedAt: new Date().toISOString() };
+      },
+      'users: remove push subscription',
+    );
+    if (forbidden) {
+      return res.status(403).json({ error: 'Forbidden: you can only remove your own push subscriptions.' });
+    }
+    return res.json({ ok: true, removed, found });
   } catch (err) {
     return res.status(500).json({ error: err.message || 'Failed to remove push subscription.' });
   }
@@ -18230,6 +14393,8 @@ export {
   resetAuthRateLimits,
   formatDriverSelfServiceComment,
   detectDriverRiderConflicts,
+  mergeCanonicalDriverStateIntoCarpool,
+  upsertEventDriverPlan,
   authenticateTroopWebHost,
   invalidateTwhSession,
   downloadRosterExport,

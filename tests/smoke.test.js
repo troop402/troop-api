@@ -5,6 +5,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { after, before, describe, it } from 'node:test';
 import { app, createSignedToken } from '../server.js';
+import { createStorage } from '../storage.js';
+import { createSecretsVault } from '../secrets-vault.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,10 +14,21 @@ const __dirname = path.dirname(__filename);
 let server;
 let baseUrl;
 const TROOP_KEY_HEADER = { 'x-troop-key': 'troop402-app-access' };
+const viewerToken = createSignedToken({ role: 'viewer' });
+const VIEWER_AUTH_HEADER = { 'Authorization': `Bearer ${viewerToken}` };
 const coordinatorToken = createSignedToken({ role: 'coordinator' });
 const COORD_AUTH_HEADER = {
-  ...TROOP_KEY_HEADER,
   'Authorization': `Bearer ${coordinatorToken}`,
+  'Content-Type': 'application/json',
+};
+const adminToken = createSignedToken({
+  userId: 'test-admin',
+  role: 'coordinator',
+  roles: ['Site Administrator'],
+  capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+});
+const ADMIN_AUTH_HEADER = {
+  'Authorization': `Bearer ${adminToken}`,
   'Content-Type': 'application/json',
 };
 
@@ -52,7 +65,7 @@ describe('API smoke tests', () => {
     try {
       response = await fetch(`${baseUrl}/api/export-roster`, {
         method: 'POST',
-        headers: { ...TROOP_KEY_HEADER, 'content-type': 'application/json' },
+        headers: ADMIN_AUTH_HEADER,
         body: JSON.stringify({}),
       });
     } finally {
@@ -79,7 +92,7 @@ describe('API smoke tests', () => {
     let response;
     try {
       response = await fetch(`${baseUrl}/api/roster/summary`, {
-        headers: TROOP_KEY_HEADER,
+        headers: VIEWER_AUTH_HEADER,
       });
     } finally {
       Object.assign(process.env, environment);
@@ -105,7 +118,7 @@ describe('API smoke tests', () => {
     let response;
     try {
       response = await fetch(`${baseUrl}/api/events?days=30`, {
-        headers: TROOP_KEY_HEADER,
+        headers: VIEWER_AUTH_HEADER,
       });
     } finally {
       Object.assign(process.env, environment);
@@ -119,7 +132,7 @@ describe('API smoke tests', () => {
 
   it('rejects invalid event ID for carpool endpoint with 400', async () => {
     const response = await fetch(`${baseUrl}/api/events/not-an-id/carpool`, {
-      headers: TROOP_KEY_HEADER,
+      headers: VIEWER_AUTH_HEADER,
     });
 
     assert.equal(response.status, 400);
@@ -130,7 +143,7 @@ describe('API smoke tests', () => {
 
   it('rejects invalid event ID for carpool.xlsx endpoint with 400', async () => {
     const response = await fetch(`${baseUrl}/api/events/not-an-id/carpool.xlsx`, {
-      headers: TROOP_KEY_HEADER,
+      headers: COORD_AUTH_HEADER,
     });
 
     assert.equal(response.status, 400);
@@ -142,7 +155,7 @@ describe('API smoke tests', () => {
   it('rejects invalid event ID for POST carpool.xlsx endpoint with 400', async () => {
     const response = await fetch(`${baseUrl}/api/events/not-an-id/carpool.xlsx`, {
       method: 'POST',
-      headers: { ...TROOP_KEY_HEADER, 'Content-Type': 'application/json' },
+      headers: COORD_AUTH_HEADER,
       body: JSON.stringify({ toDrivers: [] }),
     });
 
@@ -154,7 +167,7 @@ describe('API smoke tests', () => {
 
   it('rejects invalid event ID for tabular.xlsx endpoint with 400', async () => {
     const response = await fetch(`${baseUrl}/api/events/not-an-id/tabular.xlsx`, {
-      headers: TROOP_KEY_HEADER,
+      headers: COORD_AUTH_HEADER,
     });
 
     assert.equal(response.status, 400);
@@ -166,7 +179,7 @@ describe('API smoke tests', () => {
   it('rejects invalid event ID for POST tabular.xlsx endpoint with 400', async () => {
     const response = await fetch(`${baseUrl}/api/events/not-an-id/tabular.xlsx`, {
       method: 'POST',
-      headers: { ...TROOP_KEY_HEADER, 'Content-Type': 'application/json' },
+      headers: COORD_AUTH_HEADER,
       body: JSON.stringify({ columns: ['trip_leg'] }),
     });
 
@@ -233,7 +246,7 @@ describe('API smoke tests', () => {
 
   it('rejects invalid event ID for twh-status with 400', async () => {
     const response = await fetch(`${baseUrl}/api/events/not-an-id/twh-status`, {
-      headers: TROOP_KEY_HEADER,
+      headers: VIEWER_AUTH_HEADER,
     });
 
     assert.equal(response.status, 400);
@@ -272,102 +285,197 @@ describe('Authentication and authorization', () => {
     assert.equal(resWrongQueryKey.status, 401);
   });
 
-  it('accepts valid viewer bearer token and legacy key parameters', async () => {
-    // Valid viewer token reaches event handler
-    const viewerToken = createSignedToken({ role: 'viewer' });
+  it('accepts valid viewer bearer token and rejects legacy key and query-string token auth', async () => {
+    // Valid viewer bearer token reaches event handler
     const resBearer = await fetch(`${baseUrl}/api/events/not-an-id/carpool`, {
       headers: { 'Authorization': `Bearer ${viewerToken}` },
     });
     assert.equal(resBearer.status, 400);
 
-    // Valid legacy header reaches event handler
+    // Legacy x-troop-key header and ?key= query param MUST be rejected on current endpoints
     const resHeader = await fetch(`${baseUrl}/api/events/not-an-id/carpool`, {
-      headers: { 'x-troop-key': 'troop402-app-access' },
+      headers: TROOP_KEY_HEADER,
     });
-    assert.equal(resHeader.status, 400);
+    assert.equal(resHeader.status, 401);
 
-    // Valid legacy query param reaches event handler
     const resQuery = await fetch(`${baseUrl}/api/events/not-an-id/carpool?key=troop402-app-access`);
-    assert.equal(resQuery.status, 400);
+    assert.equal(resQuery.status, 401);
 
-    // Valid token via ?token= query parameter reaches event handler
+    // ?token= query parameter auth MUST be rejected (use Authorization header or HttpOnly cookie)
     const resQueryToken = await fetch(`${baseUrl}/api/events/not-an-id/carpool?token=${viewerToken}`);
-    assert.equal(resQueryToken.status, 400);
+    assert.equal(resQueryToken.status, 401);
   });
 
-  it('handles viewer token exchange via POST /api/auth/token', async () => {
-    const resMissing = await fetch(`${baseUrl}/api/auth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    assert.equal(resMissing.status, 400);
-    assert.deepEqual(await resMissing.json(), { error: 'appKey is required.' });
-
-    const resBadKey = await fetch(`${baseUrl}/api/auth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ appKey: 'bad-key' }),
-    });
-    assert.equal(resBadKey.status, 401);
-
-    const resViewer = await fetch(`${baseUrl}/api/auth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ appKey: 'troop402-app-access' }),
-    });
-    assert.equal(resViewer.status, 200);
-    const viewerData = await resViewer.json();
-    assert.equal(viewerData.ok, true);
-    assert.equal(viewerData.role, 'viewer');
-    assert.equal(typeof viewerData.token, 'string');
-  });
-
-  it('retires coordinator-login/refresh endpoints and restricts TROOP_APP_KEY to read-only routes', async () => {
-    for (const retiredRoute of ['/api/auth/coordinator-login', '/api/auth/refresh']) {
-      const res = await fetch(`${baseUrl}${retiredRoute}`, {
+  it('keeps POST /api/auth/token dormant (403) when TROOP_APP_KEY is unset and allows exchange only when configured', async () => {
+    const prevKey = process.env.TROOP_APP_KEY;
+    delete process.env.TROOP_APP_KEY;
+    try {
+      const resDisabled = await fetch(`${baseUrl}/api/auth/token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: 'any' }),
+        body: JSON.stringify({ appKey: 'troop402-app-access' }),
       });
-      assert.equal(res.status, 404, `Retired endpoint ${retiredRoute} must return 404`);
+      assert.equal(resDisabled.status, 403);
+
+      process.env.TROOP_APP_KEY = 'explicit-test-app-key';
+      const resMissing = await fetch(`${baseUrl}/api/auth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      assert.equal(resMissing.status, 400);
+      assert.deepEqual(await resMissing.json(), { error: 'appKey is required.' });
+
+      const resBadKey = await fetch(`${baseUrl}/api/auth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appKey: 'bad-key' }),
+      });
+      assert.equal(resBadKey.status, 401);
+
+      const resViewer = await fetch(`${baseUrl}/api/auth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ appKey: 'explicit-test-app-key' }),
+      });
+      assert.equal(resViewer.status, 200);
+      const viewerData = await resViewer.json();
+      assert.equal(viewerData.ok, true);
+      assert.equal(viewerData.role, 'viewer');
+      assert.equal(typeof viewerData.token, 'string');
+    } finally {
+      if (prevKey === undefined) delete process.env.TROOP_APP_KEY;
+      else process.env.TROOP_APP_KEY = prevKey;
     }
+  });
 
-    // TROOP_APP_KEY is allowed on read-only viewer endpoints (e.g. /api/events), not blocked as 401/403
-    const readRes = await fetch(`${baseUrl}/api/events`, { headers: TROOP_KEY_HEADER });
-    assert.ok(readRes.status !== 401 && readRes.status !== 403, `Read-only /api/events should accept TROOP_APP_KEY, got ${readRes.status}`);
-
-    // TROOP_APP_KEY MUST be rejected (401) on personal and mutating endpoints
-    for (const [method, endpoint] of [
-      ['GET', '/api/home'],
-      ['GET', '/api/events/my-signups'],
-      ['GET', '/api/events/my-summary'],
-      ['POST', '/api/events/2050/family-attendance'],
-      ['POST', '/api/notifications/dismiss'],
-      ['POST', '/api/me/profile'],
-      ['POST', '/api/me/profile/warmup'],
-      ['POST', '/api/me/email-change-request'],
+  it('retires legacy auth/reminder endpoints and enforces strict RBAC on export-roster, .xlsx, and pin routes', async () => {
+    for (const [method, retiredRoute] of [
+      ['POST', '/api/auth/coordinator-login'],
+      ['POST', '/api/auth/refresh'],
+      ['POST', '/api/auth/login/phone/start'],
+      ['POST', '/api/auth/login/phone/select'],
+      ['GET', '/api/reminders/preview'],
+      ['POST', '/api/reminders/send'],
     ]) {
-      const res = await fetch(`${baseUrl}${endpoint}`, {
+      const res = await fetch(`${baseUrl}${retiredRoute}`, {
         method,
-        headers: { ...TROOP_KEY_HEADER, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: method === 'POST' ? JSON.stringify({}) : undefined,
       });
-      assert.equal(res.status, 401, `${method} ${endpoint} must reject TROOP_APP_KEY with 401`);
+      assert.equal(res.status, 404, `Retired endpoint ${method} ${retiredRoute} must return 404`);
     }
 
-    // Tokens minted via TROOP_APP_KEY (appKey exchange) must also be rejected on user-only routes
-    const tokRes = await fetch(`${baseUrl}/api/auth/token`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ appKey: 'troop402-app-access' }),
+    // Current endpoints reject x-troop-key even when TROOP_APP_KEY is explicitly configured
+    const prevKey = process.env.TROOP_APP_KEY;
+    process.env.TROOP_APP_KEY = 'explicit-test-app-key';
+    try {
+      for (const [method, endpoint] of [
+        ['GET', '/api/events'],
+        ['GET', '/api/home'],
+        ['GET', '/api/events/my-signups'],
+        ['GET', '/api/events/my-summary'],
+        ['POST', '/api/export-roster'],
+        ['GET', '/api/events/1957/carpool.xlsx'],
+        ['GET', '/api/events/1957/tabular.xlsx'],
+        ['POST', '/api/events/2050/family-attendance'],
+        ['POST', '/api/notifications/dismiss'],
+        ['POST', '/api/me/profile'],
+        ['POST', '/api/me/profile/warmup'],
+        ['POST', '/api/me/email-change-request'],
+      ]) {
+        const res = await fetch(`${baseUrl}${endpoint}`, {
+          method,
+          headers: { 'x-troop-key': 'explicit-test-app-key', 'Content-Type': 'application/json' },
+          body: method === 'POST' ? JSON.stringify({}) : undefined,
+        });
+        assert.equal(res.status, 401, `${method} ${endpoint} must reject TROOP_APP_KEY with 401`);
+      }
+
+      // Role checks: viewers cannot export roster or .xlsx; coordinators cannot export-roster or pin
+      const viewerExport = await fetch(`${baseUrl}/api/export-roster`, { method: 'POST', headers: VIEWER_AUTH_HEADER });
+      assert.equal(viewerExport.status, 403);
+      const coordExport = await fetch(`${baseUrl}/api/export-roster`, { method: 'POST', headers: COORD_AUTH_HEADER });
+      assert.equal(coordExport.status, 403);
+      const viewerXlsx = await fetch(`${baseUrl}/api/events/not-an-id/carpool.xlsx`, { headers: VIEWER_AUTH_HEADER });
+      assert.equal(viewerXlsx.status, 403);
+      const viewerTabular = await fetch(`${baseUrl}/api/events/not-an-id/tabular.xlsx`, { headers: VIEWER_AUTH_HEADER });
+      assert.equal(viewerTabular.status, 403);
+      const coordPin = await fetch(`${baseUrl}/api/events/1957/pin`, {
+        method: 'POST',
+        headers: COORD_AUTH_HEADER,
+        body: JSON.stringify({ pinned: true }),
+      });
+      assert.equal(coordPin.status, 403);
+    } finally {
+      if (prevKey === undefined) delete process.env.TROOP_APP_KEY;
+      else process.env.TROOP_APP_KEY = prevKey;
+    }
+  });
+
+  it('merges concurrent writes safely in storage.updateJson on GitHub 409 SHA conflicts', async () => {
+    let remoteContent = JSON.stringify({ members: { a: { val: 1 } } });
+    let remoteSha = 'sha-1';
+    let putCount = 0;
+
+    const fakeFetch = async (url, opts = {}) => {
+      if (opts.method === 'GET') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => `"etag-${remoteSha}"` },
+          async json() {
+            return { sha: remoteSha, content: Buffer.from(remoteContent, 'utf8').toString('base64') };
+          },
+        };
+      }
+      if (opts.method === 'PUT') {
+        putCount += 1;
+        const body = JSON.parse(opts.body);
+        if (putCount === 1) {
+          // Simulate concurrent writer adding member "b" before our first PUT lands
+          remoteContent = JSON.stringify({ members: { a: { val: 1 }, b: { val: 2 } } });
+          remoteSha = 'sha-2';
+          return { ok: false, status: 409, async text() { return 'SHA conflict'; } };
+        }
+        assert.equal(body.sha, 'sha-2', 'Retry PUT must use latest remote SHA');
+        remoteContent = Buffer.from(body.content, 'base64').toString('utf8');
+        remoteSha = 'sha-3';
+        return { ok: true, status: 200, async json() { return { content: { sha: remoteSha } }; } };
+      }
+      throw new Error(`Unexpected fetch ${opts.method} ${url}`);
+    };
+
+    const ghStorage = createStorage({
+      dataDir: '',
+      githubRepo: 'org/repo',
+      githubToken: 'fake-token',
+      fetchImpl: fakeFetch,
     });
-    assert.equal(tokRes.status, 200);
-    const { token: appKeyBearer } = await tokRes.json();
-    const bearerHomeRes = await fetch(`${baseUrl}/api/home`, {
-      headers: { Authorization: `Bearer ${appKeyBearer}` },
+
+    await ghStorage.updateJson('users/member-profiles.json', (doc) => {
+      const next = doc || { members: {} };
+      next.members.c = { val: 3 };
+      return next;
     });
-    assert.equal(bearerHomeRes.status, 401, 'Bearer token minted via appKey must return 401 on /api/home');
+
+    const finalDoc = JSON.parse(remoteContent);
+    assert.deepEqual(finalDoc.members, { a: { val: 1 }, b: { val: 2 }, c: { val: 3 } });
+    assert.equal(putCount, 2);
+  });
+
+  it('encrypts vapidPrivateKey inside secrets-vault.js SECRET_KEYS', async () => {
+    const mem = new Map();
+    const fakeStorage = {
+      async readJson(p) { return mem.has(p) ? JSON.parse(mem.get(p)) : null; },
+      async writeJson(p, d) { mem.set(p, JSON.stringify(d)); return { ok: true }; },
+    };
+    const vault = createSecretsVault(fakeStorage, { APP_SECRETS_MASTER_KEY: 'test-master-key-0123456789abcdef0123456789abcdef' });
+    const res = await vault.saveSecrets({ vapidPrivateKey: 'secret-vapid-priv-key' });
+    assert.deepEqual(res.updatedKeys, ['vapidPrivateKey']);
+    assert.ok(!String(mem.get('config/secrets.enc.json')).includes('secret-vapid-priv-key'));
+    const dec = await vault.getAllDecryptedSecrets({ forceRefresh: true });
+    assert.equal(dec.secrets.vapidPrivateKey, 'secret-vapid-priv-key');
   });
 
   it('protects driver-update with coordinator role requirements', async () => {

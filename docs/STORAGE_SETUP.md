@@ -55,6 +55,21 @@ GITHUB_DATA_BRANCH=main
 GITHUB_DATA_TOKEN=enc:v1:...your-encrypted-github-pat...
 ```
 
+### Optional: Squashing Git History (Maintenance)
+Every write to a GitHub data repository creates a Git commit. The app automatically content-hash gates `cache/roster-bundle.json` and stores only explicit `Y`/`N` entries in `cache/event-participation-<id>.json` so repo growth stays minimal. If you ever want to trim old commit history (for example, once every 6–12 months between scouting seasons), you can squash the repo to a single commit without losing any current data:
+
+```bash
+git clone https://github.com/<your-org>/troop-api-data.git
+cd troop-api-data
+git checkout --orphan clean-main
+git add -A && git commit -m "chore: squash data repository history"
+git branch -D main && git branch -m main
+git push --force origin main
+```
+
+> [!NOTE]
+> The app only reads the latest commit (`HEAD`), so squashing Git history has no impact on normal app behavior. Your operational change audit trail lives inside `audit/audit-event-*.jsonl`.
+
 ---
 
 ## Option B: Local Disk Directory (`DATA_DIR`)
@@ -77,9 +92,14 @@ DATA_DIR=./data
 troop-api-data/
 ├── config/
 │   ├── app-settings.json           # Admin Console operational settings
-│   └── secrets.enc.json            # AES-256-GCM encrypted TWH & override secrets
+│   ├── secrets.enc.json            # AES-256-GCM encrypted TWH, email & VAPID private key vault
+│   └── vapid-keys.json             # Public VAPID key only (private key stored encrypted in vault)
 ├── cache/
-│   └── roster-bundle.json          # Warm cache: Roster (45897), Cross-Ref (52053/52055), Security (45973/46073)
+│   ├── roster-bundle.json          # Content-hash gated warm cache: Roster (45897), Cross-Ref (52053/52055), Security (45973/46073)
+│   └── event-participation-<id>.json # Slim Y/N-only participation cache keyed by twhMemberId
+├── notifications/
+│   ├── dispatch-ledger.json        # Cooldown & digest tracking ledger
+│   └── digest-queue.json           # Pending queued digest items
 ├── events/
 │   └── event-<id>-state.json       # Per-event rich sidecar metadata (TO/FROM times, locations, gear space, notes)
 └── audit/

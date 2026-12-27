@@ -90,6 +90,15 @@ export function createMemoryStorageStub() {
       files.set(String(relPath), clone(data));
       return { ok: true, mode: 'memory' };
     },
+    async updateJson(relPath, mutatorFn) {
+      const current = await patches.readJson(relPath);
+      const next = await mutatorFn(current === null ? null : clone(current));
+      if (next === undefined) {
+        return { ok: true, skipped: true, value: current };
+      }
+      await patches.writeJson(relPath, next);
+      return { ok: true, mode: 'memory', value: clone(next) };
+    },
     async getCache(key) {
       return patches.readJson(`cache/${key}.json`);
     },
@@ -104,6 +113,16 @@ export function createMemoryStorageStub() {
       const next = { ...clone(state), eventId: String(eventId), updatedAt: new Date().toISOString() };
       files.set(`events/event-${eventId}-state.json`, next);
       return { ok: true, mode: 'memory' };
+    },
+    async updateEventState(eventId, mutatorFn) {
+      const current = await patches.getEventState(eventId);
+      const next = await mutatorFn(clone(current));
+      if (next === undefined) {
+        return { ok: true, skipped: true, value: current };
+      }
+      const saved = { ...clone(next), eventId: String(eventId), updatedAt: new Date().toISOString() };
+      files.set(`events/event-${eventId}-state.json`, saved);
+      return { ok: true, mode: 'memory', value: clone(saved) };
     },
     async listEventStateIds() {
       const ids = new Set();
