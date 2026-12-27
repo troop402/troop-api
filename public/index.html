@@ -310,6 +310,7 @@
 
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/toast.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
   <script>
     (function () {
@@ -323,7 +324,6 @@
       let profileEditOpen = false;
       let profileEditorDirty = false;
       const profileWarmupTimestamps = new Map();
-      let toastTimer = null;
 
       function normalizeVenmoInput(raw) {
         const clean = String(raw || '').trim().replace(/^@+/, '').replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 39);
@@ -351,26 +351,11 @@
         }).catch(() => {});
       }
 
-      const toastEl = document.getElementById('troopToast');
-      const toastTitleEl = document.getElementById('troopToastTitle');
-      const toastMsgEl = document.getElementById('troopToastMsg');
-
       function showToast(title, msg, tone) {
-        if (!toastEl) return;
-        toastEl.classList.toggle('troop-toast-warning', tone === 'warning');
-        toastTitleEl.textContent = title || 'Updated';
-        toastMsgEl.textContent = msg || '';
-        toastEl.setAttribute('aria-hidden', 'false');
-        requestAnimationFrame(() => toastEl.classList.add('open'));
-        if (toastTimer) clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => {
-          toastEl.classList.remove('open');
-          toastEl.setAttribute('aria-hidden', 'true');
-        }, 5500);
+        window.TroopToast?.showCardToast(title, msg, tone, 5500);
       }
       document.getElementById('troopToastClose')?.addEventListener('click', () => {
-        toastEl.classList.remove('open');
-        toastEl.setAttribute('aria-hidden', 'true');
+        window.TroopToast?.hideCardToast();
       });
 
       function statusPillHtml(label, status) {
@@ -1021,15 +1006,7 @@
       }
 
       function consumePendingToast() {
-        try {
-          const raw = sessionStorage.getItem('troop_toast');
-          if (!raw) return;
-          sessionStorage.removeItem('troop_toast');
-          const parsed = JSON.parse(raw);
-          if (parsed && (parsed.title || parsed.msg)) {
-            showToast(parsed.title || 'Saved', parsed.msg || '', parsed.type || 'success');
-          }
-        } catch {}
+        window.TroopToast?.consumePendingToast('troop_toast');
       }
 
       let didScrollInitialHash = false;

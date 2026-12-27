@@ -327,14 +327,25 @@ describe('Design, Contract & Security Guardrails', () => {
 
     const exported = {
       TroopAuth: inspectSharedExports('public/shared/auth.js', 'TroopAuth'),
+      TroopToast: inspectSharedExports('public/shared/toast.js', 'TroopToast'),
+      TroopTabularExport: inspectSharedExports('public/shared/tabular-export.js', 'TroopTabularExport'),
       TroopAllCarsDrawer: inspectSharedExports('public/shared/all-cars-drawer.js', 'TroopAllCarsDrawer'),
     };
     assert.equal(typeof exported.TroopAuth.ready, 'function', 'TroopAuth.ready must be a function');
+    assert.equal(typeof exported.TroopToast.showRefreshToast, 'function', 'TroopToast.showRefreshToast must exist');
+    assert.equal(typeof exported.TroopTabularExport.openModal, 'function', 'TroopTabularExport.openModal must exist');
     assert.equal(typeof exported.TroopAllCarsDrawer.openPersonPop, 'function', 'TroopAllCarsDrawer.openPersonPop must exist');
 
     const badRefs = [];
     for (const relPath of [...allHtmlFiles.map((f) => path.join('public', f)), ...sharedJsFiles]) {
-      const lines = fs.readFileSync(path.join(rootDir, relPath), 'utf8').split(/\r?\n/);
+      const text = fs.readFileSync(path.join(rootDir, relPath), 'utf8');
+      if (relPath === 'public/carpool.html' || relPath === 'public/coordinator.html') {
+        assert.ok(!text.includes('id="personDetailPopover"'), `${relPath} must use TroopAllCarsDrawer.openPersonPop instead of legacy #personDetailPopover`);
+        for (const retiredPopFn of ['showPersonPopover', 'hidePersonPopover', 'setupPersonPopover', 'handleTriggerClick', 'handleTriggerHover', 'handleTriggerLeave']) {
+          assert.ok(!new RegExp(`\\b${retiredPopFn}\\b`).test(text), `${relPath} must not reference retired ${retiredPopFn}`);
+        }
+      }
+      const lines = text.split(/\r?\n/);
       lines.forEach((line, idx) => {
         for (const [gName, obj] of Object.entries(exported)) {
           for (const m of line.matchAll(new RegExp(`\\b${gName}\\??\\.([A-Za-z_$][A-Za-z0-9_$]*)`, 'g'))) {
@@ -364,5 +375,139 @@ describe('Design, Contract & Security Guardrails', () => {
     for (const m of homeWrites) {
       assert.ok(m[1].includes('userKey'), `index.html CACHE_KEY write must include userKey wrapper: ${m[0]}`);
     }
+  });
+
+  it('smoke-executes shared scripts and inline boot scripts of key HTML pages in vm to catch synchronous ReferenceErrors', () => {
+    const pagesToBoot = ['carpool.html', 'coordinator.html', 'index.html', 'events.html', 'driver.html', 'roster.html', 'admin.html'];
+    const bootErrors = [];
+
+    function makeDummyEl() {
+      const el = {
+        style: {},
+        dataset: {},
+        value: '',
+        checked: false,
+        disabled: false,
+        textContent: '',
+        innerHTML: '',
+        href: '',
+        className: '',
+        open: false,
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        setAttribute() {},
+        getAttribute: () => '',
+        removeAttribute() {},
+        appendChild() {},
+        prepend() {},
+        remove() {},
+        addEventListener() {},
+        removeEventListener() {},
+        querySelector: () => makeDummyEl(),
+        querySelectorAll: () => [],
+        closest: () => null,
+        focus() {},
+        blur() {},
+        click() {},
+        getBoundingClientRect: () => ({ top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 }),
+        scrollIntoView() {},
+      };
+      return el;
+    }
+
+    for (const file of pagesToBoot) {
+      const html = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      const sandbox = {
+        location: { pathname: `/${file}`, search: '?id=1980', hash: '', href: `http://localhost/${file}?id=1980`, origin: 'http://localhost' },
+        innerWidth: 1024,
+        innerHeight: 768,
+        addEventListener() {},
+        removeEventListener() {},
+        matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+        requestAnimationFrame: () => 0,
+        cancelAnimationFrame() {},
+        performance: { getEntriesByType: () => [], now: () => 0 },
+        history: { replaceState() {}, pushState() {} },
+        scrollTo() {},
+        alert() {},
+        confirm: () => false,
+        prompt: () => null,
+        open() {},
+        print() {},
+        URL,
+        URLSearchParams,
+        Date,
+        Math,
+        JSON,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        Set,
+        Map,
+        RegExp,
+        Error,
+        Promise,
+        parseInt,
+        parseFloat,
+        isNaN,
+        isFinite,
+        encodeURIComponent,
+        decodeURIComponent,
+        console: { log() {}, warn() {}, error() {}, info() {} },
+        setTimeout: () => 0,
+        clearTimeout() {},
+        setInterval: () => 0,
+        clearInterval() {},
+        fetch: () => new Promise(() => {}),
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 },
+        sessionStorage: { getItem: () => null, setItem() {}, removeItem() {}, key: () => null, length: 0 },
+        navigator: { userAgent: 'Mozilla/5.0', clipboard: { writeText: async () => {} } },
+        document: {
+          readyState: 'loading',
+          title: '',
+          body: makeDummyEl(),
+          head: makeDummyEl(),
+          documentElement: makeDummyEl(),
+          getElementById: () => makeDummyEl(),
+          querySelector: () => makeDummyEl(),
+          querySelectorAll: () => [],
+          createElement: () => makeDummyEl(),
+          createDocumentFragment: () => makeDummyEl(),
+          addEventListener() {},
+          removeEventListener() {},
+        },
+        Event: class Event { constructor(t) { this.type = t; } },
+        CustomEvent: class CustomEvent { constructor(t, o) { this.type = t; this.detail = o?.detail; } },
+        AbortController: class AbortController { constructor() { this.signal = {}; } abort() {} },
+        IntersectionObserver: class IntersectionObserver { observe() {} disconnect() {} },
+        ResizeObserver: class ResizeObserver { observe() {} disconnect() {} },
+        HTMLDialogElement: class HTMLDialogElement {},
+      };
+      sandbox.window = sandbox;
+      sandbox.self = sandbox;
+      sandbox.globalThis = sandbox;
+      const ctx = vm.createContext(sandbox);
+
+      const scriptTags = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/gi)];
+      scriptTags.forEach((m, idx) => {
+        const attrs = m[1] || '';
+        const srcMatch = attrs.match(/\bsrc\s*=\s*["']([^"']+)["']/i);
+        try {
+          if (srcMatch) {
+            const rel = srcMatch[1].replace(/^\//, '');
+            const jsPath = path.join(publicDir, rel);
+            if (!fs.existsSync(jsPath)) return;
+            vm.runInContext(fs.readFileSync(jsPath, 'utf8'), ctx, { filename: `public/${rel}` });
+          } else {
+            vm.runInContext(m[2], ctx, { filename: `public/${file}#script${idx}` });
+          }
+        } catch (err) {
+          bootErrors.push(`${file} (${srcMatch ? srcMatch[1] : `inline #${idx}`}): ${err.name}: ${err.message}`);
+        }
+      });
+    }
+
+    assert.deepEqual(bootErrors, [], `Synchronous page boot errors:\n${bootErrors.join('\n')}`);
   });
 });

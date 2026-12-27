@@ -169,6 +169,7 @@
 
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/toast.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
   <script>
     (function () {
@@ -181,11 +182,7 @@
       const allCountEl = document.getElementById('allEventsCount');
       const subtitleEl = document.getElementById('welcomeSubtitle');
 
-      const toastEl = document.getElementById('troopToast');
-      const toastTitleEl = document.getElementById('troopToastTitle');
-      const toastMsgEl = document.getElementById('troopToastMsg');
       const toastCloseBtn = document.getElementById('troopToastClose');
-      let toastTimer = null;
 
       let allEvents = [];
       let mySummaries = {};
@@ -207,35 +204,17 @@
       }
 
       function hideToast() {
-        if (!toastEl) return;
-        toastEl.classList.remove('open');
-        toastEl.setAttribute('aria-hidden', 'true');
-        if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+        window.TroopToast?.hideCardToast();
       }
 
       function showToast(title, message, tone) {
-        if (!toastEl) return;
-        toastEl.classList.toggle('troop-toast-warning', tone === 'warning');
-        toastTitleEl.textContent = title || 'Saved';
-        toastMsgEl.textContent = message || '';
-        toastEl.setAttribute('aria-hidden', 'false');
-        requestAnimationFrame(() => toastEl.classList.add('open'));
-        if (toastTimer) clearTimeout(toastTimer);
-        toastTimer = setTimeout(hideToast, 6500);
+        window.TroopToast?.showCardToast(title, message, tone, 6500);
       }
 
       toastCloseBtn?.addEventListener('click', hideToast);
 
       function consumePendingToast() {
-        try {
-          const raw = sessionStorage.getItem('troop_toast');
-          if (!raw) return;
-          sessionStorage.removeItem('troop_toast');
-          const parsed = JSON.parse(raw);
-          if (parsed && (parsed.title || parsed.message)) {
-            showToast(parsed.title || '✓ Saved', parsed.message || '', parsed.tone || 'success');
-          }
-        } catch {}
+        window.TroopToast?.consumePendingToast('troop_toast');
       }
 
       function updateCounts() {

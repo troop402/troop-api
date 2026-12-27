@@ -272,7 +272,7 @@
     });
     personPopEl?.addEventListener('mouseleave', scheduleClosePersonPop);
     document.addEventListener('click', (e) => {
-      if (personPopEl && personPopEl.classList.contains('open') && !personPopEl.contains(e.target) && !e.target.closest('[data-pop-person]')) {
+      if (personPopEl && personPopEl.classList.contains('open') && !personPopEl.contains(e.target) && !e.target.closest('[data-pop-person], .person-card-trigger, [data-mycar-pop-person]')) {
         closePersonPop();
       }
     });

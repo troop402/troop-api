@@ -13386,16 +13386,12 @@ async function runNotificationSweep({
   now = new Date(),
 } = {}) {
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-  // Cold-start hydration for zero-cron scale-to-zero containers: ensure events & roster are loaded
-  if (!isTestEnvironment) {
-    if (!cache.rosterSummary) {
-      await getRosterData(false).catch(() => null);
-    }
-    if (!Array.isArray(cache.events) || cache.events.length === 0) {
-      await fetchUpcomingEvents(false).catch(() => null);
-    }
-  }
-  const [digestDoc, profilesDoc, ledger] = await Promise.all([
+  // Cold-start hydration for zero-cron scale-to-zero containers: run roster, events, and storage reads concurrently
+  const needRoster = !isTestEnvironment && !cache.rosterSummary;
+  const needEvents = !isTestEnvironment && (!Array.isArray(cache.events) || cache.events.length === 0);
+  const [, , digestDoc, profilesDoc, ledger] = await Promise.all([
+    needRoster ? getRosterData(false).catch(() => null) : Promise.resolve(null),
+    needEvents ? fetchUpcomingEvents({ forceRefresh: false }).catch(() => null) : Promise.resolve(null),
     storage.readJson(DIGEST_QUEUE_PATH).catch(() => ({ items: [] })),
     readMemberProfiles().catch(() => ({ members: {} })),
     readDispatchLedger(),
