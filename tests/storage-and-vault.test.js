@@ -362,7 +362,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       });
       assert.equal(completeRes.status, 200);
       const completeJson = await completeRes.json();
-      assert.equal(completeJson.redirectTo, '/admin.html?tab=settings&welcome=1');
+      assert.equal(completeJson.redirectTo, '/admin?tab=settings&welcome=1');
 
       const lockedSetupPage = await fetch(`${baseUrl}/setup`, { redirect: 'manual' });
       assert.equal(lockedSetupPage.status, 302);

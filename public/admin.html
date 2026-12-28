@@ -484,11 +484,11 @@
                   <span class="troop-info-wrap">
                     <label class="troop-label troop-info-label" for="settingSubdomainRedirects">Subdomain Redirects (Optional, Prod Only)</label>
                     <button type="button" class="troop-info-btn" aria-label="More info about Subdomain Redirects" aria-expanded="false" aria-controls="tipSubdomainRedirects" aria-describedby="tipSubdomainRedirects">i</button>
-                    <div id="tipSubdomainRedirects" class="troop-tooltip" role="tooltip">Leave blank to redirect all alternate domains and subdomains straight to your Public App URL (preserving paths). Or enter one host=/path rule per line (for example, carpool.yourtroop.org=/events.html or shorthand carpool=/events.html) to send a subdomain&apos;s root / to a specific page in production.</div>
+                    <div id="tipSubdomainRedirects" class="troop-tooltip" role="tooltip">Leave blank to redirect all alternate domains and subdomains straight to your Public App URL (preserving paths). Or enter one host=/path rule per line (for example, carpool.yourtroop.org=/events or shorthand carpool=/events) to send a subdomain&apos;s root / to a specific page in production.</div>
                   </span>
                   <span class="troop-default-hint">Default: Blank (all alternate hosts → Public App URL)</span>
                 </div>
-                <textarea id="settingSubdomainRedirects" class="troop-input" rows="2" maxlength="1000" placeholder="carpool.yourtroop.org=/events.html"></textarea>
+                <textarea id="settingSubdomainRedirects" class="troop-input" rows="2" maxlength="1000" placeholder="carpool.yourtroop.org=/events"></textarea>
               </div>
 
               <div class="troop-field">
@@ -1286,8 +1286,8 @@
                 return `
                   <div style="display:inline-flex;align-items:center;gap:0.35rem;background:#f8fafc;border:1px solid var(--troop-border);border-radius:10px;padding:0.35rem 0.55rem;">
                     <strong style="font-size:0.83rem;">📌 ${esc(lbl)}</strong>
-                    <a href="/carpool.html?id=${pid}" class="troop-btn troop-btn-primary troop-btn-xs">Carpool</a>
-                    <a href="/coordinator.html?id=${pid}" class="troop-btn troop-btn-secondary troop-btn-xs">Coord</a>
+                    <a href="/carpool?id=${pid}" class="troop-btn troop-btn-primary troop-btn-xs">Carpool</a>
+                    <a href="/coordinator?id=${pid}" class="troop-btn troop-btn-secondary troop-btn-xs">Coord</a>
                     <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" data-unpin-id="${pid}" title="Unpin">✕</button>
                   </div>
                 `;
@@ -2046,8 +2046,8 @@
             : `<button type="button" class="troop-btn troop-btn-positive troop-btn-sm" data-ev-toggle="${id}" data-next="${toggleNext}">+ Add Carpool</button>`;
           const tools = hasCarpool
             ? `
-              <a href="/carpool.html?id=${id}" class="troop-btn troop-btn-primary troop-btn-sm">Carpool</a>
-              <a href="/coordinator.html?id=${id}" class="troop-btn troop-btn-secondary troop-btn-sm">Coordinator</a>
+              <a href="/carpool?id=${id}" class="troop-btn troop-btn-primary troop-btn-sm">Carpool</a>
+              <a href="/coordinator?id=${id}" class="troop-btn troop-btn-secondary troop-btn-sm">Coordinator</a>
               <a href="/api/events/${id}/carpool.xlsx" class="troop-btn troop-btn-ghost troop-btn-sm">📥 .xlsx</a>
             `
             : '';
@@ -2166,7 +2166,7 @@
           const selEvId = selectedMeta?.eventId || '';
           const selDate = selectedMeta?.eventDate ? ` · ${esc(selectedMeta.eventDate)}` : '';
           const quickLinks = selEvId
-            ? ` <a href="/carpool.html?id=${encodeURIComponent(selEvId)}" style="color:var(--troop-primary);font-weight:700;text-decoration:none;">Carpool ↗</a> · <a href="/coordinator.html?id=${encodeURIComponent(selEvId)}" style="color:var(--troop-primary);font-weight:700;text-decoration:none;">Coordinator ↗</a>`
+            ? ` <a href="/carpool?id=${encodeURIComponent(selEvId)}" style="color:var(--troop-primary);font-weight:700;text-decoration:none;">Carpool ↗</a> · <a href="/coordinator?id=${encodeURIComponent(selEvId)}" style="color:var(--troop-primary);font-weight:700;text-decoration:none;">Coordinator ↗</a>`
             : '';
           meta.innerHTML = selTitle
             ? `<div><strong>${esc(selEvId ? `📅 ${selTitle} (Event #${selEvId})` : `⚙️ ${selTitle}`)}</strong>${selDate}${quickLinks ? ` · ${quickLinks}` : ''}</div><div style="margin-top:0.18rem;">Showing ${esc(data.count)} entry(ies) from <code>${esc(data.selectedFile)}</code></div>`

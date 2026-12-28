@@ -940,6 +940,20 @@ paths:
                 properties:
                   user:
                     type: object
+                    properties:
+                      userId:
+                        type: string
+                        nullable: true
+                      name:
+                        type: string
+                      displayName:
+                        type: string
+                      photoThumbUrl:
+                        type: string
+                        description: Cached TroopWebHost thumbnail URL for the signed-in member, or empty string.
+                      photoUrl:
+                        type: string
+                        description: Cached TroopWebHost full-size photo URL for the signed-in member, or empty string.
         '401':
           description: Authentication required
 

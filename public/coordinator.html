@@ -54,6 +54,7 @@
     body.carpool-disabled .section-card,
     body.carpool-disabled #ambiguityAlertBanner,
     body.carpool-disabled #safetyAlertBanner,
+    body.carpool-disabled #coordV2ReportsBtn,
     body.carpool-disabled #tabularExportBtn,
     body.carpool-disabled #downloadExcelBtn,
     body.carpool-disabled #viewCarpoolLink {
@@ -1174,6 +1175,62 @@
       background-color: #e0f2fe;
       transform: translateX(1px);
     }
+    /* KPI cards interactive highlight states (v2) */
+    .kpi-card.is-clickable {
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+    }
+    .kpi-card.is-clickable:hover {
+      border-color: #93c5fd;
+      box-shadow: 0 3px 10px rgba(37, 99, 235, 0.1);
+      transform: translateY(-1px);
+    }
+    .kpi-card.is-filter-active {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+      background: #eff6ff;
+    }
+    .coord-v2-row-dim {
+      opacity: 0.35;
+    }
+    .coord-v2-row-focus {
+      outline: 2px solid #2563eb;
+      outline-offset: -2px;
+    }
+    #coordV2Ribbon {
+      width: 100%;
+      margin-top: 0.65rem;
+    }
+    .coord-v2-top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 0.5rem 1rem;
+    }
+    @media (min-width: 1080px) {
+      .coord-v2-top-row {
+        padding-right: 360px;
+      }
+    }
+    .coord-v2-filter-bar {
+      display: none;
+      align-items: center;
+      gap: 0.5rem;
+      margin-bottom: 0.75rem;
+      padding: 0.45rem 0.75rem;
+      border-radius: 999px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1e40af;
+      font-size: 0.8rem;
+      font-weight: 700;
+      width: fit-content;
+    }
+    .coord-v2-filter-bar.active { display: inline-flex; }
+    .troop-history-float .troop-history-float-bar:hover {
+      background: #f8fafc;
+    }
   </style>
   <link rel="stylesheet" href="/shared/ui.css">
   <script src="/shared/person-utils.js"></script>
@@ -1197,52 +1254,118 @@
     </div>
 
     <div id="content" style="display: none;">
-      <!-- Top Header -->
-      <header>
-        <div class="header-titles">
-          <h1 id="eventTitle">Event Carpool Worksheet</h1>
-          <div class="event-meta">
-            <span id="eventDate"></span>
-            <span id="eventLocation"></span>
-            <span id="eventMapLink" style="display:none;"></span>
-            <button type="button" class="btn no-print" style="padding:0.15rem 0.45rem; font-size:0.75rem;" onclick="openLocationModal()">✏️ Edit Location / Map</button>
-          </div>
-          <!-- Edit Operations Toolbar -->
-          <div class="no-print" style="display: flex; gap: 0.5rem; align-items: center; margin-top: 0.75rem; flex-wrap: wrap;">
-            <button id="addDriverBtn" class="btn btn-primary" onclick="openAddDriverModal()">➕ Add Driver</button>
-            <div class="dropdown-wrapper" id="undoDropdownWrapper" style="position: relative; display: inline-flex;">
-              <button id="undoBtn" class="btn" onclick="undoAction()" title="Undo last action (Ctrl+Z)" disabled style="border-top-right-radius: 0; border-bottom-right-radius: 0;">↩️ Undo</button>
-              <button id="undoMenuToggleBtn" class="btn" onclick="toggleUndoMenu(event)" title="Undo history &amp; Redo" style="padding-left: 0.35rem; padding-right: 0.35rem; border-left: none; border-top-left-radius: 0; border-bottom-left-radius: 0;" disabled>▾</button>
-              <div id="undoMenu" class="dropdown-menu"></div>
+      <!-- Top Header (v2 MS Office-style Full-Height Column Ribbon) -->
+      <header style="flex-direction: column; align-items: stretch; gap: 0.4rem;">
+        <div class="coord-v2-top-row">
+          <div class="header-titles">
+            <h1 id="eventTitle">Event Carpool Worksheet</h1>
+            <div class="event-meta">
+              <span id="eventDate"></span>
+              <span id="eventLocation"></span>
+              <span id="eventMapLink" style="display:none;"></span>
+              <span id="draftBanner" class="draft-badge no-print" title="Edits are automatically saved in your browser and synced to Website">
+                💾 Edits synced to Website
+              </span>
             </div>
-            <span id="twhSyncBadge" class="sync-badge sync-idle" title="Website Sync Status">
-              <span class="sync-dot"></span>
-              <span id="twhSyncText">Website Connected</span>
-            </span>
-            <span id="draftBanner" class="draft-badge" title="Edits are automatically saved in your browser and synced to Website">
-              💾 Edits automatically synced to Website.
-            </span>
           </div>
         </div>
-        <div class="actions no-print" style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.4rem;">
-          <!-- Export & Print -->
-          <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-            <button type="button" class="btn" onclick="window.print()">🖨️ Print</button>
-            <button type="button" id="tabularExportBtn" class="btn" onclick="openTabularExportModal()" title="Export flat cartesian spreadsheet with customizable columns">📑 Custom Report (.xlsx)</button>
-            <button type="button" id="downloadExcelBtn" class="btn" onclick="downloadCoordinatorExcel()">📥 Legacy Spreadsheet (.xlsx)</button>
+
+        <div id="coordV2Ribbon" class="troop-ribbon no-print" role="toolbar" focusgroup="toolbar wrap" aria-label="Coordinator worksheet actions">
+          <!-- Column 1: Edit -->
+          <div class="troop-ribbon-group" role="group" aria-label="Edit">
+            <div class="troop-ribbon-group-body">
+              <button type="button" id="addDriverBtn" class="troop-ribbon-btn-lg is-primary" onclick="openAddDriverModal()">
+                <span class="rib-ico">➕</span>
+                <span class="rib-lbl">Add Driver</span>
+              </button>
+              <div class="troop-ribbon-stack">
+                <div class="dropdown-wrapper troop-ribbon-split" id="undoDropdownWrapper" style="position: relative;">
+                  <button type="button" id="undoBtn" class="troop-ribbon-btn-sm" onclick="undoAction()" title="Undo last action (Ctrl+Z)" disabled>↩️ Undo</button>
+                  <button type="button" id="undoMenuToggleBtn" class="troop-ribbon-btn-sm" onclick="toggleUndoMenu(event)" title="Undo history &amp; Redo" disabled>▾</button>
+                  <div id="undoMenu" class="dropdown-menu"></div>
+                </div>
+                <button type="button" class="troop-ribbon-btn-sm" onclick="openLocationModal()" title="Edit event location or map link">📍 Location</button>
+              </div>
+            </div>
+            <div class="troop-ribbon-group-label">Edit</div>
           </div>
-          <!-- Navigation & Operations -->
-          <div style="display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-            <a id="viewCarpoolLink" href="#" class="btn">🚗 Carpool View</a>
-            <button type="button" id="refreshBtn" class="btn" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">🔄 Refresh Website Data</button>
-            <a id="twhEventLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View event details on Website">📅 Website Event ↗</a>
-            <a id="twhSignupLink" href="#" target="_blank" rel="noopener" class="btn" style="display:none;" title="View or edit sign-ups on Website">🌐 Website Sign-Ups ↗</a>
-            <button type="button" id="coordLogisticsBtn" class="btn" onclick="openLogisticsModal()" title="Configure event miles, gear requirements, driver deadline, and min extra seats">📦 Logistics</button>
-            <button type="button" id="coordHistoryBtn" class="btn" onclick="toggleCoordinatorHistoryBox()" title="Expand or collapse the floating Event Change History box">🕒 History</button>
-            <button type="button" id="coordCarpoolToggleBtn" class="btn" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">❌ No Carpool</button>
+
+          <span class="troop-ribbon-sep" role="separator" aria-orientation="vertical"></span>
+
+          <!-- Column 2: Reports (Print large & separate from Export dropdown) -->
+          <div class="troop-ribbon-group" role="group" aria-label="Reports">
+            <div class="troop-ribbon-group-body">
+              <button type="button" class="troop-ribbon-btn-lg" onclick="window.print()" title="Print coordinator worksheet">
+                <span class="rib-ico">🖨️</span>
+                <span class="rib-lbl">Print</span>
+              </button>
+              <div class="troop-ribbon-stack">
+                <button type="button" id="coordV2ReportsBtn" class="troop-ribbon-btn-sm" aria-haspopup="menu" aria-expanded="false" popovertarget="coordV2ReportsMenu" onclick="positionCoordV2Popover(this, 'coordV2ReportsMenu')">📊 Export ▾</button>
+              </div>
+            </div>
+            <div class="troop-ribbon-group-label">Reports</div>
           </div>
+
+          <span class="troop-ribbon-sep" role="separator" aria-orientation="vertical"></span>
+
+          <!-- Column 3: Event Tools -->
+          <div class="troop-ribbon-group" role="group" aria-label="Event">
+            <div class="troop-ribbon-group-body">
+              <button type="button" id="coordLogisticsBtn" class="troop-ribbon-btn-lg" onclick="openLogisticsModal()" title="Configure event miles, gear requirements, driver deadline, and min extra seats">
+                <span class="rib-ico">📦</span>
+                <span class="rib-lbl">Logistics</span>
+              </button>
+              <div class="troop-ribbon-stack">
+                <button type="button" id="coordHistoryBtn" class="troop-ribbon-btn-sm" onclick="toggleCoordinatorHistoryBox()" title="Expand or collapse the floating Event Change History box">🕒 History</button>
+                <button type="button" id="coordCarpoolToggleBtn" class="troop-ribbon-btn-sm" onclick="toggleCoordinatorEventCarpool()" title="Enable or disable troop carpool for this event">❌ No Carpool</button>
+              </div>
+            </div>
+            <div class="troop-ribbon-group-label">Event</div>
+          </div>
+
+          <span class="troop-ribbon-sep" role="separator" aria-orientation="vertical"></span>
+
+          <!-- Column 4: Website -->
+          <div class="troop-ribbon-group" role="group" aria-label="Website">
+            <div class="troop-ribbon-group-body">
+              <button type="button" id="refreshBtn" class="troop-ribbon-btn-lg" onclick="refreshFromTWH()" title="Check and refresh live sign-ups from Website">
+                <span class="rib-ico">🔄</span>
+                <span class="rib-lbl">Refresh</span>
+              </button>
+              <div class="troop-ribbon-stack">
+                <a id="twhSignupLink" href="#" target="_blank" rel="noopener" class="troop-ribbon-btn-sm" style="display:none;" title="View or edit sign-ups on Website">🌐 Sign-Ups ↗</a>
+                <a id="twhEventLink" href="#" target="_blank" rel="noopener" class="troop-ribbon-btn-sm" style="display:none;" title="View event details on Website">📅 Event ↗</a>
+              </div>
+            </div>
+            <div class="troop-ribbon-group-label">Website</div>
+          </div>
+
+          <span class="troop-ribbon-sep" role="separator" aria-orientation="vertical"></span>
+
+          <!-- Column 5: Views -->
+          <div class="troop-ribbon-group" role="group" aria-label="Views">
+            <div class="troop-ribbon-group-body">
+              <a id="viewCarpoolLink" href="#" class="troop-ribbon-btn-lg" title="Open Carpool Report">
+                <span class="rib-ico">🚗</span>
+                <span class="rib-lbl">Carpool</span>
+              </a>
+              <div class="troop-ribbon-stack">
+                <div class="troop-mode-toggle" role="group" aria-label="Coordinator view mode" style="min-height:26px;">
+                  <a id="coordMobileLink" href="/coordinator?view=mobile" class="troop-mode-btn" style="padding:0.18rem 0.5rem;font-size:0.74rem;text-decoration:none;" onclick="return switchCoordinatorViewMode('mobile')">📱 Mobile</a>
+                  <span class="troop-mode-btn active" aria-current="page" style="padding:0.18rem 0.5rem;font-size:0.74rem;">🖥️ Desktop</span>
+                </div>
+              </div>
+            </div>
+            <div class="troop-ribbon-group-label">Views</div>
+          </div>
+        </div>
+
+        <div id="coordV2ReportsMenu" popover="auto" class="troop-popover-menu no-print" role="menu" aria-label="Spreadsheet exports">
+          <button type="button" id="tabularExportBtn" class="troop-popover-item" role="menuitem" onclick="closeCoordV2Popover('coordV2ReportsMenu'); openTabularExportModal();">📑 Custom Report (.xlsx)</button>
+          <button type="button" id="downloadExcelBtn" class="troop-popover-item" role="menuitem" onclick="closeCoordV2Popover('coordV2ReportsMenu'); downloadCoordinatorExcel();">📥 Legacy Spreadsheet (.xlsx)</button>
         </div>
       </header>
+      <p id="coordV2ToolbarStatus" class="no-print" role="status" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);"></p>
 
       <!-- Carpool Disabled Banner (shown when event is marked No Carpool or excluded by default) -->
       <div id="carpoolDisabledBanner" class="no-print" style="display:none; background:#f8fafc; border:1.5px dashed #94a3b8; border-radius:10px; padding:0.9rem 1.1rem; margin-bottom:1rem; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem;">
@@ -1317,7 +1440,7 @@
         </div>
 
         <!-- 2: Total Drivers -->
-        <div class="kpi-card">
+        <div class="kpi-card is-clickable" id="kpiDriversCard" role="button" tabindex="0" title="Click to clear table highlights" onclick="applyCoordV2KpiFilter('clear')">
           <span class="kpi-title">Total Drivers</span>
           <span class="kpi-val" id="kpiDrivers">0</span>
           <span class="kpi-sub">Registered drivers</span>
@@ -1341,7 +1464,7 @@
         </div>
 
         <!-- 3: Open Seats -->
-        <div class="kpi-card" id="kpiOpenCard">
+        <div class="kpi-card is-clickable" id="kpiOpenCard" role="button" tabindex="0" title="Click to highlight cars with open seats" onclick="applyCoordV2KpiFilter('open-seats')">
           <span class="kpi-title">Open Seats</span>
           <div class="kpi-split">
             <div class="kpi-split-item">
@@ -1354,11 +1477,11 @@
               <span class="kpi-split-val" id="kpiOpenFrom" style="color:#059669;">0</span>
             </div>
           </div>
-          <span class="kpi-sub">Available in cars</span>
+          <span class="kpi-sub">Click to highlight open cars</span>
         </div>
 
         <!-- 4: Waitlist -->
-        <div class="kpi-card" id="kpiNeedsRideCard">
+        <div class="kpi-card is-clickable" id="kpiNeedsRideCard" role="button" tabindex="0" title="Click to jump to Waitlist" onclick="applyCoordV2KpiFilter('waitlist')">
           <span class="kpi-title">Waitlist</span>
           <div class="kpi-split">
             <div class="kpi-split-item">
@@ -1371,7 +1494,7 @@
               <span class="kpi-split-val" id="kpiNeedsFrom" style="color:#b91c1c;">0</span>
             </div>
           </div>
-          <span class="kpi-sub" id="kpiNeedsTotalSub">0 scouts total</span>
+          <span class="kpi-sub" id="kpiNeedsTotalSub">0 scouts total · jump ↓</span>
         </div>
 
         <!-- 5: Extra Seats Needed (Deficit - Red) -->
@@ -1407,6 +1530,12 @@
           </div>
           <span class="kpi-sub" id="kpiExtraSub">Seats to spare</span>
         </div>
+      </div>
+
+      <!-- Active KPI Filter Chip -->
+      <div id="coordV2FilterBar" class="coord-v2-filter-bar no-print">
+        <span id="coordV2FilterLabel">Filter active</span>
+        <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" onclick="applyCoordV2KpiFilter('clear')">✕ Reset</button>
       </div>
 
       <!-- Event Logistics, TWH Materials & Missing-Fields Strip -->
@@ -1922,8 +2051,8 @@
     const params = new URLSearchParams(window.location.search);
     let eventId = params.get('id') || params.get('eventId');
     if (!eventId) {
-      const match = window.location.pathname.match(/(?:coordinator|carpool)(?:\.html)?\/(\d+)/i) ||
-                    window.location.pathname.match(/\/(\d+)(?:\.html)?$/);
+      const match = window.location.pathname.match(/(?:coordinator|carpool)\/(\d+)/i) ||
+                    window.location.pathname.match(/\/(\d+)$/);
       if (match) eventId = match[1];
     }
 
@@ -2324,7 +2453,7 @@
       document.getElementById('loading').innerHTML = `
         <h3 style="color:#ef4444;">Missing Event ID</h3>
         <p>Please launch this page with an event ID query parameter (e.g. ?id=1957).</p>
-        <a href="/events.html" class="btn" style="margin-top:1rem;">All Events</a>
+        <a href="/events" class="btn" style="margin-top:1rem;">All Events</a>
       `;
     } else {
       const loadingEl = document.getElementById('loading');
@@ -2554,7 +2683,10 @@
           document.getElementById('loading').innerHTML = `
             <h3 style="color:#ef4444;">Error Loading Event #${escapeHtml(eventId)}</h3>
             <p>${escapeHtml(err.message)}</p>
-            <a href="/events.html" class="btn" style="margin-top:1rem;">All Events</a>
+            <div style="display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap; margin-top:1rem;">
+              <button type="button" class="btn btn-primary" onclick="retryInitialCoordinatorLoad()">🔄 Retry</button>
+              <a href="/events" class="btn">All Events</a>
+            </div>
           `;
           hideRefreshToast();
         } else {
@@ -2849,18 +2981,11 @@
 
       const btn = document.getElementById('coordCarpoolToggleBtn');
       if (btn) {
+        btn.className = 'troop-ribbon-btn-sm';
         if (hasCarpool) {
-          btn.className = 'troop-btn troop-btn-danger';
-          btn.style.minHeight = '34px';
-          btn.style.padding = '0.3rem 0.7rem';
-          btn.style.fontSize = '0.82rem';
           btn.textContent = '❌ No Carpool';
           btn.title = 'Mark this event as not providing troop carpool';
         } else {
-          btn.className = 'troop-btn troop-btn-positive';
-          btn.style.minHeight = '34px';
-          btn.style.padding = '0.3rem 0.7rem';
-          btn.style.fontSize = '0.82rem';
           btn.textContent = '+ Add Carpool';
           btn.title = 'Enable troop carpool for this event';
         }
@@ -2967,7 +3092,9 @@
         }
       }
 
-      document.getElementById('viewCarpoolLink').href = `/carpool.html?id=${encodeURIComponent(eventId)}`;
+      document.getElementById('viewCarpoolLink').href = `/carpool?id=${encodeURIComponent(eventId)}`;
+      const v2Mob = document.getElementById('coordMobileLink');
+      if (v2Mob) v2Mob.href = `/coordinator?id=${encodeURIComponent(eventId)}&view=mobile`;
       updateCoordCarpoolStatusUI();
 
       // Render Ambiguity Alert Banner (Deduplicated across TO and FROM legs)
@@ -6035,9 +6162,29 @@
       }
     });
 
+    function retryInitialCoordinatorLoad() {
+      const loadingEl = document.getElementById('loading');
+      if (loadingEl) {
+        loadingEl.style.display = '';
+        loadingEl.innerHTML = `
+          <h2 style="font-size: 1.3rem; margin-bottom: 0.5rem;">🚗 Loading Coordinator Worksheet...</h2>
+          <p style="color: var(--text-muted);">Fetching driver rosters and scout attendance...</p>
+        `;
+      }
+      return loadCoordinatorData();
+    }
+
     window.TroopAuth?.registerAutoRefresh?.({
       label: 'Checking updates…',
       refresh: async () => {
+        if (!carpoolBaseline) {
+          await retryInitialCoordinatorLoad();
+          return {
+            updated: Boolean(carpoolBaseline),
+            failed: !carpoolBaseline,
+            errorMessage: 'Sync failed',
+          };
+        }
         triggerEventWarmup();
         return await checkTwhDisparity();
       },
@@ -6047,7 +6194,9 @@
     async function checkTwhDisparity() {
       try {
         const res = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/twh-status`);
-        if (!res.ok) return { updated: false };
+        if (!res.ok) {
+          return { updated: false, failed: true, errorMessage: carpoolBaseline ? 'Cached' : 'Sync failed' };
+        }
         const data = await res.json();
         const incomingNorm = data.normalizedSignature || data.signature;
         if (lastNormalizedSignature && incomingNorm && incomingNorm !== lastNormalizedSignature) {
@@ -6063,7 +6212,7 @@
       } catch (err) {
         if (err.isAuthChallenge) return { updated: false };
         console.warn('Failed to check TWH status:', err);
-        return { updated: false };
+        return { updated: false, failed: true, errorMessage: carpoolBaseline ? 'Cached' : 'Sync failed' };
       }
     }
 
@@ -6303,7 +6452,7 @@
     });
   </script>
 
-  <!-- Floating Upper-Right Collapsible Coordinator Event History Box -->
+  <!-- Floating Upper-Right Collapsible Coordinator Event History Box (2-line v1 style) -->
   <aside id="coordHistoryFloat" class="troop-history-float no-print" aria-label="Event change history">
     <div class="troop-history-float-bar">
       <div class="troop-history-bar-main">
@@ -6711,12 +6860,106 @@
       });
 
       syncBoxState();
+      // Clicking the compact 1-line bar expands the history drawer
+      floatEl?.querySelector('.troop-history-float-bar')?.addEventListener('click', (e) => {
+        if (e.target.closest?.('#toggleCoordHistoryExpandBtn')) return;
+        if (!isExpanded) {
+          setExpanded(true);
+          if (!cachedEntries.length) loadHistory();
+        }
+      });
       if (typeof window.TroopAuth?.ready === 'function') {
         window.TroopAuth.ready().then(() => {
           if (!cachedEntries.length) loadHistory({ silent: true });
         }).catch(() => {});
       }
     })();
+
+    // v2 MS Office Ribbon popover positioning, roving focus fallback & KPI filter helpers
+    function positionCoordV2Popover(trigger, menuId) {
+      const menu = document.getElementById(menuId);
+      if (!menu || !trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      menu.style.position = 'fixed';
+      menu.style.top = `${Math.round(rect.bottom + 6)}px`;
+      const left = Math.min(Math.max(12, rect.left), Math.max(12, window.innerWidth - 240));
+      menu.style.left = `${Math.round(left)}px`;
+    }
+    function closeCoordV2Popover(menuId) {
+      const menu = document.getElementById(menuId);
+      if (menu && typeof menu.hidePopover === 'function') {
+        try { menu.hidePopover(); } catch {}
+      }
+    }
+    let activeCoordV2KpiFilter = '';
+    function applyCoordV2KpiFilter(mode) {
+      const filterBar = document.getElementById('coordV2FilterBar');
+      const filterLabel = document.getElementById('coordV2FilterLabel');
+      const openCard = document.getElementById('kpiOpenCard');
+      const rows = Array.from(document.querySelectorAll('#toGridTbody tr, #fromGridTbody tr'));
+
+      if (mode === 'waitlist') {
+        document.getElementById('waitlistContainer')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+        return;
+      }
+
+      if (mode === 'clear' || activeCoordV2KpiFilter === mode) {
+        activeCoordV2KpiFilter = '';
+        rows.forEach((r) => { r.classList.remove('coord-v2-row-dim', 'coord-v2-row-focus'); });
+        openCard?.classList.remove('is-filter-active');
+        filterBar?.classList.remove('active');
+        return;
+      }
+
+      activeCoordV2KpiFilter = mode;
+      openCard?.classList.toggle('is-filter-active', mode === 'open-seats');
+      let matched = 0;
+      rows.forEach((r) => {
+        const txt = (r.textContent || '').toLowerCase();
+        const isMatch = mode === 'open-seats' && (txt.includes('open') || txt.includes('empty') || r.querySelector('.slot-open, .open-slot'));
+        r.classList.toggle('coord-v2-row-dim', !isMatch);
+        r.classList.toggle('coord-v2-row-focus', isMatch);
+        if (isMatch) matched++;
+      });
+      if (filterBar && filterLabel) {
+        filterLabel.textContent = mode === 'open-seats' ? `Highlighting rows with open seats (${matched})` : 'Filter active';
+        filterBar.classList.add('active');
+      }
+    }
+    (function initRibbonRovingFallback() {
+      const bar = document.getElementById('coordV2Ribbon');
+      if (!bar) return;
+      const items = () => Array.from(bar.querySelectorAll('button:not([disabled]), a[href]')).filter((el) => el.offsetParent !== null);
+      if ('focusgroup' in bar) return;
+      bar.addEventListener('keydown', (e) => {
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+        const list = items();
+        if (!list.length) return;
+        const idx = list.indexOf(document.activeElement);
+        if (idx === -1) return;
+        e.preventDefault();
+        let nextIdx = idx;
+        if (e.key === 'ArrowRight') nextIdx = (idx + 1) % list.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + list.length) % list.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = list.length - 1;
+        list[nextIdx].focus();
+      });
+    })();
+    function switchCoordinatorViewMode(mode) {
+      const next = mode === 'mobile' ? 'mobile' : 'desktop';
+      if (window.TroopAuth && typeof window.TroopAuth.setViewModePreference === 'function') {
+        window.TroopAuth.setViewModePreference(next);
+      }
+      if (eventId) {
+        window.location.href = `/coordinator?id=${encodeURIComponent(eventId)}`;
+        return false;
+      }
+      return true;
+    }
+    document.getElementById('coordV2ReportsMenu')?.addEventListener('toggle', (e) => {
+      document.getElementById('coordV2ReportsBtn')?.setAttribute('aria-expanded', e.newState === 'open' ? 'true' : 'false');
+    });
   </script>
 </body>
 </html>

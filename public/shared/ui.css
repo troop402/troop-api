@@ -248,6 +248,8 @@
 }
 
 .troop-avatar {
+  position: relative;
+  overflow: hidden;
   width: 28px;
   height: 28px;
   border-radius: 999px;
@@ -259,6 +261,19 @@
   letter-spacing: 0.02em;
   color: #ffffff;
   flex-shrink: 0;
+}
+
+.troop-avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.troop-avatar.has-photo > span {
+  opacity: 0;
 }
 
 .troop-avatar.troop-role-admin { background: #7c3aed; }
@@ -815,7 +830,7 @@
 
 /* ============================================================
    Troop Data Living Style Guide — Shared UI Primitives (.troop-*)
-   See /style-guide.html (single source of truth)
+   See /style-guide (single source of truth)
    ============================================================ */
 
 .troop-container {
@@ -3789,6 +3804,9 @@ a {
     gap: 1rem;
     align-items: start;
   }
+  .troop-event-personal-grid:has(> :only-child) {
+    grid-template-columns: 1fr;
+  }
 }
 
 .troop-family-att-card {
@@ -4736,6 +4754,293 @@ body:has(.troop-sms-bar.open) .troop-pwa-toast {
 @keyframes troop-toast-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
+}
+
+/* ============================================================
+   MS Office-Style Ribbon Toolbar, Popover Menus & Compact History
+   ============================================================ */
+.troop-ribbon {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0;
+  padding: 0.35rem 0.45rem 0.25rem;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  border: 1px solid var(--troop-border-strong, #cbd5e1);
+  border-radius: var(--troop-radius-md, 10px);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+@media (max-width: 920px) {
+  .troop-ribbon {
+    flex-wrap: wrap;
+    row-gap: 0.4rem;
+  }
+  .troop-ribbon-sep {
+    display: none;
+  }
+}
+
+.troop-ribbon-group {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.1rem 0.55rem 0.05rem;
+  min-width: 0;
+  flex-shrink: 0;
+}
+
+.troop-ribbon-group-body {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 0.3rem;
+  flex: 1;
+  min-height: 58px;
+}
+
+.troop-ribbon-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.24rem;
+  min-width: 0;
+}
+
+.troop-ribbon-btn-lg {
+  appearance: none;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  min-width: 66px;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--troop-text, #0f172a);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+  text-align: center;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.troop-ribbon-btn-lg:hover,
+.troop-ribbon-btn-lg:focus-visible {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  outline: none;
+}
+
+.troop-ribbon-btn-lg.is-primary {
+  background: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.troop-ribbon-btn-lg.is-primary:hover,
+.troop-ribbon-btn-lg.is-primary:focus-visible {
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1e40af;
+}
+
+.troop-ribbon-btn-lg .rib-ico {
+  font-size: 1.32rem;
+  line-height: 1;
+}
+
+.troop-ribbon-btn-lg .rib-lbl {
+  font-size: 0.71rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.troop-ribbon-btn-sm {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.3rem;
+  min-height: 26px;
+  padding: 0.16rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--troop-text, #1e293b);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.15;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.troop-ribbon-btn-sm:hover,
+.troop-ribbon-btn-sm:focus-visible {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+  outline: none;
+}
+
+.troop-ribbon-btn-sm:disabled,
+.troop-ribbon-btn-lg:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.troop-ribbon-split {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 0;
+}
+
+.troop-ribbon-split > .troop-ribbon-btn-sm:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  padding-right: 0.35rem;
+}
+
+.troop-ribbon-split > .troop-ribbon-btn-sm:last-of-type {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  padding-left: 0.28rem;
+  padding-right: 0.35rem;
+}
+
+.troop-ribbon-group-label {
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+  color: var(--troop-muted, #64748b);
+  text-align: center;
+  line-height: 1.15;
+  padding-top: 0.22rem;
+  margin-top: 0.22rem;
+  border-top: 1px solid rgba(203, 213, 225, 0.55);
+  user-select: none;
+}
+
+.troop-ribbon-sep {
+  width: 1px;
+  align-self: stretch;
+  background: #cbd5e1;
+  margin: 0.05rem 0;
+  flex-shrink: 0;
+}
+
+@media (min-width: 1280px) {
+  .troop-ribbon-group {
+    padding: 0.1rem 0.72rem 0.05rem;
+  }
+  .troop-ribbon-btn-lg {
+    min-width: 74px;
+    padding: 0.38rem 0.8rem;
+  }
+  .troop-ribbon-btn-sm {
+    font-size: 0.78rem;
+    padding: 0.2rem 0.6rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .troop-ribbon-btn-lg {
+    min-block-size: 62px;
+  }
+  .troop-ribbon-btn-sm {
+    min-block-size: 32px;
+  }
+}
+
+.troop-popover-menu {
+  margin: 0;
+  padding: 0.35rem;
+  border: 1px solid var(--troop-border-strong);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--troop-text);
+  box-shadow: 0 14px 30px rgba(15, 23, 42, 0.18);
+  min-width: 220px;
+  max-width: calc(100vw - 24px);
+}
+
+.troop-popover-menu:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.troop-popover-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.5rem 0.7rem;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--troop-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  line-height: 1.25;
+}
+
+.troop-popover-item:hover,
+.troop-popover-item:focus-visible {
+  background: #f1f5f9;
+  color: var(--troop-primary-dark, #1d4ed8);
+  outline: none;
+}
+
+.troop-popover-sep {
+  height: 1px;
+  background: var(--troop-border);
+  margin: 0.25rem 0.35rem;
+}
+
+.troop-history-float.is-compact-1line:not(.expanded) {
+  width: min(360px, calc(100vw - 24px));
+  border-radius: 999px;
+}
+
+.troop-history-float.is-compact-1line:not(.expanded) .troop-history-float-bar {
+  align-items: center;
+  padding: 0.32rem 0.5rem 0.32rem 0.72rem;
+  cursor: pointer;
+}
+
+.troop-history-float.is-compact-1line:not(.expanded) .troop-history-bar-main {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.troop-history-float.is-compact-1line:not(.expanded) .troop-history-bar-kicker {
+  flex-shrink: 0;
+}
+
+.troop-history-float.is-compact-1line:not(.expanded) .troop-history-bar-summary {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  -webkit-line-clamp: unset;
+  font-size: 0.76rem;
+  color: var(--troop-muted);
 }
 
 

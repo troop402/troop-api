@@ -462,9 +462,9 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.equal(rootRes.status, 302);
     assert.equal(rootRes.headers.get('location'), '/login?returnTo=%2F');
 
-    const carpoolRes = await fetch(`${baseUrl}/carpool.html?id=1985`, { redirect: 'manual' });
+    const carpoolRes = await fetch(`${baseUrl}/carpool?id=1985`, { redirect: 'manual' });
     assert.equal(carpoolRes.status, 302);
-    assert.equal(carpoolRes.headers.get('location'), '/login?returnTo=%2Fcarpool.html%3Fid%3D1985');
+    assert.equal(carpoolRes.headers.get('location'), '/login?returnTo=%2Fcarpool%3Fid%3D1985');
 
     const apiMe = await fetch(`${baseUrl}/api/auth/me`);
     assert.equal(apiMe.status, 401);
@@ -493,20 +493,28 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.ok(scoutSetCookie.includes('HttpOnly'), 'Cookie must be HttpOnly');
     const scoutCookie = scoutSetCookie.split(';')[0];
 
-    // Scout can view / and /carpool.html, but gets clean 403 on /coordinator.html, /admin.html, and /api/storage/status
+    // Scout can view / and /carpool, gets clean 403 on /coordinator, /admin, and /api/storage/status; retired *.html return 404
     const scoutHome = await fetch(`${baseUrl}/`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
     assert.equal(scoutHome.status, 200);
 
-    const scoutCarpool = await fetch(`${baseUrl}/carpool.html?id=1985`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    const scoutCarpool = await fetch(`${baseUrl}/carpool?id=1985`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
     assert.equal(scoutCarpool.status, 200);
 
-    const scoutCoord = await fetch(`${baseUrl}/coordinator.html?id=1985`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    const scoutCoord = await fetch(`${baseUrl}/coordinator?id=1985`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
     assert.equal(scoutCoord.status, 403);
     const deniedHtml = await scoutCoord.text();
     assert.ok(deniedHtml.includes('Access Denied') && deniedHtml.includes('/shared/auth.js'));
 
-    const scoutAdmin = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    const scoutCoordMob = await fetch(`${baseUrl}/coordinator-mobile?id=1985`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+    assert.equal(scoutCoordMob.status, 403);
+
+    const scoutAdmin = await fetch(`${baseUrl}/admin`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
     assert.equal(scoutAdmin.status, 403);
+
+    for (const retiredHtml of ['/index.html', '/login.html', '/events.html', '/carpool.html', '/coordinator.html', '/coordinator-mobile.html', '/admin.html']) {
+      const htmlRes = await fetch(`${baseUrl}${retiredHtml}`, { headers: { Cookie: scoutCookie }, redirect: 'manual' });
+      assert.equal(htmlRes.status, 404, `Retired ${retiredHtml} must return 404`);
+    }
 
     const scoutStorageApi = await fetch(`${baseUrl}/api/storage/status`, { headers: { Cookie: scoutCookie } });
     assert.equal(scoutStorageApi.status, 403);
@@ -526,17 +534,54 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.equal(meJson.authenticated, true);
     assert.equal(meJson.user.displayName, 'Demo Coordinator');
     assert.equal(meJson.user.capabilities.canCoordinate, true);
+    assert.equal(typeof meJson.user.photoThumbUrl, 'string');
+    assert.equal(typeof meJson.user.photoUrl, 'string');
 
-    const coordPage = await fetch(`${baseUrl}/coordinator.html?id=1985`, { headers: { Cookie: coordCookie }, redirect: 'manual' });
+    const coordPage = await fetch(`${baseUrl}/coordinator?id=1985`, { headers: { Cookie: coordCookie }, redirect: 'manual' });
     assert.equal(coordPage.status, 200);
+
+    const coordMobPage = await fetch(`${baseUrl}/coordinator-mobile?id=1985`, { headers: { Cookie: coordCookie }, redirect: 'manual' });
+    assert.equal(coordMobPage.status, 200);
+
+    // Server-side smart User-Agent + sticky troop_view_mode cookie routing on /coordinator
+    const iphoneUa = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+    const desktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+    const coordPhoneRes = await fetch(`${baseUrl}/coordinator?id=1985`, { headers: { Cookie: coordCookie, 'User-Agent': iphoneUa }, redirect: 'manual' });
+    assert.equal(coordPhoneRes.status, 200);
+    assert.match(await coordPhoneRes.text(), /<title>Mobile Coordinator/);
+
+    const coordDesktopRes = await fetch(`${baseUrl}/coordinator?id=1985`, { headers: { Cookie: coordCookie, 'User-Agent': desktopUa }, redirect: 'manual' });
+    assert.equal(coordDesktopRes.status, 200);
+    assert.match(await coordDesktopRes.text(), /<title>Carpool Coordinator Worksheet/);
+
+    // Cookie overrides User-Agent
+    const coordPhoneForceDesktop = await fetch(`${baseUrl}/coordinator?id=1985`, { headers: { Cookie: `${coordCookie}; troop_view_mode=desktop`, 'User-Agent': iphoneUa }, redirect: 'manual' });
+    assert.equal(coordPhoneForceDesktop.status, 200);
+    assert.match(await coordPhoneForceDesktop.text(), /<title>Carpool Coordinator Worksheet/);
+
+    const coordDesktopForceMobile = await fetch(`${baseUrl}/coordinator?id=1985`, { headers: { Cookie: `${coordCookie}; troop_view_mode=mobile`, 'User-Agent': desktopUa }, redirect: 'manual' });
+    assert.equal(coordDesktopForceMobile.status, 200);
+    assert.match(await coordDesktopForceMobile.text(), /<title>Mobile Coordinator/);
+
+    // ?view=mobile persists troop_view_mode cookie and serves mobile view
+    const coordQueryMobile = await fetch(`${baseUrl}/coordinator?id=1985&view=mobile`, { headers: { Cookie: coordCookie, 'User-Agent': desktopUa }, redirect: 'manual' });
+    assert.equal(coordQueryMobile.status, 200);
+    assert.match(coordQueryMobile.headers.get('set-cookie') || '', /troop_view_mode=mobile/i);
+    assert.match(await coordQueryMobile.text(), /<title>Mobile Coordinator/);
+
+    // Extensionless routes serve 200 directly for authorized users
+    for (const cleanPath of ['/events', '/carpool?id=1985', '/roster', '/faq', '/notifications', '/seatbelt-law']) {
+      const r = await fetch(`${baseUrl}${cleanPath}`, { headers: { Cookie: coordCookie }, redirect: 'manual' });
+      assert.equal(r.status, 200, `Expected 200 for ${cleanPath}, got ${r.status}`);
+    }
 
     const coordStorage = await fetch(`${baseUrl}/api/storage/status`, { headers: { Cookie: coordCookie } });
     assert.equal(coordStorage.status, 403);
-    const scoutEventsHtml = await fetch(`${baseUrl}/events.html`, { headers: { Cookie: scoutCookie } });
+    const scoutEventsHtml = await fetch(`${baseUrl}/events`, { headers: { Cookie: scoutCookie } });
     assert.equal(scoutEventsHtml.status, 200);
-    const scoutFaqHtml = await fetch(`${baseUrl}/faq.html`, { headers: { Cookie: scoutCookie } });
+    const scoutFaqHtml = await fetch(`${baseUrl}/faq`, { headers: { Cookie: scoutCookie } });
     assert.equal(scoutFaqHtml.status, 200);
-    const scoutAdminHtml = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: scoutCookie } });
+    const scoutAdminHtml = await fetch(`${baseUrl}/admin`, { headers: { Cookie: scoutCookie } });
     assert.equal(scoutAdminHtml.status, 403);
 
     // 3. Logout clears HttpOnly cookie
@@ -567,8 +612,8 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.equal(switchRes.status, 200);
     const previewCookie = (switchRes.headers.get('set-cookie') || '').split(';')[0];
 
-    // While previewing as viewer, /coordinator.html returns 403 and /api/events/999999/carpool-setting returns 403
-    const previewCoordPage = await fetch(`${baseUrl}/coordinator.html?id=1985`, { headers: { Cookie: previewCookie }, redirect: 'manual' });
+    // While previewing as viewer, /coordinator returns 403 and /api/events/999999/carpool-setting returns 403
+    const previewCoordPage = await fetch(`${baseUrl}/coordinator?id=1985`, { headers: { Cookie: previewCookie }, redirect: 'manual' });
     assert.equal(previewCoordPage.status, 403);
     const previewToggle = await fetch(`${baseUrl}/api/events/999999/carpool-setting`, {
       method: 'POST',
@@ -910,22 +955,23 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
         assert.equal(res.status, 403, `Coordinator should get 403 on ${p}, got ${res.status}`);
       }
 
-      // 4. Site Admin gets 302 redirect on /admin -> /admin.html, 200 on /admin.html, and 404 on retired /manager & /manager.html
-      const adminRedirectRes = await fetch(`${baseUrl}/admin`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
-      assert.equal(adminRedirectRes.status, 302, 'Admin should get 302 redirect on /admin');
-      assert.equal(adminRedirectRes.headers.get('location'), '/admin.html');
+      // 4. Site Admin gets 200 directly on clean /admin and /style-guide, and 404 on retired /manager & *.html
+      const adminCleanRes = await fetch(`${baseUrl}/admin`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
+      assert.equal(adminCleanRes.status, 200, 'Admin should get 200 directly on clean /admin');
+      const styleGuideCleanRes = await fetch(`${baseUrl}/style-guide`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
+      assert.equal(styleGuideCleanRes.status, 200, 'Admin should get 200 directly on clean /style-guide');
 
-      for (const retiredPath of ['/manager', '/manager.html']) {
+      for (const retiredPath of ['/manager', '/manager.html', '/admin.html']) {
         const retiredRes = await fetch(`${baseUrl}${retiredPath}`, { headers: { Cookie: adminCookie }, redirect: 'manual' });
         assert.equal(retiredRes.status, 404, `Retired route ${retiredPath} must return 404`);
       }
 
-      const adminPageRes = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: adminCookie } });
+      const adminPageRes = await fetch(`${baseUrl}/admin`, { headers: { Cookie: adminCookie } });
       assert.equal(adminPageRes.status, 200);
 
       // Coordinator gets 200 on Tools & Settings console and role-scoped overview/audit without storage or secretsStatus
-      const coordAdminHtmlRes = await fetch(`${baseUrl}/admin.html`, { headers: { Cookie: coordCookie } });
-      assert.equal(coordAdminHtmlRes.status, 200, 'Coordinator should be able to access Tools & Settings /admin.html');
+      const coordAdminHtmlRes = await fetch(`${baseUrl}/admin`, { headers: { Cookie: coordCookie } });
+      assert.equal(coordAdminHtmlRes.status, 200, 'Coordinator should be able to access Tools & Settings /admin');
       const coordOvRes = await fetch(`${baseUrl}/api/admin/overview`, { headers: { Cookie: coordCookie } });
       assert.equal(coordOvRes.status, 200, 'Coordinator should receive role-scoped /api/admin/overview');
       const coordOv = await coordOvRes.json();

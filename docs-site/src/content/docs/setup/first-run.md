@@ -54,4 +54,4 @@ Once all four Phase 1 sections are ✅:
 2. **Step 2.2 — Connect TroopWebHost & Finish Setup:**
    - Enter your TroopWebHost URL, service account User ID, and service account password. TroopWebHost credentials live strictly inside persistent storage (`config/app-settings.json` and AES-256-GCM encrypted `config/secrets.enc.json`), not host environment variables.
    - Use **Test Connection** to verify credentials without saving, or **Save Credentials** to encrypt and save them first and automatically run a live connection test (if the live test fails, your credentials still remain saved so you can adjust or proceed).
-   - Click **Complete Setup & Open Admin Settings** to record `setupCompletedAt`, lock `/setup`, and redirect to **Admin Console → Settings** (`/admin.html?tab=settings&welcome=1`). All remaining operational settings already have sensible defaults and are optional to change.
+   - Click **Complete Setup & Open Admin Settings** to record `setupCompletedAt`, lock `/setup`, and redirect to **Admin Console → Settings** (`/admin?tab=settings&welcome=1`). All remaining operational settings already have sensible defaults and are optional to change.

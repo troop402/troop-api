@@ -246,7 +246,7 @@ describe('Design, Contract & Security Guardrails', () => {
     const match = loginHtml.match(/const returnTo = \(([\s\S]*?)\) \? rawReturnTo : '\/';/);
     assert.ok(match, 'login.html must validate returnTo before redirecting');
     const evalReturnTo = new Function('rawReturnTo', `return (${match[1]}) ? rawReturnTo : '/';`);
-    assert.equal(evalReturnTo('/events.html?view=all'), '/events.html?view=all');
+    assert.equal(evalReturnTo('/events?view=all'), '/events?view=all');
     assert.equal(evalReturnTo('//evil.com'), '/');
     assert.equal(evalReturnTo('/\\evil.com'), '/');
     assert.equal(evalReturnTo('/ok\r\nSet-Cookie: x=1'), '/');
@@ -378,7 +378,7 @@ describe('Design, Contract & Security Guardrails', () => {
   });
 
   it('smoke-executes shared scripts and inline boot scripts of key HTML pages in vm to catch synchronous ReferenceErrors', () => {
-    const pagesToBoot = ['carpool.html', 'coordinator.html', 'index.html', 'events.html', 'driver.html', 'roster.html', 'admin.html'];
+    const pagesToBoot = ['carpool.html', 'coordinator.html', 'coordinator-mobile.html', 'index.html', 'events.html', 'driver.html', 'roster.html', 'admin.html'];
     const bootErrors = [];
 
     function makeDummyEl() {
@@ -509,5 +509,24 @@ describe('Design, Contract & Security Guardrails', () => {
     }
 
     assert.deepEqual(bootErrors, [], `Synchronous page boot errors:\n${bootErrors.join('\n')}`);
+  });
+
+  it('forbids retired /page.html URL references across runtime source files', () => {
+    const runtimeFiles = [
+      'server.js',
+      'notifications.js',
+      ...allHtmlFiles.map((f) => path.join('public', f)),
+      ...sharedJsFiles,
+    ];
+    const htmlRouteRe = /\/[a-z0-9-]+\.html\b/gi;
+    const violations = [];
+    for (const rel of runtimeFiles) {
+      const lines = fs.readFileSync(path.join(rootDir, rel), 'utf8').split(/\r?\n/);
+      lines.forEach((line, idx) => {
+        const matches = line.match(htmlRouteRe);
+        if (matches) violations.push(`${rel}:${idx + 1}: ${matches.join(', ')}`);
+      });
+    }
+    assert.deepEqual(violations, [], `Retired *.html URL references found:\n${violations.join('\n')}`);
   });
 });

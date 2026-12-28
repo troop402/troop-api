@@ -143,7 +143,7 @@
           <h1>Frequently Asked Questions</h1>
         </div>
         <div class="troop-page-hero-actions">
-          <a href="/seatbelt-law.html" class="troop-btn troop-btn-secondary">🚗 CA Seat Belt Law Guide &rarr;</a>
+          <a href="/seatbelt-law" class="troop-btn troop-btn-secondary">🚗 CA Seat Belt Law Guide &rarr;</a>
           <button type="button" id="openNewFaqBtn" class="troop-btn troop-btn-primary hidden">➕ Add FAQ</button>
           <button type="button" id="resetFaqsDefaultBtn" class="troop-btn troop-btn-ghost hidden">↺ Restore Defaults</button>
         </div>
@@ -197,7 +197,7 @@
         </div>
 
         <div id="faqWriteWrap" style="margin-bottom:0.65rem;">
-          <textarea id="faqBodyInput" rows="6" class="troop-textarea" maxlength="4000" required placeholder="Supports Markdown: **bold**, *italic*, - bullet lists, 1. numbered lists, ## headings, `code`, and [links](/seatbelt-law.html)"></textarea>
+          <textarea id="faqBodyInput" rows="6" class="troop-textarea" maxlength="4000" required placeholder="Supports Markdown: **bold**, *italic*, - bullet lists, 1. numbered lists, ## headings, `code`, and [links](/seatbelt-law)"></textarea>
         </div>
         <div id="faqPreviewWrap" class="faq-md-preview faq-card-body hidden" style="margin-bottom:0.65rem;margin-top:0;"></div>
 
@@ -459,7 +459,7 @@
         listEl.querySelectorAll('[data-copy-faq]').forEach((btn) => {
           btn.addEventListener('click', async () => {
             const slug = btn.getAttribute('data-copy-faq');
-            const url = `${window.location.origin}/faq.html#${slug}`;
+            const url = `${window.location.origin}/faq#${slug}`;
             const statusEl = listEl.querySelector(`[data-copy-status="${slug}"]`);
             let ok = false;
             if (window.isSecureContext && navigator.clipboard?.writeText) {

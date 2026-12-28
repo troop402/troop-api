@@ -75,7 +75,7 @@ Once setup completes, Site Admins can inspect host environment defaults, switch 
 ## Troubleshooting Email Delivery
 
 - **Test in `/setup` Phase 2:** Click **🔌 Test Email Connection** next to the verification form to check SMTP/Resend connectivity (10-second fail-fast timeout) without consuming verification code rate limits, or expand **Troubleshoot / Re-encrypt Email Env Vars** to replace a credential.
-- **Test in Admin Console:** Open `/admin.html` (**Tools & Settings**) → **⚙️ Settings** → **✉️ Email &amp; SMTP Transport** → click **🔌 Test Email Connection** or **📨 Send Test Email**.
+- **Test in Admin Console:** Open `/admin` (**Tools & Settings**) → **⚙️ Settings** → **✉️ Email &amp; SMTP Transport** → click **🔌 Test Email Connection** or **📨 Send Test Email**.
 - **Timeouts on SMTP ports `25`, `465`, or `587`:** Several free PaaS hosts block outbound standard SMTP ports. Switch to alternate port `2525` where supported, use an HTTPS email provider, or deploy on a host that permits `465`/`587` — see [Hosting & Email Options](/troop-api/setup/hosting/).
 - **Resend 403 / Sandbox errors:** Ensure `EMAIL_FROM` uses a verified domain in Resend (or `onboarding@resend.dev` when sending only to your Resend account email).
 - **Gmail `Username and Password not accepted`:** Standard account passwords do not work with SMTP — create a 16-character Google App Password instead.
