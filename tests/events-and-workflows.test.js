@@ -384,7 +384,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       const homeJson = await homeRes.json();
       assert.ok(homeJson.notifications.some((n) => n.tier === 1 && !n.dismissable), 'Tier 1 sticky compliance alert expected');
       const announceNotif = homeJson.notifications.find((n) => n.id === 'announce:ca-ab-435');
-      assert.ok(announceNotif && announceNotif.severity === 'announcement' && !announceNotif.dismissable && announceNotif.actionHref === '/seatbelt-law.html', 'Home notifications must include non-dismissable CA AB 435 announcement');
+      assert.ok(announceNotif && announceNotif.severity === 'announcement' && !announceNotif.dismissable && announceNotif.actionHref === '/seatbelt-law', 'Home notifications must include non-dismissable CA AB 435 announcement');
       const venmoNotif = homeJson.notifications.find((n) => String(n.id || '').startsWith('venmo:2050:') && n.dismissable);
       assert.ok(venmoNotif, 'Dismissable Venmo gas prompt should appear immediately for opted-in driver');
       assert.ok(!venmoNotif.title.includes(' on ') && venmoNotif.title.includes('Spring Coastal Campout'), 'Notification title must omit "on" before event name');
@@ -523,7 +523,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
     }
   });
 
-  it('parses SYT completion/expiry columns from roster CSV, gates /seatbelt-law.html, and validates FAQ/Home/Admin/OTP refinements', async () => {
+  it('parses SYT completion/expiry columns from roster CSV, gates /seatbelt-law, and validates FAQ/Home/Admin/OTP refinements', async () => {
     const {
       app,
       computeRosterSummary,
@@ -781,7 +781,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
     await new Promise((r) => server.once('listening', r));
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
     try {
-      const anonRes = await fetch(`${baseUrl}/seatbelt-law.html`, { redirect: 'manual' });
+      const anonRes = await fetch(`${baseUrl}/seatbelt-law`, { redirect: 'manual' });
       assert.equal(anonRes.status, 302);
       const userCookie = `twh_session=${encodeURIComponent(createSignedToken({
         userId: 'pleader',
@@ -790,7 +790,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
         authMethod: 'email_otp',
         capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
       }))}`;
-      const okRes = await fetch(`${baseUrl}/seatbelt-law.html`, { headers: { Cookie: userCookie } });
+      const okRes = await fetch(`${baseUrl}/seatbelt-law`, { headers: { Cookie: userCookie } });
       assert.equal(okRes.status, 200);
       const lawHtml = await okRes.text();
       assert.ok(lawHtml.includes('CA Seat Belt Law (AB 435)'));
@@ -1915,7 +1915,7 @@ describe('Canonical Host & Subdomain Redirects (Prod-Only)', () => {
       null
     );
     assert.equal(
-      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'unraid:3080' } }, baseSettings, devEnv),
+      resolveCanonicalRedirect({ method: 'GET', path: '/events', originalUrl: '/events', headers: { host: 'unraid:3080' } }, baseSettings, devEnv),
       null
     );
 
@@ -1925,26 +1925,26 @@ describe('Canonical Host & Subdomain Redirects (Prod-Only)', () => {
       'https://app.troop402.org/'
     );
     assert.equal(
-      resolveCanonicalRedirect({ method: 'GET', path: '/carpool.html', originalUrl: '/carpool.html?id=1980', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
-      'https://app.troop402.org/carpool.html?id=1980'
+      resolveCanonicalRedirect({ method: 'GET', path: '/carpool', originalUrl: '/carpool?id=1980', headers: { host: 'carpool.troop402.org' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/carpool?id=1980'
     );
     assert.equal(
-      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'troop402.cloud.run' } }, baseSettings, prodEnv),
-      'https://app.troop402.org/events.html'
+      resolveCanonicalRedirect({ method: 'GET', path: '/events', originalUrl: '/events', headers: { host: 'troop402.cloud.run' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/events'
     );
     assert.equal(
-      resolveCanonicalRedirect({ method: 'GET', path: '/driver.html', originalUrl: '/driver.html?id=1980', headers: { host: 'troop-api-1059716507952.us-west1.run.app' } }, baseSettings, prodEnv),
-      'https://app.troop402.org/driver.html?id=1980'
+      resolveCanonicalRedirect({ method: 'GET', path: '/driver', originalUrl: '/driver?id=1980', headers: { host: 'troop-api-1059716507952.us-west1.run.app' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/driver?id=1980'
     );
 
     // Same primary HTTPS host does not redirect; HTTP forwarded proto upgrades to HTTPS
     assert.equal(
-      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'https' } }, baseSettings, prodEnv),
+      resolveCanonicalRedirect({ method: 'GET', path: '/events', originalUrl: '/events', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'https' } }, baseSettings, prodEnv),
       null
     );
     assert.equal(
-      resolveCanonicalRedirect({ method: 'GET', path: '/events.html', originalUrl: '/events.html?a=1', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'http' } }, baseSettings, prodEnv),
-      'https://app.troop402.org/events.html?a=1'
+      resolveCanonicalRedirect({ method: 'GET', path: '/events', originalUrl: '/events?a=1', headers: { host: 'app.troop402.org', 'x-forwarded-proto': 'http' } }, baseSettings, prodEnv),
+      'https://app.troop402.org/events?a=1'
     );
 
     // Health checks, non-GET/HEAD methods, loopback hosts, and DISABLE_CANONICAL_REDIRECT are excluded
@@ -1982,20 +1982,20 @@ describe('Canonical Host & Subdomain Redirects (Prod-Only)', () => {
     // Custom subdomain root rules (shorthand + full host)
     const ruleSettings = {
       publicBaseUrl: 'https://app.troop402.org',
-      subdomainRedirects: '# comment\ncarpool=/events.html\nfaq.troop402.org -> /faq.html\napp.troop402.org=/should-ignore',
+      subdomainRedirects: '# comment\ncarpool=/events\nfaq.troop402.org -> /faq\napp.troop402.org=/should-ignore',
     };
     const parsedRules = parseSubdomainRedirectRules(ruleSettings.subdomainRedirects, new URL(ruleSettings.publicBaseUrl));
-    assert.equal(parsedRules.get('carpool.troop402.org')?.target, '/events.html');
-    assert.equal(parsedRules.get('faq.troop402.org')?.target, '/faq.html');
+    assert.equal(parsedRules.get('carpool.troop402.org')?.target, '/events');
+    assert.equal(parsedRules.get('faq.troop402.org')?.target, '/faq');
     assert.equal(parsedRules.has('app.troop402.org'), false, 'Primary host cannot self-redirect in rule table');
 
     assert.equal(
       resolveCanonicalRedirect({ method: 'GET', path: '/', originalUrl: '/?tab=upcoming', headers: { host: 'carpool.troop402.org' } }, ruleSettings, prodEnv),
-      'https://app.troop402.org/events.html?tab=upcoming'
+      'https://app.troop402.org/events?tab=upcoming'
     );
     assert.equal(
-      resolveCanonicalRedirect({ method: 'GET', path: '/carpool.html', originalUrl: '/carpool.html?id=1980', headers: { host: 'carpool.troop402.org' } }, ruleSettings, prodEnv),
-      'https://app.troop402.org/carpool.html?id=1980'
+      resolveCanonicalRedirect({ method: 'GET', path: '/carpool', originalUrl: '/carpool?id=1980', headers: { host: 'carpool.troop402.org' } }, ruleSettings, prodEnv),
+      'https://app.troop402.org/carpool?id=1980'
     );
 
     // 2. HTTP Express middleware integration test
@@ -2010,7 +2010,7 @@ describe('Canonical Host & Subdomain Redirects (Prod-Only)', () => {
         if (relPath === 'config/app-settings.json') {
           return {
             publicBaseUrl: 'https://app.troop402.org',
-            subdomainRedirects: 'carpool=/events.html',
+            subdomainRedirects: 'carpool=/events',
             setupCompletedAt: '2026-01-01T00:00:00.000Z',
           };
         }
@@ -2037,19 +2037,19 @@ describe('Canonical Host & Subdomain Redirects (Prod-Only)', () => {
       process.env.K_SERVICE = 'troop-api';
       resetAppSettingsCache();
 
-      const prodDeepRes = await fetch(`${urlBase}/carpool.html?id=1980`, {
+      const prodDeepRes = await fetch(`${urlBase}/carpool?id=1980`, {
         redirect: 'manual',
         headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
       });
       assert.equal(prodDeepRes.status, 302);
-      assert.equal(prodDeepRes.headers.get('location'), 'https://app.troop402.org/carpool.html?id=1980');
+      assert.equal(prodDeepRes.headers.get('location'), 'https://app.troop402.org/carpool?id=1980');
 
       const prodSubRootRes = await fetch(`${urlBase}/?from=qr`, {
         redirect: 'manual',
         headers: { 'X-Forwarded-Host': 'carpool.troop402.org', 'X-Forwarded-Proto': 'https' },
       });
       assert.equal(prodSubRootRes.status, 302);
-      assert.equal(prodSubRootRes.headers.get('location'), 'https://app.troop402.org/events.html?from=qr');
+      assert.equal(prodSubRootRes.headers.get('location'), 'https://app.troop402.org/events?from=qr');
 
       const healthRes = await fetch(`${urlBase}/healthz`, {
         redirect: 'manual',
@@ -3153,9 +3153,9 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
     const digest = buildUnifiedDigestEmail({
       recipient: { memberId: 'adult:1', email: 'p@example.com', displayName: 'Pat Parent' },
       items: [
-        { type: 'travel_plan', title: 'Travel Plan Needed', body: 'Specify ride', url: '/carpool.html?id=1980' },
-        { type: 'carpool_shortfall', title: 'Shortfall', body: 'Need 3 seats', url: '/coordinator.html?id=1980' },
-        { type: 'announcement', title: 'AB 435', body: 'Booster guide', url: '/seatbelt-law.html' },
+        { type: 'travel_plan', title: 'Travel Plan Needed', body: 'Specify ride', url: '/carpool?id=1980' },
+        { type: 'carpool_shortfall', title: 'Shortfall', body: 'Need 3 seats', url: '/coordinator?id=1980' },
+        { type: 'announcement', title: 'AB 435', body: 'Booster guide', url: '/seatbelt-law' },
       ],
       compliance: { bsa: { status: 'expired', expiresAt: '12/31/2026' } },
       appSettings: DEFAULT_APP_SETTINGS,

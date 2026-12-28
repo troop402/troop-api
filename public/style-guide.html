@@ -1068,13 +1068,13 @@
         <div class="troop-notif-row announcement">
           <div class="troop-notif-row-main">
             <span class="troop-notif-row-title">🚗 California Child Seat Belt Law (AB 435)</span>
-            <span class="troop-notif-row-desc"> — Starting Jan 1, 2027, scouts ages 8–15 must pass the 5-Step Fit Test or use a booster seat. <a href="/seatbelt-law.html" class="troop-notif-inline-link">Review 5-Step Guide &rarr;</a></span>
+            <span class="troop-notif-row-desc"> — Starting Jan 1, 2027, scouts ages 8–15 must pass the 5-Step Fit Test or use a booster seat. <a href="/seatbelt-law" class="troop-notif-inline-link">Review 5-Step Guide &rarr;</a></span>
           </div>
         </div>
         <div class="troop-notif-row danger">
           <div class="troop-notif-row-main">
             <span class="troop-notif-row-title">Medical Forms A &amp; B expired</span>
-            <span class="troop-notif-row-desc"> — Must be valid through the end of every attended event. <a href="/faq.html#annual-medical-forms" class="troop-notif-inline-link">Read more &rarr;</a></span>
+            <span class="troop-notif-row-desc"> — Must be valid through the end of every attended event. <a href="/faq#annual-medical-forms" class="troop-notif-inline-link">Read more &rarr;</a></span>
           </div>
         </div>
         <div class="troop-notif-row info">
@@ -1089,7 +1089,7 @@
         <div class="troop-notif-row warning">
           <div class="troop-notif-row-main">
             <span class="troop-notif-row-title">🎒 Travel plan needed for Jordan Scout (Rocknasium)</span>
-            <span class="troop-notif-row-desc"> — Let coordinators know if Jordan needs carpool or has their own ride. <a href="/carpool.html" class="troop-notif-inline-link">Set travel plan &rarr;</a></span>
+            <span class="troop-notif-row-desc"> — Let coordinators know if Jordan needs carpool or has their own ride. <a href="/carpool" class="troop-notif-inline-link">Set travel plan &rarr;</a></span>
           </div>
           <div class="troop-notif-row-actions">
             <button type="button" class="troop-notif-quick-btn">🚗 Own ride</button>
@@ -1135,7 +1135,7 @@
           </div>
           <div class="troop-nav-drawer-account">
             <button type="button" class="troop-nav-drawer-account-toggle" aria-expanded="false">
-              <span class="troop-avatar troop-role-driver">PL</span>
+              <span class="troop-avatar troop-role-driver"><span>PL</span></span>
               <span class="troop-nav-drawer-user-meta">
                 <span class="troop-nav-drawer-user-name">Pat Leader</span>
                 <span class="troop-nav-drawer-user-role">@pleader • Email Code</span>
@@ -1156,6 +1156,37 @@
             <a href="#sg-home" class="troop-nav-link active" aria-current="page" onclick="return false;">🏠 Home</a>
             <a href="#sg-events" class="troop-nav-link" onclick="return false;">🦉 Events</a>
             <a href="#sg-faqs" class="troop-nav-link" onclick="return false;">❓ FAQs</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="troop-card" style="margin-bottom:0.85rem;">
+        <div class="troop-label" style="margin-bottom:0.45rem;">Header Avatar (Initials vs. Photo) &amp; Office-Style Ribbon Toolbar (<code>.troop-ribbon</code>)</div>
+        <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.75rem;">
+          <span class="troop-avatar troop-role-coordinator"><span>DR</span></span>
+          <span class="troop-avatar troop-role-admin has-photo"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%232563eb'/%3E%3Ccircle cx='20' cy='15' r='7' fill='%23f8fafc'/%3E%3Cpath d='M8 35c2-7 8-10 12-10s10 3 12 10' fill='%23f8fafc'/%3E%3C/svg%3E" alt=""><span>SA</span></span>
+          <span style="font-size:0.8rem;color:var(--troop-muted);">Top-right avatar &amp; menu show cached TWH profile photo (<code>.has-photo</code>) with initials fallback.</span>
+        </div>
+        <div class="troop-ribbon" role="toolbar" aria-label="Sample coordinator ribbon">
+          <div class="troop-ribbon-group" role="group" aria-label="Edit">
+            <div class="troop-ribbon-group-body">
+              <button type="button" class="troop-ribbon-btn-lg is-primary"><span class="rib-ico">➕</span><span class="rib-lbl">Add Driver</span></button>
+              <div class="troop-ribbon-stack">
+                <button type="button" class="troop-ribbon-btn-sm">↩️ Undo</button>
+                <button type="button" class="troop-ribbon-btn-sm">📍 Location</button>
+              </div>
+            </div>
+            <div class="troop-ribbon-group-label">Edit</div>
+          </div>
+          <span class="troop-ribbon-sep" role="separator" aria-orientation="vertical"></span>
+          <div class="troop-ribbon-group" role="group" aria-label="Reports">
+            <div class="troop-ribbon-group-body">
+              <button type="button" class="troop-ribbon-btn-lg"><span class="rib-ico">🖨️</span><span class="rib-lbl">Print</span></button>
+              <div class="troop-ribbon-stack">
+                <button type="button" class="troop-ribbon-btn-sm">📊 Export ▾</button>
+              </div>
+            </div>
+            <div class="troop-ribbon-group-label">Reports</div>
           </div>
         </div>
       </div>
@@ -1348,7 +1379,7 @@
               <div class="troop-pop-muted">Direct scout contact hidden for non-coordinators.</div>
               <div class="troop-pop-extra">Patrol: Owl</div>
               <div class="troop-pop-footer">
-                <a href="/roster.html" class="troop-pop-roster-link" onclick="return false;">📇 View in Roster →</a>
+                <a href="/roster" class="troop-pop-roster-link" onclick="return false;">📇 View in Roster →</a>
               </div>
             </div>
           </article>

@@ -51,7 +51,7 @@
 
   function redirectToLogin() {
     const current = window.location.pathname + window.location.search + window.location.hash;
-    if (window.location.pathname === '/login' || window.location.pathname === '/login.html') {
+    if (window.location.pathname === '/login') {
       return;
     }
     window.location.href = `/login?returnTo=${encodeURIComponent(current)}`;
@@ -209,7 +209,7 @@
 
   function renderAuthBar(user) {
     if (!user) return;
-    if (window.location.pathname === '/login' || window.location.pathname === '/login.html') return;
+    if (window.location.pathname === '/login') return;
 
     ['troopGlobalAuthBar', 'troopAuthBarSpacer', 'troopMobileNav'].forEach((id) => {
       const el = document.getElementById(id);
@@ -222,22 +222,34 @@
     const path = window.location.pathname;
     const displayName = user.displayName || user.name || 'Member';
     const initials = getInitials(displayName);
+    const renderHeaderAvatar = (u, cls, sizeStyle = '') => {
+      const url = String(u?.photoThumbUrl || '').trim();
+      const styleAttr = sizeStyle ? ` style="${sizeStyle}"` : '';
+      if (url && /^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(url)) {
+        return `<span class="troop-avatar ${cls} has-photo"${styleAttr}><img src="${escapeHtml(url)}" alt="" decoding="async" referrerpolicy="no-referrer" onerror="this.parentElement.classList.remove('has-photo');this.remove();"><span>${escapeHtml(initials)}</span></span>`;
+      }
+      return `<span class="troop-avatar ${cls}"${styleAttr}><span>${escapeHtml(initials)}</span></span>`;
+    };
 
     const navLinks = [
-      { href: '/', label: '🏠 Home', active: path === '/' || path === '/index.html' },
+      { href: '/', label: '🏠 Home', active: path === '/' },
       {
-        href: '/events.html',
+        href: '/events',
         label: '📅 Events',
-        active: path === '/events.html' || path === '/carpool.html' || path === '/driver.html' || path === '/coordinator.html',
+        active: path === '/events'
+          || path === '/carpool'
+          || path === '/driver'
+          || path === '/coordinator'
+          || path === '/coordinator-mobile',
       },
-      { href: '/roster.html', label: '👥 Roster', active: path === '/roster.html' || path === '/roster' },
-      { href: '/faq.html', label: '❓ FAQs', active: path === '/faq.html' },
+      { href: '/roster', label: '👥 Roster', active: path === '/roster' },
+      { href: '/faq', label: '❓ FAQs', active: path === '/faq' },
     ];
     if (caps.canCoordinate || caps.canAdmin) {
-      navLinks.push({ href: '/admin.html', label: '⚙️ Tools &amp; Settings', active: path === '/admin.html' || path === '/admin' });
+      navLinks.push({ href: '/admin', label: '⚙️ Tools &amp; Settings', active: path === '/admin' });
     }
     if (caps.canAdmin) {
-      navLinks.push({ href: '/style-guide.html', label: '🎨 Style Guide', active: path === '/style-guide.html' });
+      navLinks.push({ href: '/style-guide', label: '🎨 Style Guide', active: path === '/style-guide' });
     }
 
     const desktopNavHtml = navLinks
@@ -308,7 +320,7 @@
             <span class="troop-sync-text">Syncing…</span>
           </div>
           <button type="button" class="troop-account-btn" id="troopAccountBtn" aria-haspopup="true" aria-expanded="false" aria-controls="troopAccountMenu" title="${escapeHtml(displayName)} (${escapeHtml(badge.label)})">
-            <span class="troop-avatar ${badge.cls}">${escapeHtml(initials)}</span>
+            ${renderHeaderAvatar(user, badge.cls)}
             <span class="troop-user-name">${escapeHtml(displayName)}</span>
             <span class="troop-role-badge ${badge.cls}">${escapeHtml(badge.label)}</span>
             ${demoPill}
@@ -316,7 +328,7 @@
           </button>
           <div class="troop-account-menu" id="troopAccountMenu" role="menu">
             <div class="troop-account-menu-head">
-              <span class="troop-avatar ${badge.cls}" style="width:36px;height:36px;font-size:0.85rem;">${escapeHtml(initials)}</span>
+              ${renderHeaderAvatar(user, badge.cls, 'width:36px;height:36px;font-size:0.85rem;')}
               <div style="min-width:0;">
                 <div class="troop-account-menu-name">${escapeHtml(displayName)}</div>
                 <div class="troop-account-menu-sub">${escapeHtml(user.userId ? `@${user.userId} • ${authMethodLabel}` : authMethodLabel)}</div>
@@ -328,7 +340,7 @@
             </div>
             ${adminPreviewSectionHtml}
             <a href="/#profileSection" class="troop-account-action-btn">👤 My Profile</a>
-            <a href="/notifications.html" class="troop-account-action-btn">🔔 Alerts &amp; App Setup</a>
+            <a href="/notifications" class="troop-account-action-btn">🔔 Alerts &amp; App Setup</a>
             <button type="button" class="troop-logout-btn" id="troopLogoutBtn">Log Out / Switch Account</button>
           </div>
         </div>
@@ -354,7 +366,7 @@
           </div>
           <div class="troop-nav-drawer-account">
             <button type="button" class="troop-nav-drawer-account-toggle" id="troopDrawerAccountToggle" aria-expanded="false" aria-controls="troopDrawerAccountPanel">
-              <span class="troop-avatar ${badge.cls}">${escapeHtml(initials)}</span>
+              ${renderHeaderAvatar(user, badge.cls)}
               <span class="troop-nav-drawer-user-meta">
                 <span class="troop-nav-drawer-user-name">${escapeHtml(displayName)}</span>
                 <span class="troop-nav-drawer-user-role">${escapeHtml(userSubtitle)}</span>
@@ -372,7 +384,7 @@
               </div>
               ${adminPreviewSectionHtml}
               <a href="/#profileSection" class="troop-account-action-btn">👤 My Profile</a>
-              <a href="/notifications.html" class="troop-account-action-btn">🔔 Alerts &amp; App Setup</a>
+              <a href="/notifications" class="troop-account-action-btn">🔔 Alerts &amp; App Setup</a>
               <button type="button" class="troop-logout-btn" id="troopDrawerLogoutBtn">Log Out / Switch Account</button>
             </div>
           </div>
@@ -632,7 +644,7 @@
   }
 
   async function fetchCurrentUser() {
-    if (window.location.pathname === '/login' || window.location.pathname === '/login.html') {
+    if (window.location.pathname === '/login') {
       return null;
     }
     try {
@@ -882,10 +894,11 @@
       if (inFlight || typeof refresh !== 'function') return false;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
       if (!force) {
+        const isRecoveringError = Boolean(lastSyncState && lastSyncState.state === 'error');
         const mins = Number(currentClientConfig?.autoRefreshMinutes ?? 5);
-        if (!Number.isFinite(mins) || mins <= 0) return false;
+        if (!isRecoveringError && (!Number.isFinite(mins) || mins <= 0)) return false;
         const now = Date.now();
-        if (now - lastFreshAt < mins * 60 * 1000) return false;
+        if (!isRecoveringError && now - lastFreshAt < mins * 60 * 1000) return false;
         if (now - lastAttemptAt < 2500) return false;
         if (isUserInteracting()) return false;
       }
@@ -968,7 +981,7 @@
   function maybeShowPwaPromptToast() {
     try {
       const p = window.location.pathname || '';
-      if (p === '/login' || p === '/login.html' || p === '/notifications.html' || p === '/unsubscribe.html' || p === '/setup' || p === '/driver.html') return;
+      if (p === '/login' || p === '/notifications' || p === '/unsubscribe' || p === '/setup' || p === '/driver') return;
       if (!window.isSecureContext) return;
       const perm = 'Notification' in window ? Notification.permission : 'unsupported';
       if (perm === 'granted') return;
@@ -986,7 +999,7 @@
       toast.innerHTML = `
         <span aria-hidden="true" style="font-size:1.15rem;">🔔</span>
         <div class="troop-pwa-toast-text">Get timely carpool alerts on this device.</div>
-        <a href="/notifications.html" class="troop-btn troop-btn-primary troop-btn-xs" style="white-space:nowrap;">Show me how</a>
+        <a href="/notifications" class="troop-btn troop-btn-primary troop-btn-xs" style="white-space:nowrap;">Show me how</a>
         <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="troopPwaToastClose" aria-label="Dismiss">✕</button>
       `;
       document.body.appendChild(toast);
@@ -995,6 +1008,39 @@
         toast.remove();
       });
     } catch {}
+  }
+
+  function setViewModePreference(mode) {
+    const next = mode === 'mobile' ? 'mobile' : 'desktop';
+    try {
+      document.cookie = `troop_view_mode=${next}; Path=/; Max-Age=31536000; SameSite=Lax`;
+    } catch {}
+    try {
+      localStorage.setItem('troop_carpool_view_mode', next);
+    } catch {}
+    return next;
+  }
+
+  function getViewModePreference() {
+    try {
+      const qView = new URLSearchParams(window.location.search || '').get('view');
+      if (qView === 'mobile' || qView === 'desktop') {
+        return setViewModePreference(qView);
+      }
+    } catch {}
+    try {
+      const m = String(document.cookie || '').match(/(?:^|;\s*)troop_view_mode=(mobile|desktop)(?:\s*;|$)/i);
+      if (m && m[1]) {
+        return m[1].toLowerCase();
+      }
+    } catch {}
+    try {
+      const stored = localStorage.getItem('troop_carpool_view_mode');
+      if (stored === 'mobile' || stored === 'desktop') {
+        return setViewModePreference(stored);
+      }
+    } catch {}
+    return (typeof window.innerWidth === 'number' && window.innerWidth < 768) ? 'mobile' : 'desktop';
   }
 
   global.TroopAuth = {
@@ -1009,6 +1055,8 @@
     setSyncState,
     trackSync,
     registerAutoRefresh,
+    getViewModePreference,
+    setViewModePreference,
     initInfoTooltips,
     canPromptInstall: () => Boolean(deferredInstallPrompt),
     promptInstall: async () => {

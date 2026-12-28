@@ -255,16 +255,22 @@ describe('API smoke tests', () => {
     });
   });
 
-  it('redirects /carpool/:id to /carpool.html?id=:id', async () => {
+  it('redirects /carpool/:id to /carpool?id=:id', async () => {
     const response = await fetch(`${baseUrl}/carpool/1957`, { redirect: 'manual' });
     assert.equal(response.status, 302);
-    assert.equal(response.headers.get('location'), '/carpool.html?id=1957');
+    assert.equal(response.headers.get('location'), '/carpool?id=1957');
   });
 
-  it('redirects /coordinator/:id to /coordinator.html?id=:id', async () => {
+  it('redirects /coordinator/:id to /coordinator?id=:id', async () => {
     const response = await fetch(`${baseUrl}/coordinator/1957`, { redirect: 'manual' });
     assert.equal(response.status, 302);
-    assert.equal(response.headers.get('location'), '/coordinator.html?id=1957');
+    assert.equal(response.headers.get('location'), '/coordinator?id=1957');
+  });
+
+  it('redirects /coordinator-mobile/:id to /coordinator-mobile?id=:id', async () => {
+    const response = await fetch(`${baseUrl}/coordinator-mobile/1957`, { redirect: 'manual' });
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), '/coordinator-mobile?id=1957');
   });
 });
 

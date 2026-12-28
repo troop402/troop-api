@@ -1801,7 +1801,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          window.location.href = data.redirectTo || '/admin.html?tab=settings&welcome=1';
+          window.location.href = data.redirectTo || '/admin?tab=settings&welcome=1';
         } catch (err) {
           out.innerHTML = `<div class="troop-banner danger">${esc(err.message)}</div>`;
           btn.disabled = false;

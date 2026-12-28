@@ -389,19 +389,19 @@
           if (hasCarpool) {
             const safeTitleAttr = esc(ev.title || `Event #${ev.id}`);
             const driveBtn = caps.canDrive
-              ? `<a href="/driver.html?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
+              ? `<a href="/driver?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
               : '';
             const coordItem = caps.canCoordinate
-              ? `<a href="/coordinator.html?id=${id}" class="troop-dropdown-item">📋 Coordinator Worksheet</a>`
+              ? `<a href="/coordinator?id=${id}" class="troop-dropdown-item">📋 Coordinator Worksheet</a>`
               : '';
             const reportsMenu = `
               <div class="troop-dropdown">
                 <button type="button" class="troop-btn troop-btn-secondary" data-reports-toggle aria-haspopup="menu" aria-expanded="false">📊 Reports ▾</button>
                 <div class="troop-dropdown-menu" role="menu">
-                  <a href="/carpool.html?id=${id}" class="troop-dropdown-item" role="menuitem">🚗 Event Carpool</a>
+                  <a href="/carpool?id=${id}" class="troop-dropdown-item" role="menuitem">🚗 Event Carpool</a>
                   ${coordItem}
                   <div class="troop-dropdown-divider"></div>
-                  <a href="/carpool.html?id=${id}&openCustomReport=1" class="troop-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
+                  <a href="/carpool?id=${id}&openCustomReport=1" class="troop-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
                   <button type="button" class="troop-dropdown-item" role="menuitem" data-download-legacy="${id}" data-event-title="${safeTitleAttr}">📥 Legacy Spreadsheet (.xlsx)</button>
                 </div>
               </div>
@@ -433,7 +433,7 @@
                     </div>
                     ${disableCornerBtn}
                   </div>
-                  <h2 class="troop-mine-title"><a href="/carpool.html?id=${id}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h2>
+                  <h2 class="troop-mine-title"><a href="/carpool?id=${id}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h2>
                   <div class="troop-mine-meta">
                     ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
                     ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
@@ -463,7 +463,7 @@
                   </div>
                   ${disableCornerBtn}
                 </div>
-                <h2 class="event-title"><a href="/carpool.html?id=${id}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h2>
+                <h2 class="event-title"><a href="/carpool?id=${id}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h2>
                 <div class="event-meta">
                   ${ev.start ? `<span>📅 ${esc(ev.start)}${ev.end && ev.end !== ev.start ? ` – ${esc(ev.end)}` : ''}</span>` : ''}
                   ${ev.location ? `<span>📍 ${esc(ev.location)}</span>` : ''}
@@ -485,7 +485,7 @@
             if (window.TroopAllCarsDrawer) {
               window.TroopAllCarsDrawer.open({ eventId: evId, eventTitle: evTitle, currentUser });
             } else {
-              window.location.href = `/carpool.html?id=${encodeURIComponent(evId)}`;
+              window.location.href = `/carpool?id=${encodeURIComponent(evId)}`;
             }
           });
         });

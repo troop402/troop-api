@@ -16,24 +16,24 @@ The core vision established during early brainstorming:
   - **Summary URL Delivery:** Whenever changes are summarized, the AI assistant ALWAYS includes the **Home** link alongside clickable URLs to the specific page(s) touched:
     - **Local dev** (Unraid box on **PORT 3080**, query parameter `?id=:id` required for event pages):
       - Home: `http://unraid:3080/`
-      - Events: `http://unraid:3080/events.html`
-      - Roster: `http://unraid:3080/roster.html`
-      - My Car Wizard: `http://unraid:3080/driver.html?id=:id`
-      - Coordinator: `http://unraid:3080/coordinator.html?id=:id`
-      - Carpool View: `http://unraid:3080/carpool.html?id=:id`
-      - Tools & Settings: `http://unraid:3080/admin.html`
-      - FAQs: `http://unraid:3080/faq.html`
-      - Living Style Guide: `http://unraid:3080/style-guide.html`
+      - Events: `http://unraid:3080/events`
+      - Roster: `http://unraid:3080/roster`
+      - My Car Wizard: `http://unraid:3080/driver?id=:id`
+      - Coordinator: `http://unraid:3080/coordinator?id=:id`
+      - Carpool View: `http://unraid:3080/carpool?id=:id`
+      - Tools & Settings: `http://unraid:3080/admin`
+      - FAQs: `http://unraid:3080/faq`
+      - Living Style Guide: `http://unraid:3080/style-guide`
     - **Live Google Cloud Run (Primary — outbound email enabled; `https://troop402.cloud.run` & `https://carpool.troop402.org` redirect here in production):**
       - Home: `https://app.troop402.org/`
-      - Events: `https://app.troop402.org/events.html`
-      - Roster: `https://app.troop402.org/roster.html`
-      - My Car Wizard: `https://app.troop402.org/driver.html?id=:id`
-      - Coordinator: `https://app.troop402.org/coordinator.html?id=:id`
-      - Carpool View: `https://app.troop402.org/carpool.html?id=:id`
-      - Tools & Settings: `https://app.troop402.org/admin.html`
-      - FAQs: `https://app.troop402.org/faq.html`
-      - Living Style Guide: `https://app.troop402.org/style-guide.html`
+      - Events: `https://app.troop402.org/events`
+      - Roster: `https://app.troop402.org/roster`
+      - My Car Wizard: `https://app.troop402.org/driver?id=:id`
+      - Coordinator: `https://app.troop402.org/coordinator?id=:id`
+      - Carpool View: `https://app.troop402.org/carpool?id=:id`
+      - Tools & Settings: `https://app.troop402.org/admin`
+      - FAQs: `https://app.troop402.org/faq`
+      - Living Style Guide: `https://app.troop402.org/style-guide`
   - **Implementation Guardrails:**
     - **Frontend Scope, Contrast & Mobile Wrapping:** When editing inline HTML `<script>` blocks, verify every helper called is defined in that page or its loaded shared scripts (`node --check` won't catch missing globals). Whenever overriding `background` on an existing CSS class, explicitly verify/set contrasting `color`. Keep mobile header and filter rows unwrapped by placing secondary actions (e.g., `Text Group`, `Text Parents`) on their own bottom row and using `flex-wrap: nowrap` with compact labels on sticky action bars.
     - **Verify Server Producer Shapes & Past-Record Fallbacks:** Before writing UI consumers or mock tests, inspect the actual server producer shape (e.g., `evaluateMemberCompliance()`, `Map` vs. plain objects, `getNameVariations()` keys without commas) and verify metadata fallbacks for past records that age out of upcoming-only caches (like `cache.events`).
@@ -117,16 +117,16 @@ To prevent architectural drift and regressions across sessions, the repository m
   - Supports `fs`, `github` (via private `troop-api-data` repo), `hybrid` (local disk + GitHub Pull/Push sync), and `memory` fallback across canonical paths: `config/app-settings.json`, `cache/roster-bundle.json`, `events/event-settings.json`, `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl`, and `audit/audit-event-<id>.jsonl`.
 * **Carpool Cache + Progressive 6-Month Event & Signup Discovery**:
   - Server-side carpool caching defaults to **60 seconds** (`carpoolTtlMs` = 60s), immediately invalidated on local writeback and bypassed when `?forceRefresh=true` is requested.
-  - Home (`/`, `public/index.html`) and Events (`/events.html`) load progressively inside `trackSync`, pairing Stage 1 server `sidecarSummaries` (`GET /api/events`, default `180`-day horizon) with live TWH `Menu_Item_ID=59976` (*Planned Participation In Future Events*) discovery and chunked `/api/events/my-summary` hydration (`skipTraining: true`).
+  - Home (`/`, `public/index.html`) and Events (`/events`) load progressively inside `trackSync`, pairing Stage 1 server `sidecarSummaries` (`GET /api/events`, default `180`-day horizon) with live TWH `Menu_Item_ID=59976` (*Planned Participation In Future Events*) discovery and chunked `/api/events/my-summary` hydration (`skipTraining: true`).
 * **Unified Mobile-First UI, FAQs & Role-Scoped Tools & Settings**:
   - `/` (`index.html`): Mobile-first Home dashboard with primary event spotlight, family compliance & attendance controls, driver Venmo prompt, and direct quick actions.
-  - `/events.html`: Full upcoming Events list with `My Car` / `Signed-Up Scout` highlighted summary cards, shared `All Cars` drawer (`all-cars-drawer.js`), `My Car` links, and `More ▾` tools.
-  - `/driver.html?id=:id`: Mobile-first `My Car` wizard strictly self-scoped via `POST /api/events/:id/my-driver-update`.
-  - `/carpool.html?id=:id`: Shareable event carpool view, event resources scroller, All Cars cards, My Ride spotlight, and sortable/searchable attending scouts waitlist table.
-  - `/coordinator.html?id=:id`: Desktop spreadsheet Coordinator Worksheet (`1-9` slots, optimistic concurrency, pre-warmed forms, logistics modal, `History` JSONL audit drawer, `.xlsx` exports).
-  - `/admin.html`: Role-scoped **Tools & Settings** console where Coordinators manage Events, Roster, Audit Logs, FAQs, and Reminders, and Site Admins retain exclusive access to Settings (`config/app-settings.json`) and Storage & Sync.
-  - `/faq.html`: Permalink FAQ hub including California AB 435 5-Step Seat Belt Fit Test guidance.
-  - `/style-guide.html`: Living Visual Style Guide enforced by `tests/smoke.test.js` Style-Guide-First CI parity checks.
+  - `/events`: Full upcoming Events list with `My Car` / `Signed-Up Scout` highlighted summary cards, shared `All Cars` drawer (`all-cars-drawer.js`), `My Car` links, and `More ▾` tools.
+  - `/driver?id=:id`: Mobile-first `My Car` wizard strictly self-scoped via `POST /api/events/:id/my-driver-update`.
+  - `/carpool?id=:id`: Shareable event carpool view, event resources scroller, All Cars cards, My Ride spotlight, and sortable/searchable attending scouts waitlist table.
+  - `/coordinator?id=:id`: Desktop spreadsheet Coordinator Worksheet (`1-9` slots, optimistic concurrency, pre-warmed forms, logistics modal, `History` JSONL audit drawer, `.xlsx` exports).
+  - `/admin`: Role-scoped **Tools & Settings** console where Coordinators manage Events, Roster, Audit Logs, FAQs, and Reminders, and Site Admins retain exclusive access to Settings (`config/app-settings.json`) and Storage & Sync.
+  - `/faq`: Permalink FAQ hub including California AB 435 5-Step Seat Belt Fit Test guidance.
+  - `/style-guide`: Living Visual Style Guide enforced by `tests/smoke.test.js` Style-Guide-First CI parity checks.
 * **Pluggable Conflict & Reminder Email Notifications (`notifications.js`)**:
   - Dispatches coordinator conflict emails, compliance/deadline reminder emails, and email login/setup codes via **Gmail / SMTP** (`nodemailer`) or **Resend HTTPS API**, gracefully falling back to in-app audit logs when unconfigured.
 * **Hosting & Environment**:
@@ -230,7 +230,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
 ## 9. Recent Major Milestones & Squashed Regressions
 
 ### 9.1 Direct TroopWebHost Writeback (`POST /api/events/:id/driver-update`)
-* The Coordinator Worksheet (`public/coordinator.html`) writes seat counts, driving leg, and structured comments directly to TWH Form 3707.
+* The Coordinator Worksheet (`public/coordinator`) writes seat counts, driving leg, and structured comments directly to TWH Form 3707.
 * **Structured Comment Standard**: Formats comments deterministically (e.g. `Taking: Scout A, Scout B. Notes: Depart 4:30 PM`) so subsequent API runs parse assignments with 100% confidence.
 * **Discrete Leg Split**: Supports discrete split legs: `Taking TO: Scout A. Taking FROM: Scout B.` when travel legs differ.
 * **Dirty-State / Concurrency Checking**: Accepts `baselineComment` to detect if a parent has changed their note concurrently in TWH, returning HTTP 409 Conflict with the latest text unless `force: true` is set.
@@ -572,18 +572,18 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
   - Global `HttpOnly`, `SameSite=Lax` 90-day `twh_session` cookie with TWH credential login, Phone + family-disambiguation login, and opt-in `ENABLE_DEMO_LOGIN=true` switcher.
   - **Instant Stale-While-Revalidate Login (PR #31)**: Serves persisted `cache/roster-bundle.json` immediately on boot/login while refreshing stale roster data in the background, eliminating 15–20s blocking stalls during cold logins.
 * **Shared Shell & Living Style Guide**:
-  - Consolidated navigation, responsive hamburger menu, avatar popover, sync pill, and role preview into `public/shared/` (`auth.js`, `ui.css`, `person-utils.js`) and `public/style-guide.html`, enforced automatically by CI Style-Guide-First parity checks in `tests/smoke.test.js`.
+  - Consolidated navigation, responsive hamburger menu, avatar popover, sync pill, and role preview into `public/shared/` (`auth.js`, `ui.css`, `person-utils.js`) and `public/style-guide`, enforced automatically by CI Style-Guide-First parity checks in `tests/smoke.test.js`.
 
 ### 9.32 Milestone 3: My Car Wizard, All Cars Drawer, Notifications, History & Site Admin Console (PR #32)
-* **Mobile-First `🚘 My Car` Wizard (`/driver.html`)**:
+* **Mobile-First `🚘 My Car` Wizard (`/driver`)**:
   - Strictly self-scoped via `POST /api/events/:id/my-driver-update` (cannot modify another driver's record). Lets adult drivers set driving status/plan (`To and From`, `To Only`, `From Only`, `Not Driving`), departure/return deviation times & places, capacity, riders, and cargo/driver notes.
 * **Shared `🚗🚗 All Cars` Drawer (`public/shared/all-cars-drawer.js`)**:
   - Bottom-sheet/side drawer launched from Home cards showing full roster carpools, open seats, and departure times without leaving `/`.
 * **Pluggable Conflict Email Notifications (`notifications.js`, `docs/EMAIL_SETUP.md`)**:
   - Auto-selects **Resend HTTPS API** (`RESEND_API_KEY` — external third-party service with free 3,000/mo tier; Render itself has no native transactional email product) or **Gmail / SMTP** via `nodemailer` (`GMAIL_USER` + `GMAIL_APP_PASSWORD` or `SMTP_HOST`/`PORT`/`USER`/`PASS`), falling back to in-app audit logs when unset.
   - **Current Trigger Scope (Confirmed Status)**: Emails are currently sent **ONLY** to configured coordinators (`NOTIFY_COORDINATOR_EMAILS` + `appSettings.coordinatorNotifyEmails`) when a driver or coordinator reassignment creates a rider conflict (`notifyConflict`), plus Admin Console test emails (`POST /api/admin/notifications/test`). Automated driver-to-driver direct emails and reminder broadcasts are **not** yet implemented — `driver.html` shows an in-UI conflict banner instructing the driver to notify the other driver and parent directly.
-* **Coordinator `🕒 History` Drawer & Site Admin Console (`/admin.html`)**:
-  - Added slide-over audit history on `coordinator.html` and gated `/admin.html` (`/manager` redirects here) strictly to `canAdmin`.
+* **Coordinator `🕒 History` Drawer & Site Admin Console (`/admin`)**:
+  - Added slide-over audit history on `coordinator.html` and gated `/admin` (`/manager` redirects here) strictly to `canAdmin`.
 
 ### 9.33 Canonical My Car Parity, Touch UX Polish & `node --watch` Restart Guardrail (PR #33)
 * **Canonical Serialization (`buildCanonicalMyCarSummary`) & Always-Split Legs**:
@@ -616,7 +616,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
      - Must enforce: **write-only Admin UI** (GET returns presence/last-4 hint flags only, never plaintext secrets), **strict audit-log redaction** (no plaintext/ciphertext diffs in JSONL), and dev/prod awareness since `troop-api-data` is shared across environments.
   2. **Admin Settings Tab Reorganization & Non-Secret Additions**:
      - Split flat **⚙️ Settings** list into clearer sections: **General & Outings**, **Email & SMTP** (adding non-secret `emailProvider` selector, `emailFrom`, `smtpHost`, `smtpPort`, `smtpSecure`, `smtpUser` with env fallback), and a collapsed **🔧 Advanced / Cache & TWH IDs** section (with plain-English labels/tooltips).
-     - Make carpool auto-detection keywords (`CABIN`, `Information Only`, `Holiday`) configurable; wire `defaultDepartureLocation` into `public/driver.html` (currently hardcoded `'Scout Cabin'`); consider adding `SESSION_MAX_AGE_DAYS` and notification behavior toggles.
+     - Make carpool auto-detection keywords (`CABIN`, `Information Only`, `Holiday`) configurable; wire `defaultDepartureLocation` into `public/driver` (currently hardcoded `'Scout Cabin'`); consider adding `SESSION_MAX_AGE_DAYS` and notification behavior toggles.
   3. **Future Email Notifications Expansion**:
      - Direct driver-to-driver conflict/change alerts and event-day reminder emails (beyond coordinator conflict alerts) when ready.
 
@@ -650,7 +650,7 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
 
 **Implemented in `v0.3.1-alpha` (Merged via PR #40, tagged `v0.3.1-alpha`):**
 - Completed `.t402-*` -> `.troop-*` CSS/token migration and white-label branding (`getAppBranding()` defaulting to `Troop Data`, dynamic `organizationName`/`appName`/`publicBaseUrl` settings, dynamic `/manifest.webmanifest`, dynamic email headers/subjects).
-- Split `/` (mobile-first Member Home Hub: `GET /api/home`, Tier 1 sticky compliance alerts, Tier 2 dismissable audited `venmo:*` prompts, Primary Event spotlight, Family Compliance Hub, adult self-edit TWH write-back via Forms `127`/`110` with email changes routed to coordinator request emails, Venmo consent checkbox gate, scout CA AB 435 booster toggle) from `/events.html` (full Events list) and `/faq.html` (permalink FAQ catalog w/ CA AB 435 5-Step Seat Belt Fit Test).
-- Expanded `/admin.html` into role-scoped `⚙️ Tools & Settings`: Coordinators manage Events (`📌 Pin`, `📦 Logistics`), Roster, human-readable Audit Logs, FAQs (`GET/POST /api/faqs`), and Compliance/Deadline Reminders (`GET /api/reminders/preview`, `POST /api/reminders/send` + optional piggyback sweep defaulting OFF); Site Admins retain exclusive access to Settings and `/api/storage/*`.
-- Upgraded `public/carpool.html` (dual-mode `📱 Event View` ↔ `🖥️ Full Report View`, compact `📊 More ▾` dropdown, inline All Cars cards, My Ride Spotlight, `twhDetails` + logistics display) and `public/coordinator.html` (Logistics editor modal + TWH missing-field chips + event-end-date compliance warnings).
+- Split `/` (mobile-first Member Home Hub: `GET /api/home`, Tier 1 sticky compliance alerts, Tier 2 dismissable audited `venmo:*` prompts, Primary Event spotlight, Family Compliance Hub, adult self-edit TWH write-back via Forms `127`/`110` with email changes routed to coordinator request emails, Venmo consent checkbox gate, scout CA AB 435 booster toggle) from `/events` (full Events list) and `/faq` (permalink FAQ catalog w/ CA AB 435 5-Step Seat Belt Fit Test).
+- Expanded `/admin` into role-scoped `⚙️ Tools & Settings`: Coordinators manage Events (`📌 Pin`, `📦 Logistics`), Roster, human-readable Audit Logs, FAQs (`GET/POST /api/faqs`), and Compliance/Deadline Reminders (`GET /api/reminders/preview`, `POST /api/reminders/send` + optional piggyback sweep defaulting OFF); Site Admins retain exclusive access to Settings and `/api/storage/*`.
+- Upgraded `public/carpool` (dual-mode `📱 Event View` ↔ `🖥️ Full Report View`, compact `📊 More ▾` dropdown, inline All Cars cards, My Ride Spotlight, `twhDetails` + logistics display) and `public/coordinator` (Logistics editor modal + TWH missing-field chips + event-end-date compliance warnings).
 

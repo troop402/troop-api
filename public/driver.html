@@ -101,8 +101,8 @@
 <body>
   <main class="troop-wizard-shell">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.55rem;">
-      <a id="drvBackLink" href="/events.html" style="font-size:0.84rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">← Back to Events</a>
-      <a id="fullCarpoolLink" href="/carpool.html" style="font-size:0.82rem;font-weight:700;color:var(--troop-muted);text-decoration:none;">Event Carpool ↗</a>
+      <a id="drvBackLink" href="/events" style="font-size:0.84rem;font-weight:700;color:var(--troop-primary);text-decoration:none;">← Back to Events</a>
+      <a id="fullCarpoolLink" href="/carpool" style="font-size:0.82rem;font-weight:700;color:var(--troop-muted);text-decoration:none;">Event Carpool ↗</a>
     </div>
 
     <!-- Clear Loading Splash Screen while TWH signup & carpool hydrate -->
@@ -410,13 +410,13 @@
       const rawReturnTo = params.get('returnTo') || '';
       const safeReturnTo = (rawReturnTo && rawReturnTo.startsWith('/') && !rawReturnTo.startsWith('//') && !rawReturnTo.includes('\\') && !/[\r\n]/.test(rawReturnTo))
         ? rawReturnTo
-        : '/events.html';
+        : '/events';
       const esc = (s) => window.TroopUtils.escapeHtml(s);
 
       const backLinkEl = document.getElementById('drvBackLink');
       if (backLinkEl) {
         backLinkEl.href = safeReturnTo;
-        backLinkEl.textContent = safeReturnTo.startsWith('/carpool.html') ? '← Back to Event Carpool' : '← Back to Events';
+        backLinkEl.textContent = safeReturnTo.startsWith('/carpool') ? '← Back to Event Carpool' : '← Back to Events';
       }
 
       const loadingCard = document.getElementById('drvLoadingCard');
@@ -1386,7 +1386,7 @@
           } catch {}
 
           didRedirect = true;
-          nextBtn.textContent = safeReturnTo.startsWith('/carpool.html') ? '✓ Saved — Returning to Event…' : '✓ Saved — Returning to Events…';
+          nextBtn.textContent = safeReturnTo.startsWith('/carpool') ? '✓ Saved — Returning to Event…' : '✓ Saved — Returning to Events…';
           window.location.href = safeReturnTo;
         } catch (err) {
           statusBanner.className = 'troop-banner danger';
@@ -1485,11 +1485,11 @@
         if (!eventId || !/^\d+$/.test(eventId)) {
           loadingCard.style.display = 'none';
           errorBox.style.display = 'flex';
-          errorBox.innerHTML = '<div><strong>Missing Event ID.</strong> Please select an event from the <a href="/events.html">Events</a> page.</div>';
+          errorBox.innerHTML = '<div><strong>Missing Event ID.</strong> Please select an event from the <a href="/events">Events</a> page.</div>';
           return;
         }
 
-        document.getElementById('fullCarpoolLink').href = `/carpool.html?id=${encodeURIComponent(eventId)}`;
+        document.getElementById('fullCarpoolLink').href = `/carpool?id=${encodeURIComponent(eventId)}`;
 
         try {
           const data = await window.TroopAuth.trackSync('Loading carpool…', async () => {

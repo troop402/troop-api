@@ -17,7 +17,7 @@ Two Admin feature flags (`Admin → Settings → TroopWebHost`) control this bri
 
 **When:** All event coordinators and drivers enter carpool assignments in the app instead of typing rider names into TWH comments.
 
-1. In `/admin.html` → **Settings → TroopWebHost**, uncheck **Import driver riders from TroopWebHost comments** (`twhCommentImportEnabled: false`) and click **Save TroopWebHost**.
+1. In `/admin` → **Settings → TroopWebHost**, uncheck **Import driver riders from TroopWebHost comments** (`twhCommentImportEnabled: false`) and click **Save TroopWebHost**.
 2. Verify on a live upcoming event:
    - `GET /api/events/:id/carpool` skips `parseDriverComments` completely.
    - All drivers saved via `PUT /api/events/:id/drivers/:driverId`, `POST /api/events/:id/my-driver-update`, or `POST /api/events/:id/driver-update` render their canonical `toRiderIds`/`fromRiderIds`, seats, and notes.
@@ -28,7 +28,7 @@ Two Admin feature flags (`Admin → Settings → TroopWebHost`) control this bri
 
 **When:** Families and coordinators no longer read rider lists from the TroopWebHost event signup table.
 
-1. In `/admin.html` → **Settings → TroopWebHost**, uncheck **Write carpool summaries back to TroopWebHost comments** (`twhCommentWritebackEnabled: false`) and click **Save TroopWebHost**.
+1. In `/admin` → **Settings → TroopWebHost**, uncheck **Write carpool summaries back to TroopWebHost comments** (`twhCommentWritebackEnabled: false`) and click **Save TroopWebHost**.
 2. Verify saves succeed instantly in `events/event-<id>-state.json` with `twhProjection.writebackSkipped: true`.
 3. Optionally keep TWH attendance/driver sign-up sync (`POST /api/events/:id/family-attendance` and Form 3707 `Driving?` / `Seats` if desired) independently of comment parsing.
 

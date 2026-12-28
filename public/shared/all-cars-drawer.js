@@ -312,7 +312,7 @@
       lines.push(`<div class="troop-pop-section-lbl">Parents / Guardians</div>`);
       info.parents.forEach((p) => {
         const pLink = p.memberId
-          ? `<a href="/roster.html?member=${encodeURIComponent(p.memberId)}" class="troop-pop-parent-name">${esc(p.displayName)}</a>`
+          ? `<a href="/roster?member=${encodeURIComponent(p.memberId)}" class="troop-pop-parent-name">${esc(p.displayName)}</a>`
           : `<span class="troop-pop-parent-name">${esc(p.displayName)}</span>`;
         const pPhones = p.phones.map(renderTypedPhoneLine).join('');
         const pEmail = p.email
@@ -348,7 +348,7 @@
     if (info.extra.length) {
       lines.push(`<div class="troop-pop-extra">${info.extra.map((x) => `<div>${esc(x)}</div>`).join('')}</div>`);
     }
-    const rosterHref = info.memberId ? `/roster.html?member=${encodeURIComponent(info.memberId)}` : '/roster.html';
+    const rosterHref = info.memberId ? `/roster?member=${encodeURIComponent(info.memberId)}` : '/roster';
     lines.push(`<div class="troop-pop-footer"><a href="${rosterHref}" class="troop-pop-roster-link">📇 View in Roster →</a></div>`);
     popBodyEl.innerHTML = lines.join('');
 
@@ -679,7 +679,7 @@
           </div>
           <div class="troop-drawer-body" id="troopSharedAllCarsBody"></div>
           <div class="troop-drawer-footer">
-            <a id="troopSharedAllCarsReportLink" href="/carpool.html" class="troop-btn troop-btn-secondary">Event Carpool ↗</a>
+            <a id="troopSharedAllCarsReportLink" href="/carpool" class="troop-btn troop-btn-secondary">Event Carpool ↗</a>
             <button type="button" class="troop-btn troop-btn-primary" id="troopSharedAllCarsDone">Done</button>
           </div>
         </div>
@@ -719,7 +719,7 @@
     activeUser = currentUser || null;
     titleEl.textContent = eventTitle ? `🚗🚗 All Cars — ${eventTitle}` : '🚗🚗 All Cars';
     fullLinkEl.style.display = '';
-    fullLinkEl.href = eventId ? `/carpool.html?id=${encodeURIComponent(eventId)}` : '/carpool.html';
+    fullLinkEl.href = eventId ? `/carpool?id=${encodeURIComponent(eventId)}` : '/carpool';
     backdropEl.classList.add('open');
 
     if (carpoolData) {

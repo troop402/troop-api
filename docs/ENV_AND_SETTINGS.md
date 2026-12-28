@@ -5,7 +5,7 @@
 Troop Data (`troop-api`) splits configuration cleanly across two layers:
 
 1. **Host Environment Variables (Read-Only Bootstrap Layer)** — set in your host environment settings or local `.env`.
-2. **In-App Settings & Encrypted Vault (`config/app-settings.json` & `config/secrets.enc.json`)** — editable live in `/admin.html` without restarting the server.
+2. **In-App Settings & Encrypted Vault (`config/app-settings.json` & `config/secrets.enc.json`)** — editable live in `/admin` without restarting the server.
 
 ---
 
@@ -32,7 +32,7 @@ Because `APP_SECRETS_MASTER_KEY` encrypts both `enc:v1:...` environment variable
 
 ---
 
-## What Can Be Changed Live in Admin Settings (`/admin.html`)
+## What Can Be Changed Live in Admin Settings (`/admin`)
 
 All operational settings save independently per section with zero restart, ship with sensible defaults displayed alongside each field (with `(i)` hover/tap tooltips), and are optional to customize:
 
@@ -40,6 +40,6 @@ All operational settings save independently per section with zero restart, ship 
 - **Email Overrides:** `emailProvider`, `emailFrom`, SMTP host/port/TLS/user, and encrypted `resendApiKey` / `smtpPass` vault overrides.
 - **Branding, Compliance & Automation:** `organizationName`, `appName`, `publicBaseUrl`, `subdomainRedirects`, `annualMedFormDeadline`, `defaultGasCostPerMile`.
   - When `publicBaseUrl` (for example `https://app.yourtroop.org`) is set, production deployments automatically `302` redirect visitors arriving via alternate domains or subdomains (preserving paths and query strings) without affecting local dev instances (emergency host env bypass: `DISABLE_CANONICAL_REDIRECT=true`).
-  - Optional `subdomainRedirects` rules (e.g. `carpool.yourtroop.org=/events.html` or shorthand `carpool=/events.html`) send matching subdomain root `/` requests to a specific destination path in production.
+  - Optional `subdomainRedirects` rules (e.g. `carpool.yourtroop.org=/events` or shorthand `carpool=/events`) send matching subdomain root `/` requests to a specific destination path in production.
 - **Outings & Carpool Rules:** `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, `carpoolExcludeLocations`, `carpoolExcludeEventTypes`, `coordinatorNotifyEmails` (also used automatically as `Reply-To` on all system emails, merged with `NOTIFY_COORDINATOR_EMAILS`).
 - **Auth & Caching:** `sessionMaxAgeDays`, `clientAutoRefreshMinutes` (default `5` min for background PWA/stale-screen checks; `0` = manual only), `eventsCacheTtlMinutes`, `rosterCacheTtlHours`, `adultTrainingCacheTtlMinutes`, `eventFormWarmupTtlMinutes`, `twhSessionTtlMinutes`.

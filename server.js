@@ -566,7 +566,7 @@ async function globalPageAuthMiddleware(req, res, next) {
 
     const setupState = await getSetupState();
     if (setupState.setupRequired) {
-      if (p === '/setup' || p === '/setup.html' || p.startsWith('/api/setup/')) {
+      if (p === '/setup' || p.startsWith('/api/setup/')) {
         return next();
       }
       if (p.startsWith('/api/')) {
@@ -580,19 +580,17 @@ async function globalPageAuthMiddleware(req, res, next) {
       return res.redirect(302, '/setup');
     }
 
-    if (p === '/setup' || p === '/setup.html') {
+    if (p === '/setup') {
       const token = extractSessionToken(req);
       const payload = token ? verifySignedToken(token) : null;
       const caps = payload ? getEffectiveCapabilities(payload) : null;
-      return res.redirect(302, caps?.canAdmin ? '/admin.html' : '/login');
+      return res.redirect(302, caps?.canAdmin ? '/admin' : '/login');
     }
 
     // Public allowlist after setup completion: login page, auth API, setup status
     if (
       p === '/login'
-      || p === '/login.html'
       || p === '/unsubscribe'
-      || p === '/unsubscribe.html'
       || p === '/api/setup/status'
       || p.startsWith('/api/setup/')
       || p.startsWith('/api/auth/')
@@ -606,8 +604,8 @@ async function globalPageAuthMiddleware(req, res, next) {
       return next();
     }
 
-    // Friendly redirect routes (/carpool/:id, /coordinator/:id) preserve query redirect
-    if (/^\/(carpool|coordinator)\/\d+$/.test(p)) {
+    // Friendly redirect routes (/carpool/:id, /coordinator/:id, /coordinator-mobile/:id) preserve query redirect
+    if (/^\/(carpool|coordinator|coordinator-mobile)\/\d+$/.test(p)) {
       return next();
     }
 
@@ -623,18 +621,18 @@ async function globalPageAuthMiddleware(req, res, next) {
     const caps = getEffectiveCapabilities(payload);
     req.user = { ...payload, capabilities: caps };
 
-    // Enforce page-level capability gates
-    if (p === '/coordinator.html' && !caps.canCoordinate) {
+    // Enforce page-level capability gates (extensionless canonical routes only)
+    if ((p === '/coordinator' || p === '/coordinator-mobile') && !caps.canCoordinate) {
       return res.status(403).type('html').send(renderAccessDeniedHtml('Coordinator (Maintain Events)'));
     }
-    if ((p === '/admin.html' || p === '/admin') && !(caps.canCoordinate || caps.canAdmin)) {
+    if (p === '/admin' && !(caps.canCoordinate || caps.canAdmin)) {
       return res.status(403).type('html').send(renderAccessDeniedHtml('Coordinator or Site Administrator'));
     }
-    if ((p === '/driver.html' || p === '/driver') && !caps.canDrive) {
+    if (p === '/driver' && !caps.canDrive) {
       return res.status(403).type('html').send(renderAccessDeniedHtml('Driver'));
     }
 
-    if ((p === '/style-guide.html' || p === '/style-guide') && !caps.canAdmin) {
+    if (p === '/style-guide' && !caps.canAdmin) {
       return res.status(403).type('html').send(renderAccessDeniedHtml('Site Admin'));
     }
 
@@ -1015,23 +1013,86 @@ app.use((req, res, next) => {
   return next();
 });
 
+// Server-side smart view-mode routing (User-Agent + sticky troop_view_mode cookie)
+const VIEW_MODE_COOKIE_NAME = 'troop_view_mode';
+
+function parseViewModeCookie(req) {
+  const cookies = parseCookies(req);
+  const raw = String(cookies[VIEW_MODE_COOKIE_NAME] || '').trim().toLowerCase();
+  return (raw === 'mobile' || raw === 'desktop') ? raw : '';
+}
+
+function isMobilePhoneUserAgent(req) {
+  const chMobile = String(req?.headers?.['sec-ch-ua-mobile'] || '').trim();
+  if (chMobile === '?1') return true;
+  const ua = String(req?.headers?.['user-agent'] || '');
+  if (!ua) return false;
+  if (/iPad|Tablet/i.test(ua)) return false;
+  return /Android.*Mobile|iPhone|iPod|BlackBerry|IEMobile|Opera Mini|Windows Phone/i.test(ua);
+}
+
+function setViewModeCookie(res, mode) {
+  if (mode !== 'mobile' && mode !== 'desktop') return;
+  res.append('Set-Cookie', `${VIEW_MODE_COOKIE_NAME}=${mode}; Path=/; Max-Age=31536000; SameSite=Lax`);
+}
+
+function resolvePreferredViewMode(req, res) {
+  const qView = String(req?.query?.view || '').trim().toLowerCase();
+  if (qView === 'mobile' || qView === 'desktop') {
+    setViewModeCookie(res, qView);
+    return qView;
+  }
+  const cookieMode = parseViewModeCookie(req);
+  if (cookieMode) return cookieMode;
+  return isMobilePhoneUserAgent(req) ? 'mobile' : 'desktop';
+}
+
 app.use(canonicalHostRedirectMiddleware);
+// Reject retired *.html page URLs immediately with 404 (use clean extensionless routes)
+app.use((req, res, next) => {
+  if (/\.html$/i.test(req.path || '')) {
+    return res.status(404).type('text/plain').send('Not Found');
+  }
+  return next();
+});
 app.use(globalPageAuthMiddleware);
-app.get('/setup', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'setup.html'));
+app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.get('/setup', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'setup.html')));
+app.get('/login', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'login.html')));
+app.get('/coordinator', (req, res) => {
+  const mode = resolvePreferredViewMode(req, res);
+  res.setHeader('Vary', 'User-Agent, Sec-CH-UA-Mobile, Cookie');
+  res.setHeader('Cache-Control', 'private, no-cache');
+  const file = mode === 'mobile' ? 'coordinator-mobile.html' : 'coordinator.html';
+  return res.sendFile(path.join(__dirname, 'public', file));
 });
-app.get('/login', (_req, res) => {
-  res.sendFile(path.join(__dirname, 'public', 'login.html'));
+app.get('/coordinator-mobile', (_req, res) => {
+  res.setHeader('Cache-Control', 'private, no-cache');
+  return res.sendFile(path.join(__dirname, 'public', 'coordinator-mobile.html'));
 });
-app.get('/admin', (_req, res) => {
-  return res.redirect(302, '/admin.html');
+app.get('/carpool', (req, res) => {
+  const qView = String(req?.query?.view || '').trim().toLowerCase();
+  if (qView === 'mobile' || qView === 'desktop') {
+    setViewModeCookie(res, qView);
+  }
+  res.setHeader('Cache-Control', 'private, no-cache');
+  return res.sendFile(path.join(__dirname, 'public', 'carpool.html'));
 });
+app.get('/events', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'events.html')));
+app.get('/driver', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'driver.html')));
+app.get('/roster', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'roster.html')));
+app.get('/faq', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'faq.html')));
+app.get('/notifications', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'notifications.html')));
+app.get('/admin', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'admin.html')));
+app.get('/style-guide', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'style-guide.html')));
+app.get('/seatbelt-law', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'seatbelt-law.html')));
+app.get('/unsubscribe', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'unsubscribe.html')));
 app.get('/driver/:id', (req, res) => {
   const eventId = req.params.id;
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).send('Invalid event ID');
   }
-  return res.redirect(302, `/driver.html?id=${encodeURIComponent(eventId)}`);
+  return res.redirect(302, `/driver?id=${encodeURIComponent(eventId)}`);
 });
 app.get('/manifest.webmanifest', async (_req, res) => {
   try {
@@ -1067,6 +1128,7 @@ app.get('/manifest.webmanifest', async (_req, res) => {
   }
 });
 app.use(express.static(path.join(__dirname, 'public'), {
+  index: false,
   setHeaders(res, filePath) {
     if (filePath.endsWith('.webmanifest')) {
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
@@ -5148,7 +5210,7 @@ app.get('/api/setup/generate-key', async (req, res) => {
   try {
     const state = await getSetupState();
     if (!state.setupRequired && !isAuthenticatedRealAdmin(req)) {
-      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     return res.json({ key: generateMasterKey() });
   } catch (error) {
@@ -5160,7 +5222,7 @@ app.post('/api/setup/encrypt-env', async (req, res) => {
   try {
     const state = await getSetupState();
     if (!state.setupRequired) {
-      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const plaintext = String(body.value ?? '');
@@ -5187,7 +5249,7 @@ app.post('/api/setup/email/test', async (req, res) => {
   try {
     const state = await getSetupState();
     if (!state.setupRequired) {
-      return res.status(403).json({ ok: false, error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ ok: false, error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     if (!state.phase1Ready) {
       return res.status(400).json({ ok: false, error: 'Please complete all Phase 1 environment variables before testing outbound email.' });
@@ -5213,7 +5275,7 @@ app.post('/api/setup/owner-email/start', async (req, res) => {
   try {
     const state = await getSetupState();
     if (!state.setupRequired) {
-      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     if (!state.phase1Ready) {
       return res.status(400).json({ error: 'Please complete all Phase 1 environment variables before verifying Owner Email.' });
@@ -5313,7 +5375,7 @@ app.post('/api/setup/owner-email/verify', async (req, res) => {
   try {
     const state = await getSetupState();
     if (!state.setupRequired) {
-      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     if (!state.phase1Ready) {
       return res.status(400).json({ error: 'Please complete all Phase 1 environment variables before verifying Owner Email.' });
@@ -5382,7 +5444,7 @@ app.post('/api/setup/twh/test', async (req, res) => {
   try {
     const state = await getSetupState();
     if (!state.setupRequired) {
-      return res.status(403).json({ ok: false, connected: false, error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ ok: false, connected: false, error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     if (!state.phase1Ready) {
       return res.status(400).json({ ok: false, connected: false, error: 'Please complete Phase 1 environment variables first.' });
@@ -5419,7 +5481,7 @@ app.post('/api/setup/twh', async (req, res) => {
   try {
     const state = await getSetupState();
     if (!state.setupRequired) {
-      return res.status(403).json({ ok: false, saved: false, error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ ok: false, saved: false, error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     if (!state.phase1Ready) {
       return res.status(400).json({ ok: false, saved: false, error: 'Please complete Phase 1 environment variables first.' });
@@ -5503,7 +5565,7 @@ app.post('/api/setup/complete', async (req, res) => {
   try {
     const state = await getSetupState({ forceRefresh: true });
     if (!state.setupRequired) {
-      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin.html instead.' });
+      return res.status(403).json({ error: 'Initial setup has already been completed. Use /admin instead.' });
     }
     if (!state.phase1Ready) {
       return res.status(400).json({ error: 'Please complete Phase 1 environment variables first.' });
@@ -5538,7 +5600,7 @@ app.post('/api/setup/complete', async (req, res) => {
 
     const actor = { userId: 'owner', displayName: 'Site Owner', authMethod: 'owner_email' };
     await saveAppSettings(patch, actor, { allowSetupComplete: true });
-    return res.json({ ok: true, redirectTo: '/admin.html?tab=settings&welcome=1' });
+    return res.json({ ok: true, redirectTo: '/admin?tab=settings&welcome=1' });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to complete setup.' });
   }
@@ -5580,6 +5642,19 @@ app.get('/api/auth/me', async (req, res) => {
     return res.status(401).json({ authenticated: false, error: 'Session expired.' });
   }
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+  if (cache.memberPhotosByKey.size === 0) {
+    await hydrateMemberPhotosFromStorage().catch(() => null);
+  }
+  if (!cache.rosterSummary && !payload.twhMemberId) {
+    await hydrateRosterFromStorage().catch(() => null);
+  }
+  const rosterMember = cache.rosterSummary ? resolveRosterMemberByIdentity(cache.rosterSummary, payload) : null;
+  const photos = resolveMemberPhotoUrls({
+    twhMemberId: payload.twhMemberId || rosterMember?.twhMemberId,
+    memberId: payload.memberId || rosterMember?.memberId,
+    name: payload.name || rosterMember?.name,
+    isAdult: Boolean(payload.isAdult),
+  });
   const realCaps = getRealCapabilities(payload);
   const capabilities = getEffectiveCapabilities(payload);
   const primaryRole = getPrimaryRoleInfo(capabilities);
@@ -5602,6 +5677,8 @@ app.get('/api/auth/me', async (req, res) => {
       isRealAdmin: Boolean(realCaps.canAdmin),
       previewRole: (realCaps.canAdmin && payload.previewRole) ? String(payload.previewRole) : null,
       relatedScouts: payload.relatedScouts || [],
+      photoThumbUrl: photos.photoThumbUrl || '',
+      photoUrl: photos.photoUrl || '',
       authMethod: payload.authMethod || 'token',
       exp: payload.exp || null,
     },
@@ -9082,7 +9159,7 @@ async function upsertEventDriverPlan({
   const evStartForNotify = carpool?.meta?.start || evMetaForNotify?.start || null;
   if (conflicts.length > 0) {
     const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
-    const coordLink = appBaseUrl ? `${appBaseUrl}/coordinator.html?id=${encodeURIComponent(eventId)}` : `/coordinator.html?id=${encodeURIComponent(eventId)}`;
+    const coordLink = appBaseUrl ? `${appBaseUrl}/coordinator?id=${encodeURIComponent(eventId)}` : `/coordinator?id=${encodeURIComponent(eventId)}`;
     const conflictLines = conflicts.map((c) => `• ${c.riderName || 'Scout'} (${c.leg || 'Both'}) — already claimed by ${c.previousDriver || 'another driver'}`);
     const coordEmails = Array.from(new Set(
       String(appSettings.coordinatorNotifyEmails || '')
@@ -9105,7 +9182,7 @@ async function upsertEventDriverPlan({
         title: `⚠️ Carpool Conflict: ${evTitleForNotify}`,
         body: `${toDisplayName(canonicalDriverName)} updated their carpool and claimed scout(s) already assigned to another driver:\n${conflictLines.join('\n')}`,
         customHtml: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:560px;"><h2 style="color:#b91c1c;margin:0 0 10px;">⚠️ Carpool Reassignment Conflict</h2><p><strong>${escapeHtml(toDisplayName(canonicalDriverName))}</strong> updated their carpool for <strong>${escapeHtml(evTitleForNotify)}</strong> and claimed scout(s) already assigned to another driver:</p><ul>${conflicts.map((c) => `<li><strong>${escapeHtml(c.riderName || 'Scout')}</strong> (${escapeHtml(c.leg || 'Both')}) — already claimed by ${escapeHtml(c.previousDriver || 'another driver')}</li>`).join('')}</ul><p><a href="${escapeHtml(coordLink)}" style="display:inline-block;padding:8px 14px;background:#2563eb;color:#fff;text-decoration:none;border-radius:8px;font-weight:700;">Review in Coordinator View &rarr;</a></p></div>`,
-        url: `/coordinator.html?id=${encodeURIComponent(eventId)}`,
+        url: `/coordinator?id=${encodeURIComponent(eventId)}`,
         tag: `driver-conflict:${eventId}:${canonicalDriverKey}`,
         threadKey: `event-${eventId}`,
         threadTopic: `${getAppBranding(appSettings).displayName} — ${evTitleForNotify}`,
@@ -9829,8 +9906,8 @@ app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
         .filter((e) => e.includes('@')),
     ));
     const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
-    const driverPortalUrl = `${appBaseUrl}/driver.html?id=${encodeURIComponent(eventId)}`;
-    const carpoolUrl = `${appBaseUrl}/carpool.html?id=${encodeURIComponent(eventId)}`;
+    const driverPortalUrl = `${appBaseUrl}/driver?id=${encodeURIComponent(eventId)}`;
+    const carpoolUrl = `${appBaseUrl}/carpool?id=${encodeURIComponent(eventId)}`;
     const contactLine = [actorPhone ? `Phone: ${actorPhone}` : '', actorEmail ? `Email: ${actorEmail}` : ''].filter(Boolean).join(' • ');
     const textLines = [
       `Hi ${driverDisplay},`,
@@ -9870,7 +9947,7 @@ app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
       body: `${actorDisplay} requested a ${legsLabel} seat for ${evTitle}.`,
       customText: textLines.join('\n'),
       customHtml: reqHtml,
-      url: `/driver.html?id=${encodeURIComponent(eventId)}`,
+      url: `/driver?id=${encodeURIComponent(eventId)}`,
       tag: `seat-req:${existing.id}`,
       threadKey: `event-${eventId}`,
       threadTopic: `${branding.displayName} — ${evTitle}`,
@@ -9894,7 +9971,7 @@ app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
         body: `${actorDisplay} requested a ${legsLabel} seat for ${evTitle}.`,
         customText: textLines.join('\n'),
         customHtml: reqHtml,
-        url: `/driver.html?id=${encodeURIComponent(eventId)}`,
+        url: `/driver?id=${encodeURIComponent(eventId)}`,
         tag: `seat-req:${existing.id}`,
         threadKey: `event-${eventId}`,
         threadTopic: `${branding.displayName} — ${evTitle}`,
@@ -10200,7 +10277,7 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
       const evMetaRes = Array.isArray(cache.events) ? cache.events.find((e) => String(e.id) === String(eventId)) : null;
       const evTitle = evMetaRes?.title || reqResolveEvTitle || `Event #${eventId}`;
       const appBaseUrl = getRequestBaseUrl(req, appSettings).replace(/\/$/, '');
-      const carpoolUrl = `${appBaseUrl}/carpool.html?id=${encodeURIComponent(eventId)}`;
+      const carpoolUrl = `${appBaseUrl}/carpool?id=${encodeURIComponent(eventId)}`;
       const verb = action === 'accept' ? 'accepted' : 'declined';
       const customText = [
         `${driverDisplay} ${verb} your carpool seat request for ${scoutDisplay} (${legsLabel}) on ${evTitle}.`,
@@ -10232,7 +10309,7 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
           : `${driverDisplay} declined the seat request for ${scoutDisplay} (${legsLabel}).`,
         customText,
         customHtml,
-        url: `/carpool.html?id=${encodeURIComponent(eventId)}`,
+        url: `/carpool?id=${encodeURIComponent(eventId)}`,
         tag: `seat-req-res:${reqObj.id}`,
         threadKey: `event-${eventId}`,
         threadTopic: `${branding.displayName} — ${evTitle}`,
@@ -11204,7 +11281,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
             : `${who} Medical Forms A & B are missing`,
           detail: 'Must be valid through the end of every attended event.',
           actionLabel: 'Read more',
-          actionHref: '/faq.html#annual-medical-forms',
+          actionHref: '/faq#annual-medical-forms',
         });
       } else if (hasRoster && comp.medical.annualMedDeadlineDue) {
         notifications.push({
@@ -11218,7 +11295,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           title: `${who} annual Medical Forms renewal is due by ${comp.medical.annualMedDeadlineLabel}`,
           detail: 'Submit updated Parts A & B before the deadline.',
           actionLabel: 'Read more',
-          actionHref: '/faq.html#annual-medical-forms',
+          actionHref: '/faq#annual-medical-forms',
         });
       }
       if (member.isAdult && comp.training) {
@@ -11238,7 +11315,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
               title: `${who} ${label} is ${item.status}${item.expiresAt ? ` (${item.expiresAt})` : ''}`,
               detail: 'Required for all adult leaders and carpool drivers.',
               actionLabel: 'Read more',
-              actionHref: '/faq.html#adult-driver-training',
+              actionHref: '/faq#adult-driver-training',
             });
           }
         }
@@ -11276,7 +11353,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
         title: '🚗 California Child Seat Belt Law (AB 435)',
         detail: 'Starting Jan 1, 2027, scouts ages 8–15 must pass the 5-Step Fit Test or use a booster seat.',
         actionLabel: 'Review 5-Step Guide',
-        actionHref: '/seatbelt-law.html',
+        actionHref: '/seatbelt-law',
       });
     }
 
@@ -11622,7 +11699,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           title: `🎒 Travel plan needed for ${scoutRec.displayName} (${ev.title})`,
           detail: `Let coordinators know if ${scoutRec.displayName} needs carpool or has their own ride.`,
           actionLabel: 'Set travel plan',
-          actionHref: `/carpool.html?id=${encodeURIComponent(evId)}&travelFor=${encodeURIComponent(sCanonical)}`,
+          actionHref: `/carpool?id=${encodeURIComponent(evId)}&travelFor=${encodeURIComponent(sCanonical)}`,
         });
       }
 
@@ -11655,7 +11732,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
           title: `🔔 Seat request for ${sDisp} (${ev.title})`,
           detail: `${rDisp} requested ${legsText}${reqItem.note ? ` — "${reqItem.note}"` : ''}.`,
           actionLabel: 'Review in My Car',
-          actionHref: `/driver.html?id=${encodeURIComponent(evId)}`,
+          actionHref: `/driver?id=${encodeURIComponent(evId)}`,
         });
       }
     }
@@ -12449,7 +12526,7 @@ app.post('/api/events/:id/logistics', requireCoordinatorAuth, async (req, res) =
             recipient: recip,
             title: `Logistics Updated: ${evTitleLog}`,
             body: `${actor.displayName} updated ${changedFields.join(', ')}${parts.length ? ` (${parts.join(' • ')})` : ''}.`,
-            url: `/carpool.html?id=${encodeURIComponent(eventId)}`,
+            url: `/carpool?id=${encodeURIComponent(eventId)}`,
             tag: `logistics:${eventId}`,
             req,
           }).catch(() => {});
@@ -12598,7 +12675,7 @@ app.get('/carpool/:id', (req, res) => {
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).send('Invalid event ID');
   }
-  return res.redirect(`/carpool.html?id=${encodeURIComponent(eventId)}`);
+  return res.redirect(`/carpool?id=${encodeURIComponent(eventId)}`);
 });
 
 app.get('/coordinator/:id', (req, res) => {
@@ -12606,15 +12683,16 @@ app.get('/coordinator/:id', (req, res) => {
   if (!eventId || !/^\d+$/.test(eventId)) {
     return res.status(400).send('Invalid event ID');
   }
-  return res.redirect(`/coordinator.html?id=${encodeURIComponent(eventId)}`);
+  return res.redirect(`/coordinator?id=${encodeURIComponent(eventId)}`);
 });
 
-app.get('/unsubscribe', (req, res) => {
-  const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
-  return res.redirect(302, `/unsubscribe.html${qs}`);
+app.get('/coordinator-mobile/:id', (req, res) => {
+  const eventId = req.params.id;
+  if (!eventId || !/^\d+$/.test(eventId)) {
+    return res.status(400).send('Invalid event ID');
+  }
+  return res.redirect(`/coordinator-mobile?id=${encodeURIComponent(eventId)}`);
 });
-
-app.get('/notifications', (_req, res) => res.redirect(302, '/notifications.html'));
 
 // ============================================================
 // PWA Web Push (VAPID), Unsubscribe/Resubscribe, Compliance Footer,
@@ -13039,7 +13117,7 @@ function buildComplianceFooterForMember(displayName, compliance) {
 function buildUnsubscribeHeadersAndFooter({ memberId = '', email = '', displayName = '', req = null, appSettings = DEFAULT_APP_SETTINGS } = {}) {
   const token = createUnsubscribeToken({ memberId, email, displayName });
   const baseUrl = getRequestBaseUrl(req, appSettings) || 'https://app.troop402.org';
-  const unsubUrl = `${baseUrl.replace(/\/$/, '')}/unsubscribe.html?token=${encodeURIComponent(token)}`;
+  const unsubUrl = `${baseUrl.replace(/\/$/, '')}/unsubscribe?token=${encodeURIComponent(token)}`;
   const oneClickUrl = `${baseUrl.replace(/\/$/, '')}/api/notifications/unsubscribe?token=${encodeURIComponent(token)}`;
   return {
     token,
@@ -13266,7 +13344,7 @@ async function notifyRiderAssignmentDiff({
           ? `Ride Assigned: ${sDisp}`
           : `Carpool Update: ${sDisp}`,
         body: `${sDisp} was ${verb} ${drvDisp}'s car for ${evLabel}.`,
-        url: `/carpool.html?id=${encodeURIComponent(eventId)}`,
+        url: `/carpool?id=${encodeURIComponent(eventId)}`,
         tag: `${type}:${eventId}:${sRec?.twhMemberId || sRec?.memberId || normKey(scoutRaw)}`,
         skipCooldown: true,
         req,
@@ -13504,7 +13582,7 @@ async function runNotificationSweep({
               const wantPushNow = cd.allowed && pushElig.eligible && (r.push.mode === 'immediate' || (r.push.mode === 'digest_near' && pushElig.isNearTerm));
               addRecipientItem(
                 { email: em, isCoordinatorOrAdmin: true, displayName: 'Coordinator' },
-                { dedupeId: `shortfall:${evId}`, type: 'carpool_shortfall', section: 'driving', eventId: evId, title: `Carpool Shortfall: ${evTitle}`, body: itemSummary, url: `/coordinator.html?id=${encodeURIComponent(evId)}` },
+                { dedupeId: `shortfall:${evId}`, type: 'carpool_shortfall', section: 'driving', eventId: evId, title: `Carpool Shortfall: ${evTitle}`, body: itemSummary, url: `/coordinator?id=${encodeURIComponent(evId)}` },
                 lKey,
                 { canDigest: wantDigestNow, canPush: wantPushNow },
               );
@@ -13549,7 +13627,7 @@ async function runNotificationSweep({
                   const wantDigestNow = emailElig.eligible && r.email.mode !== 'off' && r.email.mode !== 'footer_only';
                   addRecipientItem(
                     { memberId: p.memberId || '', twhMemberId: p.twhMemberId || '', userId: p.userId || '', name: p.name || '', displayName: p.displayName || toDisplayName(p.name || ''), email: p.email || '' },
-                    { dedupeId: `travel:${evId}:${sName}`, type: 'travel_plan', section: 'events', eventId: evId, title: `Travel Plan Needed: ${sDisp} (${evTitle})`, body: `Let coordinators know if ${sDisp} needs a carpool seat or has their own ride.${logisticsSuffix}`, url: `/carpool.html?id=${encodeURIComponent(evId)}` },
+                    { dedupeId: `travel:${evId}:${sName}`, type: 'travel_plan', section: 'events', eventId: evId, title: `Travel Plan Needed: ${sDisp} (${evTitle})`, body: `Let coordinators know if ${sDisp} needs a carpool seat or has their own ride.${logisticsSuffix}`, url: `/carpool?id=${encodeURIComponent(evId)}` },
                     lKey,
                     { canDigest: wantDigestNow, canPush: wantPushNow },
                   );
@@ -13585,7 +13663,7 @@ async function runNotificationSweep({
             if (!cd.allowed) continue;
             addRecipientItem(
               { memberId: dRec?.memberId || drv.memberId || '', twhMemberId: dRec?.twhMemberId || drv.twhMemberId || '', userId: dRec?.userId || '', name: dRec?.name || drv.name, displayName: dRec?.displayName || toDisplayName(drv.name), email: dRec?.email || '' },
-              { dedupeId: `depart:${evId}:${drv.name}`, type: 'departure_day', section: 'events', eventId: evId, title: `Departure Heads-Up: ${evTitle}`, body: `Event departs soon. Check your carpool roster in the app.`, url: `/driver.html?id=${encodeURIComponent(evId)}` },
+              { dedupeId: `depart:${evId}:${drv.name}`, type: 'departure_day', section: 'events', eventId: evId, title: `Departure Heads-Up: ${evTitle}`, body: `Event departs soon. Check your carpool roster in the app.`, url: `/driver?id=${encodeURIComponent(evId)}` },
               lKey,
               { canDigest: depEmailElig.eligible && depRule.email.mode !== 'off', canPush: depPushElig.eligible && depRule.push.mode !== 'off' },
             );
@@ -13620,7 +13698,7 @@ async function runNotificationSweep({
             if (!cd.allowed) continue;
             addRecipientItem(
               { email: em, isCoordinatorOrAdmin: true, displayName: 'Coordinator' },
-              { dedupeId: `deadline:${evId}`, type: 'signup_deadline', section: 'events', eventId: evId, title: `Sign-Up Deadline Approaching: ${evTitle}`, body: `TWH sign-up closes ${evDeadline}.`, url: `/carpool.html?id=${encodeURIComponent(evId)}` },
+              { dedupeId: `deadline:${evId}`, type: 'signup_deadline', section: 'events', eventId: evId, title: `Sign-Up Deadline Approaching: ${evTitle}`, body: `TWH sign-up closes ${evDeadline}.`, url: `/carpool?id=${encodeURIComponent(evId)}` },
               lKey,
               { canDigest: dlEmail.eligible && dlRule.email.mode !== 'off', canPush: dlPush.eligible && (dlRule.push.mode === 'immediate' || (dlRule.push.mode === 'digest_near' && dlPush.isNearTerm)) },
             );
@@ -14195,7 +14273,7 @@ app.post('/api/notifications/test', requireUserAuth, async (req, res) => {
       userId: user.userId || '',
       title: '🔔 Troop Data Test Alert',
       body: 'Push notifications are working on this device!',
-      url: '/notifications.html',
+      url: '/notifications',
       tag: 'troop-test-alert',
       renotify: true,
     });
@@ -14292,7 +14370,7 @@ app.post('/api/admin/notifications/trigger', requireCoordinatorAuth, async (req,
         eventId: it.eventId,
         title: it.eventTitle,
         body: it.summary,
-        url: it.type === 'carpool_shortfall' ? `/coordinator.html?id=${encodeURIComponent(it.eventId)}` : `/carpool.html?id=${encodeURIComponent(it.eventId)}`,
+        url: it.type === 'carpool_shortfall' ? `/coordinator?id=${encodeURIComponent(it.eventId)}` : `/carpool?id=${encodeURIComponent(it.eventId)}`,
       }));
       const rMember = resolveRosterMemberByIdentity(cache.rosterSummary, {
         twhMemberId: actor.twhMemberId,
@@ -14338,7 +14416,7 @@ app.post('/api/admin/notifications/trigger', requireCoordinatorAuth, async (req,
         body,
         customHtml: digestPreview.html,
         customText: digestPreview.text,
-        url: '/notifications.html',
+        url: '/notifications',
         tag: `admin-test:${actor.userId || 'self'}`,
         skipCooldown: true,
         skipQuietHours: true,

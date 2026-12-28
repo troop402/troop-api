@@ -485,14 +485,14 @@ export function createNotifier(env = process.env, deps = {}) {
       'Please review the Coordinator Worksheet and confirm both drivers and the scout/parent are aligned.',
     ];
     if (appBaseUrl) {
-      lines.push('', `Open Coordinator Worksheet: ${appBaseUrl.replace(/\/$/, '')}/coordinator.html?id=${eventId}`);
+      lines.push('', `Open Coordinator Worksheet: ${appBaseUrl.replace(/\/$/, '')}/coordinator?id=${eventId}`);
     }
 
     const htmlList = conflicts
       .map((c) => `<li><strong>${escapeHtml(c.riderName)}</strong> (${escapeHtml(c.leg)}) — previously riding with <strong>${escapeHtml(c.previousDriver)}</strong></li>`)
       .join('');
     const coordLink = appBaseUrl
-      ? `<p><a href="${escapeHtml(appBaseUrl.replace(/\/$/, ''))}/coordinator.html?id=${encodeURIComponent(eventId)}">Open Coordinator Worksheet &rarr;</a></p>`
+      ? `<p><a href="${escapeHtml(appBaseUrl.replace(/\/$/, ''))}/coordinator?id=${encodeURIComponent(eventId)}">Open Coordinator Worksheet &rarr;</a></p>`
       : '';
     const html = `
       <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">

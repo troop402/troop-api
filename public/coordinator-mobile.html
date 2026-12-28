@@ -1,0 +1,2573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Mobile Coordinator | Troop Data</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="stylesheet" href="/shared/ui.css">
+  <script src="/shared/person-utils.js"></script>
+  <script src="/shared/auth.js"></script>
+  <script src="/shared/toast.js"></script>
+  <script src="/shared/tabular-export.js"></script>
+  <script src="/shared/all-cars-drawer.js"></script>
+  <style>
+    :root {
+      --cm-bg: #f1f5f9;
+      --cm-card: #ffffff;
+      --cm-border: #e2e8f0;
+      --cm-text: #0f172a;
+      --cm-muted: #64748b;
+      --cm-primary: #2563eb;
+      --cm-danger: #b91c1c;
+      --cm-danger-bg: #fef2f2;
+      --cm-danger-border: #fecaca;
+      --cm-warn: #92400e;
+      --cm-warn-bg: #fffbeb;
+      --cm-warn-border: #fde68a;
+      --cm-ok: #065f46;
+      --cm-ok-bg: #ecfdf5;
+      --cm-ok-border: #a7f3d0;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--cm-bg);
+      color: var(--cm-text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding-bottom: max(4rem, env(safe-area-inset-bottom));
+    }
+
+    .cm-shell {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 0.75rem;
+    }
+
+    .cm-header {
+      background: var(--cm-card);
+      border: 1px solid var(--cm-border);
+      border-radius: 14px;
+      padding: 0.85rem 0.95rem;
+      margin-bottom: 0.65rem;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+
+    .cm-header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.6rem;
+    }
+
+    .cm-kicker {
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--cm-primary);
+    }
+
+    .cm-title {
+      margin: 0.1rem 0 0;
+      font-size: 1.18rem;
+      font-weight: 800;
+      line-height: 1.2;
+      color: var(--cm-text);
+    }
+
+    .cm-meta {
+      margin-top: 0.3rem;
+      font-size: 0.78rem;
+      color: var(--cm-muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem 0.7rem;
+    }
+
+    .cm-header-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-top: 0.7rem;
+      padding-top: 0.6rem;
+      border-top: 1px solid var(--cm-border);
+    }
+
+    .cm-more-dropdown {
+      position: relative;
+      display: inline-block;
+    }
+    .cm-more-dropdown > summary {
+      list-style: none;
+      cursor: pointer;
+    }
+    .cm-more-dropdown > summary::-webkit-details-marker {
+      display: none;
+    }
+    .cm-more-menu {
+      position: absolute;
+      right: 0;
+      top: calc(100% + 0.35rem);
+      z-index: 60;
+      min-width: 235px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 12px;
+      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.16);
+      padding: 0.4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .cm-more-item {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      width: 100%;
+      padding: 0.52rem 0.68rem;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--cm-text);
+      font-size: 0.84rem;
+      font-weight: 600;
+      text-align: left;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .cm-more-item:hover { background: #f1f5f9; }
+    .cm-more-sep {
+      height: 1px;
+      background: var(--cm-border);
+      margin: 0.2rem 0.35rem;
+    }
+
+    .cm-disabled-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      background: #f8fafc;
+      border: 1.5px dashed #94a3b8;
+      border-radius: 12px;
+      padding: 0.75rem 0.9rem;
+      margin-bottom: 0.65rem;
+      font-size: 0.82rem;
+      color: #334155;
+    }
+
+    .cm-history-strip {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      width: 100%;
+      margin-bottom: 0.55rem;
+      padding: 0.42rem 0.72rem;
+      border-radius: 999px;
+      border: 1px solid var(--cm-border);
+      background: #ffffff;
+      color: var(--cm-text);
+      font-size: 0.77rem;
+      cursor: pointer;
+      text-align: left;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .cm-history-strip:hover { background: #f8fafc; }
+    .cm-history-strip-text {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--cm-muted);
+    }
+    .cm-history-strip-text strong { color: var(--cm-text); }
+
+    .cm-logistics-strip {
+      background: #ffffff;
+      border: 1px solid var(--cm-border);
+      border-radius: 12px;
+      padding: 0.65rem 0.8rem;
+      margin-bottom: 0.7rem;
+      font-size: 0.78rem;
+    }
+    .cm-logistics-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-bottom: 0.35rem;
+    }
+
+    .cm-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.3rem;
+      padding: 0.25rem;
+      background: #e2e8f0;
+      border-radius: 12px;
+      margin-bottom: 0.75rem;
+      position: sticky;
+      top: calc(var(--troop-bar-height, 56px) + 6px);
+      z-index: 30;
+    }
+    .cm-tab {
+      appearance: none;
+      border: none;
+      background: transparent;
+      color: #334155;
+      font-size: 0.87rem;
+      font-weight: 700;
+      padding: 0.55rem 0.5rem;
+      border-radius: 9px;
+      cursor: pointer;
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.35rem;
+    }
+    .cm-tab[aria-selected="true"] {
+      background: #ffffff;
+      color: var(--cm-primary);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+    }
+
+    .cm-filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.38rem;
+      margin-bottom: 0.7rem;
+    }
+    .cm-pill-btn {
+      appearance: none;
+      border: 1px solid var(--cm-border);
+      background: #ffffff;
+      color: #334155;
+      font-size: 0.76rem;
+      font-weight: 700;
+      padding: 0.35rem 0.65rem;
+      border-radius: 999px;
+      cursor: pointer;
+      min-height: 34px;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.25rem;
+    }
+    .cm-pill-btn.active {
+      background: #eff6ff;
+      border-color: #93c5fd;
+      color: #1d4ed8;
+    }
+    .cm-pill-btn.is-danger {
+      border-color: var(--cm-danger-border);
+      color: var(--cm-danger);
+      background: var(--cm-danger-bg);
+    }
+    .cm-pill-btn.is-danger.active {
+      background: #fee2e2;
+      border-color: #f87171;
+    }
+    .cm-pill-btn.is-warn {
+      border-color: var(--cm-warn-border);
+      color: var(--cm-warn);
+      background: var(--cm-warn-bg);
+    }
+    .cm-pill-btn.is-warn.active {
+      background: #fef3c7;
+      border-color: #fbbf24;
+    }
+
+    .cm-section-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.5rem;
+      margin: 0.85rem 0 0.45rem;
+    }
+    .cm-section-title {
+      margin: 0;
+      font-size: 0.94rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 0.35rem;
+    }
+    .cm-section-sub {
+      font-size: 0.75rem;
+      color: var(--cm-muted);
+      font-weight: 600;
+    }
+
+    .cm-car-list,
+    .cm-waitlist,
+    .cm-roster-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+
+    /* Compact, Readable Collapsible Driver Cards */
+    .cm-car-card {
+      background: var(--cm-card);
+      border: 1px solid var(--cm-border);
+      border-radius: 13px;
+      padding: 0.75rem 0.82rem;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .cm-car-card.is-issue {
+      border-color: #fca5a5;
+      border-left: 4px solid #dc2626;
+      background: #fffbfb;
+    }
+    .cm-car-card.is-overcap {
+      border-color: #fcd34d;
+      border-left: 4px solid #d97706;
+      background: #fffdf5;
+    }
+    .cm-car-card.is-draft {
+      border-color: #93c5fd;
+      border-left: 4px solid #2563eb;
+      background: #f8fbff;
+    }
+    .cm-car-card.is-inactive {
+      opacity: 0.76;
+      background: #f8fafc;
+    }
+    .cm-car-card.is-expanded {
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.09);
+      border-color: #93c5fd;
+    }
+    .cm-car-card.is-saving {
+      opacity: 0.68;
+      pointer-events: none;
+    }
+
+    .cm-car-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.58rem;
+    }
+    .cm-car-info {
+      flex: 1;
+      min-width: 0;
+    }
+    .cm-car-name-row {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      flex-wrap: wrap;
+      font-size: 0.95rem;
+      font-weight: 800;
+    }
+    .cm-car-vehicle {
+      font-size: 0.76rem;
+      color: var(--cm-muted);
+      margin-top: 0.1rem;
+    }
+    .cm-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.28rem;
+      margin-top: 0.3rem;
+    }
+    .cm-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.2rem;
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 0.14rem 0.44rem;
+      border-radius: 999px;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .cm-badge-ok { background: var(--cm-ok-bg); color: var(--cm-ok); border-color: var(--cm-ok-border); }
+    .cm-badge-warn { background: var(--cm-warn-bg); color: var(--cm-warn); border-color: var(--cm-warn-border); }
+    .cm-badge-danger { background: var(--cm-danger-bg); color: var(--cm-danger); border-color: var(--cm-danger-border); }
+    .cm-badge-info { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+    .cm-badge-muted { background: #f1f5f9; color: #475569; border-color: #cbd5e1; }
+
+    .cm-expand-btn {
+      appearance: none;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #334155;
+      font-size: 0.76rem;
+      font-weight: 700;
+      border-radius: 8px;
+      padding: 0.32rem 0.56rem;
+      min-height: 32px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .cm-expand-btn:hover { background: #e2e8f0; }
+    .cm-car-card.is-expanded .cm-expand-btn {
+      background: #eff6ff;
+      border-color: #93c5fd;
+      color: #1d4ed8;
+    }
+
+    /* Driver-wizard-style TO / FROM leg readout */
+    .cm-legs-box {
+      margin-top: 0.55rem;
+      padding: 0.5rem 0.62rem;
+      background: #f8fafc;
+      border: 1px solid var(--cm-border);
+      border-radius: 10px;
+    }
+    .cm-leg-cap {
+      font-size: 0.71rem;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .cm-leg-cap.is-open { color: var(--cm-ok); }
+    .cm-leg-cap.is-full { color: #1d4ed8; }
+    .cm-leg-cap.is-over { color: var(--cm-danger); }
+
+    .cm-open-pill-btn {
+      appearance: none;
+      font: inherit;
+      cursor: pointer;
+      border: 1px dashed #6ee7b7;
+      background: #ecfdf5;
+      color: #065f46;
+      border-radius: 999px;
+      padding: 0.16rem 0.52rem;
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+    .cm-open-pill-btn:hover { background: #d1fae5; }
+    .cm-open-pill-btn.is-full-add {
+      border-color: #cbd5e1;
+      background: #ffffff;
+      color: #475569;
+    }
+    .cm-open-pill-btn.is-full-add:hover { background: #f1f5f9; }
+
+    .cm-comment-line {
+      margin-top: 0.45rem;
+      font-size: 0.77rem;
+      color: #334155;
+      background: #f8fafc;
+      border-left: 3px solid #cbd5e1;
+      padding: 0.25rem 0.5rem;
+      border-radius: 0 6px 6px 0;
+      word-break: break-word;
+    }
+
+    /* Inline Expanded Editor */
+    .cm-editor {
+      margin-top: 0.65rem;
+      padding-top: 0.65rem;
+      border-top: 1px dashed #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+    .cm-editor-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+    .cm-editor-lbl {
+      font-size: 0.74rem;
+      font-weight: 800;
+      color: #334155;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .cm-seg {
+      display: inline-flex;
+      border: 1px solid #cbd5e1;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #f8fafc;
+    }
+    .cm-seg button {
+      border: none;
+      background: transparent;
+      color: #475569;
+      font-size: 0.74rem;
+      font-weight: 700;
+      padding: 0.38rem 0.58rem;
+      min-height: 34px;
+      cursor: pointer;
+      border-right: 1px solid #e2e8f0;
+    }
+    .cm-seg button:last-child { border-right: none; }
+    .cm-seg button.active {
+      background: var(--cm-primary);
+      color: #ffffff;
+    }
+
+    .cm-steppers-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.5rem;
+    }
+    .cm-stepper-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4rem;
+      background: #f8fafc;
+      border: 1px solid var(--cm-border);
+      border-radius: 9px;
+      padding: 0.35rem 0.5rem;
+    }
+    .cm-stepper {
+      display: inline-flex;
+      align-items: center;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+    .cm-stepper button {
+      border: none;
+      background: #f1f5f9;
+      color: var(--cm-text);
+      font-size: 1rem;
+      font-weight: 800;
+      width: 32px;
+      height: 32px;
+      cursor: pointer;
+    }
+    .cm-stepper button:hover { background: #e2e8f0; }
+    .cm-stepper span {
+      padding: 0 0.5rem;
+      font-size: 0.84rem;
+      font-weight: 800;
+      min-width: 28px;
+      text-align: center;
+    }
+
+    .cm-edit-leg-box {
+      background: #f8fafc;
+      border: 1px solid var(--cm-border);
+      border-radius: 9px;
+      padding: 0.5rem 0.6rem;
+    }
+    .cm-edit-leg-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.4rem;
+      margin-bottom: 0.35rem;
+      flex-wrap: wrap;
+    }
+    .cm-chip-x {
+      border: none;
+      background: transparent;
+      color: #64748b;
+      font-size: 0.95rem;
+      line-height: 1;
+      padding: 0 0 0 0.22rem;
+      cursor: pointer;
+      font-weight: 800;
+    }
+    .cm-chip-x:hover { color: var(--cm-danger); }
+
+    .cm-note-input {
+      width: 100%;
+      padding: 0.48rem 0.68rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 9px;
+      font-size: 0.86rem;
+      background: #ffffff;
+      color: var(--cm-text);
+    }
+
+    .cm-editor-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      padding-top: 0.25rem;
+    }
+
+    /* Waitlist & Roster rows */
+    .cm-row-card {
+      background: var(--cm-card);
+      border: 1px solid var(--cm-border);
+      border-radius: 12px;
+      padding: 0.68rem 0.82rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.55rem;
+    }
+    .cm-row-card.is-warn {
+      background: #fffdf5;
+      border-color: #fde68a;
+      border-left: 4px solid #d97706;
+    }
+    .cm-row-main { flex: 1; min-width: 0; }
+    .cm-row-name {
+      font-size: 0.92rem;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      flex-wrap: wrap;
+    }
+    .cm-row-sub {
+      font-size: 0.75rem;
+      color: var(--cm-muted);
+      margin-top: 0.14rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.28rem 0.45rem;
+      align-items: center;
+    }
+
+    .cm-search-bar {
+      width: 100%;
+      padding: 0.58rem 0.78rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      background: #ffffff;
+      color: var(--cm-text);
+      margin-bottom: 0.6rem;
+    }
+
+    .cm-empty {
+      background: #ffffff;
+      border: 1px dashed #cbd5e1;
+      border-radius: 12px;
+      padding: 1.15rem;
+      text-align: center;
+      color: var(--cm-muted);
+      font-size: 0.85rem;
+    }
+
+    .cm-note-bar {
+      margin-top: 0.5rem;
+      padding: 0.5rem 0.72rem;
+      border-radius: 10px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      font-size: 0.78rem;
+      color: #1e40af;
+    }
+
+    .person-card-trigger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 0.22rem;
+      color: #64748b;
+      font-size: 0.95rem;
+      font-weight: 700;
+      cursor: pointer;
+      border-radius: 4px;
+      line-height: 1;
+    }
+    .person-card-trigger:hover { color: #0284c7; background: #e0f2fe; }
+
+    /* Native bottom-sheet dialogs */
+    dialog.cm-sheet {
+      margin: auto auto 0 auto;
+      width: min(640px, 100vw);
+      max-width: 100vw;
+      max-height: 88dvh;
+      border: none;
+      border-radius: 18px 18px 0 0;
+      padding: 0;
+      background: #ffffff;
+      color: var(--cm-text);
+      box-shadow: 0 -10px 40px rgba(15, 23, 42, 0.22);
+      overflow: hidden;
+    }
+    dialog.cm-sheet[open] {
+      display: flex;
+      flex-direction: column;
+    }
+    dialog.cm-sheet::backdrop {
+      background: rgba(15, 23, 42, 0.45);
+      backdrop-filter: blur(2px);
+    }
+    @media (min-width: 640px) {
+      dialog.cm-sheet {
+        margin: auto;
+        border-radius: 16px;
+        max-height: 84dvh;
+      }
+    }
+    .cm-sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.8rem 1rem;
+      border-bottom: 1px solid var(--cm-border);
+      background: #f8fafc;
+    }
+    .cm-sheet-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 800;
+    }
+    .cm-sheet-body {
+      padding: 0.8rem 1rem 0.9rem;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .cm-sheet-foot {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      padding: 0.7rem 1rem max(0.85rem, env(safe-area-inset-bottom));
+      border-top: 1px solid var(--cm-border);
+      background: #f8fafc;
+    }
+
+    .cm-picker-sec-label {
+      font-size: 0.72rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--cm-muted);
+      margin: 0.55rem 0 0.35rem;
+    }
+    .cm-picker-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.6rem;
+      text-align: left;
+      padding: 0.62rem 0.75rem;
+      border: 1px solid var(--cm-border);
+      border-radius: 10px;
+      background: #ffffff;
+      color: var(--cm-text);
+      cursor: pointer;
+      margin-bottom: 0.42rem;
+    }
+    .cm-picker-item:hover { background: #f8fafc; border-color: #93c5fd; }
+    .cm-picker-item-main { flex: 1; min-width: 0; }
+    .cm-picker-item-name { font-size: 0.9rem; font-weight: 700; }
+    .cm-picker-item-sub { font-size: 0.75rem; color: var(--cm-muted); margin-top: 0.1rem; }
+
+    .cm-field { margin-bottom: 0.72rem; }
+    .cm-field label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: #334155;
+      margin-bottom: 0.25rem;
+    }
+
+    /* Overlay modal shell for shared TroopTabularExport */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 1200;
+      background: rgba(15, 23, 42, 0.52);
+      align-items: center;
+      justify-content: center;
+      padding: 0.75rem;
+    }
+    .modal-dialog {
+      width: min(680px, 100%);
+      max-height: 90dvh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+      border-radius: 14px;
+      border: 1px solid #cbd5e1;
+      box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+    }
+    .modal-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0.85rem 1rem;
+      border-bottom: 1px solid var(--cm-border);
+      background: #f8fafc;
+    }
+    .modal-header h3 { margin: 0; font-size: 1rem; }
+    .modal-close {
+      border: none;
+      background: transparent;
+      font-size: 1.4rem;
+      line-height: 1;
+      cursor: pointer;
+      color: #475569;
+    }
+    .modal-body {
+      padding: 0.85rem 1rem;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.5rem;
+      padding: 0.7rem 1rem;
+      border-top: 1px solid var(--cm-border);
+      background: #f8fafc;
+    }
+
+    .cm-loading,
+    .cm-error {
+      background: #ffffff;
+      border: 1px solid var(--cm-border);
+      border-radius: 14px;
+      padding: 2rem 1.25rem;
+      text-align: center;
+      margin-top: 1rem;
+    }
+    .cm-error {
+      background: var(--cm-danger-bg);
+      border-color: var(--cm-danger-border);
+      color: var(--cm-danger);
+    }
+
+    @media print {
+      .cm-header-bar, .cm-tabs, .cm-filter-pills, .cm-expand-btn, .cm-open-pill-btn, .cm-editor, .cm-history-strip, .no-print {
+        display: none !important;
+      }
+      body { background: #ffffff; }
+    }
+  </style>
+</head>
+<body>
+  <div id="refreshToast" class="refresh-toast no-print" role="status" aria-live="polite">
+    <span id="refreshToastIcon" class="toast-spin">🔄</span>
+    <span id="refreshToastMsg">Checking TroopWebHost for updates…</span>
+  </div>
+  <div id="downloadToast" class="download-toast no-print" onclick="dismissDownloadToast()">
+    <span id="downloadToastIcon" class="download-toast-icon">⏳</span>
+    <span id="downloadToastMsg">Preparing file…</span>
+    <span class="download-toast-close" title="Dismiss">&times;</span>
+  </div>
+
+  <main class="cm-shell">
+    <div id="cmLoading" class="cm-loading">
+      <div style="font-size:1.15rem;font-weight:800;margin-bottom:0.35rem;">📱 Loading Mobile Coordinator…</div>
+      <div style="font-size:0.86rem;color:var(--cm-muted);">Fetching drivers, riders, and seat availability.</div>
+    </div>
+
+    <div id="cmError" class="cm-error" style="display:none;">
+      <h2 style="margin:0 0 0.4rem;font-size:1.1rem;">Unable to Load Event</h2>
+      <p id="cmErrorMsg" style="margin:0 0 0.9rem;font-size:0.88rem;">Please open this page from Events.</p>
+      <div style="display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;">
+        <button type="button" class="troop-btn troop-btn-primary troop-btn-sm" onclick="retryLoad()">🔄 Retry</button>
+        <a href="/events" class="troop-btn troop-btn-secondary troop-btn-sm">All Events</a>
+      </div>
+    </div>
+
+    <div id="cmContent" style="display:none;">
+      <div class="cm-header">
+        <div class="cm-header-top">
+          <div style="min-width:0;">
+            <div class="cm-kicker">Coordinator</div>
+            <h1 class="cm-title" id="cmTitle">Event Name</h1>
+            <div class="cm-meta">
+              <span id="cmDate">📅 Date</span>
+              <span id="cmLocation">📍 Location</span>
+            </div>
+          </div>
+          <button type="button" id="cmRefreshBtn" class="troop-btn troop-btn-secondary troop-btn-sm no-print" onclick="refreshEventData()" aria-label="Refresh event data">🔄</button>
+        </div>
+
+        <div class="cm-header-bar no-print">
+          <div class="troop-mode-toggle" role="group" aria-label="Coordinator view mode">
+            <span class="troop-mode-btn active" aria-current="page">📱 Mobile</span>
+            <a id="cmDesktopToggleLink" href="/coordinator?view=desktop" class="troop-mode-btn" style="text-decoration:none;" onclick="return switchCoordinatorViewMode('desktop')">🖥️ Desktop</a>
+          </div>
+          <div style="display:flex;align-items:center;gap:0.4rem;">
+            <button type="button" class="troop-btn troop-btn-primary troop-btn-sm" onclick="openAddDriverPicker()">➕ Add Driver</button>
+            <details id="cmMoreDropdown" class="cm-more-dropdown">
+              <summary class="troop-btn troop-btn-secondary troop-btn-sm">⋯ More ▾</summary>
+              <div class="cm-more-menu">
+                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); openLogisticsDialog();">📦 Edit Logistics</button>
+                <button type="button" id="cmMenuCarpoolToggle" class="cm-more-item" onclick="closeMoreMenu(); toggleEventCarpool();">❌ No Carpool</button>
+                <div class="cm-more-sep"></div>
+                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); openTabularExportModal();">📑 Custom Report (.xlsx)</button>
+                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); downloadCoordinatorExcel();">📥 Legacy Spreadsheet (.xlsx)</button>
+                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); window.print();">🖨️ Print</button>
+                <div class="cm-more-sep"></div>
+                <a id="cmCarpoolLink" href="/carpool" class="cm-more-item">🚗 Carpool View</a>
+                <a id="cmTwhEventLink" href="#" target="_blank" rel="noopener" class="cm-more-item" style="display:none;">📅 Website Event ↗</a>
+                <a id="cmTwhSignupLink" href="#" target="_blank" rel="noopener" class="cm-more-item" style="display:none;">🌐 Website Sign-Ups ↗</a>
+                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); refreshEventData();">🔄 Refresh Website Data</button>
+              </div>
+            </details>
+          </div>
+        </div>
+      </div>
+
+      <div id="cmCarpoolDisabledBanner" class="cm-disabled-banner no-print">
+        <div>
+          <strong>🚫 Troop Carpool Disabled</strong>
+          <div style="font-size:0.76rem;color:var(--cm-muted);margin-top:2px;">This event is currently marked No Carpool.</div>
+        </div>
+        <button type="button" id="cmEnableCarpoolBtn" class="troop-btn troop-btn-positive troop-btn-sm" onclick="toggleEventCarpool()">+ Add Carpool</button>
+      </div>
+
+      <button type="button" id="cmHistoryStrip" class="cm-history-strip no-print" onclick="openHistorySheet()" aria-label="Open event change history">
+        <span>🕒</span>
+        <span class="cm-history-strip-text" id="cmHistorySummary">Checking recent event edits…</span>
+        <span aria-hidden="true">▾</span>
+      </button>
+
+      <div id="cmLogisticsStrip" class="cm-logistics-strip"></div>
+
+      <div class="cm-tabs no-print" role="tablist" aria-label="Mobile coordinator views">
+        <button type="button" class="cm-tab" id="tabCarsBtn" role="tab" aria-selected="true" aria-controls="panelCars" onclick="switchTab('cars')">
+          🚙 Cars &amp; Waitlist <span id="tabCarsBadge" class="cm-badge cm-badge-info">0</span>
+        </button>
+        <button type="button" class="cm-tab" id="tabRosterBtn" role="tab" aria-selected="false" aria-controls="panelRoster" onclick="switchTab('roster')">
+          👥 Event Roster <span id="tabRosterBadge" class="cm-badge cm-badge-muted">0</span>
+        </button>
+      </div>
+
+      <!-- TAB 1: Cars & Waitlist -->
+      <section id="panelCars" role="tabpanel" aria-labelledby="tabCarsBtn">
+        <div class="cm-filter-pills no-print" id="cmFilterPills">
+          <button type="button" class="cm-pill-btn active" data-filter="all" onclick="setCarFilter('all')">All (<span id="pillAllCount">0</span>)</button>
+          <button type="button" class="cm-pill-btn is-danger" data-filter="compliance" onclick="setCarFilter('compliance')">⚠️ Compliance (<span id="pillCompCount">0</span>)</button>
+          <button type="button" class="cm-pill-btn is-warn" data-filter="overcap" onclick="setCarFilter('overcap')">⚠️ Over Cap (<span id="pillOverCount">0</span>)</button>
+          <button type="button" class="cm-pill-btn" onclick="jumpToWaitlist()">⏳ Waitlist (<span id="pillWaitCount">0</span>) ↓</button>
+        </div>
+
+        <div class="cm-section-head">
+          <h2 class="cm-section-title">Cars <span class="cm-badge cm-badge-muted" id="cmCarsCount">0</span></h2>
+          <span class="cm-section-sub">Issues first · tap + open to add</span>
+        </div>
+        <div id="cmCarList" class="cm-car-list"></div>
+
+        <div class="cm-section-head" id="cmWaitlistSection" style="margin-top:1.25rem;">
+          <h2 class="cm-section-title">Waitlist <span class="cm-badge cm-badge-warn" id="cmWaitlistCount">0</span></h2>
+          <span class="cm-section-sub">Needs TO / FROM ride</span>
+        </div>
+        <div id="cmWaitlist" class="cm-waitlist"></div>
+        <div id="cmOwnRideNote" class="cm-note-bar" style="display:none;"></div>
+      </section>
+
+      <!-- TAB 2: Event Roster (Scouts & Adults) -->
+      <section id="panelRoster" role="tabpanel" aria-labelledby="tabRosterBtn" style="display:none;">
+        <input type="search" id="cmRosterSearch" class="cm-search-bar" placeholder="Search scouts, patrol, adults, role…" oninput="renderRosterTab()">
+
+        <div class="cm-section-head">
+          <h2 class="cm-section-title">Attending Scouts <span class="cm-badge cm-badge-muted" id="cmRosterScoutsCount">0</span></h2>
+        </div>
+        <div id="cmRosterScouts" class="cm-roster-list"></div>
+
+        <div class="cm-section-head" style="margin-top:1.15rem;">
+          <h2 class="cm-section-title">Attending Adults <span class="cm-badge cm-badge-muted" id="cmRosterAdultsCount">0</span></h2>
+        </div>
+        <div id="cmRosterAdults" class="cm-roster-list"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Dialog: Driver-Wizard-Style Rider Selection Bottom Sheet -->
+  <dialog id="cmRiderPickerDlg" class="cm-sheet" closedby="any" aria-labelledby="cmRiderPickerTitle">
+    <div class="cm-sheet-head">
+      <div style="min-width:0;">
+        <h3 class="cm-sheet-title" id="cmRiderPickerTitle">Select Riders</h3>
+        <div id="cmRiderPickerSub" style="font-size:0.75rem;color:var(--cm-muted);margin-top:0.1rem;"></div>
+      </div>
+      <form method="dialog" style="margin:0;"><button type="submit" class="troop-btn troop-btn-ghost troop-btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="cm-sheet-body">
+      <div id="cmRiderPickerLegWrap" style="margin-bottom:0.6rem;display:none;">
+        <div class="cm-editor-lbl" style="margin-bottom:0.25rem;">Apply changes to leg</div>
+        <div class="cm-seg" id="cmRiderPickerLegSeg"></div>
+      </div>
+      <div id="cmRiderPickerWarnBox"></div>
+      <div id="cmRiderPickerRelatedWrap" style="display:none;margin-bottom:0.5rem;">
+        <div class="cm-picker-sec-label" id="cmRiderPickerRelatedLabel">Driver's Scouts</div>
+        <div id="cmRiderPickerRelatedChips" class="troop-chip-list"></div>
+      </div>
+      <div class="cm-picker-sec-label" id="cmRiderPickerListLabel">⏳ Needs Ride (Waitlist)</div>
+      <input type="search" id="cmRiderPickerSearch" class="cm-search-bar" placeholder="Search any scout, adult, or non-attending…" oninput="renderRiderPickerContent()">
+      <div id="cmRiderPickerChips" class="troop-chip-list"></div>
+    </div>
+    <div class="cm-sheet-foot">
+      <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" onclick="closeDialog('cmRiderPickerDlg')">Cancel</button>
+      <button type="button" id="cmRiderPickerApplyBtn" class="troop-btn troop-btn-primary troop-btn-sm" onclick="applyRiderPicker()">Apply Riders</button>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Assign a Car to a Waitlisted/Roster Scout -->
+  <dialog id="cmCarPickerDlg" class="cm-sheet" closedby="any" aria-labelledby="cmCarPickerTitle">
+    <div class="cm-sheet-head">
+      <h3 class="cm-sheet-title" id="cmCarPickerTitle">Assign Scout to Car</h3>
+      <form method="dialog" style="margin:0;"><button type="submit" class="troop-btn troop-btn-ghost troop-btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="cm-sheet-body">
+      <div class="cm-field">
+        <label>Assign for leg</label>
+        <div class="cm-seg" id="cmCarPickerLegSeg"></div>
+      </div>
+      <div id="cmCarPickerList"></div>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Add Driver Adult Picker (handoff to inline card on Cars tab) -->
+  <dialog id="cmAddDriverPickerDlg" class="cm-sheet" closedby="any" aria-labelledby="cmAddDriverPickerTitle">
+    <div class="cm-sheet-head">
+      <h3 class="cm-sheet-title" id="cmAddDriverPickerTitle">Add Driver</h3>
+      <form method="dialog" style="margin:0;"><button type="submit" class="troop-btn troop-btn-ghost troop-btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="cm-sheet-body">
+      <input type="search" id="cmAddDriverSearch" class="cm-search-bar" placeholder="Search attending adults or roster…" oninput="renderAddDriverPickerList()">
+      <div id="cmAddDriverList"></div>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Event Logistics Editor (parity with desktop coordinator) -->
+  <dialog id="cmLogisticsDlg" class="cm-sheet" closedby="any" aria-labelledby="cmLogisticsTitle">
+    <div class="cm-sheet-head">
+      <h3 class="cm-sheet-title" id="cmLogisticsTitle">📦 Event Logistics &amp; Planning</h3>
+      <form method="dialog" style="margin:0;"><button type="submit" class="troop-btn troop-btn-ghost troop-btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <form id="cmLogisticsForm" onsubmit="saveLogistics(event)" style="display:flex;flex-direction:column;flex:1;min-height:0;">
+      <div class="cm-sheet-body">
+        <div id="cmLogisticsErr" class="troop-banner danger" style="display:none;margin-bottom:0.65rem;"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0.6rem;">
+          <div class="cm-field">
+            <label for="cmLogMiles">Round-Trip Miles</label>
+            <input type="number" id="cmLogMiles" step="0.1" min="0" max="5000" class="troop-input" placeholder="e.g. 94">
+          </div>
+          <div class="cm-field">
+            <label for="cmLogGas">Gas ($) Override</label>
+            <input type="number" id="cmLogGas" step="0.01" min="0" max="2000" class="troop-input" placeholder="Auto if blank">
+          </div>
+          <div class="cm-field">
+            <label for="cmLogDeadline">Driver Deadline</label>
+            <input type="date" id="cmLogDeadline" class="troop-input">
+          </div>
+          <div class="cm-field">
+            <label for="cmLogMinExtra">Min Extra Seats</label>
+            <input type="number" id="cmLogMinExtra" min="0" max="50" class="troop-input" placeholder="e.g. 2">
+          </div>
+        </div>
+        <div class="cm-field">
+          <label>Equipment / Cargo Needed</label>
+          <div style="display:flex;flex-wrap:wrap;gap:0.5rem 0.85rem;font-size:0.84rem;margin-bottom:0.4rem;">
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-weight:500;"><input type="checkbox" class="cm-log-gear-cb" value="Tents"> Tents</label>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-weight:500;"><input type="checkbox" class="cm-log-gear-cb" value="Patrol Boxes"> Patrol Boxes</label>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-weight:500;"><input type="checkbox" class="cm-log-gear-cb" value="Backpacks"> Backpacks</label>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-weight:500;"><input type="checkbox" class="cm-log-gear-cb" value="Water Gear"> Water Gear</label>
+            <label style="display:inline-flex;align-items:center;gap:0.3rem;font-weight:500;"><input type="checkbox" class="cm-log-gear-cb" value="Bikes"> Bikes</label>
+          </div>
+          <input type="text" id="cmLogGearCustom" class="troop-input" placeholder="Other (comma-separated)">
+        </div>
+        <div class="cm-field">
+          <label for="cmLogGearNotes">Gear &amp; Staging Notes</label>
+          <textarea id="cmLogGearNotes" rows="2" class="troop-input" maxlength="500" placeholder="Staging time, trailer notes, etc."></textarea>
+        </div>
+      </div>
+      <div class="cm-sheet-foot">
+        <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" onclick="closeDialog('cmLogisticsDlg')">Cancel</button>
+        <button type="submit" id="cmLogSaveBtn" class="troop-btn troop-btn-primary troop-btn-sm">💾 Save Logistics</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Dialog: History Sheet -->
+  <dialog id="cmHistoryDlg" class="cm-sheet" closedby="any" aria-labelledby="cmHistoryTitle">
+    <div class="cm-sheet-head">
+      <h3 class="cm-sheet-title" id="cmHistoryTitle">Event Change History</h3>
+      <div style="display:flex;align-items:center;gap:0.35rem;">
+        <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="loadAuditHistory(false)">🔄</button>
+        <form method="dialog" style="margin:0;"><button type="submit" class="troop-btn troop-btn-ghost troop-btn-sm" aria-label="Close">✕</button></form>
+      </div>
+    </div>
+    <div class="cm-sheet-body">
+      <div id="cmHistoryFeed" class="troop-audit-feed">
+        <div style="color:var(--cm-muted);font-size:0.84rem;">Loading history…</div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Shared Custom Report (.xlsx) Modal -->
+  <div id="tabularExportModal" class="modal-overlay no-print" onclick="if(event.target===this) closeTabularModal()">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3>📑 Custom Report (.xlsx)</h3>
+          <div style="font-size:0.74rem;color:var(--cm-muted);margin-top:0.15rem;">Export driver-rider rows with customizable columns.</div>
+        </div>
+        <button type="button" class="modal-close" onclick="closeTabularModal()">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.4rem;margin-bottom:0.65rem;">
+          <div style="display:flex;gap:0.35rem;flex-wrap:wrap;">
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="resetTabularToStandardDefault()">↺ Default</button>
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="selectTabularColumns(true)">Select All</button>
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="selectTabularColumns(false)">Clear All</button>
+          </div>
+          <span id="tabularColCount" class="cm-badge cm-badge-ok">12 columns selected</span>
+        </div>
+        <div class="tabular-opt-box">
+          <label class="tabular-opt-row">
+            <input type="checkbox" id="tabOptSplitTripLegs" checked onchange="onTabularOptionChanged()">
+            <div><strong>Split TO &amp; FROM into separate rows</strong></div>
+          </label>
+          <label class="tabular-opt-row">
+            <input type="checkbox" id="tabOptIncludeOpenSeats" checked onchange="onTabularOptionChanged()">
+            <div><strong>Include Open Seats</strong></div>
+          </label>
+          <label class="tabular-opt-row">
+            <input type="checkbox" id="tabOptIncludeUnassigned" checked onchange="onTabularOptionChanged()">
+            <div><strong>Include Unassigned Scouts</strong></div>
+          </label>
+        </div>
+        <div id="tabularColumnsContainer"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" onclick="closeTabularModal()">Cancel</button>
+        <button type="button" id="btnExecuteTabularExport" class="troop-btn troop-btn-primary troop-btn-sm" onclick="downloadTabularExcel()">📥 Download .xlsx</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const urlParams = new URLSearchParams(window.location.search);
+    const eventId = urlParams.get('id');
+    const CACHE_KEY_PREFIX = 'twh_coord_mobile_cache_';
+    const esc = (s) => (window.TroopUtils?.escapeHtml ? window.TroopUtils.escapeHtml(s) : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+    const escJsAttr = (s) => esc(String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
+    const toDisp = (n) => (window.TroopUtils?.toDisplayName ? window.TroopUtils.toDisplayName(n) : String(n || '').trim());
+    const showToast = (msg, icon, spin, ms) => window.TroopToast?.showRefreshToast?.(msg, icon, spin, ms);
+    const hideToast = () => window.TroopToast?.hideRefreshToast?.();
+    const dismissDownloadToast = () => window.TroopToast?.dismissDownloadToast?.();
+
+    let currentData = null;
+    let activeTab = 'cars';
+    let carFilter = 'all';
+    let expandedDriverKey = null;
+    let draftDrivers = new Map(); // driverKey -> inline draft object while expanded
+    let pendingNewDrivers = new Map(); // driverKey -> temporary adult driver record before first save
+    let savingDriverIds = new Set();
+    let riderPickerState = { driverKey: null, leg: 'TO', selectedNames: new Set(), directSave: true };
+    let carPickerState = { scoutKey: null, leg: 'Both' };
+    let auditEntries = [];
+    let currentUserKey = '';
+
+    function getDriverKey(d) {
+      return String(d?.twhMemberId || d?.memberId || d?.driverId || d?.name || '').trim();
+    }
+    function getScoutKey(s) {
+      return String(s?.twhMemberId || s?.memberId || s?.name || '').trim();
+    }
+    function normName(s) {
+      return String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    }
+    function nameMatches(a, b) {
+      if (!a || !b) return false;
+      return normName(toDisp(a)) === normName(toDisp(b)) || normName(a) === normName(b);
+    }
+    function getAllDrivers() {
+      const real = Array.isArray(currentData?.drivers) ? currentData.drivers : [];
+      const realKeys = new Set(real.map(getDriverKey));
+      const extras = Array.from(pendingNewDrivers.values()).filter((p) => !realKeys.has(getDriverKey(p)));
+      return [...extras, ...real];
+    }
+    function findDriverByKey(key) {
+      if (pendingNewDrivers.has(key)) return pendingNewDrivers.get(key);
+      return getAllDrivers().find((d) => getDriverKey(d) === key || d.twhMemberId === key || d.memberId === key || nameMatches(d.name, key)) || null;
+    }
+    function findScoutByKeyOrName(ref) {
+      const scouts = currentData?.scouts || [];
+      if (!ref) return null;
+      const rKey = typeof ref === 'string' ? ref : getScoutKey(ref);
+      const rName = typeof ref === 'string' ? ref : (ref.name || ref.displayName || '');
+      return scouts.find((s) => (rKey && (s.twhMemberId === rKey || s.memberId === rKey || getScoutKey(s) === rKey)) || (rName && nameMatches(s.name, rName))) || null;
+    }
+    function findRosterMemberByName(nm) {
+      const all = [...(currentData?.scouts || []), ...(currentData?.adults || []), ...(currentData?.roster || [])];
+      return all.find((m) => m?.name && nameMatches(m.name, nm)) || null;
+    }
+    function isAttendingEvent(nm) {
+      const sc = (currentData?.scouts || []).find((s) => nameMatches(s.name, nm));
+      if (sc) return sc.attending !== 'N';
+      const ad = (currentData?.adults || []).find((a) => nameMatches(a.name, nm));
+      return Boolean(ad);
+    }
+
+    function getDirCode(rawDir) {
+      const s = String(rawDir || '').trim().toLowerCase();
+      if (!s || s.includes('not')) return 'none';
+      const hasTo = s.includes('to');
+      const hasFrom = s.includes('from');
+      if (hasTo && !hasFrom) return 'to';
+      if (hasFrom && !hasTo) return 'from';
+      return 'both';
+    }
+    function dirLabelForApi(code) {
+      if (code === 'to') return 'To';
+      if (code === 'from') return 'From';
+      if (code === 'none') return 'Not Driving';
+      return 'To and From';
+    }
+    function getDriverLegSeats(d, leg) {
+      const dir = getDirCode(d.drivingToFrom);
+      if (dir === 'none') return 0;
+      if (leg === 'TO') {
+        if (dir === 'from') return 0;
+        if (d.toSeats !== undefined && d.toSeats !== null) return Math.max(0, Number(d.toSeats) || 0);
+        return d.seats > 0 ? Math.max(0, (Number(d.seats) || 0) - 1) : 0;
+      }
+      if (dir === 'to') return 0;
+      if (d.fromSeats !== undefined && d.fromSeats !== null) return Math.max(0, Number(d.fromSeats) || 0);
+      return d.seats > 0 ? Math.max(0, (Number(d.seats) || 0) - 1) : 0;
+    }
+    function getDriverLegRiders(d, leg, type = 'scout') {
+      const raw = leg === 'TO'
+        ? (type === 'scout' ? (d.claimedScoutsTo || []) : (d.claimedAdultsTo || []))
+        : (type === 'scout' ? (d.claimedScoutsFrom || []) : (d.claimedAdultsFrom || []));
+      return Array.isArray(raw) ? raw : [];
+    }
+    function getDriverRiderNames(d, leg) {
+      return getDriverLegRiders(d, leg, 'scout')
+        .map((r) => (typeof r === 'string' ? r : (r.originalName || r.name || r.displayName || '')))
+        .filter(Boolean);
+    }
+    function getDriverRiderIds(d, leg) {
+      const seen = new Set();
+      const ids = [];
+      getDriverLegRiders(d, leg, 'scout').forEach((r) => {
+        const nm = typeof r === 'string' ? r : (r.originalName || r.name || r.displayName || '');
+        const sc = findScoutByKeyOrName(r?.twhMemberId || r?.memberId || nm);
+        const id = sc ? getScoutKey(sc) : (r?.twhMemberId || r?.memberId || '');
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      });
+      return ids;
+    }
+    function resolveRiderIdsFromNames(names) {
+      const seen = new Set();
+      const ids = [];
+      names.forEach((nm) => {
+        const m = findScoutByKeyOrName(nm) || findRosterMemberByName(nm);
+        const id = m ? (m.twhMemberId || m.memberId || '') : '';
+        if (id && !seen.has(id)) {
+          seen.add(id);
+          ids.push(id);
+        }
+      });
+      return ids;
+    }
+    function getRelatedScoutsForDriver(d) {
+      const list = [];
+      const seen = new Set();
+      const add = (nm) => {
+        const clean = String(nm || '').trim();
+        if (!clean) return;
+        const k = normName(toDisp(clean));
+        if (seen.has(k)) return;
+        seen.add(k);
+        list.push(clean);
+      };
+      if (Array.isArray(d?.relatedScouts)) {
+        d.relatedScouts.forEach((r) => add(typeof r === 'string' ? r : (r?.name || r?.displayName || '')));
+      }
+      if (!list.length && d?.name) {
+        const dDisp = toDisp(d.name).toLowerCase();
+        const dLast = (d.name.includes(',') ? d.name.split(',')[0] : d.name.trim().split(/\s+/).pop() || '').trim().toLowerCase();
+        (currentData?.scouts || []).forEach((s) => {
+          const pNames = String(s.parentNames || '').toLowerCase();
+          if (pNames && dLast.length >= 2 && (pNames.includes(dDisp) || pNames.includes(dLast))) {
+            add(s.name);
+          }
+        });
+      }
+      return list;
+    }
+
+    function isDriverCompliant(d) {
+      if (d.isCompliant === false) return false;
+      return String(d.sytStatus || '').toLowerCase() === 'current'
+        && String(d.stateTraining || '').toLowerCase() === 'current';
+    }
+    function isDriverOverCap(d) {
+      const dir = getDirCode(d.drivingToFrom);
+      if (dir === 'none') return false;
+      const toUsed = getDriverLegRiders(d, 'TO', 'scout').length + getDriverLegRiders(d, 'TO', 'adult').length;
+      const fromUsed = getDriverLegRiders(d, 'FROM', 'scout').length + getDriverLegRiders(d, 'FROM', 'adult').length;
+      return ((dir === 'both' || dir === 'to') && toUsed > getDriverLegSeats(d, 'TO'))
+        || ((dir === 'both' || dir === 'from') && fromUsed > getDriverLegSeats(d, 'FROM'));
+    }
+    function getScoutRideState(s) {
+      const tp = s.travelPlan || {};
+      const toDriver = s.assignedDriverTo || (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'To') ? s.assignedDriver : '');
+      const fromDriver = s.assignedDriverFrom || (s.assignedDriver && (!s.rideDirection || s.rideDirection === 'Both' || s.rideDirection === 'From') ? s.assignedDriver : '');
+      const ownTo = Boolean(tp.ownRideTo);
+      const ownFrom = Boolean(tp.ownRideFrom);
+      const hasTo = Boolean(toDriver || ownTo);
+      const hasFrom = Boolean(fromDriver || ownFrom);
+      return { toDriver, fromDriver, ownTo, ownFrom, hasTo, hasFrom, needsTo: !hasTo, needsFrom: !hasFrom, needsRide: !hasTo || !hasFrom, isOwnBoth: ownTo && ownFrom };
+    }
+    function getOtherDriverAssignments(excludeDriverKey) {
+      const toMap = new Map();
+      const fromMap = new Map();
+      getAllDrivers().forEach((d) => {
+        if (getDriverKey(d) === excludeDriverKey) return;
+        const dir = getDirCode(d.drivingToFrom);
+        if (dir === 'none') return;
+        if (dir === 'both' || dir === 'to') {
+          getDriverRiderNames(d, 'TO').forEach((nm) => toMap.set(normName(toDisp(nm)), d.name));
+        }
+        if (dir === 'both' || dir === 'from') {
+          getDriverRiderNames(d, 'FROM').forEach((nm) => fromMap.set(normName(toDisp(nm)), d.name));
+        }
+      });
+      return { toMap, fromMap };
+    }
+
+    function installDialogLightDismiss(dlg) {
+      if (!dlg || typeof HTMLDialogElement === 'undefined') return;
+      if ('closedBy' in (HTMLDialogElement.prototype || {})) return;
+      const outside = (e) => {
+        const r = dlg.getBoundingClientRect();
+        return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+      };
+      let pressedOutside = false;
+      dlg.addEventListener('pointerdown', (e) => { pressedOutside = outside(e); });
+      dlg.addEventListener('pointerup', (e) => { if (pressedOutside && outside(e)) dlg.close(); });
+    }
+    function openDialog(id) {
+      const dlg = document.getElementById(id);
+      if (dlg && typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+    }
+    function closeDialog(id) {
+      const dlg = document.getElementById(id);
+      if (dlg && dlg.open && typeof dlg.close === 'function') dlg.close();
+    }
+    function closeMoreMenu() {
+      const dd = document.getElementById('cmMoreDropdown');
+      if (dd) dd.open = false;
+    }
+    ['cmRiderPickerDlg', 'cmCarPickerDlg', 'cmAddDriverPickerDlg', 'cmLogisticsDlg', 'cmHistoryDlg'].forEach((id) => {
+      installDialogLightDismiss(document.getElementById(id));
+    });
+
+    function switchTab(tab) {
+      activeTab = tab;
+      const isCars = tab === 'cars';
+      document.getElementById('tabCarsBtn')?.setAttribute('aria-selected', isCars ? 'true' : 'false');
+      document.getElementById('tabRosterBtn')?.setAttribute('aria-selected', isCars ? 'false' : 'true');
+      const pCars = document.getElementById('panelCars');
+      const pRoster = document.getElementById('panelRoster');
+      if (pCars) pCars.style.display = isCars ? '' : 'none';
+      if (pRoster) pRoster.style.display = isCars ? 'none' : '';
+      if (!isCars) renderRosterTab();
+    }
+    function setCarFilter(filter) {
+      carFilter = filter;
+      document.querySelectorAll('#cmFilterPills .cm-pill-btn[data-filter]').forEach((btn) => {
+        btn.classList.toggle('active', btn.getAttribute('data-filter') === filter);
+      });
+      renderCarsTab();
+    }
+    function jumpToWaitlist() {
+      switchTab('cars');
+      setCarFilter('all');
+      document.getElementById('cmWaitlistSection')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    }
+
+    function getCacheKey() { return `${CACHE_KEY_PREFIX}${eventId || 'none'}`; }
+    function loadCachedCarpool() {
+      try {
+        const raw = localStorage.getItem(getCacheKey());
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.data || (currentUserKey && parsed.userKey && parsed.userKey !== currentUserKey)) return null;
+        return parsed.data;
+      } catch { return null; }
+    }
+    function persistCachedCarpool(data) {
+      try {
+        if (!currentUserKey || !data) return;
+        localStorage.setItem(getCacheKey(), JSON.stringify({ userKey: currentUserKey, savedAt: Date.now(), data }));
+      } catch {}
+    }
+
+    function switchCoordinatorViewMode(mode) {
+      const next = mode === 'mobile' ? 'mobile' : 'desktop';
+      if (window.TroopAuth && typeof window.TroopAuth.setViewModePreference === 'function') {
+        window.TroopAuth.setViewModePreference(next);
+      }
+      if (eventId) {
+        window.location.href = `/coordinator?id=${encodeURIComponent(eventId)}`;
+        return false;
+      }
+      return true;
+    }
+
+    function syncNavLinks() {
+      if (!eventId) return;
+      const q = `?id=${encodeURIComponent(eventId)}`;
+      const dt = document.getElementById('cmDesktopToggleLink');
+      const cp = document.getElementById('cmCarpoolLink');
+      if (dt) dt.href = `/coordinator${q}&view=desktop`;
+      if (cp) cp.href = `/carpool${q}`;
+      const meta = currentData?.meta || {};
+      const evL = document.getElementById('cmTwhEventLink');
+      const sgL = document.getElementById('cmTwhSignupLink');
+      if (evL) {
+        if (meta.twhEventUrl) { evL.href = meta.twhEventUrl; evL.style.display = 'flex'; }
+        else evL.style.display = 'none';
+      }
+      if (sgL) {
+        if (meta.twhSignupUrl) { sgL.href = meta.twhSignupUrl; sgL.style.display = 'flex'; }
+        else sgL.style.display = 'none';
+      }
+    }
+
+    async function warmupEventForm() {
+      if (!eventId) return;
+      try {
+        const fetcher = window.TroopAuth?.apiFetch || fetch;
+        await fetcher(`/api/events/${encodeURIComponent(eventId)}/warmup`, { method: 'POST' });
+      } catch {}
+    }
+
+    function retryLoad() {
+      const loadEl = document.getElementById('cmLoading');
+      const errEl = document.getElementById('cmError');
+      if (errEl) errEl.style.display = 'none';
+      if (loadEl) loadEl.style.display = 'block';
+      return loadCarpool(false);
+    }
+
+    async function loadCarpool(forceRefresh = false, opts = {}) {
+      if (!eventId) {
+        document.getElementById('cmLoading').style.display = 'none';
+        document.getElementById('cmError').style.display = 'block';
+        document.getElementById('cmErrorMsg').textContent = 'Missing event ID in URL (?id=...).';
+        return { updated: false, failed: true, errorMessage: 'Missing ID' };
+      }
+      const hasRender = Boolean(currentData);
+      const btn = document.getElementById('cmRefreshBtn');
+      if (btn) btn.disabled = true;
+      if (!opts.silent) {
+        window.TroopAuth?.setSyncState?.('syncing', hasRender ? 'Checking…' : 'Loading…');
+        if (forceRefresh) showToast('Refreshing live event data…', '🔄', true);
+      }
+      try {
+        const url = `/api/events/${encodeURIComponent(eventId)}/carpool${forceRefresh ? '?forceRefresh=true' : ''}`;
+        const res = await fetch(url, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const fresh = await res.json();
+        currentData = fresh;
+        persistCachedCarpool(fresh);
+        renderAll();
+        document.getElementById('cmLoading').style.display = 'none';
+        document.getElementById('cmError').style.display = 'none';
+        document.getElementById('cmContent').style.display = 'block';
+        if (!opts.silent) {
+          window.TroopAuth?.setSyncState?.(hasRender ? 'updated' : 'fresh', hasRender ? 'Updated' : 'Up to date', 3500);
+          if (forceRefresh) showToast('Event data updated', '✅', false, 2400);
+          else hideToast();
+        }
+        return { updated: true };
+      } catch (err) {
+        if (!opts.silent) window.TroopAuth?.setSyncState?.('error', hasRender ? 'Cached' : 'Sync failed');
+        if (!hasRender) {
+          document.getElementById('cmLoading').style.display = 'none';
+          document.getElementById('cmError').style.display = 'block';
+          document.getElementById('cmErrorMsg').textContent = err.message || 'Failed to load carpool data.';
+        } else if (!opts.silent) {
+          showToast(`Refresh failed: ${err.message || err}`, '⚠️', false, 4000);
+        }
+        return { updated: false, failed: true, errorMessage: hasRender ? 'Cached' : 'Sync failed' };
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function refreshEventData() {
+      loadCarpool(true);
+      loadAuditHistory(true);
+    }
+
+    async function loadAuditHistory(silent = false) {
+      if (!eventId) return;
+      const summaryEl = document.getElementById('cmHistorySummary');
+      const feedEl = document.getElementById('cmHistoryFeed');
+      try {
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/audit?limit=100`, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        auditEntries = (data.entries || []).slice().reverse();
+        const le = data.lastEdit || auditEntries.find((e) => !e.isUnchanged) || null;
+        if (summaryEl) {
+          if (!le) summaryEl.textContent = 'No edits recorded yet';
+          else {
+            const actor = le.actorLabel || le.actor?.displayName || le.actor?.name || 'Update';
+            const time = le.timestamp ? new Date(le.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+            summaryEl.innerHTML = `<strong>${esc(actor)}</strong> · ${esc(le.summary || 'Updated')} ${time ? `<span style="opacity:.75;">(${esc(time)})</span>` : ''}`;
+          }
+        }
+        if (feedEl) {
+          const visible = auditEntries.filter((e) => !e.isUnchanged).slice(0, 40);
+          feedEl.innerHTML = visible.length ? visible.map((e) => {
+            const who = e.actorLabel || e.actor?.displayName || e.actor?.name || 'Coordinator';
+            const when = e.timestamp ? new Date(e.timestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+            return `<div class="troop-audit-item">
+              <div style="display:flex;justify-content:space-between;gap:0.5rem;font-size:0.78rem;font-weight:700;">
+                <span>${esc(who)}</span>
+                <span style="color:var(--cm-muted);font-weight:600;">${esc(when)}</span>
+              </div>
+              <div style="font-size:0.82rem;margin-top:0.2rem;">${esc(e.summary || '')}</div>
+            </div>`;
+          }).join('') : '<div class="cm-empty">No edits recorded yet since baseline.</div>';
+        }
+      } catch (err) {
+        if (summaryEl && !auditEntries.length) summaryEl.textContent = 'History unavailable';
+        if (feedEl && !silent) feedEl.innerHTML = `<div class="cm-empty">Failed to load history: ${esc(err.message || err)}</div>`;
+      }
+    }
+    function openHistorySheet() { openDialog('cmHistoryDlg'); loadAuditHistory(false); }
+
+    function renderCarpoolStatusUI() {
+      const status = currentData?.carpoolStatus || { isCarpoolCandidate: true, isCarpoolHeuristic: true, carpoolOverride: null };
+      const enabled = status.isCarpoolCandidate !== false;
+      const banner = document.getElementById('cmCarpoolDisabledBanner');
+      const menuBtn = document.getElementById('cmMenuCarpoolToggle');
+      if (banner) banner.style.display = enabled ? 'none' : 'flex';
+      if (menuBtn) menuBtn.textContent = enabled ? '❌ No Carpool' : '+ Add Carpool';
+    }
+
+    async function toggleEventCarpool() {
+      const status = currentData?.carpoolStatus || { isCarpoolCandidate: true, isCarpoolHeuristic: true, carpoolOverride: null };
+      const enabled = status.isCarpoolCandidate !== false;
+      const nextEnabled = enabled ? false : (status.isCarpoolHeuristic ? null : true);
+      try {
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ carpoolEnabled: nextEnabled }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        currentData.carpoolStatus = {
+          isCarpoolHeuristic: Boolean(status.isCarpoolHeuristic),
+          carpoolOverride: nextEnabled,
+          isCarpoolCandidate: nextEnabled !== null ? nextEnabled : Boolean(status.isCarpoolHeuristic),
+        };
+        renderCarpoolStatusUI();
+        showToast(nextEnabled === false ? 'Carpool disabled for event' : 'Carpool enabled for event', '✅', false, 2400);
+      } catch (err) {
+        showToast(`Failed to update carpool setting: ${err.message || err}`, '⚠️', false, 4000);
+      }
+    }
+
+    function renderLogisticsStrip() {
+      const strip = document.getElementById('cmLogisticsStrip');
+      if (!strip) return;
+      const log = currentData?.logistics || {};
+      const twh = currentData?.twhDetails || {};
+      const chips = [];
+      if (twh.signupDeadline) chips.push(`<span class="troop-logistics-chip">⏰ Due: ${esc(twh.signupDeadline)}</span>`);
+      if (log.driverDeadline) chips.push(`<span class="troop-logistics-chip">🚗 Driver Due: ${esc(log.driverDeadline)}</span>`);
+      if (log.expectedMiles !== null && log.expectedMiles !== undefined) chips.push(`<span class="troop-logistics-chip">🛣️ ${esc(String(log.expectedMiles))} mi</span>`);
+      if (log.computedGasCost !== null && log.computedGasCost !== undefined) chips.push(`<span class="troop-logistics-chip">⛽ $${Number(log.computedGasCost).toFixed(2)}</span>`);
+      if (log.minExtraSeats !== null && log.minExtraSeats !== undefined) chips.push(`<span class="troop-logistics-chip">🪑 Min +${esc(String(log.minExtraSeats))}</span>`);
+      if (Array.isArray(log.gearRequirements) && log.gearRequirements.length) {
+        chips.push(`<span class="troop-logistics-chip">🎒 ${esc(log.gearRequirements.join(', '))}</span>`);
+      }
+      const warnings = Array.isArray(twh.missingCoordinatorWarnings) ? twh.missingCoordinatorWarnings : [];
+      strip.innerHTML = `
+        <div class="cm-logistics-head">
+          <strong style="font-size:0.83rem;">📦 Logistics &amp; Prep</strong>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs no-print" onclick="openLogisticsDialog()">Edit</button>
+        </div>
+        ${chips.length ? `<div class="troop-logistics-grid">${chips.join('')}</div>` : '<div style="color:var(--cm-muted);">No miles, gas estimate, or gear configured yet.</div>'}
+        ${log.gearNotes ? `<div style="margin-top:0.3rem;color:#334155;"><strong>Notes:</strong> ${esc(log.gearNotes)}</div>` : ''}
+        ${warnings.length ? `<div style="display:flex;flex-wrap:wrap;gap:0.28rem;margin-top:0.35rem;">${warnings.map((w) => `<span class="cm-badge cm-badge-warn">⚠ ${esc(w)}</span>`).join('')}</div>` : ''}
+      `;
+    }
+
+    function openLogisticsDialog() {
+      const log = currentData?.logistics || {};
+      const errBox = document.getElementById('cmLogisticsErr');
+      if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+      document.getElementById('cmLogMiles').value = log.expectedMiles ?? '';
+      document.getElementById('cmLogGas').value = log.projectedGasCost ?? '';
+      document.getElementById('cmLogDeadline').value = log.driverDeadline || '';
+      document.getElementById('cmLogMinExtra').value = log.minExtraSeats ?? '';
+      document.getElementById('cmLogGearNotes').value = log.gearNotes || '';
+      const selGear = new Set((log.gearRequirements || []).map(String));
+      const presets = new Set();
+      document.querySelectorAll('.cm-log-gear-cb').forEach((cb) => {
+        presets.add(cb.value);
+        cb.checked = selGear.has(cb.value);
+      });
+      document.getElementById('cmLogGearCustom').value = Array.from(selGear).filter((g) => !presets.has(g)).join(', ');
+      openDialog('cmLogisticsDlg');
+    }
+
+    async function saveLogistics(e) {
+      e.preventDefault();
+      const errBox = document.getElementById('cmLogisticsErr');
+      const saveBtn = document.getElementById('cmLogSaveBtn');
+      if (errBox) errBox.style.display = 'none';
+      const checked = [];
+      document.querySelectorAll('.cm-log-gear-cb').forEach((cb) => { if (cb.checked) checked.push(cb.value); });
+      const custom = (document.getElementById('cmLogGearCustom').value || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const payload = {
+        expectedMiles: document.getElementById('cmLogMiles').value.trim(),
+        projectedGasCost: document.getElementById('cmLogGas').value.trim(),
+        driverDeadline: document.getElementById('cmLogDeadline').value.trim(),
+        minExtraSeats: document.getElementById('cmLogMinExtra').value.trim(),
+        gearRequirements: Array.from(new Set([...checked, ...custom])),
+        gearNotes: document.getElementById('cmLogGearNotes').value.trim(),
+      };
+      try {
+        if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/logistics`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        currentData.logistics = data.logistics || payload;
+        renderLogisticsStrip();
+        closeDialog('cmLogisticsDlg');
+        showToast('Logistics saved', '✅', false, 2400);
+        loadAuditHistory(true);
+      } catch (err) {
+        if (errBox) { errBox.textContent = err.message || 'Failed to save logistics.'; errBox.style.display = 'flex'; }
+      } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = '💾 Save Logistics'; }
+      }
+    }
+
+    function openTabularExportModal() {
+      window.TroopTabularExport?.openModal(() => {
+        const m = document.getElementById('tabularExportModal');
+        if (m) m.style.display = 'flex';
+      });
+    }
+    function closeTabularModal() {
+      const m = document.getElementById('tabularExportModal');
+      if (m) m.style.display = 'none';
+    }
+    function onTabularOptionChanged() { window.TroopTabularExport?.onOptionChanged(); }
+    function resetTabularToStandardDefault() { window.TroopTabularExport?.resetToStandard(); }
+    function selectTabularColumns(sel) { window.TroopTabularExport?.selectAll(sel); }
+    async function downloadTabularExcel() {
+      await window.TroopTabularExport?.download({
+        eventId,
+        title: currentData?.meta?.title || 'event',
+        onCloseModal: closeTabularModal,
+      });
+    }
+    async function downloadCoordinatorExcel() {
+      try {
+        window.TroopToast?.showDownloadToast?.('Preparing spreadsheet (.xlsx)…', '⏳', false);
+        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/carpool.xlsx`, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `carpool_${eventId}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.URL.revokeObjectURL(url);
+        window.TroopToast?.showDownloadToast?.('Downloaded!', '📥', true);
+      } catch (err) {
+        window.TroopToast?.dismissDownloadToast?.();
+        showToast(`Export failed: ${err.message || err}`, '⚠️', false, 4000);
+      }
+    }
+
+    function renderAll() {
+      if (!currentData) return;
+      const meta = currentData.meta || {};
+      const title = meta.title || `Event #${eventId}`;
+      document.title = `${title} · Coordinator`;
+      document.getElementById('cmTitle').textContent = title;
+      const dt = meta.start && meta.end && meta.start.split(' ')[0] !== meta.end.split(' ')[0]
+        ? `${meta.start} – ${meta.end}`
+        : (meta.start || 'See Website');
+      document.getElementById('cmDate').textContent = `📅 ${dt}`;
+      document.getElementById('cmLocation').textContent = meta.location ? `📍 ${meta.location}` : '📍 TBA';
+      syncNavLinks();
+      renderCarpoolStatusUI();
+      renderLogisticsStrip();
+
+      const drivers = getAllDrivers();
+      const scouts = currentData.scouts || [];
+      const adults = currentData.adults || [];
+      const compIssues = drivers.filter((d) => getDirCode(d.drivingToFrom) !== 'none' && !isDriverCompliant(d)).length;
+      const overCap = drivers.filter(isDriverOverCap).length;
+      const waitlist = scouts.filter((s) => getScoutRideState(s).needsRide);
+
+      document.getElementById('pillAllCount').textContent = drivers.length;
+      document.getElementById('pillCompCount').textContent = compIssues;
+      document.getElementById('pillOverCount').textContent = overCap;
+      document.getElementById('pillWaitCount').textContent = waitlist.length;
+      document.getElementById('tabCarsBadge').textContent = drivers.length + (waitlist.length ? ` · ${waitlist.length}⏳` : '');
+      document.getElementById('tabRosterBadge').textContent = scouts.length + adults.length;
+
+      renderCarsTab();
+      renderWaitlist();
+      if (activeTab === 'roster') renderRosterTab();
+    }
+
+    function renderAvatar(person) {
+      if (window.TroopUtils?.renderAvatarHtml) {
+        return window.TroopUtils.renderAvatarHtml(person.name, person.photoThumbUrl || '', 'sm', person.photoUrl || '');
+      }
+      return '';
+    }
+    function renderPersonTrigger(name, typeHint) {
+      return `<span class="person-card-trigger" data-person-name="${esc(name)}" data-person-type="${esc(typeHint)}" title="View details">&rsaquo;</span>`;
+    }
+
+    function getOrCreateDraft(driverKey) {
+      if (draftDrivers.has(driverKey)) return draftDrivers.get(driverKey);
+      const d = findDriverByKey(driverKey);
+      if (!d) return null;
+      const dir = getDirCode(d.drivingToFrom);
+      const draft = {
+        dirCode: dir,
+        toSeats: dir === 'from' || dir === 'none' ? 0 : getDriverLegSeats(d, 'TO'),
+        fromSeats: dir === 'to' || dir === 'none' ? 0 : getDriverLegSeats(d, 'FROM'),
+        toRiders: getDriverRiderNames(d, 'TO').slice(),
+        fromRiders: getDriverRiderNames(d, 'FROM').slice(),
+        shortNote: d.cleanNote || d.shortNote || '',
+      };
+      draftDrivers.set(driverKey, draft);
+      return draft;
+    }
+
+    function toggleExpandDriver(driverKey) {
+      if (expandedDriverKey === driverKey) {
+        expandedDriverKey = null;
+        draftDrivers.delete(driverKey);
+        if (pendingNewDrivers.has(driverKey)) pendingNewDrivers.delete(driverKey);
+      } else {
+        expandedDriverKey = driverKey;
+        getOrCreateDraft(driverKey);
+      }
+      renderCarsTab();
+    }
+
+    function cancelExpandDriver(driverKey) {
+      expandedDriverKey = null;
+      draftDrivers.delete(driverKey);
+      if (pendingNewDrivers.has(driverKey)) pendingNewDrivers.delete(driverKey);
+      renderCarsTab();
+    }
+
+    function setDraftDir(driverKey, dirCode) {
+      const draft = getOrCreateDraft(driverKey);
+      if (!draft) return;
+      const fallback = Math.max(draft.toSeats, draft.fromSeats, 4);
+      draft.dirCode = dirCode;
+      if (dirCode === 'none') { draft.toSeats = 0; draft.fromSeats = 0; }
+      else if (dirCode === 'to') { if (!draft.toSeats) draft.toSeats = fallback; draft.fromSeats = 0; }
+      else if (dirCode === 'from') { if (!draft.fromSeats) draft.fromSeats = fallback; draft.toSeats = 0; }
+      else { if (!draft.toSeats) draft.toSeats = fallback; if (!draft.fromSeats) draft.fromSeats = fallback; }
+      renderCarsTab();
+    }
+
+    function adjustDraftSeats(driverKey, leg, delta) {
+      const draft = getOrCreateDraft(driverKey);
+      if (!draft) return;
+      if (leg === 'TO') draft.toSeats = Math.max(0, Math.min(15, draft.toSeats + delta));
+      else draft.fromSeats = Math.max(0, Math.min(15, draft.fromSeats + delta));
+      renderCarsTab();
+    }
+
+    function removeDraftRider(driverKey, leg, riderName) {
+      const draft = getOrCreateDraft(driverKey);
+      if (!draft) return;
+      if (leg === 'TO') draft.toRiders = draft.toRiders.filter((n) => !nameMatches(n, riderName));
+      else draft.fromRiders = draft.fromRiders.filter((n) => !nameMatches(n, riderName));
+      renderCarsTab();
+    }
+
+    function matchDraftToFrom(driverKey) {
+      const draft = getOrCreateDraft(driverKey);
+      if (!draft) return;
+      draft.fromSeats = draft.toSeats;
+      draft.fromRiders = draft.toRiders.slice();
+      renderCarsTab();
+    }
+
+    function updateDraftNote(driverKey, val) {
+      const draft = getOrCreateDraft(driverKey);
+      if (draft) draft.shortNote = val;
+    }
+
+    function renderCompactLegRow(dKey, leg, dir, scoutsList, adultsList, cap) {
+      const used = scoutsList.length + adultsList.length;
+      const open = cap - used;
+      const capCls = open < 0 ? 'is-over' : (open === 0 ? 'is-full' : 'is-open');
+      const icon = leg === 'TO' ? '➡️ TO' : '⬅️ FROM';
+      const pills = [];
+      scoutsList.forEach((r) => {
+        const raw = typeof r === 'string' ? r : (r.originalName || r.name || r.displayName || '');
+        const sc = findScoutByKeyOrName(r?.twhMemberId || r?.memberId || raw);
+        const booster = sc?.boosterStatus === 'needs_booster' ? ' 🪑' : '';
+        pills.push(`<span class="troop-mycar-pill">${esc(toDisp(raw))}${booster}</span>`);
+      });
+      adultsList.forEach((r) => {
+        const raw = typeof r === 'string' ? r : (r.name || r.displayName || '');
+        pills.push(`<span class="troop-mycar-pill" style="background:#f5f3ff;border-color:#ddd6fe;color:#5b21b6;">${esc(toDisp(raw))}</span>`);
+      });
+      const openBtn = open > 0
+        ? `<button type="button" class="cm-open-pill-btn no-print" onclick="openRiderPicker('${escJsAttr(dKey)}','${leg}',true)">+${open} open</button>`
+        : `<button type="button" class="cm-open-pill-btn is-full-add no-print" onclick="openRiderPicker('${escJsAttr(dKey)}','${leg}',true)">+ Add</button>`;
+      return `<div class="troop-mycar-leg">
+        <div class="troop-mycar-leg-head">
+          <span class="troop-mycar-leg-title">${icon}</span>
+          <span class="cm-leg-cap ${capCls}">${used}/${cap} seat${cap === 1 ? '' : 's'}</span>
+        </div>
+        <div class="troop-mycar-pills">${pills.join('')}${openBtn}</div>
+      </div>`;
+    }
+
+    function renderCarsTab() {
+      const listEl = document.getElementById('cmCarList');
+      if (!listEl) return;
+      const drivers = getAllDrivers().slice();
+      drivers.sort((a, b) => {
+        const rank = (d) => {
+          const dk = getDriverKey(d);
+          if (pendingNewDrivers.has(dk)) return -1;
+          const dir = getDirCode(d.drivingToFrom);
+          if (dir === 'none') return 4;
+          if (!isDriverCompliant(d)) return 0;
+          if (isDriverOverCap(d)) return 1;
+          if (d.attending === 'N') return 2;
+          return 3;
+        };
+        const ra = rank(a);
+        const rb = rank(b);
+        return ra !== rb ? ra - rb : String(a.name || '').localeCompare(String(b.name || ''));
+      });
+
+      const filtered = drivers.filter((d) => {
+        if (carFilter === 'compliance') return getDirCode(d.drivingToFrom) !== 'none' && !isDriverCompliant(d);
+        if (carFilter === 'overcap') return isDriverOverCap(d);
+        return true;
+      });
+      document.getElementById('cmCarsCount').textContent = filtered.length;
+      if (!filtered.length) {
+        listEl.innerHTML = `<div class="cm-empty">${carFilter === 'all' ? 'No drivers registered yet. Tap <strong>+ Add Driver</strong> above.' : 'No cars match this filter 🎉'}</div>`;
+        return;
+      }
+
+      listEl.innerHTML = filtered.map((d) => {
+        const dKey = getDriverKey(d);
+        const isDraftNew = pendingNewDrivers.has(dKey);
+        const isExpanded = expandedDriverKey === dKey;
+        const isSaving = savingDriverIds.has(dKey);
+        const dir = getDirCode(d.drivingToFrom);
+        const compliant = isDriverCompliant(d);
+        const overCap = isDriverOverCap(d);
+        const toCap = getDriverLegSeats(d, 'TO');
+        const fromCap = getDriverLegSeats(d, 'FROM');
+        const toScouts = getDriverLegRiders(d, 'TO', 'scout');
+        const fromScouts = getDriverLegRiders(d, 'FROM', 'scout');
+        const toAdults = getDriverLegRiders(d, 'TO', 'adult');
+        const fromAdults = getDriverLegRiders(d, 'FROM', 'adult');
+        const noteText = String(d.cleanNote || d.shortNote || '').trim();
+
+        const cls = [
+          'cm-car-card',
+          isDraftNew ? 'is-draft' : (dir !== 'none' && !compliant ? 'is-issue' : (overCap ? 'is-overcap' : '')),
+          dir === 'none' && !isExpanded ? 'is-inactive' : '',
+          isExpanded ? 'is-expanded' : '',
+          isSaving ? 'is-saving' : '',
+        ].filter(Boolean).join(' ');
+
+        const badges = [];
+        if (isDraftNew) badges.push('<span class="cm-badge cm-badge-info">New Driver (unsaved)</span>');
+        if (dir === 'none') badges.push('<span class="cm-badge cm-badge-muted">Not Driving</span>');
+        else {
+          if (String(d.sytStatus || '').toLowerCase() !== 'current') badges.push(`<span class="cm-badge cm-badge-danger">SYT: ${esc(d.sytStatus || 'Missing')}</span>`);
+          if (String(d.stateTraining || '').toLowerCase() !== 'current') badges.push(`<span class="cm-badge cm-badge-danger">AB506: ${esc(d.stateTraining || 'Missing')}</span>`);
+          if (compliant) badges.push('<span class="cm-badge cm-badge-ok">✓ Compliant</span>');
+          if (overCap) badges.push('<span class="cm-badge cm-badge-warn">Over Cap</span>');
+          if (d.attending === 'N') badges.push('<span class="cm-badge cm-badge-warn">Not Attending</span>');
+          if (dir === 'to') badges.push('<span class="cm-badge cm-badge-info">TO Only</span>');
+          if (dir === 'from') badges.push('<span class="cm-badge cm-badge-info">FROM Only</span>');
+        }
+
+        let bodyHtml = '';
+        if (!isExpanded) {
+          if (dir !== 'none') {
+            bodyHtml += `<div class="cm-legs-box">
+              ${(dir === 'both' || dir === 'to') ? renderCompactLegRow(dKey, 'TO', dir, toScouts, toAdults, toCap) : ''}
+              ${(dir === 'both' || dir === 'from') ? renderCompactLegRow(dKey, 'FROM', dir, fromScouts, fromAdults, fromCap) : ''}
+            </div>`;
+          }
+          if (noteText) {
+            bodyHtml += `<div class="cm-comment-line">💬 ${esc(noteText)}</div>`;
+          }
+        } else {
+          const dr = getOrCreateDraft(dKey);
+          const showTo = dr.dirCode === 'both' || dr.dirCode === 'to';
+          const showFrom = dr.dirCode === 'both' || dr.dirCode === 'from';
+          const renderEditLeg = (leg, names, seats) => {
+            const chips = names.map((nm) => {
+              const sc = findScoutByKeyOrName(nm);
+              const booster = sc?.boosterStatus === 'needs_booster' ? ' 🪑' : '';
+              return `<span class="troop-mycar-pill">${esc(toDisp(nm))}${booster}<button type="button" class="cm-chip-x" aria-label="Remove ${esc(toDisp(nm))}" onclick="removeDraftRider('${escJsAttr(dKey)}','${leg}','${escJsAttr(nm)}')">&times;</button></span>`;
+            }).join('');
+            return `<div class="cm-edit-leg-box">
+              <div class="cm-edit-leg-head">
+                <span class="cm-editor-lbl">${leg === 'TO' ? '➡️ TO Riders' : '⬅️ FROM Riders'} (${names.length}/${seats})</span>
+                <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="openRiderPicker('${escJsAttr(dKey)}','${leg}',false)">+ Pick ${leg}</button>
+              </div>
+              <div class="troop-mycar-pills">${chips || '<span style="font-size:0.76rem;color:var(--cm-muted);">No riders selected</span>'}</div>
+            </div>`;
+          };
+          const legsDiffer = dr.dirCode === 'both' && (dr.toSeats !== dr.fromSeats || dr.toRiders.slice().sort().join('|') !== dr.fromRiders.slice().sort().join('|'));
+          bodyHtml = `<div class="cm-editor">
+            <div class="cm-editor-row">
+              <span class="cm-editor-lbl">Driving</span>
+              <div class="cm-seg" role="group">
+                <button type="button" class="${dr.dirCode === 'both' ? 'active' : ''}" onclick="setDraftDir('${escJsAttr(dKey)}','both')">Both</button>
+                <button type="button" class="${dr.dirCode === 'to' ? 'active' : ''}" onclick="setDraftDir('${escJsAttr(dKey)}','to')">TO Only</button>
+                <button type="button" class="${dr.dirCode === 'from' ? 'active' : ''}" onclick="setDraftDir('${escJsAttr(dKey)}','from')">FROM Only</button>
+                <button type="button" class="${dr.dirCode === 'none' ? 'active' : ''}" onclick="setDraftDir('${escJsAttr(dKey)}','none')">Off</button>
+              </div>
+            </div>
+            ${(showTo || showFrom) ? `<div class="cm-steppers-grid">
+              ${showTo ? `<div class="cm-stepper-box">
+                <span class="cm-editor-lbl">TO Seats</span>
+                <div class="cm-stepper">
+                  <button type="button" onclick="adjustDraftSeats('${escJsAttr(dKey)}','TO',-1)">&minus;</button>
+                  <span>${dr.toSeats}</span>
+                  <button type="button" onclick="adjustDraftSeats('${escJsAttr(dKey)}','TO',1)">+</button>
+                </div>
+              </div>` : ''}
+              ${showFrom ? `<div class="cm-stepper-box">
+                <span class="cm-editor-lbl">FROM Seats</span>
+                <div class="cm-stepper">
+                  <button type="button" onclick="adjustDraftSeats('${escJsAttr(dKey)}','FROM',-1)">&minus;</button>
+                  <span>${dr.fromSeats}</span>
+                  <button type="button" onclick="adjustDraftSeats('${escJsAttr(dKey)}','FROM',1)">+</button>
+                </div>
+              </div>` : ''}
+            </div>` : ''}
+            ${showTo ? renderEditLeg('TO', dr.toRiders, dr.toSeats) : ''}
+            ${showFrom ? renderEditLeg('FROM', dr.fromRiders, dr.fromSeats) : ''}
+            ${legsDiffer ? `<button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" style="align-self:flex-start;" onclick="matchDraftToFrom('${escJsAttr(dKey)}')">⇄ Match FROM to TO</button>` : ''}
+            <div>
+              <label class="cm-editor-lbl" style="display:block;margin-bottom:0.2rem;">Driver Note / Comment</label>
+              <input type="text" class="cm-note-input" maxlength="100" value="${esc(dr.shortNote)}" placeholder="e.g., Leaving 5:15 PM, room for tents" oninput="updateDraftNote('${escJsAttr(dKey)}', this.value)">
+            </div>
+            <div class="cm-editor-foot">
+              <span style="font-size:0.74rem;color:var(--cm-primary);font-weight:700;">${isSaving ? '⏳ Saving…' : ''}</span>
+              <div style="display:flex;gap:0.4rem;">
+                <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" onclick="cancelExpandDriver('${escJsAttr(dKey)}')">Cancel</button>
+                <button type="button" class="troop-btn troop-btn-primary troop-btn-sm" onclick="saveExpandedDriver('${escJsAttr(dKey)}')">💾 Save Changes</button>
+              </div>
+            </div>
+          </div>`;
+        }
+
+        return `<article class="${cls}" id="cm-car-${esc(dKey.replace(/[^a-zA-Z0-9_-]/g, '_'))}" data-driver-key="${esc(dKey)}">
+          <div class="cm-car-head">
+            ${renderAvatar(d)}
+            <div class="cm-car-info">
+              <div class="cm-car-name-row">
+                <span>${esc(toDisp(d.name))}</span>
+                ${renderPersonTrigger(d.name, 'driver')}
+              </div>
+              <div class="cm-car-vehicle">${esc(d.registeredVehicle || 'No vehicle listed')}</div>
+              <div class="cm-badges">${badges.join('')}</div>
+            </div>
+            <button type="button" class="cm-expand-btn no-print" aria-expanded="${isExpanded ? 'true' : 'false'}" onclick="toggleExpandDriver('${escJsAttr(dKey)}')">${isExpanded ? '▴ Close' : '▾ Edit'}</button>
+          </div>
+          ${bodyHtml}
+        </article>`;
+      }).join('');
+    }
+
+    function renderWaitlist() {
+      const wrap = document.getElementById('cmWaitlist');
+      const noteEl = document.getElementById('cmOwnRideNote');
+      if (!wrap) return;
+      const waitlist = (currentData?.scouts || []).filter((s) => getScoutRideState(s).needsRide)
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      const ownRide = (currentData?.scouts || []).filter((s) => getScoutRideState(s).isOwnBoth);
+      document.getElementById('cmWaitlistCount').textContent = waitlist.length;
+
+      wrap.innerHTML = waitlist.length ? waitlist.map((s) => {
+        const st = getScoutRideState(s);
+        const sKey = getScoutKey(s);
+        const needs = st.needsTo && st.needsFrom ? 'Needs Both' : (st.needsTo ? 'Needs TO' : 'Needs FROM');
+        const booster = s.boosterStatus === 'needs_booster' ? '<span class="cm-badge cm-badge-warn">🪑 Booster</span>' : '';
+        return `<div class="cm-row-card is-warn">
+          <div class="cm-row-main">
+            <div class="cm-row-name">${esc(toDisp(s.name))}${renderPersonTrigger(s.name, 'scout')}</div>
+            <div class="cm-row-sub">
+              <span class="cm-badge cm-badge-warn">${needs}</span>
+              ${s.patrol ? `<span>${esc(s.patrol)}</span>` : ''}
+              ${booster}
+            </div>
+          </div>
+          <button type="button" class="troop-btn troop-btn-primary troop-btn-xs no-print" onclick="openCarPicker('${escJsAttr(sKey)}')">Assign</button>
+        </div>`;
+      }).join('') : '<div class="cm-empty">🎉 Every attending scout has a ride or own transportation!</div>';
+
+      if (noteEl) {
+        if (ownRide.length) {
+          noteEl.style.display = 'block';
+          noteEl.textContent = `🚗 Own ride (both ways): ${ownRide.map((s) => toDisp(s.name)).join(', ')}`;
+        } else {
+          noteEl.style.display = 'none';
+        }
+      }
+    }
+
+    function renderRosterTab() {
+      const q = (document.getElementById('cmRosterSearch')?.value || '').trim().toLowerCase();
+      const scoutsEl = document.getElementById('cmRosterScouts');
+      const adultsEl = document.getElementById('cmRosterAdults');
+      if (!scoutsEl || !adultsEl) return;
+
+      const scouts = (currentData?.scouts || []).filter((s) => !q || `${s.name} ${s.patrol} ${s.assignedDriverTo || ''} ${s.assignedDriverFrom || ''}`.toLowerCase().includes(q))
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      document.getElementById('cmRosterScoutsCount').textContent = scouts.length;
+      scoutsEl.innerHTML = scouts.length ? scouts.map((s) => {
+        const st = getScoutRideState(s);
+        const sKey = getScoutKey(s);
+        const toB = st.toDriver ? `<span class="cm-badge cm-badge-ok">TO: ${esc(toDisp(st.toDriver))}</span>` : (st.ownTo ? '<span class="cm-badge cm-badge-info">TO: Own</span>' : '<span class="cm-badge cm-badge-warn">TO: Needs</span>');
+        const frB = st.fromDriver ? `<span class="cm-badge cm-badge-ok">FROM: ${esc(toDisp(st.fromDriver))}</span>` : (st.ownFrom ? '<span class="cm-badge cm-badge-info">FROM: Own</span>' : '<span class="cm-badge cm-badge-warn">FROM: Needs</span>');
+        const booster = s.boosterStatus === 'needs_booster' ? '<span class="cm-badge cm-badge-warn">🪑 Booster</span>' : '';
+        return `<div class="cm-row-card ${st.needsRide ? 'is-warn' : ''}">
+          <div class="cm-row-main">
+            <div class="cm-row-name">${esc(toDisp(s.name))}${renderPersonTrigger(s.name, 'scout')}</div>
+            <div class="cm-row-sub">${s.patrol ? `<span>${esc(s.patrol)}</span>` : ''}${toB}${frB}${booster}</div>
+          </div>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs no-print" onclick="openCarPicker('${escJsAttr(sKey)}')">${st.needsRide ? 'Assign' : 'Move'}</button>
+        </div>`;
+      }).join('') : '<div class="cm-empty">No matching scouts.</div>';
+
+      const allDrivers = getAllDrivers();
+      const adults = (currentData?.adults || []).filter((a) => !q || `${a.name} ${a.leadership || ''}`.toLowerCase().includes(q))
+        .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      document.getElementById('cmRosterAdultsCount').textContent = adults.length;
+      adultsEl.innerHTML = adults.length ? adults.map((a) => {
+        const drv = allDrivers.find((d) => nameMatches(d.name, a.name));
+        const sytOk = String(a.sytStatus || '').toLowerCase() === 'current';
+        const stOk = String(a.stateTraining || '').toLowerCase() === 'current';
+        return `<div class="cm-row-card">
+          ${renderAvatar(a)}
+          <div class="cm-row-main">
+            <div class="cm-row-name">${esc(toDisp(a.name))}${renderPersonTrigger(a.name, 'adult')}</div>
+            <div class="cm-row-sub">
+              ${a.leadership ? `<span>${esc(a.leadership)}</span>` : ''}
+              <span class="cm-badge ${sytOk ? 'cm-badge-ok' : 'cm-badge-danger'}">SYT: ${esc(a.sytStatus || 'Missing')}</span>
+              <span class="cm-badge ${stOk ? 'cm-badge-ok' : 'cm-badge-danger'}">AB506: ${esc(a.stateTraining || 'Missing')}</span>
+              ${drv ? `<span class="cm-badge cm-badge-info">Driver (${esc(drv.drivingToFrom || 'Active')})</span>` : ''}
+            </div>
+          </div>
+          ${drv
+            ? `<button type="button" class="troop-btn troop-btn-secondary troop-btn-xs no-print" onclick="jumpToDriverCard('${escJsAttr(getDriverKey(drv))}')">Edit Car</button>`
+            : `<button type="button" class="troop-btn troop-btn-primary troop-btn-xs no-print" onclick="stageNewDriverFromAdult('${escJsAttr(a.name)}')">+ Driver</button>`}
+        </div>`;
+      }).join('') : '<div class="cm-empty">No matching adults.</div>';
+    }
+
+    function jumpToDriverCard(driverKey) {
+      switchTab('cars');
+      setCarFilter('all');
+      expandedDriverKey = driverKey;
+      getOrCreateDraft(driverKey);
+      renderCarsTab();
+      setTimeout(() => {
+        const id = `cm-car-${driverKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      }, 60);
+    }
+
+    function stageNewDriverFromAdult(adultName) {
+      const existing = getAllDrivers().find((d) => nameMatches(d.name, adultName));
+      if (existing) { jumpToDriverCard(getDriverKey(existing)); return; }
+      const adult = (currentData?.adults || []).find((a) => nameMatches(a.name, adultName))
+        || (currentData?.roster || []).find((m) => m.isAdult && nameMatches(m.name, adultName))
+        || { name: adultName };
+      const dKey = getDriverKey(adult);
+      const draftObj = {
+        memberId: adult.memberId || dKey,
+        twhMemberId: adult.twhMemberId || null,
+        name: adult.name,
+        attending: 'Y',
+        drivingToFrom: 'To and From',
+        seats: 5,
+        toSeats: 4,
+        fromSeats: 4,
+        claimedScoutsTo: [],
+        claimedScoutsFrom: [],
+        claimedAdultsTo: [],
+        claimedAdultsFrom: [],
+        registeredVehicle: adult.vehicle || adult.registeredVehicle || '',
+        sytStatus: adult.sytStatus || 'Unknown',
+        stateTraining: adult.stateTraining || 'Missing',
+        isCompliant: String(adult.sytStatus || '').toLowerCase() === 'current' && String(adult.stateTraining || '').toLowerCase() === 'current',
+        photoThumbUrl: adult.photoThumbUrl || '',
+        photoUrl: adult.photoUrl || '',
+        relatedScouts: adult.relatedScouts || [],
+        cleanNote: '',
+      };
+      pendingNewDrivers.set(dKey, draftObj);
+      switchTab('cars');
+      setCarFilter('all');
+      expandedDriverKey = dKey;
+      draftDrivers.set(dKey, { dirCode: 'both', toSeats: 4, fromSeats: 4, toRiders: [], fromRiders: [], shortNote: '' });
+      renderAll();
+      setTimeout(() => {
+        const id = `cm-car-${dKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      }, 60);
+    }
+
+    function openAddDriverPicker() {
+      const s = document.getElementById('cmAddDriverSearch');
+      if (s) s.value = '';
+      renderAddDriverPickerList();
+      openDialog('cmAddDriverPickerDlg');
+    }
+    function renderAddDriverPickerList() {
+      const wrap = document.getElementById('cmAddDriverList');
+      if (!wrap) return;
+      const q = (document.getElementById('cmAddDriverSearch')?.value || '').trim().toLowerCase();
+      const existingNames = getAllDrivers().map((d) => normName(toDisp(d.name)));
+      const adults = [];
+      const seen = new Set();
+      [...(currentData?.adults || []), ...(currentData?.roster || []).filter((m) => m.isAdult)].forEach((a) => {
+        const k = normName(toDisp(a.name));
+        if (!a.name || seen.has(k) || existingNames.includes(k)) return;
+        seen.add(k);
+        if (q && !`${a.name} ${a.leadership || ''}`.toLowerCase().includes(q)) return;
+        adults.push(a);
+      });
+      adults.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+      wrap.innerHTML = adults.length ? adults.map((a) => `
+        <button type="button" class="cm-picker-item" onclick="closeDialog('cmAddDriverPickerDlg'); stageNewDriverFromAdult('${escJsAttr(a.name)}');">
+          <div class="cm-picker-item-main">
+            <div class="cm-picker-item-name">${esc(toDisp(a.name))}</div>
+            <div class="cm-picker-item-sub">${esc(a.leadership || 'Adult')} · ${a.vehicle ? esc(a.vehicle) : 'Vehicle TBA'}</div>
+          </div>
+          <span class="cm-badge cm-badge-info">+ Add</span>
+        </button>
+      `).join('') : '<div class="cm-empty">All matching adults are already on the driver list.</div>';
+    }
+
+    // Driver-Wizard-Style Rider Selection Bottom Sheet
+    function openRiderPicker(driverKey, leg, directSave = true) {
+      const d = findDriverByKey(driverKey);
+      if (!d) return;
+      const dr = draftDrivers.get(driverKey);
+      const dir = dr ? dr.dirCode : getDirCode(d.drivingToFrom);
+      const activeNames = leg === 'TO'
+        ? (dr ? dr.toRiders : getDriverRiderNames(d, 'TO'))
+        : (dr ? dr.fromRiders : getDriverRiderNames(d, 'FROM'));
+      riderPickerState = {
+        driverKey,
+        leg,
+        selectedNames: new Set(activeNames),
+        directSave: Boolean(directSave && !pendingNewDrivers.has(driverKey)),
+      };
+      document.getElementById('cmRiderPickerTitle').textContent = `${leg} Riders · ${toDisp(d.name)}`;
+      document.getElementById('cmRiderPickerSub').textContent = dir === 'both' ? 'Tap scouts to toggle selection' : `${dir.toUpperCase()} leg only`;
+      document.getElementById('cmRiderPickerSearch').value = '';
+      const legWrap = document.getElementById('cmRiderPickerLegWrap');
+      const legSeg = document.getElementById('cmRiderPickerLegSeg');
+      if (dir === 'both') {
+        legWrap.style.display = 'block';
+        legSeg.innerHTML = ['TO', 'FROM', 'Both'].map((lg) => `<button type="button" class="${leg === lg ? 'active' : ''}" onclick="setRiderPickerLeg('${lg}')">${lg}</button>`).join('');
+      } else {
+        legWrap.style.display = 'none';
+      }
+      renderRiderPickerContent();
+      openDialog('cmRiderPickerDlg');
+    }
+
+    function setRiderPickerLeg(lg) {
+      riderPickerState.leg = lg;
+      const d = findDriverByKey(riderPickerState.driverKey);
+      document.querySelectorAll('#cmRiderPickerLegSeg button').forEach((b) => b.classList.toggle('active', b.textContent === lg));
+      if (d) document.getElementById('cmRiderPickerTitle').textContent = `${lg} Riders · ${toDisp(d.name)}`;
+      renderRiderPickerContent();
+    }
+
+    function hasSelectedName(set, nm) {
+      for (const x of set) { if (nameMatches(x, nm)) return true; }
+      return false;
+    }
+    function toggleSelectedName(set, nm) {
+      for (const x of Array.from(set)) {
+        if (nameMatches(x, nm)) { set.delete(x); return; }
+      }
+      set.add(nm);
+    }
+
+    function renderRiderPickerContent() {
+      const { driverKey, leg, selectedNames } = riderPickerState;
+      const d = findDriverByKey(driverKey);
+      if (!d) return;
+      const dr = draftDrivers.get(driverKey);
+      const { toMap, fromMap } = getOtherDriverAssignments(driverKey);
+      const cmap = leg === 'FROM' ? fromMap : toMap;
+      const seats = leg === 'FROM'
+        ? (dr ? dr.fromSeats : getDriverLegSeats(d, 'FROM'))
+        : (dr ? dr.toSeats : getDriverLegSeats(d, 'TO'));
+      const q = (document.getElementById('cmRiderPickerSearch')?.value || '').trim().toLowerCase();
+
+      // Live warning banners (matching driver.html)
+      const warns = [];
+      if (selectedNames.size > seats) {
+        warns.push(`<div class="troop-banner warning" style="margin-bottom:0.45rem;"><div><strong>Capacity notice:</strong> ${selectedNames.size} rider(s) selected for ${seats} seat(s).</div></div>`);
+      }
+      const nonAtt = Array.from(selectedNames).filter((r) => !isAttendingEvent(r));
+      if (nonAtt.length) {
+        warns.push(`<div class="troop-banner warning" style="margin-bottom:0.45rem;"><div><strong>⚠️ Not Signed Up Yet:</strong> ${nonAtt.map((n) => esc(toDisp(n))).join(', ')}</div></div>`);
+      }
+      const confs = Array.from(selectedNames).filter((r) => cmap.has(normName(toDisp(r))));
+      if (confs.length) {
+        warns.push(`<div class="troop-banner danger" style="margin-bottom:0.45rem;"><div><strong>⚠️ Moving from another car:</strong> ${confs.map((r) => `<strong>${esc(toDisp(r))}</strong> (with ${esc(toDisp(cmap.get(normName(toDisp(r)))))})`).join(', ')}. Applying will reassign automatically.</div></div>`);
+      }
+      document.getElementById('cmRiderPickerWarnBox').innerHTML = warns.join('');
+
+      // Section 1: Driver's Related Scouts (matching driver.html's ⭐ My Scouts)
+      const related = getRelatedScoutsForDriver(d);
+      const relWrap = document.getElementById('cmRiderPickerRelatedWrap');
+      const relLabel = document.getElementById('cmRiderPickerRelatedLabel');
+      const relChips = document.getElementById('cmRiderPickerRelatedChips');
+      if (related.length) {
+        relWrap.style.display = 'block';
+        relLabel.textContent = `⭐ ${toDisp(d.name).split(' ')[0]}'s Scouts`;
+        relChips.innerHTML = related.map((nm) => {
+          const att = isAttendingEvent(nm);
+          const sel = hasSelectedName(selectedNames, nm);
+          const cls = ['troop-chip', sel ? 'selected' : '', !att ? 'conflict' : ''].filter(Boolean).join(' ');
+          return `<button type="button" class="${cls}" data-pick-nm="${esc(nm)}">${sel ? '✓ ' : '⭐ '}${esc(toDisp(nm))}${!att ? ' <span class="troop-chip-badge">Not Attending</span>' : ''}</button>`;
+        }).join('');
+        relChips.querySelectorAll('[data-pick-nm]').forEach((b) => {
+          b.addEventListener('click', () => { toggleSelectedName(selectedNames, b.getAttribute('data-pick-nm')); renderRiderPickerContent(); });
+        });
+      } else {
+        relWrap.style.display = 'none';
+      }
+
+      // Section 2: Default = selected + Waitlist; Typing = all scouts, adults, non-attending roster
+      document.getElementById('cmRiderPickerListLabel').textContent = q ? 'Search Results' : '⏳ Needs Ride (Waitlist) & Selected';
+      const items = [];
+      const seen = new Set();
+      const add = (nm, attending, isAdult, booster) => {
+        const k = normName(toDisp(nm));
+        if (!nm || seen.has(k) || nameMatches(nm, d.name)) return;
+        seen.add(k);
+        items.push({ name: nm, attending, isAdult, booster: Boolean(booster) });
+      };
+
+      selectedNames.forEach((nm) => {
+        const sc = findScoutByKeyOrName(nm);
+        const rm = findRosterMemberByName(nm);
+        add(nm, isAttendingEvent(nm), Boolean(rm?.isAdult), sc?.boosterStatus === 'needs_booster');
+      });
+
+      (currentData?.scouts || []).forEach((s) => {
+        if (s.attending === 'N') return;
+        const inOther = cmap.has(normName(toDisp(s.name)));
+        const hay = `${s.name} ${toDisp(s.name)} ${s.patrol || ''}`.toLowerCase();
+        if (!q) { if (!inOther) add(s.name, true, false, s.boosterStatus === 'needs_booster'); }
+        else if (hay.includes(q)) add(s.name, true, false, s.boosterStatus === 'needs_booster');
+      });
+
+      if (q) {
+        (currentData?.adults || []).forEach((a) => {
+          if (`${a.name} ${toDisp(a.name)}`.toLowerCase().includes(q)) add(a.name, true, true, false);
+        });
+        (currentData?.roster || []).forEach((m) => {
+          if (`${m.name} ${toDisp(m.name)}`.toLowerCase().includes(q)) add(m.name, isAttendingEvent(m.name), Boolean(m.isAdult), false);
+        });
+      }
+
+      const chipsEl = document.getElementById('cmRiderPickerChips');
+      chipsEl.innerHTML = items.length ? items.map((p) => {
+        const sel = hasSelectedName(selectedNames, p.name);
+        const otherDrv = cmap.get(normName(toDisp(p.name)));
+        const isWarn = Boolean(otherDrv) || !p.attending;
+        const cls = ['troop-chip', sel ? 'selected' : '', isWarn ? 'conflict' : ''].filter(Boolean).join(' ');
+        const icon = sel ? '✓ ' : (isWarn ? '⚠️ ' : '');
+        const badges = [];
+        if (p.booster) badges.push('<span class="troop-chip-badge">🪑</span>');
+        if (otherDrv) badges.push(`<span class="troop-chip-badge">With ${esc(toDisp(otherDrv))}</span>`);
+        if (p.isAdult && p.attending) badges.push('<span class="troop-chip-badge">Adult</span>');
+        if (!p.attending) badges.push('<span class="troop-chip-badge">Not Attending</span>');
+        return `<button type="button" class="${cls}" data-pick-nm="${esc(p.name)}">${icon}${esc(toDisp(p.name))} ${badges.join(' ')}</button>`;
+      }).join('') : `<span style="font-size:0.83rem;color:var(--cm-muted);">${q ? 'No matching scouts or adults.' : 'All attending scouts have rides! Search above to move someone from another car.'}</span>`;
+      chipsEl.querySelectorAll('[data-pick-nm]').forEach((b) => {
+        b.addEventListener('click', () => { toggleSelectedName(selectedNames, b.getAttribute('data-pick-nm')); renderRiderPickerContent(); });
+      });
+    }
+
+    async function applyRiderPicker() {
+      const { driverKey, leg, selectedNames, directSave } = riderPickerState;
+      const chosen = Array.from(selectedNames);
+      closeDialog('cmRiderPickerDlg');
+      if (!directSave) {
+        const dr = getOrCreateDraft(driverKey);
+        if (!dr) return;
+        if (leg === 'TO' || leg === 'Both') dr.toRiders = chosen.slice();
+        if (leg === 'FROM' || leg === 'Both') dr.fromRiders = chosen.slice();
+        renderCarsTab();
+        return;
+      }
+      const d = findDriverByKey(driverKey);
+      if (!d) return;
+      const nextTo = (leg === 'TO' || leg === 'Both') ? chosen : getDriverRiderNames(d, 'TO');
+      const nextFrom = (leg === 'FROM' || leg === 'Both') ? chosen : getDriverRiderNames(d, 'FROM');
+      await commitDriverSave(driverKey, {
+        dirCode: getDirCode(d.drivingToFrom),
+        toSeats: getDriverLegSeats(d, 'TO'),
+        fromSeats: getDriverLegSeats(d, 'FROM'),
+        toRiders: nextTo,
+        fromRiders: nextFrom,
+        shortNote: d.cleanNote || d.shortNote || '',
+      }, `Updated ${leg} riders for ${toDisp(d.name)}`);
+    }
+
+    async function saveExpandedDriver(driverKey) {
+      const dr = getOrCreateDraft(driverKey);
+      if (!dr) return;
+      const d = findDriverByKey(driverKey);
+      const ok = await commitDriverSave(driverKey, dr, `Saved ${d ? toDisp(d.name) : 'driver'}`);
+      if (ok) {
+        expandedDriverKey = null;
+        draftDrivers.delete(driverKey);
+        pendingNewDrivers.delete(driverKey);
+        renderCarsTab();
+      }
+    }
+
+    async function putDriverPlan(driverKey, payload) {
+      const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/drivers/${encodeURIComponent(driverKey)}`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const err = new Error(data.error || data.message || `HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
+      return data;
+    }
+
+    async function commitDriverSave(driverKey, dr, successMsg) {
+      const d = findDriverByKey(driverKey);
+      if (!d) return false;
+      const isOff = dr.dirCode === 'none';
+      const wantTo = dr.dirCode === 'both' || dr.dirCode === 'to';
+      const wantFrom = dr.dirCode === 'both' || dr.dirCode === 'from';
+      const nextToNames = wantTo ? dr.toRiders.slice() : [];
+      const nextFromNames = wantFrom ? dr.fromRiders.slice() : [];
+
+      // Find any previous drivers whose scouts are being moved into this car
+      const prevUpdates = [];
+      getAllDrivers().forEach((other) => {
+        const oKey = getDriverKey(other);
+        if (oKey === driverKey || pendingNewDrivers.has(oKey)) return;
+        const oTo = getDriverRiderNames(other, 'TO');
+        const oFrom = getDriverRiderNames(other, 'FROM');
+        const filteredTo = oTo.filter((nm) => !nextToNames.some((n2) => nameMatches(n2, nm)));
+        const filteredFrom = oFrom.filter((nm) => !nextFromNames.some((n2) => nameMatches(n2, nm)));
+        if (filteredTo.length !== oTo.length || filteredFrom.length !== oFrom.length) {
+          prevUpdates.push({ driver: other, driverKey: oKey, nextTo: filteredTo, nextFrom: filteredFrom });
+        }
+      });
+
+      savingDriverIds.add(driverKey);
+      prevUpdates.forEach((p) => savingDriverIds.add(p.driverKey));
+      renderCarsTab();
+
+      try {
+        for (const p of prevUpdates) {
+          const pDir = getDirCode(p.driver.drivingToFrom);
+          await putDriverPlan(p.driverKey, {
+            driverName: p.driver.name,
+            attending: p.driver.attending || 'Y',
+            drivingToFrom: dirLabelForApi(pDir),
+            passengerSeats: Math.max(getDriverLegSeats(p.driver, 'TO'), getDriverLegSeats(p.driver, 'FROM')),
+            toSeats: getDriverLegSeats(p.driver, 'TO'),
+            fromSeats: getDriverLegSeats(p.driver, 'FROM'),
+            toRiderIds: resolveRiderIdsFromNames(p.nextTo),
+            fromRiderIds: resolveRiderIdsFromNames(p.nextFrom),
+            toRiders: p.nextTo,
+            fromRiders: p.nextFrom,
+            shortNote: p.driver.cleanNote || p.driver.shortNote || '',
+          });
+        }
+        const result = await putDriverPlan(driverKey, {
+          driverName: d.name,
+          attending: d.attending || 'Y',
+          drivingToFrom: dirLabelForApi(dr.dirCode),
+          passengerSeats: isOff ? 0 : Math.max(dr.toSeats, dr.fromSeats),
+          toSeats: wantTo ? dr.toSeats : 0,
+          fromSeats: wantFrom ? dr.fromSeats : 0,
+          toRiderIds: resolveRiderIdsFromNames(nextToNames),
+          fromRiderIds: resolveRiderIdsFromNames(nextFromNames),
+          toRiders: nextToNames,
+          fromRiders: nextFromNames,
+          shortNote: String(dr.shortNote || '').trim(),
+          confirmReassignment: prevUpdates.length > 0,
+        });
+        if (result?.twhWriteback && result.twhWriteback.ok === false && !result.twhWriteback.skipped) {
+          showToast(`Saved in app; TWH warning: ${result.twhWriteback.error || 'retry later'}`, '⚠️', false, 5000);
+        } else {
+          showToast(successMsg || 'Saved!', '✅', false, 2400);
+        }
+        pendingNewDrivers.delete(driverKey);
+        await loadCarpool(false, { silent: true });
+        loadAuditHistory(true);
+        return true;
+      } catch (err) {
+        showToast(`Save failed: ${err.message || err}`, '⚠️', false, 5000);
+        return false;
+      } finally {
+        savingDriverIds.delete(driverKey);
+        prevUpdates.forEach((p) => savingDriverIds.delete(p.driverKey));
+        renderCarsTab();
+      }
+    }
+
+    // Assign a car to a Waitlisted/Roster scout
+    function openCarPicker(scoutKey) {
+      const s = findScoutByKeyOrName(scoutKey);
+      if (!s) return;
+      const st = getScoutRideState(s);
+      const defaultLeg = st.needsTo && st.needsFrom ? 'Both' : (st.needsTo ? 'TO' : (st.needsFrom ? 'FROM' : 'Both'));
+      carPickerState = { scoutKey, leg: defaultLeg };
+      document.getElementById('cmCarPickerTitle').textContent = `Assign ${toDisp(s.name)}`;
+      document.getElementById('cmCarPickerLegSeg').innerHTML = ['Both', 'TO', 'FROM'].map((lg) => `<button type="button" class="${defaultLeg === lg ? 'active' : ''}" onclick="setCarPickerLeg('${lg}')">${lg}</button>`).join('');
+      renderCarPickerList();
+      openDialog('cmCarPickerDlg');
+    }
+    function setCarPickerLeg(lg) {
+      carPickerState.leg = lg;
+      document.querySelectorAll('#cmCarPickerLegSeg button').forEach((b) => b.classList.toggle('active', b.textContent === lg));
+      renderCarPickerList();
+    }
+    function renderCarPickerList() {
+      const wrap = document.getElementById('cmCarPickerList');
+      if (!wrap) return;
+      const leg = carPickerState.leg;
+      const drivers = getAllDrivers().filter((d) => {
+        if (pendingNewDrivers.has(getDriverKey(d))) return false;
+        const dir = getDirCode(d.drivingToFrom);
+        if (dir === 'none') return false;
+        if (leg === 'TO') return dir === 'both' || dir === 'to';
+        if (leg === 'FROM') return dir === 'both' || dir === 'from';
+        return dir === 'both';
+      });
+      const openFor = (d) => {
+        const toOpen = getDriverLegSeats(d, 'TO') - (getDriverLegRiders(d, 'TO', 'scout').length + getDriverLegRiders(d, 'TO', 'adult').length);
+        const fromOpen = getDriverLegSeats(d, 'FROM') - (getDriverLegRiders(d, 'FROM', 'scout').length + getDriverLegRiders(d, 'FROM', 'adult').length);
+        return leg === 'TO' ? toOpen : (leg === 'FROM' ? fromOpen : Math.min(toOpen, fromOpen));
+      };
+      drivers.sort((a, b) => openFor(b) - openFor(a));
+      wrap.innerHTML = drivers.length ? drivers.map((d) => {
+        const open = openFor(d);
+        const comp = isDriverCompliant(d);
+        return `<button type="button" class="cm-picker-item" onclick="pickCarForScout('${escJsAttr(getDriverKey(d))}')">
+          <div class="cm-picker-item-main">
+            <div class="cm-picker-item-name">${esc(toDisp(d.name))} ${comp ? '' : '⚠️'}</div>
+            <div class="cm-picker-item-sub">${esc(d.registeredVehicle || 'Vehicle TBA')} · ${comp ? 'Compliant' : 'Compliance issue'}</div>
+          </div>
+          <span class="cm-badge ${open > 0 ? 'cm-badge-ok' : 'cm-badge-danger'}">${open > 0 ? `${open} open` : `${open} (full)`}</span>
+        </button>`;
+      }).join('') : '<div class="cm-empty">No cars driving for this leg.</div>';
+    }
+    async function pickCarForScout(driverKey) {
+      const { scoutKey, leg } = carPickerState;
+      closeDialog('cmCarPickerDlg');
+      const s = findScoutByKeyOrName(scoutKey);
+      const d = findDriverByKey(driverKey);
+      if (!s || !d) return;
+      const nextTo = getDriverRiderNames(d, 'TO').slice();
+      const nextFrom = getDriverRiderNames(d, 'FROM').slice();
+      if ((leg === 'Both' || leg === 'TO') && !nextTo.some((nm) => nameMatches(nm, s.name))) nextTo.push(s.name);
+      if ((leg === 'Both' || leg === 'FROM') && !nextFrom.some((nm) => nameMatches(nm, s.name))) nextFrom.push(s.name);
+      await commitDriverSave(driverKey, {
+        dirCode: getDirCode(d.drivingToFrom),
+        toSeats: getDriverLegSeats(d, 'TO'),
+        fromSeats: getDriverLegSeats(d, 'FROM'),
+        toRiders: nextTo,
+        fromRiders: nextFrom,
+        shortNote: d.cleanNote || d.shortNote || '',
+      }, `Assigned ${toDisp(s.name)} → ${toDisp(d.name)} (${leg})`);
+    }
+
+    document.addEventListener('click', (e) => {
+      const trig = e.target.closest?.('.person-card-trigger');
+      if (!trig || !window.TroopAllCarsDrawer?.openPersonPop) return;
+      e.stopPropagation();
+      window.TroopAllCarsDrawer.openPersonPop(trig, trig.getAttribute('data-person-name') || '', trig.getAttribute('data-person-type') || 'scout', currentData || {});
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') window.TroopAllCarsDrawer?.closePersonPop?.();
+    });
+
+    window.TroopAuth?.registerAutoRefresh?.({
+      label: 'Checking updates…',
+      refresh: () => loadCarpool(false, { silent: false }),
+      isBusy: () => savingDriverIds.size > 0,
+    });
+
+    (window.TroopAuth ? window.TroopAuth.ready() : Promise.resolve(null)).then((user) => {
+      currentUserKey = user?.userId || user?.memberId || user?.name || '';
+      const cached = loadCachedCarpool();
+      if (cached) {
+        currentData = cached;
+        renderAll();
+        document.getElementById('cmLoading').style.display = 'none';
+        document.getElementById('cmContent').style.display = 'block';
+      }
+      loadCarpool(false);
+      loadAuditHistory(true);
+      warmupEventForm();
+    });
+  </script>
+</body>
+</html>

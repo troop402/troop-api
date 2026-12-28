@@ -71,7 +71,7 @@ describe('Uncovered Express Routes — Real Input/Output & RBAC', () => {
         headers: { Cookie: driverCookie },
       });
       assert.equal(okRes.status, 302);
-      assert.equal(okRes.headers.get('location'), '/driver.html?id=1985');
+      assert.equal(okRes.headers.get('location'), '/driver?id=1985');
 
       const badRes = await fetch(`${baseUrl}/driver/not-a-number`, {
         redirect: 'manual',

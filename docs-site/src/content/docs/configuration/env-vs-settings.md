@@ -3,7 +3,7 @@ title: Environment Variables vs. App Settings
 description: Why root secrets and owner identity live in host env vars, how to rotate keys, and what admins can edit live.
 ---
 
-In Troop Data (`troop-api`), configuration is intentionally divided between **read-only host environment variables** (managed in your host environment settings or local `.env`) and **live in-app settings** (managed inside **⚙️ Tools & Settings** at `/admin.html` by Site Admins).
+In Troop Data (`troop-api`), configuration is intentionally divided between **read-only host environment variables** (managed in your host environment settings or local `.env`) and **live in-app settings** (managed inside **⚙️ Tools & Settings** at `/admin` by Site Admins).
 
 This separation keeps your deployment secure and recoverable even if TroopWebHost or persistent storage goes down.
 
@@ -57,7 +57,7 @@ If you need to rotate your master key:
 
 ---
 
-## Live In-App Settings (`/admin.html` → ⚙️ Settings)
+## Live In-App Settings (`/admin` → ⚙️ Settings)
 
 Everything outside root bootstrap config lives in persistent storage and updates immediately per section with **zero server restart**. Each setting sits on its own row with its default shown clearly and an inline `(i)` tooltip explaining what it controls—hover over the setting name or `(i)` (or tap on mobile) to inspect details. All operational settings include sensible defaults and are optional to change:
 
@@ -69,4 +69,4 @@ Everything outside root bootstrap config lives in persistent storage and updates
 | **Outings & Carpool Rules** | `app-settings.json` | `eventHorizonDays`, `pastEventGraceDays` (default 3 days), `defaultDepartureLocation`, exclusion filters |
 | **Authentication & Cache Lifetimes** | `app-settings.json` | `sessionMaxAgeDays`, `clientAutoRefreshMinutes` (default `5` min; `0` = manual only), roster/event/form cache intervals |
 
-When **Public App URL** (`publicBaseUrl`, such as `https://app.yourtroop.org`) is configured, production deployments automatically `302` redirect traffic arriving on alternate hostnames or subdomains to that primary URL while preserving paths and query strings (without affecting local dev servers). Optional **Subdomain Redirects** (`subdomainRedirects`, e.g. `carpool.yourtroop.org=/events.html` or shorthand `carpool=/events.html`) send a matching subdomain's root `/` request to a specific page in production.
+When **Public App URL** (`publicBaseUrl`, such as `https://app.yourtroop.org`) is configured, production deployments automatically `302` redirect traffic arriving on alternate hostnames or subdomains to that primary URL while preserving paths and query strings (without affecting local dev servers). Optional **Subdomain Redirects** (`subdomainRedirects`, e.g. `carpool.yourtroop.org=/events` or shorthand `carpool=/events`) send a matching subdomain's root `/` request to a specific page in production.

@@ -1,6 +1,6 @@
 /**
  * Shared customizable tabular Excel report modal helpers (`window.TroopTabularExport`).
- * Consumed by both `/carpool.html` and `/coordinator.html`.
+ * Consumed by both `/carpool` and `/coordinator`.
  */
 (function () {
   const STORAGE_KEY = 'twh_tabular_export_settings';
