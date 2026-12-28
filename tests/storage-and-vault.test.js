@@ -926,5 +926,97 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it('does not permanently cache an empty vault on transient read failure or null and recovers without forceRefresh', async () => {
+    const {
+      generateMasterKey,
+      encryptSecret,
+      createSecretsVault,
+    } = await import('../secrets-vault.js');
+
+    const masterKey = generateMasterKey();
+    const validVaultDoc = {
+      version: 1,
+      secrets: {
+        twhPassword: encryptSecret('twh-secret-password-2026', masterKey),
+      },
+      updatedAt: '2026-12-06T07:54:33.033Z',
+    };
+
+    let callCount = 0;
+    const flakyStorage = {
+      async readJson() {
+        callCount += 1;
+        if (callCount === 1) throw new Error('Simulated transient GitHub 502');
+        if (callCount === 2) return null;
+        return validVaultDoc;
+      },
+      async writeJson() {
+        return { ok: true };
+      },
+    };
+
+    const vault = createSecretsVault(flakyStorage, { APP_SECRETS_MASTER_KEY: masterKey });
+
+    // Call 1: transient error -> returns empty without caching empty doc
+    const attempt1 = await vault.getAllDecryptedSecrets();
+    assert.deepEqual(attempt1.secrets, {});
+    assert.equal(callCount, 1);
+
+    // Call 2: null response -> returns empty without caching empty doc
+    const attempt2 = await vault.getAllDecryptedSecrets();
+    assert.deepEqual(attempt2.secrets, {});
+    assert.equal(callCount, 2);
+
+    // Call 3: vault now succeeds without forceRefresh
+    const attempt3 = await vault.getAllDecryptedSecrets();
+    assert.equal(attempt3.secrets.twhPassword, 'twh-secret-password-2026');
+    assert.deepEqual(attempt3.decryptErrors, []);
+    assert.equal(callCount, 3);
+
+    // Call 4: valid vault IS cached
+    const attempt4 = await vault.getAllDecryptedSecrets();
+    assert.equal(attempt4.secrets.twhPassword, 'twh-secret-password-2026');
+    assert.equal(callCount, 3);
+  });
+
+  it('retries transient GitHub 502/503 GET errors before succeeding', async () => {
+    const { createStorage } = await import('../storage.js');
+
+    let attempts = 0;
+    const payload = JSON.stringify({ hello: 'world' });
+    const fakeFetch = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return { ok: false, status: 502, async text() { return 'Bad Gateway'; } };
+      }
+      if (attempts === 2) {
+        return { ok: false, status: 503, async text() { return 'Service Unavailable'; } };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => '"etag-1"' },
+        async json() {
+          return {
+            sha: 'abc123',
+            content: Buffer.from(payload, 'utf8').toString('base64'),
+          };
+        },
+      };
+    };
+
+    const ghStore = createStorage({
+      dataDir: '',
+      githubRepo: 'org/repo',
+      githubToken: 'fake-token',
+      githubRetryDelayMs: 0,
+      fetchImpl: fakeFetch,
+    });
+
+    const data = await ghStore.readJson('config/secrets.enc.json');
+    assert.deepEqual(data, { hello: 'world' });
+    assert.equal(attempts, 3);
+  });
 });
 

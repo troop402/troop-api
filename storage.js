@@ -70,6 +70,7 @@ export function createStorage(options = {}) {
   // mtime+size keyed cache for local disk reads in 'fs'/'hybrid' mode (avoids re-reading large JSON files like roster-bundle.json)
   const fsReadCache = new Map();
   const githubCacheTtlMs = options.githubCacheTtlMs !== undefined ? Math.max(0, Number(options.githubCacheTtlMs) || 0) : 60 * 1000;
+  const githubRetryDelayMs = options.githubRetryDelayMs !== undefined ? Math.max(0, Number(options.githubRetryDelayMs) || 0) : 150;
   const githubShaCache = new Map();
   const githubEtagCache = new Map();
   const githubMissingCache = new Map();
@@ -201,18 +202,53 @@ export function createStorage(options = {}) {
     if (ifNoneMatch) {
       headers['If-None-Match'] = ifNoneMatch;
     }
-    const res = await fetchImpl(url, { method: 'GET', headers });
 
-    if (res.status === 304) {
-      return { notModified: true, sha: githubShaCache.get(clean) || null, etag: ifNoneMatch };
+    let res = null;
+    let lastErr = null;
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const fetchOpts = { method: 'GET', headers };
+        if (typeof AbortSignal?.timeout === 'function') {
+          fetchOpts.signal = AbortSignal.timeout(15000);
+        }
+        res = await fetchImpl(url, fetchOpts);
+        if (res.status === 304) {
+          return { notModified: true, sha: githubShaCache.get(clean) || null, etag: ifNoneMatch };
+        }
+        if (res.status === 404) {
+          githubEtagCache.delete(clean);
+          return null;
+        }
+        if (res.ok) {
+          lastErr = null;
+          break;
+        }
+        const errText = await res.text().catch(() => '');
+        const httpErr = new Error(`GitHub GET ${clean} failed (${res.status}): ${errText.slice(0, 200)}`);
+        if ((res.status === 429 || res.status >= 500) && attempt < maxAttempts) {
+          lastErr = httpErr;
+          if (githubRetryDelayMs > 0) {
+            await new Promise((r) => setTimeout(r, githubRetryDelayMs * attempt));
+          }
+          continue;
+        }
+        throw httpErr;
+      } catch (err) {
+        const isHttpFailure = err && /^GitHub GET /.test(String(err.message || ''));
+        if (isHttpFailure) throw err;
+        lastErr = err;
+        if (attempt < maxAttempts) {
+          if (githubRetryDelayMs > 0) {
+            await new Promise((r) => setTimeout(r, githubRetryDelayMs * attempt));
+          }
+          continue;
+        }
+        throw err;
+      }
     }
-    if (res.status === 404) {
-      githubEtagCache.delete(clean);
-      return null;
-    }
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`GitHub GET ${clean} failed (${res.status}): ${errText.slice(0, 200)}`);
+    if (!res || !res.ok) {
+      throw lastErr || new Error(`GitHub GET ${clean} failed.`);
     }
 
     const json = await res.json();

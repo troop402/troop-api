@@ -2505,6 +2505,8 @@
 
       // 1. Instant Render from LocalStorage if available (even on F5 reload — Contract §10.1 + §10.15.2)
       if (!(localDraft && (localDraft.toDrivers || localDraft.fromDrivers))) {
+        const prevBaseline = carpoolBaseline;
+        const prevDraft = localDraft;
         try {
           const cachedCarpool = localStorage.getItem(carpoolStorageKey);
           if (cachedCarpool) {
@@ -2529,6 +2531,8 @@
             }
           }
         } catch (e) {
+          carpoolBaseline = prevBaseline;
+          localDraft = prevDraft;
           console.warn('LocalStorage init error:', e);
         }
       }

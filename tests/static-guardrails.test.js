@@ -529,4 +529,16 @@ describe('Design, Contract & Security Guardrails', () => {
     }
     assert.deepEqual(violations, [], `Retired *.html URL references found:\n${violations.join('\n')}`);
   });
+
+  it('initializes renderCombinedAdultsDriversTable before calling loadCarpool() in public/carpool.html', () => {
+    const html = fs.readFileSync(path.join(publicDir, 'carpool.html'), 'utf8');
+    const fnIdx = html.indexOf('function renderCombinedAdultsDriversTable');
+    const bootIdx = html.indexOf('loadCarpool();');
+    assert.ok(fnIdx !== -1, 'renderCombinedAdultsDriversTable must exist in public/carpool.html');
+    assert.ok(bootIdx !== -1, 'top-level loadCarpool(); boot call must exist in public/carpool.html');
+    assert.ok(
+      fnIdx < bootIdx,
+      `renderCombinedAdultsDriversTable (index ${fnIdx}) must be defined before loadCarpool(); (index ${bootIdx})`,
+    );
+  });
 });
