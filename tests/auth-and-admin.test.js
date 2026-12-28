@@ -569,6 +569,32 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     assert.match(coordQueryMobile.headers.get('set-cookie') || '', /troop_view_mode=mobile/i);
     assert.match(await coordQueryMobile.text(), /<title>Mobile Coordinator/);
 
+    // Server-side smart UA + cookie mode stamp on /carpool
+    const ipadUa = 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+    const carpoolPhoneRes = await fetch(`${baseUrl}/carpool?id=1985`, { headers: { Cookie: coordCookie, 'User-Agent': iphoneUa }, redirect: 'manual' });
+    assert.equal(carpoolPhoneRes.status, 200);
+    assert.match(await carpoolPhoneRes.text(), /data-server-view-mode="mobile" data-view-mode="mobile"/);
+
+    const carpoolChMobileRes = await fetch(`${baseUrl}/carpool?id=1985`, { headers: { Cookie: coordCookie, 'Sec-CH-UA-Mobile': '?1', 'User-Agent': desktopUa }, redirect: 'manual' });
+    assert.equal(carpoolChMobileRes.status, 200);
+    assert.match(await carpoolChMobileRes.text(), /data-server-view-mode="mobile" data-view-mode="mobile"/);
+
+    const carpoolDesktopRes = await fetch(`${baseUrl}/carpool?id=1985`, { headers: { Cookie: coordCookie, 'User-Agent': desktopUa }, redirect: 'manual' });
+    assert.equal(carpoolDesktopRes.status, 200);
+    assert.match(await carpoolDesktopRes.text(), /data-server-view-mode="desktop" data-view-mode="desktop"/);
+
+    const carpoolIpadRes = await fetch(`${baseUrl}/carpool?id=1985`, { headers: { Cookie: coordCookie, 'User-Agent': ipadUa }, redirect: 'manual' });
+    assert.equal(carpoolIpadRes.status, 200);
+    assert.match(await carpoolIpadRes.text(), /data-server-view-mode="desktop" data-view-mode="desktop"/);
+
+    const carpoolPhoneCookieDesktop = await fetch(`${baseUrl}/carpool?id=1985`, { headers: { Cookie: `${coordCookie}; troop_view_mode=desktop`, 'User-Agent': iphoneUa }, redirect: 'manual' });
+    assert.equal(carpoolPhoneCookieDesktop.status, 200);
+    assert.match(await carpoolPhoneCookieDesktop.text(), /data-server-view-mode="desktop" data-view-mode="desktop"/);
+
+    const carpoolDesktopCookieMobile = await fetch(`${baseUrl}/carpool?id=1985`, { headers: { Cookie: `${coordCookie}; troop_view_mode=mobile`, 'User-Agent': desktopUa }, redirect: 'manual' });
+    assert.equal(carpoolDesktopCookieMobile.status, 200);
+    assert.match(await carpoolDesktopCookieMobile.text(), /data-server-view-mode="mobile" data-view-mode="mobile"/);
+
     // Extensionless routes serve 200 directly for authorized users
     for (const cleanPath of ['/events', '/carpool?id=1985', '/roster', '/faq', '/notifications', '/seatbelt-law']) {
       const r = await fetch(`${baseUrl}${cleanPath}`, { headers: { Cookie: coordCookie }, redirect: 'manual' });

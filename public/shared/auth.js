@@ -1010,13 +1010,40 @@
     } catch {}
   }
 
+  function detectDefaultViewMode() {
+    try {
+      const uad = navigator && navigator.userAgentData;
+      if (uad && typeof uad.mobile === 'boolean') {
+        if (uad.mobile) return 'mobile';
+        return (typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768) ? 'mobile' : 'desktop';
+      }
+    } catch {}
+    try {
+      const ua = String(navigator?.userAgent || '');
+      if (ua && !/iPad|Tablet|PlayBook|Silk/i.test(ua) && !/Macintosh/i.test(ua)) {
+        if (/iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry|BB10|CriOS|FxiOS|EdgiOS|SamsungBrowser.*Mobile|\bMobile\b/i.test(ua)) {
+          return 'mobile';
+        }
+      }
+    } catch {}
+    if (typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768) {
+      return 'mobile';
+    }
+    try {
+      if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse) and (max-width: 900px)').matches) {
+        return 'mobile';
+      }
+    } catch {}
+    return 'desktop';
+  }
+
   function setViewModePreference(mode) {
     const next = mode === 'mobile' ? 'mobile' : 'desktop';
     try {
       document.cookie = `troop_view_mode=${next}; Path=/; Max-Age=31536000; SameSite=Lax`;
     } catch {}
     try {
-      localStorage.setItem('troop_carpool_view_mode', next);
+      localStorage.removeItem('troop_carpool_view_mode');
     } catch {}
     return next;
   }
@@ -1034,13 +1061,7 @@
         return m[1].toLowerCase();
       }
     } catch {}
-    try {
-      const stored = localStorage.getItem('troop_carpool_view_mode');
-      if (stored === 'mobile' || stored === 'desktop') {
-        return setViewModePreference(stored);
-      }
-    } catch {}
-    return (typeof window.innerWidth === 'number' && window.innerWidth < 768) ? 'mobile' : 'desktop';
+    return detectDefaultViewMode();
   }
 
   global.TroopAuth = {
