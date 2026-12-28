@@ -2147,14 +2147,36 @@
     });
 
     function getInitialCarpoolViewMode() {
+      try {
+        const qView = new URLSearchParams(window.location.search || '').get('view');
+        if (qView === 'mobile' || qView === 'desktop') {
+          if (window.TroopAuth && typeof window.TroopAuth.setViewModePreference === 'function') {
+            return window.TroopAuth.setViewModePreference(qView);
+          }
+          document.cookie = `troop_view_mode=${qView}; Path=/; Max-Age=31536000; SameSite=Lax`;
+          return qView;
+        }
+      } catch (e) {}
+      try {
+        const m = String(document.cookie || '').match(/(?:^|;\s*)troop_view_mode=(mobile|desktop)(?:\s*;|$)/i);
+        if (m && m[1]) return m[1].toLowerCase();
+      } catch (e) {}
+      const serverMode = document.getElementById('carpoolContent')?.dataset?.serverViewMode;
+      if (serverMode === 'mobile' || serverMode === 'desktop') {
+        return serverMode;
+      }
       if (window.TroopAuth && typeof window.TroopAuth.getViewModePreference === 'function') {
         return window.TroopAuth.getViewModePreference();
       }
       try {
-        const saved = localStorage.getItem('troop_carpool_view_mode');
-        if (saved === 'mobile' || saved === 'desktop') return saved;
+        const ua = String(navigator?.userAgent || '');
+        if (ua && !/iPad|Tablet|PlayBook|Silk/i.test(ua) && !/Macintosh/i.test(ua)) {
+          if (/iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry|BB10|CriOS|FxiOS|EdgiOS|SamsungBrowser.*Mobile|\bMobile\b/i.test(ua)) {
+            return 'mobile';
+          }
+        }
       } catch (e) {}
-      return window.innerWidth < 768 ? 'mobile' : 'desktop';
+      return (typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768) ? 'mobile' : 'desktop';
     }
 
     function applyCarpoolViewMode(mode) {
@@ -2176,7 +2198,8 @@
       if (window.TroopAuth && typeof window.TroopAuth.setViewModePreference === 'function') {
         window.TroopAuth.setViewModePreference(next);
       } else {
-        try { localStorage.setItem('troop_carpool_view_mode', next); } catch (e) {}
+        try { document.cookie = `troop_view_mode=${next}; Path=/; Max-Age=31536000; SameSite=Lax`; } catch (e) {}
+        try { localStorage.removeItem('troop_carpool_view_mode'); } catch (e) {}
       }
       applyCarpoolViewMode(next);
       closeMoreDropdown();

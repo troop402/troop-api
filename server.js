@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import zlib from 'node:zlib';
 import * as webpush from 'web-push';
 import * as cheerio from 'cheerio';
@@ -1025,10 +1026,12 @@ function parseViewModeCookie(req) {
 function isMobilePhoneUserAgent(req) {
   const chMobile = String(req?.headers?.['sec-ch-ua-mobile'] || '').trim();
   if (chMobile === '?1') return true;
+  if (chMobile === '?0') return false;
   const ua = String(req?.headers?.['user-agent'] || '');
   if (!ua) return false;
-  if (/iPad|Tablet/i.test(ua)) return false;
-  return /Android.*Mobile|iPhone|iPod|BlackBerry|IEMobile|Opera Mini|Windows Phone/i.test(ua);
+  if (/iPad|Tablet|PlayBook|Silk/i.test(ua)) return false;
+  if (/Macintosh/i.test(ua)) return false;
+  return /iPhone|iPod|Android.*Mobile|Windows Phone|IEMobile|Opera Mini|BlackBerry|BB10|CriOS|FxiOS|EdgiOS|SamsungBrowser.*Mobile|\bMobile\b/i.test(ua);
 }
 
 function setViewModeCookie(res, mode) {
@@ -1070,13 +1073,28 @@ app.get('/coordinator-mobile', (_req, res) => {
   res.setHeader('Cache-Control', 'private, no-cache');
   return res.sendFile(path.join(__dirname, 'public', 'coordinator-mobile.html'));
 });
-app.get('/carpool', (req, res) => {
-  const qView = String(req?.query?.view || '').trim().toLowerCase();
-  if (qView === 'mobile' || qView === 'desktop') {
-    setViewModeCookie(res, qView);
+let cachedCarpoolHtmlTemplate = null;
+
+app.get('/carpool', async (req, res, next) => {
+  try {
+    const mode = resolvePreferredViewMode(req, res);
+    res.setHeader('Vary', 'User-Agent, Sec-CH-UA-Mobile, Cookie');
+    res.setHeader('Cache-Control', 'private, no-cache');
+    const filePath = path.join(__dirname, 'public', 'carpool.html');
+    const template = (isProductionRuntime() && cachedCarpoolHtmlTemplate)
+      ? cachedCarpoolHtmlTemplate
+      : await fs.promises.readFile(filePath, 'utf8');
+    if (isProductionRuntime() && !cachedCarpoolHtmlTemplate) {
+      cachedCarpoolHtmlTemplate = template;
+    }
+    const html = template.replace(
+      '<div id="carpoolContent"',
+      `<div id="carpoolContent" data-server-view-mode="${mode}" data-view-mode="${mode}"`,
+    );
+    return res.type('html').send(html);
+  } catch (err) {
+    return next(err);
   }
-  res.setHeader('Cache-Control', 'private, no-cache');
-  return res.sendFile(path.join(__dirname, 'public', 'carpool.html'));
 });
 app.get('/events', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'events.html')));
 app.get('/driver', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'driver.html')));
