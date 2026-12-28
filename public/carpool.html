@@ -706,6 +706,7 @@
       <h3 style="margin-bottom: 0.5rem;">Unable to Load Event</h3>
       <p id="errorMsg">Please ensure a valid event ID is provided.</p>
       <div style="margin-top: 1rem;">
+        <button type="button" class="btn btn-primary" onclick="loadCarpool(true)" style="margin-right:0.5rem;">🔄 Retry</button>
         <a href="/events" class="btn">All Events</a>
       </div>
     </div>
@@ -1197,6 +1198,7 @@
 
       // 1. Instant Render from LocalStorage if available (even on F5 reload — Contract §10.1 + §10.15.2)
       if (!isSilent && !(currentData && currentData.drivers)) {
+        const prevData = currentData;
         try {
           const cachedJson = localStorage.getItem(storageKey);
           if (cachedJson) {
@@ -1212,6 +1214,8 @@
             }
           }
         } catch (e) {
+          currentData = prevData;
+          window.currentData = prevData;
           console.warn('LocalStorage carpool cache read error:', e);
         }
       }
@@ -1241,7 +1245,8 @@
       try {
         const res = await fetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
         if (!res.ok) {
-          throw new Error(`Server returned HTTP ${res.status}`);
+          const errBody = await res.json().catch(() => ({}));
+          throw new Error(errBody?.error ? `${errBody.error} (HTTP ${res.status})` : `Server returned HTTP ${res.status}`);
         }
         const nextData = await res.json();
         const eventMeta = nextData.meta || null;
@@ -2952,20 +2957,6 @@
       window.addEventListener('resize', () => wireResourceStrips(document));
     }
 
-    // Auto-load on page ready
-    initCarpoolViewMode();
-    if (typeof window.TroopAuth?.ready === 'function') {
-      window.TroopAuth.ready().then(() => {
-        const footerBrand = document.getElementById('carpoolBrandFooter');
-        const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
-        if (footerBrand) footerBrand.textContent = bName;
-        syncCarpoolLinksToMobileMenu();
-        if (currentData) {
-          renderLogisticsAndMobileViews(currentData, currentData.meta || {});
-        }
-      });
-    }
-    loadCarpool();
   </script>
 
   <!-- Scout Travel Plan 2-Step Wizard Modal (Non-Driving Parents & Open-Seat Requests) -->
@@ -3661,6 +3652,21 @@
         </tr>`;
       }).join('');
     }
+
+    // Auto-load on page ready (after all inline scripts & renderCombinedAdultsDriversTable are initialized)
+    initCarpoolViewMode();
+    if (typeof window.TroopAuth?.ready === 'function') {
+      window.TroopAuth.ready().then(() => {
+        const footerBrand = document.getElementById('carpoolBrandFooter');
+        const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
+        if (footerBrand) footerBrand.textContent = bName;
+        syncCarpoolLinksToMobileMenu();
+        if (currentData) {
+          renderLogisticsAndMobileViews(currentData, currentData.meta || {});
+        }
+      });
+    }
+    loadCarpool();
   </script>
 </body>
 </html>

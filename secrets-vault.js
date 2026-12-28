@@ -193,9 +193,11 @@ function getEnvFallbackFlags(env) {
 
 export function createSecretsVault(storage, env = process.env) {
   let cachedVault = null;
+  let activeReadPromise = null;
 
   function resetCache() {
     cachedVault = null;
+    activeReadPromise = null;
   }
 
   function hasMasterKey() {
@@ -206,14 +208,31 @@ export function createSecretsVault(storage, env = process.env) {
     if (!forceRefresh && cachedVault) {
       return cachedVault;
     }
-    try {
-      const raw = await storage.readJson(SECRETS_VAULT_PATH);
-      cachedVault = normalizeVaultDoc(raw);
-      return cachedVault;
-    } catch {
-      cachedVault = normalizeVaultDoc(null);
-      return cachedVault;
+    if (!forceRefresh && activeReadPromise) {
+      return activeReadPromise;
     }
+    const readOp = (async () => {
+      try {
+        const raw = await storage.readJson(SECRETS_VAULT_PATH);
+        if (raw && typeof raw === 'object') {
+          cachedVault = normalizeVaultDoc(raw);
+          return cachedVault;
+        }
+        return normalizeVaultDoc(null);
+      } catch (err) {
+        console.warn('[SecretsVault] Failed to read vault:', err?.message || err);
+        return cachedVault || normalizeVaultDoc(null);
+      }
+    })();
+    if (!forceRefresh) {
+      activeReadPromise = readOp;
+      readOp.finally(() => {
+        if (activeReadPromise === readOp) {
+          activeReadPromise = null;
+        }
+      });
+    }
+    return readOp;
   }
 
   async function getAllDecryptedSecrets({ forceRefresh = false } = {}) {

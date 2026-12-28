@@ -653,6 +653,9 @@ let TWH_SESSION_TTL_MS = DEFAULT_APP_SETTINGS.twhSessionTtlMinutes * 60 * 1000; 
 let EVENT_FORM_TTL_MS = DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes * 60 * 1000; // configurable via app-settings
 let cachedAppSettings = null;
 let activeAppSettingsPromise = null;
+let hasAttemptedRuntimeInit = false;
+let lastRuntimeVaultRetryAt = 0;
+let activeRuntimeConfigPromise = null;
 
 const cache = {
   rosterBuffer: null,
@@ -728,6 +731,9 @@ function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {})
 function resetAppSettingsCache() {
   cachedAppSettings = null;
   activeAppSettingsPromise = null;
+  hasAttemptedRuntimeInit = false;
+  lastRuntimeVaultRetryAt = 0;
+  activeRuntimeConfigPromise = null;
   runtimeSecrets = {};
   secretsVault.resetCache();
   notifier.setOverrides({});
@@ -747,9 +753,9 @@ async function getAppSettings({ forceRefresh = false } = {}) {
       cachedAppSettings = norm;
       applyAppSettingsToRuntime(norm);
       return norm;
-    } catch {
-      const fallback = normalizeAppSettings(DEFAULT_APP_SETTINGS);
-      cachedAppSettings = fallback;
+    } catch (err) {
+      console.warn('[Config] Failed to load app settings:', err?.message || err);
+      const fallback = cachedAppSettings || normalizeAppSettings(DEFAULT_APP_SETTINGS);
       applyAppSettingsToRuntime(fallback);
       return fallback;
     } finally {
@@ -760,19 +766,54 @@ async function getAppSettings({ forceRefresh = false } = {}) {
 }
 
 async function refreshRuntimeConfig({ forceRefresh = false } = {}) {
-  const settings = await getAppSettings({ forceRefresh });
-  let secrets = {};
+  const [settings, vaultResult] = await Promise.all([
+    getAppSettings({ forceRefresh }),
+    secretsVault.getAllDecryptedSecrets({ forceRefresh }).catch((err) => {
+      console.warn('[Config] Failed to load encrypted secrets:', err?.message || err);
+      return null;
+    }),
+  ]);
+  let secrets = runtimeSecrets || {};
   let decryptErrors = [];
-  try {
-    const res = await secretsVault.getAllDecryptedSecrets({ forceRefresh });
-    secrets = res.secrets || {};
-    decryptErrors = res.decryptErrors || [];
-  } catch {
-    secrets = {};
+  if (vaultResult && typeof vaultResult === 'object') {
+    const nextSecrets = vaultResult.secrets || {};
+    decryptErrors = vaultResult.decryptErrors || [];
+    if (Object.keys(nextSecrets).length > 0 || Object.keys(secrets).length === 0 || forceRefresh) {
+      secrets = nextSecrets;
+    }
   }
   runtimeSecrets = secrets;
+  hasAttemptedRuntimeInit = true;
+  if (!secrets?.twhPassword) {
+    lastRuntimeVaultRetryAt = Date.now();
+  }
   applyAppSettingsToRuntime(settings);
   return { settings, secrets, decryptErrors };
+}
+
+async function ensureRuntimeConfigReady() {
+  if (cachedAppSettings && (isTestEnvironment || runtimeSecrets?.twhPassword)) {
+    return;
+  }
+  if (cachedAppSettings && !cachedAppSettings.setupCompletedAt && hasAttemptedRuntimeInit) {
+    return;
+  }
+  if (
+    hasAttemptedRuntimeInit
+    && cachedAppSettings?.setupCompletedAt
+    && !runtimeSecrets?.twhPassword
+    && (Date.now() - lastRuntimeVaultRetryAt < 15000)
+  ) {
+    return;
+  }
+  if (activeRuntimeConfigPromise) {
+    return activeRuntimeConfigPromise;
+  }
+  const forceRetry = Boolean(cachedAppSettings?.setupCompletedAt && !runtimeSecrets?.twhPassword);
+  activeRuntimeConfigPromise = refreshRuntimeConfig({ forceRefresh: forceRetry }).finally(() => {
+    activeRuntimeConfigPromise = null;
+  });
+  return activeRuntimeConfigPromise;
 }
 
 function buildHostEnvSummary() {
@@ -1059,6 +1100,13 @@ app.use((req, res, next) => {
   return next();
 });
 app.use(globalPageAuthMiddleware);
+app.use('/api', async (req, _res, next) => {
+  if (req.path === '/health') return next();
+  if (!cachedAppSettings || (!isTestEnvironment && !runtimeSecrets?.twhPassword)) {
+    await ensureRuntimeConfigReady().catch(() => {});
+  }
+  return next();
+});
 app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 app.get('/setup', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'setup.html')));
 app.get('/login', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'login.html')));
@@ -14586,7 +14634,7 @@ export {
 const isMainModule = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
 
 if (isMainModule) {
-  refreshRuntimeConfig().catch((err) => {
+  ensureRuntimeConfigReady().catch((err) => {
     console.warn('[Config] Initial runtime config load warning:', err?.message || err);
   });
   const HOST = process.env.HOST || '0.0.0.0';
