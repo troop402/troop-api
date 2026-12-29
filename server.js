@@ -1275,12 +1275,7 @@ app.use(express.static(path.join(__dirname, 'public'), {
       return;
     }
     if (norm.includes('/public/shared/')) {
-      res.setHeader(
-        'Cache-Control',
-        isProductionRuntime()
-          ? 'public, max-age=3600, stale-while-revalidate=86400'
-          : 'no-cache',
-      );
+      res.setHeader('Cache-Control', 'no-cache');
     }
   },
 }));

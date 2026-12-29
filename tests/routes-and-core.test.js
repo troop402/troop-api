@@ -1395,10 +1395,14 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('navigator.connection'));
     assert.ok(authJs.includes('manualCheck'));
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v5'"));
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v6'"));
+    assert.ok(swJs.includes("cache: 'no-cache'"));
     assert.ok(swJs.includes("url.pathname === '/coordinator'"));
     assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
     assert.ok(cmHtml.includes('ev?.detail?.manualCheck'));
     assert.ok(cmHtml.includes('coordinator(?:-mobile)?'));
+
+    const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    assert.ok(!serverJs.includes("max-age=3600, stale-while-revalidate=86400"), 'unversioned /public/shared/* must not use 1h+24h SWR cache');
   });
 });
