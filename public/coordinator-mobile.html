@@ -2746,35 +2746,75 @@
     }
 
     function getAdultDirectoryPool() {
-      const pool = [];
-      const seen = new Set();
+      const byKey = new Map();
       const attendingNames = new Set((currentData?.adults || []).map((a) => normName(toDisp(a.name))));
+      const normStatus = (raw, fallback) => {
+        const s = String(raw || '').trim().replace(/_/g, ' ');
+        if (!s) return fallback;
+        if (s.toLowerCase() === 'current') return 'Current';
+        if (s.toLowerCase() === 'expired') return 'Expired';
+        if (s.toLowerCase() === 'missing') return 'Missing';
+        if (s.toLowerCase() === 'unknown') return 'Unknown';
+        return s;
+      };
+      const isStrongStatus = (val) => Boolean(val && !/^(unknown|missing)$/i.test(String(val).trim()));
       const add = (a, source) => {
         if (!a || !a.name) return;
         const k = normName(toDisp(a.name));
-        if (!k || seen.has(k)) return;
-        seen.add(k);
-        const syt = a.sytStatus || a.compliance?.training?.syt?.status || 'Unknown';
-        const st = a.stateTraining || a.compliance?.training?.ab506?.status || 'Missing';
-        pool.push({
-          ...a,
-          _attendingEvent: source === 'event' || attendingNames.has(k),
-          sytStatus: String(syt).replace(/_/g, ' '),
-          stateTraining: String(st).replace(/_/g, ' '),
-          seatBelts: Number(a.seatBelts) || 0,
-          vehicle: a.vehicle || a.registeredVehicle || '',
-        });
+        if (!k) return;
+        const compTrain = a.compliance?.training;
+        const rawSyt = a.sytStatus || compTrain?.syt?.status || '';
+        const rawAb = a.stateTraining
+          || ((compTrain?.ab506?.status === 'current' && compTrain?.liveScan?.status !== 'missing')
+            ? 'Current'
+            : (compTrain?.ab506?.status || ''));
+        const sytStatus = normStatus(rawSyt, 'Unknown');
+        const stateTraining = normStatus(rawAb, 'Missing');
+        const existing = byKey.get(k);
+        if (!existing) {
+          byKey.set(k, {
+            ...a,
+            _attendingEvent: source === 'event' || attendingNames.has(k),
+            sytStatus,
+            stateTraining,
+            seatBelts: Number(a.seatBelts) || 0,
+            vehicle: a.vehicle || a.registeredVehicle || '',
+            photoThumbUrl: a.photoThumbUrl || '',
+            photoUrl: a.photoUrl || '',
+          });
+          return;
+        }
+        if (source === 'event' || attendingNames.has(k)) existing._attendingEvent = true;
+        if (!existing.twhMemberId && a.twhMemberId) existing.twhMemberId = a.twhMemberId;
+        if (!existing.memberId && a.memberId) existing.memberId = a.memberId;
+        if (!existing.vehicle && (a.vehicle || a.registeredVehicle)) existing.vehicle = a.vehicle || a.registeredVehicle;
+        if (!(Number(existing.seatBelts) > 0) && Number(a.seatBelts) > 0) existing.seatBelts = Number(a.seatBelts);
+        if (!existing.photoThumbUrl && a.photoThumbUrl) existing.photoThumbUrl = a.photoThumbUrl;
+        if (!existing.photoUrl && a.photoUrl) existing.photoUrl = a.photoUrl;
+        if (!existing.leadership && a.leadership) existing.leadership = a.leadership;
+        if ((!Array.isArray(existing.relatedScouts) || !existing.relatedScouts.length) && Array.isArray(a.relatedScouts) && a.relatedScouts.length) {
+          existing.relatedScouts = a.relatedScouts;
+        }
+        if (!isStrongStatus(existing.sytStatus) && isStrongStatus(sytStatus)) existing.sytStatus = sytStatus;
+        if (!isStrongStatus(existing.stateTraining) && isStrongStatus(stateTraining)) existing.stateTraining = stateTraining;
       };
       (currentData?.adults || []).forEach((a) => add(a, 'event'));
       (currentData?.roster || []).filter((m) => m.isAdult).forEach((a) => add(a, 'roster'));
       readCachedRosterMembers().filter((m) => m.isAdult).forEach((a) => add(a, 'cache'));
-      return pool;
+      return Array.from(byKey.values());
     }
 
-    function stageNewDriverFromAdult(adultName) {
-      const existing = getAllDrivers().find((d) => nameMatches(d.name, adultName));
+    function stageNewDriverFromAdult(adultRef) {
+      const refStr = String(adultRef || '').trim();
+      const matchRef = (m) => Boolean(m && (
+        (m.twhMemberId && m.twhMemberId === refStr)
+        || (m.memberId && m.memberId === refStr)
+        || getDriverKey(m) === refStr
+        || nameMatches(m.name, refStr)
+      ));
+      const existing = getAllDrivers().find(matchRef);
       if (existing) { jumpToDriverCard(getDriverKey(existing)); return; }
-      const adult = getAdultDirectoryPool().find((a) => nameMatches(a.name, adultName)) || { name: adultName, _attendingEvent: false };
+      const adult = getAdultDirectoryPool().find(matchRef) || { name: refStr, _attendingEvent: false };
       const dKey = getDriverKey(adult);
       const rawBelts = Number(adult.seatBelts) || 0;
       const defaultPassSeats = rawBelts > 1 ? Math.min(15, rawBelts - 1) : 4;
@@ -2782,7 +2822,8 @@
         memberId: adult.memberId || dKey,
         twhMemberId: adult.twhMemberId || null,
         name: adult.name,
-        attending: adult._attendingEvent ? 'Y' : 'N',
+        attending: 'Y',
+        _wasNonAttending: !adult._attendingEvent,
         drivingToFrom: 'To and From',
         seats: defaultPassSeats + 1,
         toSeats: defaultPassSeats,
@@ -2849,19 +2890,33 @@
       }).join('') : '<div class="cm-empty">All matching adults are already on the driver list.</div>';
     }
 
+    function getPickerInitialNames(d, dr, lg) {
+      if (!d) return [];
+      const toList = dr ? dr.toRiders : getDriverRiderNames(d, 'TO');
+      const fromList = dr ? dr.fromRiders : getDriverRiderNames(d, 'FROM');
+      if (lg === 'TO') return toList.slice();
+      if (lg === 'FROM') return fromList.slice();
+      const out = [];
+      const seen = new Set();
+      [...toList, ...fromList].forEach((nm) => {
+        const k = normName(toDisp(nm));
+        if (!nm || !k || seen.has(k)) return;
+        seen.add(k);
+        out.push(nm);
+      });
+      return out;
+    }
+
     // Driver-Wizard-Style Rider Selection Bottom Sheet
     function openRiderPicker(driverKey, leg, directSave = true) {
       const d = findDriverByKey(driverKey);
       if (!d) return;
       const dr = draftDrivers.get(driverKey);
       const dir = dr ? dr.dirCode : getDirCode(d.drivingToFrom);
-      const activeNames = leg === 'TO'
-        ? (dr ? dr.toRiders : getDriverRiderNames(d, 'TO'))
-        : (dr ? dr.fromRiders : getDriverRiderNames(d, 'FROM'));
       riderPickerState = {
         driverKey,
         leg,
-        selectedNames: new Set(activeNames),
+        selectedNames: new Set(getPickerInitialNames(d, dr, leg)),
         directSave: Boolean(directSave && !pendingNewDrivers.has(driverKey)),
       };
       document.getElementById('cmRiderPickerTitle').textContent = `${leg} Riders · ${toDisp(d.name)}`;
@@ -2882,8 +2937,11 @@
     function setRiderPickerLeg(lg) {
       riderPickerState.leg = lg;
       const d = findDriverByKey(riderPickerState.driverKey);
+      if (d) {
+        riderPickerState.selectedNames = new Set(getPickerInitialNames(d, draftDrivers.get(riderPickerState.driverKey), lg));
+        document.getElementById('cmRiderPickerTitle').textContent = `${lg} Riders · ${toDisp(d.name)}`;
+      }
       document.querySelectorAll('#cmRiderPickerLegSeg button').forEach((b) => b.classList.toggle('active', b.textContent === lg));
-      if (d) document.getElementById('cmRiderPickerTitle').textContent = `${lg} Riders · ${toDisp(d.name)}`;
       renderRiderPickerContent();
     }
 

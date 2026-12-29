@@ -5653,18 +5653,46 @@ async function fetchEventCarpoolDetails({
       scouts,
       scoutTravel: eventState?.scoutTravel || {},
       seatRequests: normalizeSeatRequestsList(eventState?.seatRequests),
-      roster: (rosterMembers || []).map((m) => ({
-        memberId: m.memberId || null,
-        twhMemberId: m.twhMemberId || null,
-        name: m.name,
-        isAdult: Boolean(m.isAdult),
-        patrol: m.patrol || '',
-        ...(m.isAdult ? {
-          vehicle: m.vehicle || '',
-          seatBelts: Number(m.seatBelts) || 0,
-          leadership: m.leadership || '',
-        } : {}),
-      })),
+      roster: (rosterMembers || []).map((m) => {
+        const trainingInfo = m.isAdult ? resolveAdultTrainingInfo(adultTrainingMap, m.name) : null;
+        const adultComp = m.isAdult
+          ? evaluateMemberCompliance(
+            { ...m, isAdult: true },
+            {
+              adultTrainingInfo: trainingInfo,
+              targetDate: eventEndDate,
+              eventDurationHours,
+              annualMedFormDeadline: appSettings.annualMedFormDeadline,
+            },
+          )
+          : null;
+        const sytStatus = m.isAdult
+          ? (adultComp?.training?.syt?.status === 'current'
+            ? 'Current'
+            : (m.sytStatus || 'Missing'))
+          : undefined;
+        const stateTraining = m.isAdult
+          ? ((adultComp?.training?.ab506?.status === 'current' && adultComp?.training?.liveScan?.status === 'current')
+            ? 'Current'
+            : 'Missing')
+          : undefined;
+        return {
+          memberId: m.memberId || null,
+          twhMemberId: m.twhMemberId || null,
+          name: m.name,
+          isAdult: Boolean(m.isAdult),
+          patrol: m.patrol || '',
+          photoThumbUrl: m.photoThumbUrl || '',
+          photoUrl: m.photoUrl || '',
+          ...(m.isAdult ? {
+            vehicle: m.vehicle || '',
+            seatBelts: Number(m.seatBelts) || 0,
+            leadership: m.leadership || '',
+            sytStatus,
+            stateTraining,
+          } : {}),
+        };
+      }),
       nameMap: nameMap || nameDictionary.toPlainObject(),
       cachedAt: new Date().toISOString(),
     };
@@ -9450,8 +9478,8 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
     } else if (importEnabled && cache.rosterSummary && updatedComment && !isNotDrv) {
       const afterMeta = parseDriverComments(
         [{ name: targetDrvName, attending: 'Y', seats: maxPassSeats + 1, drivingToFrom: dirNorm || 'Both', comment: updatedComment }],
-        [],
-        [],
+        cachedCarpool?.adults || [],
+        cachedCarpool?.scouts || [],
         Array.from(new Set(cache.rosterSummary.membersByName.values())),
       );
       const afterDrv = afterMeta?.enrichedDrivers?.[0];
@@ -9734,7 +9762,44 @@ async function upsertEventDriverPlan({
     carpool = null;
   }
 
-  const existingDrivers = carpool?.drivers || [];
+  let existingDrivers = carpool?.drivers || [];
+  if (existingDrivers.length === 0) {
+    const fallbackState = await storage.getEventState(eventId).catch(() => null);
+    const fbEntries = fallbackState?.drivers && typeof fallbackState.drivers === 'object'
+      ? Object.entries(fallbackState.drivers)
+      : [];
+    const buildFallbackLegRiders = (idsArr, namesArr) => {
+      const ids = Array.isArray(idsArr) ? idsArr : [];
+      const names = Array.isArray(namesArr) ? namesArr : [];
+      const len = Math.max(ids.length, names.length);
+      const out = [];
+      for (let i = 0; i < len; i += 1) {
+        const id = String(ids[i] || '').trim();
+        const nm = String(names[i] || '').trim();
+        if (!id && !nm) continue;
+        out.push({
+          ...(id ? { memberId: id, twhMemberId: isTwhMemberIdString(id) ? id.toLowerCase() : null } : {}),
+          ...(nm ? { name: nm } : {}),
+        });
+      }
+      return out;
+    };
+    existingDrivers = fbEntries
+      .filter(([, rec]) => rec && typeof rec === 'object' && rec.attending !== 'N' && !/not\s+driving/i.test(String(rec.drivingToFrom || '')))
+      .map(([k, rec]) => ({
+        memberId: rec.driverId || k,
+        twhMemberId: rec.twhMemberId || (isTwhMemberIdString(k) ? k.toLowerCase() : null),
+        name: rec.driverName || k,
+        attending: rec.attending || 'Y',
+        drivingToFrom: rec.drivingToFrom || 'To and From',
+        passengerSeats: Number(rec.passengerSeats) || 0,
+        toSeats: Number(rec.toSeats ?? rec.passengerSeats) || 0,
+        fromSeats: Number(rec.fromSeats ?? rec.passengerSeats) || 0,
+        claimedRidersTo: buildFallbackLegRiders(rec.toRiderIds, rec.toRiders),
+        claimedRidersFrom: buildFallbackLegRiders(rec.fromRiderIds, rec.fromRiders),
+        shortNote: rec.shortNote || '',
+      }));
+  }
   const conflicts = detectDriverRiderConflicts({
     driverId: canonicalDriverKey,
     driverName,
@@ -9793,10 +9858,138 @@ async function upsertEventDriverPlan({
   const canonicalDriverName = twhResult?.driverName || driverName;
   let prevDriverSidecar = null;
   let nextDriverSidecar = null;
+  let modifiedPrevDriversMap = new Map();
 
   await storage.updateEventState(eventId, (prevState) => {
+    modifiedPrevDriversMap = new Map();
     const base = prevState && typeof prevState === 'object' ? { ...prevState } : { eventId: String(eventId), drivers: {} };
     const driversSidecar = { ...(base.drivers || {}) };
+
+    // When reassignment is confirmed, purge reassigned rider(s) from the previous driver's sidecar
+    if (conflicts.length > 0 && confirmReassignment) {
+      const unwrapRef = (val) => {
+        if (typeof val === 'string') return { id: '', name: val.trim() };
+        return {
+          id: String(val?.twhMemberId || val?.memberId || '').trim(),
+          name: String(val?.originalName || val?.name || val?.matchedName || '').trim(),
+        };
+      };
+      const matchesConflictRider = (idVal, nameVal, c) => {
+        const cId = String(c?.riderId || '').trim().toLowerCase();
+        const rId = String(idVal || '').trim().toLowerCase();
+        if (cId && rId && cId === rId) return true;
+        if (c?.riderName && nameVal && areExactSamePersonName(nameVal, c.riderName)) return true;
+        return false;
+      };
+      for (const c of conflicts) {
+        const prevRef = {
+          twhMemberId: isTwhMemberIdString(c.previousDriverId) ? c.previousDriverId : '',
+          memberId: c.previousDriverId || '',
+          name: c.previousDriver || '',
+        };
+        let prevKey = findDriverSidecarKey(base, prevRef);
+        let prevRec = prevKey ? { ...driversSidecar[prevKey] } : null;
+        if (!prevRec) {
+          const livePrev = existingDrivers.find((d) => matchesMemberIdentity(d, prevRef));
+          if (!livePrev) continue;
+          prevKey = resolveCanonicalStorageId(livePrev, cache.rosterSummary)
+            || livePrev.twhMemberId
+            || livePrev.memberId
+            || normalizeFullName(livePrev.name);
+          if (!prevKey) continue;
+          const liveDir = String(livePrev.drivingToFrom || 'To and From');
+          const liveTo = (Array.isArray(livePrev.claimedRidersTo) && livePrev.claimedRidersTo.length
+            ? livePrev.claimedRidersTo
+            : (Array.isArray(livePrev.claimedScoutsTo) ? livePrev.claimedScoutsTo : [])).map(unwrapRef).filter((r) => r.id || r.name);
+          const liveFrom = (Array.isArray(livePrev.claimedRidersFrom) && livePrev.claimedRidersFrom.length
+            ? livePrev.claimedRidersFrom
+            : (Array.isArray(livePrev.claimedScoutsFrom) ? livePrev.claimedScoutsFrom : [])).map(unwrapRef).filter((r) => r.id || r.name);
+          const pSeats = Number.isFinite(Number(livePrev.passengerSeats))
+            ? Number(livePrev.passengerSeats)
+            : (Number(livePrev.seats) > 0 ? Math.max(0, Number(livePrev.seats) - 1) : 0);
+          prevRec = {
+            schemaVersion: 2,
+            source: 'app',
+            driverId: prevKey,
+            twhMemberId: livePrev.twhMemberId || (isTwhMemberIdString(prevKey) ? prevKey : null),
+            userId: livePrev.userId || null,
+            driverName: livePrev.name || c.previousDriver,
+            attending: livePrev.attending === 'N' ? 'N' : 'Y',
+            drivingToFrom: liveDir,
+            passengerSeats: pSeats,
+            toSeats: Number.isFinite(Number(livePrev.toSeats)) ? Number(livePrev.toSeats) : pSeats,
+            fromSeats: Number.isFinite(Number(livePrev.fromSeats)) ? Number(livePrev.fromSeats) : pSeats,
+            toRiderIds: liveTo.map((r) => r.id).filter(Boolean),
+            fromRiderIds: liveFrom.map((r) => r.id).filter(Boolean),
+            toRiders: liveTo.map((r) => r.name).filter(Boolean),
+            fromRiders: liveFrom.map((r) => r.name).filter(Boolean),
+            departureToTime: String(livePrev.departureToTime || '').trim(),
+            departureToPlace: String(livePrev.departureToPlace || '').trim(),
+            departureFromTime: String(livePrev.departureFromTime || '').trim(),
+            departureFromPlace: String(livePrev.departureFromPlace || '').trim(),
+            cargoNotes: String(livePrev.cargoNotes || '').trim(),
+            extendedNotes: String(livePrev.extendedNotes || '').trim(),
+            shortNote: String(livePrev.shortNote || livePrev.cleanNote || '').trim().slice(0, 100),
+          };
+        }
+        if (prevKey === canonicalDriverKey) continue;
+        const filterLeg = (idsArr, namesArr) => {
+          const ids = Array.isArray(idsArr) ? idsArr : [];
+          const names = Array.isArray(namesArr) ? namesArr : [];
+          const nextIds = [];
+          const nextNames = [];
+          const len = Math.max(ids.length, names.length);
+          let removed = false;
+          for (let i = 0; i < len; i += 1) {
+            const rid = ids[i] || '';
+            const rnm = names[i] || '';
+            if (matchesConflictRider(rid, rnm, c)) {
+              removed = true;
+              continue;
+            }
+            if (rid) nextIds.push(rid);
+            if (rnm) nextNames.push(rnm);
+          }
+          return { nextIds, nextNames, removed };
+        };
+        let changed = false;
+        if (c.leg === 'TO') {
+          const f = filterLeg(prevRec.toRiderIds, prevRec.toRiders);
+          if (f.removed) {
+            prevRec.toRiderIds = f.nextIds;
+            prevRec.toRiders = f.nextNames;
+            changed = true;
+          }
+        } else if (c.leg === 'FROM') {
+          const f = filterLeg(prevRec.fromRiderIds, prevRec.fromRiders);
+          if (f.removed) {
+            prevRec.fromRiderIds = f.nextIds;
+            prevRec.fromRiders = f.nextNames;
+            changed = true;
+          }
+        }
+        if (changed) {
+          const prevComment = formatDriverSelfServiceComment({
+            toRiders: prevRec.toRiders || [],
+            fromRiders: prevRec.fromRiders || [],
+            toSeats: Number(prevRec.toSeats ?? prevRec.passengerSeats) || 0,
+            fromSeats: Number(prevRec.fromSeats ?? prevRec.passengerSeats) || 0,
+            drivingToFrom: prevRec.drivingToFrom || 'To and From',
+            shortNote: prevRec.shortNote || '',
+          });
+          prevRec.twhComment = prevComment;
+          prevRec.updatedAt = nowIso;
+          prevRec.twhProjection = {
+            ...(prevRec.twhProjection || {}),
+            lastProjectedComment: prevComment,
+            writebackSkipped: !writebackEnabled,
+          };
+          driversSidecar[prevKey] = prevRec;
+          modifiedPrevDriversMap.set(prevKey, prevRec);
+        }
+      }
+    }
+
     const existingSidecarKey = findDriverSidecarKey(base, {
       twhMemberId: targetTwhId,
       memberId: canonicalDriverKey,
@@ -9871,6 +10064,22 @@ async function upsertEventDriverPlan({
       drivers: driversSidecar,
     };
   }, `Update driver plan ${canonicalDriverKey} for event ${eventId}`);
+
+  if (writebackEnabled && modifiedPrevDriversMap.size > 0) {
+    for (const prevRec of modifiedPrevDriversMap.values()) {
+      const prevNotDrv = /not\s+driving/i.test(String(prevRec.drivingToFrom || ''));
+      updateEventDriverInTWH({
+        eventId,
+        driverName: prevRec.driverName,
+        updatedComment: prevRec.twhComment,
+        passengerSeats: Number(prevRec.passengerSeats) || 0,
+        drivingToFrom: prevNotDrv ? '' : toTwhDrivingDirection(prevRec.drivingToFrom || 'To and From'),
+        isDriver: !prevNotDrv,
+        attending: prevRec.attending || 'Y',
+        force: true,
+      }).catch(() => {});
+    }
+  }
 
   invalidateEventCarpoolCache(eventId);
 
@@ -10220,36 +10429,54 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
     getTroopWebHostConfig();
     const twhRes = await updateFamilyAttendanceInTWH({ eventId, updates: canonicalUpdates });
 
-    const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
-    const nextFamilyAtt = { ...(prevState.familyAttendance || {}) };
     const nowIso = new Date().toISOString();
-    for (const u of canonicalUpdates) {
-      const oldKey = findFamilyAttendanceKey(nextFamilyAtt, {
-        memberId: u.memberId,
-        twhMemberId: u.twhMemberId,
-        name: u.memberName,
-      });
-      if (oldKey && oldKey !== u.memberId) {
-        delete nextFamilyAtt[oldKey];
+    await storage.updateEventState(eventId, (prevState) => {
+      const base = prevState && typeof prevState === 'object' ? { ...prevState } : { eventId: String(eventId), drivers: {} };
+      const nextFamilyAtt = { ...(base.familyAttendance || {}) };
+      const nextDrivers = { ...(base.drivers || {}) };
+      for (const u of canonicalUpdates) {
+        const oldKey = findFamilyAttendanceKey(nextFamilyAtt, {
+          memberId: u.memberId,
+          twhMemberId: u.twhMemberId,
+          name: u.memberName,
+        });
+        if (oldKey && oldKey !== u.memberId) {
+          delete nextFamilyAtt[oldKey];
+        }
+        const legacyNameKey = normalizeFullName(u.memberName);
+        if (legacyNameKey && legacyNameKey !== u.memberId) {
+          delete nextFamilyAtt[legacyNameKey];
+        }
+        nextFamilyAtt[u.memberId] = {
+          memberId: u.memberId,
+          twhMemberId: u.twhMemberId || null,
+          name: u.memberName,
+          attending: u.attending,
+          updatedAt: nowIso,
+        };
+        if (u.attending === 'N' || u.attending === 'Y') {
+          const drvKey = findDriverSidecarKey(base, {
+            memberId: u.memberId,
+            twhMemberId: u.twhMemberId,
+            name: u.memberName,
+          });
+          if (drvKey && nextDrivers[drvKey] && typeof nextDrivers[drvKey] === 'object') {
+            nextDrivers[drvKey] = {
+              ...nextDrivers[drvKey],
+              attending: u.attending,
+              updatedAt: nowIso,
+            };
+          }
+        }
       }
-      const legacyNameKey = normalizeFullName(u.memberName);
-      if (legacyNameKey && legacyNameKey !== u.memberId) {
-        delete nextFamilyAtt[legacyNameKey];
-      }
-      nextFamilyAtt[u.memberId] = {
-        memberId: u.memberId,
-        twhMemberId: u.twhMemberId || null,
-        name: u.memberName,
-        attending: u.attending,
+      return {
+        ...base,
+        eventId: String(eventId),
         updatedAt: nowIso,
+        familyAttendance: nextFamilyAtt,
+        drivers: nextDrivers,
       };
-    }
-    await storage.saveEventState(eventId, {
-      ...prevState,
-      eventId: String(eventId),
-      updatedAt: nowIso,
-      familyAttendance: nextFamilyAtt,
-    });
+    }, `Update family attendance for event ${eventId}`);
     // Patch cached Form 3707 participation map & avoid invalidating Y-only CSV cache unless someone became Y or was already in CSV
     const evKey = String(eventId);
     const cachedPart = cache.participationByEventId.get(evKey);
@@ -10323,7 +10550,7 @@ app.post('/api/events/:id/scout-travel', requireUserAuth, async (req, res) => {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
   }
 
-  const reqMemberId = String(req.body?.memberId || '').trim();
+  const reqMemberId = String(req.body?.memberId || req.body?.scoutMemberId || '').trim();
   const rawDefaultPlan = normalizeLegTravelPlan(req.body?.plan);
   const toPlan = normalizeLegTravelPlan(req.body?.toPlan) || rawDefaultPlan;
   const fromPlan = normalizeLegTravelPlan(req.body?.fromPlan) || rawDefaultPlan;
@@ -10367,44 +10594,46 @@ app.post('/api/events/:id/scout-travel', requireUserAuth, async (req, res) => {
     }
 
     const canonicalId = authorizedMember.twhMemberId || authorizedMember.memberId || buildCanonicalMemberId(authorizedMember) || reqMemberId;
-    const prevState = (await storage.getEventState(eventId).catch(() => null)) || { eventId: String(eventId), drivers: {} };
-    const nextScoutTravel = { ...(prevState.scoutTravel || {}) };
-    const oldKey = findScoutTravelKey(nextScoutTravel, {
-      memberId: canonicalId,
-      twhMemberId: authorizedMember.twhMemberId,
-      name: authorizedMember.name,
-    });
-    if (oldKey && oldKey !== canonicalId) {
-      delete nextScoutTravel[oldKey];
-    }
-    const legacyNameKey = normalizeFullName(authorizedMember.name);
-    if (legacyNameKey && legacyNameKey !== canonicalId) {
-      delete nextScoutTravel[legacyNameKey];
-    }
-
     const nowIso = new Date().toISOString();
     const actorDisplay = user.displayName || user.name || 'Member';
-    const entry = {
-      memberId: canonicalId,
-      twhMemberId: authorizedMember.twhMemberId || null,
-      name: authorizedMember.name,
-      toPlan,
-      fromPlan,
-      note,
-      updatedAt: nowIso,
-      updatedBy: {
-        userId: user.userId || null,
-        name: actorDisplay,
-      },
-    };
-    nextScoutTravel[canonicalId] = entry;
-
-    await storage.saveEventState(eventId, {
-      ...prevState,
-      eventId: String(eventId),
-      updatedAt: nowIso,
-      scoutTravel: nextScoutTravel,
-    });
+    let entry = null;
+    await storage.updateEventState(eventId, (prevState) => {
+      const base = prevState && typeof prevState === 'object' ? { ...prevState } : { eventId: String(eventId), drivers: {} };
+      const nextScoutTravel = { ...(base.scoutTravel || {}) };
+      const oldKey = findScoutTravelKey(nextScoutTravel, {
+        memberId: canonicalId,
+        twhMemberId: authorizedMember.twhMemberId,
+        name: authorizedMember.name,
+      });
+      if (oldKey && oldKey !== canonicalId) {
+        delete nextScoutTravel[oldKey];
+      }
+      const legacyNameKey = normalizeFullName(authorizedMember.name);
+      if (legacyNameKey && legacyNameKey !== canonicalId) {
+        delete nextScoutTravel[legacyNameKey];
+      }
+      entry = {
+        memberId: canonicalId,
+        twhMemberId: authorizedMember.twhMemberId || null,
+        name: authorizedMember.name,
+        toPlan,
+        fromPlan,
+        note,
+        updatedAt: nowIso,
+        updatedBy: {
+          userId: user.userId || null,
+          name: actorDisplay,
+        },
+      };
+      nextScoutTravel[canonicalId] = entry;
+      return {
+        ...base,
+        eventId: String(eventId),
+        updatedAt: nowIso,
+        scoutTravel: nextScoutTravel,
+      };
+    }, `Update scout travel plan ${canonicalId} for event ${eventId}`);
+    invalidateEventCarpoolCache(eventId);
 
     const scoutDisplay = authorizedMember.displayName || toDisplayName(authorizedMember.name) || 'Scout';
     const planDesc = toPlan === fromPlan
@@ -10580,13 +10809,25 @@ app.post('/api/events/:id/seat-requests', requireUserAuth, async (req, res) => {
       };
     }
 
-    await storage.saveEventState(eventId, {
-      ...prevState,
-      eventId: String(eventId),
-      updatedAt: nowIso,
-      scoutTravel: nextScoutTravel,
-      seatRequests: requests,
-    });
+    await storage.updateEventState(eventId, (baseState) => {
+      const base = baseState && typeof baseState === 'object' ? { ...baseState } : { eventId: String(eventId), drivers: {} };
+      const mergedRequests = normalizeSeatRequestsList(base.seatRequests);
+      const matchIdx = mergedRequests.findIndex((r) => r.id === existing.id);
+      if (matchIdx >= 0) mergedRequests[matchIdx] = existing;
+      else mergedRequests.push(existing);
+      const mergedTravel = { ...(base.scoutTravel || {}) };
+      if (!findScoutTravelEntry(mergedTravel, { memberId: scoutCanonicalId, twhMemberId: scoutMember.twhMemberId, name: scoutMember.name })) {
+        mergedTravel[scoutCanonicalId] = nextScoutTravel[scoutCanonicalId];
+      }
+      return {
+        ...base,
+        eventId: String(eventId),
+        updatedAt: nowIso,
+        scoutTravel: mergedTravel,
+        seatRequests: mergedRequests,
+      };
+    }, `Save seat request ${existing.id} for event ${eventId}`);
+    cache.eventRevisionByEventId.set(String(eventId), (cache.eventRevisionByEventId.get(String(eventId)) || 0) + 1);
 
     const legsLabel = legs.join(' & ');
     const reqCreateEvTitle = resolveKnownEventTitle(eventId);
@@ -10901,6 +11142,8 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
       }
       driversSidecar[canonicalDriverKey] = {
         ...(prevDrvSidecar || {}),
+        schemaVersion: 2,
+        source: 'app',
         driverId: canonicalDriverKey,
         twhMemberId: driverRoster?.twhMemberId || carpoolDrv?.twhMemberId || prevDrvSidecar?.twhMemberId || null,
         userId: driverRoster?.userId || carpoolDrv?.userId || prevDrvSidecar?.userId || null,
@@ -10953,15 +11196,33 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
       responseNote,
     };
 
-    await storage.saveEventState(eventId, {
-      ...prevState,
-      eventId: String(eventId),
-      updatedAt: nowIso,
-      drivers: driversSidecar,
-      seatRequests: requests,
-    });
+    const resolvedReqEntry = requests[reqIndex];
+    const acceptedDriverEntry = action === 'accept' ? driversSidecar[canonicalDriverKey] : null;
+    await storage.updateEventState(eventId, (baseState) => {
+      const base = baseState && typeof baseState === 'object' ? { ...baseState } : { eventId: String(eventId), drivers: {} };
+      const mergedDrivers = { ...(base.drivers || {}) };
+      if (action === 'accept' && acceptedDriverEntry) {
+        if (existingSidecarKey && existingSidecarKey !== canonicalDriverKey) {
+          delete mergedDrivers[existingSidecarKey];
+        }
+        mergedDrivers[canonicalDriverKey] = acceptedDriverEntry;
+      }
+      const mergedRequests = normalizeSeatRequestsList(base.seatRequests);
+      const rIdx = mergedRequests.findIndex((r) => r.id === reqId);
+      if (rIdx >= 0) mergedRequests[rIdx] = resolvedReqEntry;
+      else mergedRequests.push(resolvedReqEntry);
+      return {
+        ...base,
+        eventId: String(eventId),
+        updatedAt: nowIso,
+        drivers: mergedDrivers,
+        seatRequests: mergedRequests,
+      };
+    }, `Resolve seat request ${reqId} (${action}) for event ${eventId}`);
     if (action === 'accept') {
       invalidateEventCarpoolCache(eventId);
+    } else {
+      cache.eventRevisionByEventId.set(String(eventId), (cache.eventRevisionByEventId.get(String(eventId)) || 0) + 1);
     }
 
     const reqResolveEvTitle = resolveKnownEventTitle(eventId);

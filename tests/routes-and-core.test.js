@@ -1395,13 +1395,20 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('navigator.connection'));
     assert.ok(authJs.includes('manualCheck'));
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v7'"));
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v8'"));
     assert.ok(swJs.includes("cache: 'no-cache'"));
     assert.ok(swJs.includes("url.pathname === '/coordinator'"));
     assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
     assert.ok(cmHtml.includes('ev?.detail?.manualCheck'));
     assert.ok(cmHtml.includes('coordinator(?:-mobile)?'));
     assert.ok(cmHtml.includes('Syncing ${i + 1} of ${toPush.length}'));
+    assert.ok(cmHtml.includes("attending: 'Y'"), 'stageNewDriverFromAdult must set attending: Y so canonical seats/riders count');
+    assert.ok(cmHtml.includes('getPickerInitialNames'), 'setRiderPickerLeg must refresh selectedNames per leg');
+
+    // Auth 401 preserves offline queues; explicit logout wipes; 5xx falls back to offline snapshot
+    assert.ok(authJs.includes('preserveOfflineQueues: true'));
+    assert.ok(authJs.includes('pruneForeignOfflineQueues'));
+    assert.ok(authJs.includes('res.status >= 500'));
 
     const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.ok(!serverJs.includes("max-age=3600, stale-while-revalidate=86400"), 'unversioned /public/shared/* must not use 1h+24h SWR cache');
@@ -1414,6 +1421,7 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('showConnectivityToast('));
     const uiCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'ui.css'), 'utf8');
     assert.ok(uiCss.includes('.troop-auth-toast'));
+    assert.ok(uiCss.includes('.troop-sync-pill[data-state="offline"] .troop-sync-text'));
 
     // Home compliance cleanup (no Contact Info OK pass pill, strict 2-state booster) & offline parity
     const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
@@ -1425,10 +1433,13 @@ describe('Performance & Security Hardening', () => {
     assert.ok(carpoolHtml.includes('carpool-driver-edit-link'));
     assert.ok(carpoolHtml.includes('.troop-travel-action[data-travel-scout-id]'));
 
-    // Desktop Coordinator warns when unsynced mobile offline edits exist locally
+    // Desktop Coordinator warns when unsynced mobile offline edits exist locally, handles driver removal, & sends structured riders
     const coordHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'coordinator.html'), 'utf8');
     assert.ok(coordHtml.includes('/shared/coord-offline-queue.js'));
     assert.ok(coordHtml.includes('coordPendingOfflineQueueBanner'));
+    assert.ok(coordHtml.includes("drivingToFrom: 'Not Driving'"));
+    assert.ok(coordHtml.includes('isDriver: false'));
+    assert.ok(coordHtml.includes('!hasAmbiguousSlots ? { toRiders, fromRiders } : {}'));
 
     // Setup/Admin external uptime monitor docs recommend /api/health (Cloud Run 404s /healthz externally)
     const setupHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'setup.html'), 'utf8');

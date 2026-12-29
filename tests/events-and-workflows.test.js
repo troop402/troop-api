@@ -1514,6 +1514,7 @@ describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
     const auditLogs = [];
     const origGetEventState = storage.getEventState;
     const origSaveEventState = storage.saveEventState;
+    const origUpdateEventState = storage.updateEventState;
     const origListEventIds = storage.listEventStateIds;
     const origAppendAudit = storage.appendAuditEntry;
     const origReadJson = storage.readJson;
@@ -1535,6 +1536,12 @@ describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
       storage.writeJson = async (p, obj) => { jsonStore.set(p, JSON.parse(JSON.stringify(obj))); };
       storage.getEventState = async (evId) => (eventStates.has(String(evId)) ? JSON.parse(JSON.stringify(eventStates.get(String(evId)))) : null);
       storage.saveEventState = async (evId, st) => { eventStates.set(String(evId), JSON.parse(JSON.stringify(st))); };
+      storage.updateEventState = async (evId, fn) => {
+        const cur = eventStates.has(String(evId)) ? JSON.parse(JSON.stringify(eventStates.get(String(evId)))) : { eventId: String(evId), drivers: {} };
+        const next = await fn(cur);
+        if (next !== undefined) eventStates.set(String(evId), JSON.parse(JSON.stringify(next)));
+        return { ok: true, value: next };
+      };
       storage.listEventStateIds = async () => new Set(eventStates.keys());
       storage.appendAuditEntry = async (evId, entry) => { auditLogs.push({ evId: String(evId), entry }); return { entry }; };
       delete process.env.TWH_TROOP_URL;
@@ -1777,6 +1784,7 @@ describe('Non-Driving Parent Travel Workflow & Seat Requests', () => {
     } finally {
       storage.getEventState = origGetEventState;
       storage.saveEventState = origSaveEventState;
+      storage.updateEventState = origUpdateEventState;
       storage.listEventStateIds = origListEventIds;
       storage.appendAuditEntry = origAppendAudit;
       storage.readJson = origReadJson;
@@ -4206,6 +4214,169 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
       cache.rosterSummary = origSummary;
       cache.rosterTimestamp = origTs;
       await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('PR #80 audit regressions: scoutMemberId alias, reassignment purge, roster sanitization, family-att driver sync, and seat-request schemaVersion 2', async () => {
+    const { app, createSignedToken, cache, storage, resetAppSettingsCache, sanitizeCarpoolForViewer } = await import('../server.js');
+    const origRoster = cache.rosterSummary;
+    const origGetEventState = storage.getEventState;
+    const origUpdateEventState = storage.updateEventState;
+    const origSaveEventState = storage.saveEventState;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origCarpoolEntry = cache.carpoolByEventId.get('5151');
+
+    const eventStates = new Map();
+    const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+    try {
+      cache.rosterSummary = {
+        members: [
+          { memberId: 'adult:10', twhMemberId: 'adult:10', name: 'Alpha, Alex', displayName: 'Alex Alpha', isAdult: true, email: 'a@example.com' },
+          { memberId: 'adult:20', twhMemberId: 'adult:20', name: 'Beta, Bailey', displayName: 'Bailey Beta', isAdult: true, email: 'b@example.com' },
+          { memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery', displayName: 'Avery Alpha', isAdult: false, parentNames: 'Alex Alpha' },
+        ],
+        membersByName: new Map([
+          ['alpha, alex', { memberId: 'adult:10', twhMemberId: 'adult:10', name: 'Alpha, Alex', displayName: 'Alex Alpha', isAdult: true }],
+          ['beta, bailey', { memberId: 'adult:20', twhMemberId: 'adult:20', name: 'Beta, Bailey', displayName: 'Bailey Beta', isAdult: true }],
+          ['alpha, avery', { memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery', displayName: 'Avery Alpha', isAdult: false, parentNames: 'Alex Alpha' }],
+        ]),
+        crossRef: {
+          adultToScouts: new Map([['alpha alex', [{ memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery' }]], ['alex alpha', [{ memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery' }]]]),
+          scoutToParents: new Map([['alpha avery', [{ memberId: 'adult:10', twhMemberId: 'adult:10', name: 'Alpha, Alex' }]], ['avery alpha', [{ memberId: 'adult:10', twhMemberId: 'adult:10', name: 'Alpha, Alex' }]]]),
+        },
+      };
+      storage.readJson = async (p) => (p === 'config/app-settings.json' ? { twhCommentWritebackEnabled: false, twhCommentImportEnabled: true } : null);
+      storage.writeJson = async () => ({ ok: true });
+      storage.appendAuditEntry = async () => ({ ok: true });
+      storage.getEventState = async (evId) => clone(eventStates.get(String(evId)) || { eventId: String(evId), drivers: {} });
+      storage.saveEventState = async (evId, st) => { eventStates.set(String(evId), clone(st)); return { ok: true }; };
+      storage.updateEventState = async (evId, fn) => {
+        const cur = clone(eventStates.get(String(evId)) || { eventId: String(evId), drivers: {} });
+        const next = await fn(cur);
+        if (next !== undefined) eventStates.set(String(evId), clone(next));
+        return { ok: true, value: next };
+      };
+      resetAppSettingsCache();
+
+      eventStates.set('5151', {
+        eventId: '5151',
+        drivers: {
+          'adult:10': {
+            schemaVersion: 2,
+            source: 'app',
+            driverId: 'adult:10',
+            twhMemberId: 'adult:10',
+            driverName: 'Alpha, Alex',
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            passengerSeats: 3,
+            toSeats: 3,
+            fromSeats: 3,
+            toRiderIds: ['scout:30'],
+            fromRiderIds: ['scout:30'],
+            toRiders: ['Alpha, Avery'],
+            fromRiders: ['Alpha, Avery'],
+          },
+        },
+      });
+      cache.carpoolByEventId.set('5151', {
+        timestamp: Date.now(),
+        hasTraining: true,
+        hasDetails: true,
+        data: {
+          eventId: '5151',
+          meta: { id: '5151', title: 'Audit Camp', start: '12/31/2099 8:00 AM', end: '01/02/2100 12:00 PM' },
+          drivers: [
+            {
+              memberId: 'adult:10', twhMemberId: 'adult:10', name: 'Alpha, Alex', attending: 'Y',
+              drivingToFrom: 'To and From', seats: 4, passengerSeats: 3, toSeats: 3, fromSeats: 3,
+              claimedScoutsTo: [{ memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery' }],
+              claimedScoutsFrom: [{ memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery' }],
+              claimedRidersTo: [{ memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery' }],
+              claimedRidersFrom: [{ memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery' }],
+            },
+          ],
+          adults: [],
+          scouts: [{ memberId: 'scout:30', twhMemberId: 'scout:30', name: 'Alpha, Avery', attending: 'Y' }],
+          roster: [{ memberId: 'adult:10', isAdult: true, name: 'Alpha, Alex', sytStatus: 'Current', stateTraining: 'Current', photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/1.jpg' }],
+        },
+      });
+
+      const driverCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'alex', name: 'Alpha, Alex', isAdult: true, twhMemberId: 'adult:10', memberId: 'adult:10',
+        relatedScouts: [{ twhMemberId: 'scout:30', name: 'Alpha, Avery' }],
+        authMethod: 'demo', capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'coord', name: 'Coord, Sam', twhMemberId: 'adult:99', memberId: 'adult:99',
+        authMethod: 'demo', capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const server = app.listen(0);
+      await new Promise((r) => server.once('listening', r));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+      try {
+        // 1. POST /scout-travel accepts scoutMemberId alias (Driver Wizard) & bumps revision
+        const revBefore = cache.eventRevisionByEventId.get('5151') || 0;
+        const tpRes = await fetch(`${baseUrl}/api/events/5151/scout-travel`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+          body: JSON.stringify({ scoutMemberId: 'scout:30', toPlan: 'needs_ride', fromPlan: 'own_ride' }),
+        });
+        assert.equal(tpRes.status, 200);
+        assert.equal(eventStates.get('5151').scoutTravel['scout:30'].fromPlan, 'own_ride');
+        assert.ok((cache.eventRevisionByEventId.get('5151') || 0) > revBefore, 'scout-travel must bump eventRevisionByEventId');
+
+        // 2. PUT /drivers/:id with confirmReassignment: true purges reassigned scout from previous driver's sidecar (TO only)
+        const moveRes = await fetch(`${baseUrl}/api/events/5151/drivers/adult:20`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+          body: JSON.stringify({
+            attending: 'Y',
+            drivingToFrom: 'To Only',
+            toSeats: 3,
+            fromSeats: 0,
+            toRiderIds: ['scout:30'],
+            fromRiderIds: [],
+            confirmReassignment: true,
+          }),
+        });
+        assert.equal(moveRes.status, 200);
+        const alphaAfter = eventStates.get('5151').drivers['adult:10'];
+        const betaAfter = eventStates.get('5151').drivers['adult:20'];
+        assert.deepEqual(alphaAfter.toRiderIds, [], 'reassigned scout must be removed from previous driver TO leg');
+        assert.deepEqual(alphaAfter.fromRiderIds, ['scout:30'], 'previous driver FROM leg must stay intact');
+        assert.deepEqual(betaAfter.toRiderIds, ['scout:30']);
+
+        // 3. sanitizeCarpoolForViewer strips group compliance from carpool.roster for non-coordinators
+        const rawRoster = [{ memberId: 'adult:10', isAdult: true, name: 'Alpha, Alex', sytStatus: 'Current', stateTraining: 'Current', photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/1.jpg' }];
+        const viewerSan = sanitizeCarpoolForViewer({ roster: rawRoster, drivers: [], adults: [], scouts: [] }, {
+          name: 'Other, Viewer', capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+        });
+        assert.equal(viewerSan.roster[0].sytStatus, undefined);
+        assert.equal(viewerSan.roster[0].stateTraining, undefined);
+        assert.equal(viewerSan.roster[0].photoThumbUrl, 'https://troopwebhost.blob.core.windows.net/t/1.jpg');
+        const coordSan = sanitizeCarpoolForViewer({ roster: rawRoster, drivers: [], adults: [], scouts: [] }, {
+          name: 'Coord, Sam', capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+        });
+        assert.equal(coordSan.roster[0].sytStatus, 'Current');
+        assert.equal(coordSan.roster[0].stateTraining, 'Current');
+      } finally {
+        await new Promise((r) => server.close(r));
+      }
+    } finally {
+      cache.rosterSummary = origRoster;
+      storage.getEventState = origGetEventState;
+      storage.updateEventState = origUpdateEventState;
+      storage.saveEventState = origSaveEventState;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      if (origCarpoolEntry) cache.carpoolByEventId.set('5151', origCarpoolEntry);
+      else cache.carpoolByEventId.delete('5151');
+      resetAppSettingsCache();
     }
   });
 });

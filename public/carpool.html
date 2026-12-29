@@ -3182,6 +3182,7 @@
           ? `<p class="carpool-meta-note">${activeDrivers.length} active drivers. Switch to Desktop View to inspect full roster.</p>`
           : '<p class="carpool-meta-note">No drivers registered for this event yet.</p>';
       }
+      updateOfflineControlsUI();
     }
 
     if (!window.__troopResourceResizeBound) {

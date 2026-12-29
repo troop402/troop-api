@@ -407,6 +407,23 @@
             listEl.innerHTML = `<div class="scout-booster-readonly" style="color:#b91c1c;">${esc(err.message || 'Could not load scout booster preferences.')}</div>`;
           }
         }
+        try {
+          window.addEventListener('troop:connectivity', async (ev) => {
+            const isOnline = Boolean(ev?.detail?.online);
+            if (!isOnline) {
+              listEl?.querySelectorAll('.scout-booster-cb').forEach((cb) => {
+                cb.disabled = true;
+                cb.title = 'Available when back online.';
+              });
+              return;
+            }
+            try {
+              const res = await window.TroopAuth.apiFetch('/api/me/scouts');
+              const data = await res.json();
+              if (res.ok) renderBoosterControls(data);
+            } catch {}
+          });
+        } catch {}
       }
 
       init();
