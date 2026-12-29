@@ -109,6 +109,19 @@
         "notes": "Always verifies via If-None-Match before editing; clears shared cache entry on save so other views pick up fresh server state."
       },
       {
+        "id": "faq",
+        "label": "Troop FAQs",
+        "route": "/faq",
+        "category": "non-edit",
+        "storageKey": "troop_faq_cache_v1",
+        "shared": false,
+        "strategy": "optimistic_etag",
+        "maxAgeKey": "nonEditMaxAgeMs",
+        "maxAgeMs": 172800000,
+        "usesEtag304": false,
+        "notes": "Cached locally for offline Campout Mode viewing alongside Service Worker app-shell caching (troop-shell-v1 / troop-photos-v1; /api/* is NEVER cached in SW)."
+      },
+      {
         "id": "admin",
         "label": "Tools & Settings",
         "route": "/admin",
@@ -120,7 +133,16 @@
         "usesEtag304": false,
         "notes": "Always fetches live truth for settings, audit logs, storage sync, and policy reports."
       }
-    ]
+    ],
+    "offlineMode": {
+      "shellCache": "troop-shell-v1",
+      "photoCache": "troop-photos-v1",
+      "offlineUserKey": "troop_offline_user_v1",
+      "savedEventsKey": "troop_offline_saved_events_v1",
+      "readRoutes": ["/", "/events", "/carpool", "/roster", "/faq", "/seatbelt-law"],
+      "excludesApi": true,
+      "notes": "Phase 1 Read-Only Campout Mode: Service Worker caches app shells & allowlisted Azure photo thumbnails (never /api/*). Per-event manual Save Offline pins prevent eviction & expiry; Home auto-caches the closest upcoming spotlight outing + Roster."
+    }
   },
   "server": {
     "carpoolTtlMs": 180000,

@@ -393,8 +393,9 @@
           document.title = `CA Seat Belt Law (AB 435) — ${brandName}`;
         }
         const cached = readCachedHomeScouts(user);
+        const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
         if (cached) {
-          renderBoosterControls(cached);
+          renderBoosterControls({ ...cached, canSelfEdit: Boolean(cached.canSelfEdit && !offlineNow) });
         }
         try {
           const res = await window.TroopAuth.apiFetch('/api/me/scouts');

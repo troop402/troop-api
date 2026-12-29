@@ -395,12 +395,17 @@
             const coordItem = caps.canCoordinate
               ? `<a href="/coordinator?id=${id}" class="troop-dropdown-item">📋 Coordinator Worksheet</a>`
               : '';
+            const savedOfflineInfo = window.TroopEventCache?.isSavedOffline?.(ev.id);
+            const saveOfflineLabel = savedOfflineInfo
+              ? (savedOfflineInfo.auto ? '📥 Saving Offline (Auto)' : '📥 Saving Offline ✓')
+              : '📥 Save Offline';
             const reportsMenu = `
               <div class="troop-dropdown">
                 <button type="button" class="troop-btn troop-btn-secondary" data-reports-toggle aria-haspopup="menu" aria-expanded="false">📊 Reports ▾</button>
                 <div class="troop-dropdown-menu" role="menu">
                   <a href="/carpool?id=${id}" class="troop-dropdown-item" role="menuitem">🚗 Event Carpool</a>
                   ${coordItem}
+                  <button type="button" class="troop-dropdown-item" role="menuitem" data-save-offline="${id}" data-event-title="${safeTitleAttr}">${saveOfflineLabel}</button>
                   <div class="troop-dropdown-divider"></div>
                   <a href="/carpool?id=${id}&openCustomReport=1" class="troop-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
                   <button type="button" class="troop-dropdown-item" role="menuitem" data-download-legacy="${id}" data-event-title="${safeTitleAttr}">📥 Legacy Spreadsheet (.xlsx)</button>
@@ -421,6 +426,10 @@
             actionsHtml = `<span style="font-size:0.8rem;color:var(--troop-muted);font-style:italic;">No troop carpool organized for this event</span>`;
           }
 
+          const savedOfflineBadge = window.TroopEventCache?.isSavedOffline?.(ev.id)
+            ? `<span class="troop-pill troop-pill-info" style="font-size:0.68rem;">📥 Saving Offline</span>`
+            : '';
+
           if (isMine && hasCarpool) {
             const badgeText = summary.isDriving ? '🚘 You\'re Driving' : '✓ Signed Up';
             const summaryHtml = renderMyCarSummaryHtml(summary);
@@ -431,6 +440,7 @@
                     <div class="troop-mine-badges" style="margin-bottom:0;">
                       <span class="troop-mine-badge">${badgeText}</span>
                       <span class="troop-mine-type">${esc(ev.eventType || 'Troop Event')}</span>
+                      ${savedOfflineBadge}
                     </div>
                     ${disableCornerBtn}
                   </div>
@@ -461,6 +471,7 @@
                   <div>
                     <span class="event-type" style="margin-bottom:0;">${esc(ev.eventType || 'Troop Event')}</span>
                     ${noCarpoolBadge}
+                    ${savedOfflineBadge}
                   </div>
                   ${disableCornerBtn}
                 </div>
@@ -520,6 +531,41 @@
               }
               dd.classList.add('open');
               btn.setAttribute('aria-expanded', 'true');
+            }
+          });
+        });
+
+        // Wire Save Offline toggle per event card
+        container.querySelectorAll('[data-save-offline]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            closeAllDropdowns();
+            if (!window.TroopEventCache) return;
+            const evId = btn.getAttribute('data-save-offline');
+            const evTitle = btn.getAttribute('data-event-title') || `Event #${evId}`;
+            const existing = window.TroopEventCache.isSavedOffline(evId);
+            if (existing && !existing.auto) {
+              window.TroopEventCache.unmarkSavedOffline(evId);
+              renderEvents();
+              showToast('Stopped Saving Offline', `${evTitle} will no longer stay pinned offline.`, 'success');
+              return;
+            }
+            if ((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.()) {
+              window.TroopEventCache.markSavedOffline(evId, { title: evTitle, auto: false });
+              renderEvents();
+              showToast('Saving Offline', `Keeping cached copy of ${evTitle} offline.`, 'success');
+              return;
+            }
+            try {
+              showToast('📥 Saving Offline…', `Keeping ${evTitle} and troop roster updated offline…`, 'success');
+              await window.TroopEventCache.saveEventForOffline(evId, {
+                title: evTitle,
+                auto: false,
+                includeRoster: true,
+              });
+              renderEvents();
+              showToast('✓ Saving Offline', `${evTitle} & roster will stay ready without cell service.`, 'success');
+            } catch (err) {
+              showToast('Could Not Save Offline', err?.message || 'Try again when online.', 'warning');
             }
           });
         });
@@ -747,7 +793,8 @@
             const evList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.events) ? parsed.events : null);
             cachedEventsSavedAt = Array.isArray(parsed) ? 0 : (Number(parsed?.savedAt) || 0);
             cachedEventsEtag = Array.isArray(parsed) ? '' : (typeof parsed?.etag === 'string' ? parsed.etag : '');
-            const isFreshEnough = cachedEventsSavedAt > 0 && (Date.now() - cachedEventsSavedAt < EVENTS_MAX_AGE_MS);
+            const offlineStart = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
+            const isFreshEnough = offlineStart || (cachedEventsSavedAt > 0 && (Date.now() - cachedEventsSavedAt < EVENTS_MAX_AGE_MS));
             if (evList && evList.length > 0 && isFreshEnough) {
               allEvents = evList;
               prevCachedStr = JSON.stringify(allEvents);

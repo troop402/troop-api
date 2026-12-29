@@ -534,9 +534,42 @@
         display: none !important;
       }
       #carpoolContent[data-view-mode="desktop"] #mobileMoreDropdown,
+      #carpoolContent[data-view-mode="desktop"] #mobileSaveOfflineBtn,
       #carpoolContent[data-view-mode="desktop"] #mobileEventView {
         display: none !important;
       }
+    }
+    .is-saving-offline {
+      border-color: var(--primary) !important;
+      background: #eff6ff !important;
+      color: var(--primary-dark, #1d4ed8) !important;
+      font-weight: 700;
+    }
+    .carpool-offline-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.22rem 0.65rem;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      font: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .carpool-offline-pill:hover {
+      background: #f1f5f9;
+      border-color: #94a3b8;
+    }
+    .carpool-offline-pill.is-saving-offline {
+      border-color: var(--primary);
+      background: #eff6ff;
+      color: var(--primary-dark, #1d4ed8);
+      font-weight: 700;
     }
     #mobileEventView {
       display: flex;
@@ -688,6 +721,7 @@
         display: none !important;
       }
       #carpoolContent[data-view-mode="desktop"] #mobileMoreDropdown,
+      #carpoolContent[data-view-mode="desktop"] #mobileSaveOfflineBtn,
       #carpoolContent[data-view-mode="desktop"] #mobileEventView {
         display: none !important;
       }
@@ -721,6 +755,7 @@
               <span id="eventDate">📅 Date</span>
               <span id="eventLocation">📍 Location</span>
               <span id="eventDeadline" class="carpool-deadline-meta" style="display:none;"></span>
+              <button type="button" id="mobileSaveOfflineBtn" class="carpool-offline-pill no-print" onclick="toggleSaveEventOffline()" aria-pressed="false" title="Keep this event and troop roster updated for offline viewing">📥 Save Offline</button>
             </div>
           </div>
           <div class="actions no-print">
@@ -771,6 +806,7 @@
                 <span class="rib-lbl">Refresh</span>
               </button>
               <div class="troop-ribbon-stack">
+                <button type="button" id="desktopSaveOfflineBtn" class="troop-ribbon-btn-sm" onclick="toggleSaveEventOffline()" aria-pressed="false" title="Keep this event and troop roster updated for offline viewing">📥 Save Offline</button>
                 <a id="twhEventLink" href="#" target="_blank" rel="noopener" class="troop-ribbon-btn-sm" style="display:none;" title="View event details on Website">📅 Event ↗</a>
               </div>
             </div>
@@ -1147,6 +1183,88 @@
       });
     }
 
+    function isCurrentlyOffline() {
+      return Boolean(
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+        || (window.TroopAuth && typeof window.TroopAuth.isOffline === 'function' && window.TroopAuth.isOffline()),
+      );
+    }
+
+    function updateOfflineControlsUI() {
+      const saved = window.TroopEventCache?.isSavedOffline?.(eventId);
+      const savedManual = Boolean(saved && !saved.auto);
+      const savedAny = Boolean(saved);
+      const mobileBtn = document.getElementById('mobileSaveOfflineBtn');
+      const desktopBtn = document.getElementById('desktopSaveOfflineBtn');
+      const label = savedAny
+        ? (savedManual ? '📥 Saving Offline ✓' : '📥 Saving Offline (Auto)')
+        : '📥 Save Offline';
+      const title = savedAny
+        ? (savedManual
+          ? 'Continuously saving latest updates offline — tap to turn off'
+          : 'Auto-saving your next outing offline — tap to keep saving even after newer outings appear')
+        : 'Keep this event and troop roster updated for offline viewing';
+      if (mobileBtn) {
+        mobileBtn.textContent = label;
+        mobileBtn.title = title;
+        mobileBtn.classList.toggle('is-saving-offline', savedAny);
+        mobileBtn.setAttribute('aria-pressed', String(savedAny));
+      }
+      if (desktopBtn) {
+        desktopBtn.textContent = label;
+        desktopBtn.title = title;
+        desktopBtn.classList.toggle('is-saving-offline', savedAny);
+        desktopBtn.setAttribute('aria-pressed', String(savedAny));
+      }
+
+      const offline = isCurrentlyOffline();
+      const saveAttBtn = document.getElementById('saveFamilyAttBtn');
+      if (saveAttBtn && offline) {
+        saveAttBtn.disabled = true;
+        saveAttBtn.title = 'Attendance updates require an internet connection.';
+      }
+      const refreshBtn = document.getElementById('refreshBtn');
+      if (refreshBtn && offline) {
+        refreshBtn.disabled = true;
+        refreshBtn.title = 'Reconnect to refresh from TroopWebHost.';
+      }
+    }
+
+    async function toggleSaveEventOffline() {
+      if (!eventId || !window.TroopEventCache) return;
+      const existing = window.TroopEventCache.isSavedOffline(eventId);
+      if (existing && !existing.auto) {
+        window.TroopEventCache.unmarkSavedOffline(eventId);
+        updateOfflineControlsUI();
+        showRefreshToast('Stopped saving offline', 'ℹ️', false, 3000);
+        return;
+      }
+      if (isCurrentlyOffline()) {
+        window.TroopEventCache.markSavedOffline(eventId, { title: currentData?.meta?.title || '', auto: false });
+        updateOfflineControlsUI();
+        showRefreshToast('Marked as saving offline (current copy kept)', '📥', false, 3500);
+        return;
+      }
+      try {
+        showRefreshToast('Saving event & roster offline…', '📥', true);
+        const res = await window.TroopEventCache.saveEventForOffline(eventId, {
+          title: currentData?.meta?.title || '',
+          auto: false,
+          includeRoster: true,
+        });
+        updateOfflineControlsUI();
+        if (res?.ok) {
+          showRefreshToast(`Saving offline (${res.photoCount || 0} photos queued)`, '✓', false, 3500);
+        }
+      } catch (err) {
+        showRefreshToast(`Could not save offline: ${err?.message || err}`, '⚠️', false, 4000);
+      }
+    }
+
+    try {
+      window.addEventListener('troop:connectivity', () => updateOfflineControlsUI());
+    } catch {}
+
     async function loadCarpool(forceRefresh = false, opts = {}) {
       const isSilent = Boolean(opts && opts.silent);
       if (!eventId) {
@@ -1261,6 +1379,7 @@
           document.getElementById('loadingView').style.display = 'none';
           document.getElementById('errorView').style.display = 'none';
           document.getElementById('carpoolContent').style.display = 'block';
+          updateOfflineControlsUI();
           return { updated: false, notModified: true };
         }
 
@@ -1292,27 +1411,51 @@
 
         // Persist in shared cache for instant subsequent loads across all event pages
         persistLocalCarpoolCache(now);
+        const savedPref = window.TroopEventCache?.isSavedOffline?.(eventId);
+        if (savedPref) {
+          window.TroopEventCache.markSavedOffline(eventId, { title: currentData?.meta?.title || '', auto: savedPref.auto });
+          const photoUrls = window.TroopEventCache.collectEventPhotoUrls?.(currentData) || [];
+          if (photoUrls.length > 0) window.TroopAuth?.precachePhotos?.(photoUrls);
+        }
+        updateOfflineControlsUI();
 
         document.getElementById('loadingView').style.display = 'none';
         document.getElementById('errorView').style.display = 'none';
         document.getElementById('carpoolContent').style.display = 'block';
         return { updated: Boolean(hasExistingRender && cachedDriversSignature && freshSignature !== cachedDriversSignature) };
       } catch (err) {
+        const offline = isCurrentlyOffline();
         if (!isSilent && window.TroopAuth && window.TroopAuth.setSyncState) {
-          window.TroopAuth.setSyncState('error', hasExistingRender ? 'Cached' : 'Sync failed');
+          window.TroopAuth.setSyncState(
+            offline ? 'offline' : 'error',
+            offline ? 'Offline (Cached)' : (hasExistingRender ? 'Cached' : 'Sync failed'),
+          );
         }
+        updateOfflineControlsUI();
         if (!hasExistingRender) {
           document.getElementById('loadingView').style.display = 'none';
           document.getElementById('errorView').style.display = 'block';
-          document.getElementById('errorMsg').textContent = err.message || 'Failed to fetch carpool details.';
+          const errEl = document.getElementById('errorMsg');
+          if (offline && errEl) {
+            const savedList = window.TroopEventCache?.listSavedOfflineEvents?.() || [];
+            const linksHtml = savedList.length > 0
+              ? `<div style="margin-top:0.75rem;"><strong>Saved offline events:</strong><ul style="margin:0.35rem 0 0;padding-left:1.25rem;">${savedList.map((ev) => `<li><a href="/carpool?id=${encodeURIComponent(ev.eventId)}">${escapeHtml(ev.title)}</a></li>`).join('')}</ul></div>`
+              : '';
+            errEl.innerHTML = `You&rsquo;re offline and Event #${escapeHtml(eventId)} hasn&rsquo;t been saved on this device yet.${linksHtml}`;
+          } else if (errEl) {
+            errEl.textContent = err.message || 'Failed to fetch carpool details.';
+          }
           hideRefreshToast();
-        } else if (!isSilent) {
+        } else if (!isSilent && !offline) {
           console.warn('Background carpool refresh failed:', err);
           showRefreshToast('Could not reach TroopWebHost (showing cached data)', '⚠️', false, 4000);
         }
+        if (offline && hasExistingRender) {
+          return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
+        }
         return { updated: false, failed: true, errorMessage: hasExistingRender ? 'Cached' : 'Sync failed' };
       } finally {
-        if (refreshBtn) {
+        if (refreshBtn && !isCurrentlyOffline()) {
           refreshBtn.disabled = false;
           if (refreshLbl) refreshLbl.textContent = 'Refresh';
         }
@@ -1370,6 +1513,7 @@
       const footerBrand = document.getElementById('carpoolBrandFooter');
       if (footerBrand) footerBrand.textContent = brandName;
       document.getElementById('eventTitle').textContent = title;
+      updateOfflineControlsUI();
       document.getElementById('eventTypeBadge').textContent = combinedMeta?.eventType || 'Troop Event';
       const dateRange = (combinedMeta?.start && combinedMeta?.end && combinedMeta.start.split(' ')[0] !== combinedMeta.end.split(' ')[0])
         ? `${combinedMeta.start} – ${combinedMeta.end}`
@@ -3677,6 +3821,7 @@
         const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
         if (footerBrand) footerBrand.textContent = bName;
         syncCarpoolLinksToMobileMenu();
+        updateOfflineControlsUI();
         if (currentData) {
           renderLogisticsAndMobileViews(currentData, currentData.meta || {});
         }
