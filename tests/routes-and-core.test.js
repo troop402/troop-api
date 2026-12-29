@@ -1068,8 +1068,16 @@ describe('Performance & Security Hardening', () => {
       },
       removeItem(k) { store.delete(k); },
     };
+    const precachedPhotoBatches = [];
     const sandbox = {
-      window: { TroopAuth: { getUser: () => ({ userId: 'u1', previewRole: '' }), isOffline: () => false } },
+      window: {
+        TroopAuth: {
+          getUser: () => ({ userId: 'u1', previewRole: '' }),
+          isOffline: () => false,
+          precachePhotos: (u) => precachedPhotoBatches.push(Array.from(u)),
+          precacheOfflineShells: () => {},
+        },
+      },
       localStorage: localStorageStub,
       sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
       navigator: { onLine: true },
@@ -1130,5 +1138,29 @@ describe('Performance & Security Hardening', () => {
       'https://troopwebhost.blob.core.windows.net/t/Thumbnails/a.jpg',
       'https://troopwebhost.blob.core.windows.net/t/Thumbnails/p.jpg',
     ]);
+
+    // saveEventForOffline(..., { includeRoster: true }) writes roster userKey WITHOUT trailing '|' and precaches roster photos
+    const rosterPhoto = 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/jason.jpg';
+    await ec.saveEventForOffline('404', {
+      title: 'Offline Trip',
+      includeRoster: true,
+      fetchFn: async (u) => {
+        if (String(u).includes('/api/roster')) {
+          return {
+            ok: true,
+            headers: { get: () => '' },
+            json: async () => ({ members: [{ name: 'Simone, Jason', photoThumbUrl: rosterPhoto }] }),
+          };
+        }
+        return {
+          ok: true,
+          headers: { get: () => '' },
+          json: async () => ({ drivers: [], meta: { title: 'Offline Trip' } }),
+        };
+      },
+    });
+    const savedRoster = JSON.parse(store.get('troop_roster_cache_v1') || 'null');
+    assert.equal(savedRoster?.userKey, 'u1', 'troop_roster_cache_v1 userKey must match roster.html format (no trailing |)');
+    assert.ok(precachedPhotoBatches.some((batch) => batch.includes(rosterPhoto)), 'saveEventForOffline must precache roster photos');
   });
 });

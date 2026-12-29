@@ -831,6 +831,7 @@
         }
       }
       writeOfflineUserSnapshot(currentUser, currentBranding, currentClientConfig);
+      if (currentUser?.photoThumbUrl) precachePhotos([currentUser.photoThumbUrl]);
       precacheOfflineShells();
       renderAuthBar(currentUser);
       return currentUser;
@@ -1250,15 +1251,9 @@
     return detectDefaultViewMode();
   }
 
-  function updateUserPhoto(photoThumbUrl, photoUrl = '') {
-    const thumb = String(photoThumbUrl || '').trim();
-    if (!thumb || !/^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(thumb)) return false;
-    if (!currentUser) return false;
-    const full = String(photoUrl || '').trim() || thumb.replace('/Thumbnails/', '/');
-    if (currentUser.photoThumbUrl === thumb && currentUser.photoUrl === full) return false;
-    currentUser.photoThumbUrl = thumb;
-    currentUser.photoUrl = full;
-
+  function syncHeaderAvatarDom() {
+    const thumb = String(currentUser?.photoThumbUrl || '').trim();
+    if (!thumb || !PHOTO_URL_RE.test(thumb)) return false;
     ['troopGlobalAuthBar', 'troopMobileNav'].forEach((rootId) => {
       const root = document.getElementById(rootId);
       if (!root) return;
@@ -1276,10 +1271,24 @@
           });
           wrap.insertBefore(img, wrap.firstChild);
         }
-        img.src = thumb;
+        if (img.src !== thumb) img.src = thumb;
       });
     });
     return true;
+  }
+
+  function updateUserPhoto(photoThumbUrl, photoUrl = '') {
+    const thumb = String(photoThumbUrl || '').trim();
+    if (!thumb || !PHOTO_URL_RE.test(thumb)) return false;
+    if (!currentUser) return false;
+    const full = String(photoUrl || '').trim() || thumb.replace('/Thumbnails/', '/');
+    const changed = currentUser.photoThumbUrl !== thumb || currentUser.photoUrl !== full;
+    currentUser.photoThumbUrl = thumb;
+    currentUser.photoUrl = full;
+    syncHeaderAvatarDom();
+    writeOfflineUserSnapshot(currentUser, currentBranding, currentClientConfig);
+    precachePhotos([thumb]);
+    return changed;
   }
 
   try {
@@ -1295,6 +1304,7 @@
       });
       window.addEventListener('online', () => {
         setOfflineUiFlag(false);
+        if (currentUser?.photoThumbUrl) syncHeaderAvatarDom();
         try {
           if (typeof CustomEvent === 'function') {
             window.dispatchEvent(new CustomEvent('troop:connectivity', { detail: { online: true } }));

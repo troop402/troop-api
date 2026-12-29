@@ -408,7 +408,7 @@
           const parsed = JSON.parse(raw);
           const scope = expectedScope(user);
           if (!parsed || !parsed.data || !Array.isArray(parsed.data.members)) return null;
-          if (parsed.userKey !== scope.userKey) return null;
+          if (parsed.userKey !== scope.userKey && String(parsed.userKey || '').split('|')[0] !== scope.userKey) return null;
           if (Boolean(parsed.data.canSeeScoutContacts) !== scope.canSeeScoutContacts) return null;
           if (Boolean(parsed.data.canSeeCompliance) !== scope.canSeeCompliance) return null;
           const savedMs = parsed.savedAt ? Date.parse(parsed.savedAt) : NaN;
@@ -454,6 +454,28 @@
           out.push(clean);
         }
         return out;
+      }
+
+      function precacheRosterPhotos(data) {
+        try {
+          if (!window.TroopAuth?.precachePhotos) return;
+          if ((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.()) return;
+          const urls = [];
+          const seen = new Set();
+          const push = (raw) => {
+            const u = String(raw || '').trim();
+            if (!u || seen.has(u) || !/^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(u)) return;
+            seen.add(u);
+            urls.push(u);
+          };
+          for (const m of (data?.members || [])) {
+            push(m?.photoThumbUrl);
+            if (Array.isArray(m?.parents)) {
+              for (const p of m.parents) push(p?.photoThumbUrl);
+            }
+          }
+          if (urls.length > 0) window.TroopAuth.precachePhotos(urls);
+        } catch {}
       }
 
       function indexRoster(data) {
@@ -503,7 +525,7 @@
           else if (t === 'scouts') btn.textContent = `Scouts (${scouts})`;
         });
 
-        if (state.user && window.TroopAuth?.updateUserPhoto && !state.user.photoThumbUrl) {
+        if (state.user && window.TroopAuth?.updateUserPhoto) {
           const uId = String(state.user.userId || '').trim().toLowerCase();
           const uMemberId = String(state.user.memberId || '').trim();
           const uTwhId = String(state.user.twhMemberId || '').trim();
@@ -971,12 +993,17 @@
             writeCachedRoster(state.user, state.roster, res.headers?.get?.('ETag') || state.rosterEtag);
             const ts = res.headers?.get?.('X-Data-Cached-At') || state.roster.cachedAt;
             syncEl.textContent = ts ? `Synced ${formatSyncTime(ts)}` : 'Up to date';
+            precacheRosterPhotos(state.roster);
+            if (gridEl.querySelector('.troop-photo-avatar:not(.is-zoomable)')) {
+              renderRoster();
+            }
             return { updated: false };
           }
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           writeCachedRoster(state.user, data, res.headers?.get?.('ETag') || '');
           indexRoster(data);
+          precacheRosterPhotos(data);
           syncEl.textContent = data.cachedAt ? `Synced ${formatSyncTime(data.cachedAt)}` : '';
           renderRoster();
           return { updated: true };
