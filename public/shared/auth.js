@@ -4,6 +4,7 @@
  */
 (function (global) {
   const OFFLINE_USER_KEY = 'troop_offline_user_v1';
+  const OFFLINE_PILL_LABEL = 'Offline - Recheck 🔄';
   const SW_SHELLS_WARMED_KEY = 'troop_sw_shells_warmed_v1';
   const OFFLINE_READ_SHELLS = ['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law'];
   const PHOTO_URL_RE = /^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i;
@@ -265,19 +266,20 @@
       pill.setAttribute('role', 'button');
       pill.setAttribute('tabindex', '0');
       pill.title = isOfflineMode
-        ? 'Offline — click to check signal'
+        ? 'Offline — tap to recheck connection'
         : (message ? `${message} (Click to check for updates)` : 'Click to check for updates');
       if (pill.getAttribute('data-refresh-bound') !== '1') {
         pill.setAttribute('data-refresh-bound', '1');
         const handlePillActivate = async () => {
           if (isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
             setSyncState('syncing', 'Checking signal…');
-            const probe = await probeConnectivity({ timeoutMs: 4000 });
+            const probe = await probeConnectivity({ timeoutMs: 4000, manualCheck: true });
             if (probe.online) {
               if (activeAutoRefreshCtrl) activeAutoRefreshCtrl.trigger();
               else setSyncState('fresh', 'Back online', 3000);
             } else {
-              setSyncState('offline', 'Offline (Cached)');
+              setSyncState('offline', OFFLINE_PILL_LABEL);
+              window.TroopToast?.showRefreshToast?.('Still offline — no signal yet', '📡', false, 2600);
             }
             return;
           }
@@ -311,7 +313,7 @@
       if (textEl) textEl.textContent = message || 'Cached';
     } else if (state === 'offline') {
       if (iconEl) iconEl.textContent = '📡';
-      if (textEl) textEl.textContent = message || 'Offline (Cached)';
+      if (textEl) textEl.textContent = (message && message !== 'Offline (Cached)') ? message : OFFLINE_PILL_LABEL;
     }
   }
 
@@ -349,7 +351,7 @@
       }
       if (activeSyncCount === 0) {
         if (isOfflineRes || isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-          setSyncState('offline', (result && result.errorMessage) || 'Offline (Cached)');
+          setSyncState('offline', (result && result.errorMessage && result.errorMessage !== 'Offline (Cached)') ? result.errorMessage : OFFLINE_PILL_LABEL);
         } else if (failed) {
           setSyncState('error', result.errorMessage || 'Sync issue');
         } else {
@@ -362,7 +364,7 @@
       activeSyncCount = Math.max(0, activeSyncCount - 1);
       if (activeSyncCount === 0) {
         if (isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-          setSyncState('offline', 'Offline (Cached)');
+          setSyncState('offline', OFFLINE_PILL_LABEL);
         } else {
           setSyncState('error', 'Sync issue');
         }
@@ -887,7 +889,7 @@
           sessionStorage.setItem('troop_last_user_key', uid ? `${uid}|${role}` : '');
         } catch {}
         renderAuthBar(currentUser);
-        setSyncState('offline', 'Offline (Cached)');
+        setSyncState('offline', OFFLINE_PILL_LABEL);
         return currentUser;
       }
       return null;
@@ -904,7 +906,7 @@
   function markOffline(reason = '') {
     const changed = !isOfflineMode;
     setOfflineUiFlag(true);
-    setSyncState('offline', 'Offline (Cached)');
+    setSyncState('offline', OFFLINE_PILL_LABEL);
     if (changed) {
       try {
         if (typeof CustomEvent === 'function') {
@@ -914,20 +916,20 @@
     }
   }
 
-  function markOnline() {
+  function markOnline({ manualCheck = false } = {}) {
     const changed = isOfflineMode;
     setOfflineUiFlag(false);
     if (currentUser?.photoThumbUrl) syncHeaderAvatarDom();
-    if (changed) {
+    if (changed || manualCheck) {
       try {
         if (typeof CustomEvent === 'function') {
-          window.dispatchEvent(new CustomEvent('troop:connectivity', { detail: { online: true } }));
+          window.dispatchEvent(new CustomEvent('troop:connectivity', { detail: { online: true, manualCheck: Boolean(manualCheck) } }));
         }
       } catch {}
     }
   }
 
-  async function probeConnectivity({ timeoutMs = 4000 } = {}) {
+  async function probeConnectivity({ timeoutMs = 4000, manualCheck = false } = {}) {
     if (activeConnectivityProbe) return activeConnectivityProbe;
     activeConnectivityProbe = (async () => {
       const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
@@ -940,7 +942,7 @@
           signal: ctrl ? ctrl.signal : undefined,
         });
         if (res && res.ok) {
-          markOnline();
+          markOnline({ manualCheck });
           return { online: true };
         }
         markOffline('probe_non_ok');
@@ -1404,6 +1406,10 @@
         }
       });
       const maybeProbeReconnect = async () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          markOffline('navigator_offline');
+          return;
+        }
         if (!isOfflineMode || window.location.pathname === '/login') return;
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         const probe = await probeConnectivity({ timeoutMs: 3500 });
@@ -1414,6 +1420,16 @@
       if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
         document.addEventListener('visibilitychange', () => {
           if (document.visibilityState === 'visible') maybeProbeReconnect();
+        });
+      }
+      if (typeof navigator !== 'undefined' && navigator.connection && typeof navigator.connection.addEventListener === 'function') {
+        navigator.connection.addEventListener('change', () => {
+          if (window.location.pathname === '/login') return;
+          probeConnectivity({ timeoutMs: 3000 }).then((probe) => {
+            if (probe.online && activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.trigger === 'function') {
+              activeAutoRefreshCtrl.trigger();
+            }
+          }).catch(() => {});
         });
       }
       window.addEventListener('focus', maybeProbeReconnect);
