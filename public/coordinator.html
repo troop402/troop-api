@@ -7062,6 +7062,16 @@
     document.getElementById('coordV2ReportsMenu')?.addEventListener('toggle', (e) => {
       document.getElementById('coordV2ReportsBtn')?.setAttribute('aria-expanded', e.newState === 'open' ? 'true' : 'false');
     });
+    window.addEventListener('troop:offline-queue-synced', (ev) => {
+      if (String(ev?.detail?.eventId || '') === String(eventId || '')) {
+        const offlineBanner = document.getElementById('coordPendingOfflineQueueBanner');
+        if (offlineBanner) {
+          offlineBanner.style.display = 'none';
+          offlineBanner.innerHTML = '';
+        }
+        initCoordinator(false).catch(() => {});
+      }
+    });
   </script>
 </body>
 </html>

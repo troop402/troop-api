@@ -665,6 +665,121 @@
     return clone;
   }
 
+  async function inspectQueueAgainstServer(eventId, { userKey = '', fetchFn = null } = {}) {
+    const queue = readQueue(eventId, userKey);
+    if (!queue) {
+      return { status: 'empty', queue: null, liveData: null, comparison: null };
+    }
+    const fn = fetchFn || (global.TroopAuth && global.TroopAuth.apiFetch) || global.fetch;
+    if (typeof fn !== 'function') {
+      throw new Error('Fetch function unavailable');
+    }
+    let liveData = null;
+    if (global.TroopEventCache && typeof global.TroopEventCache.fetchEvent === 'function') {
+      const res = await global.TroopEventCache.fetchEvent(eventId, {
+        forceRefresh: false,
+        includeDetails: true,
+        fetchFn: fn,
+      });
+      liveData = res && res.data ? res.data : null;
+    } else {
+      const res = await fn(`/api/events/${encodeURIComponent(eventId)}/carpool`, { cache: 'no-store' });
+      if (!res || !res.ok) {
+        const err = new Error(`HTTP ${res ? res.status : 'error'}`);
+        err.status = res ? res.status : 0;
+        throw err;
+      }
+      liveData = await res.json();
+    }
+    if (!liveData) {
+      throw new Error('Unable to load live event state');
+    }
+    const comparison = compareQueueWithLiveEvent(queue, liveData);
+    const status = comparison.conflictCount > 0
+      ? 'conflict'
+      : (comparison.syncedCount === comparison.items.length ? 'already_synced' : 'clean');
+    return { status, queue, liveData, comparison };
+  }
+
+  async function syncCleanQueue(eventId, { userKey = '', fetchFn = null, onProgress = null } = {}) {
+    const insp = await inspectQueueAgainstServer(eventId, { userKey, fetchFn });
+    if (insp.status === 'empty') {
+      return { ok: true, status: 'empty', syncedCount: 0, errors: [] };
+    }
+    if (insp.status === 'conflict') {
+      return {
+        ok: false,
+        status: 'conflict',
+        syncedCount: 0,
+        errors: [],
+        comparison: insp.comparison,
+        liveData: insp.liveData,
+      };
+    }
+    const fn = fetchFn || (global.TroopAuth && global.TroopAuth.apiFetch) || global.fetch;
+    const dropKeys = [];
+    const toPush = [];
+    for (const item of insp.comparison.items) {
+      if (item.status === 'already_synced') dropKeys.push(item.driverKey);
+      else toPush.push(item);
+    }
+    if (dropKeys.length) {
+      removeQueueItems(eventId, dropKeys);
+    }
+    // Push drivers who shrank/removed riders before drivers who added riders
+    toPush.sort((a, b) => {
+      const delta = (it) => (it.queuedSnap.toRiders.length + it.queuedSnap.fromRiders.length) - (it.liveSnap.toRiders.length + it.liveSnap.fromRiders.length);
+      return delta(a) - delta(b);
+    });
+    let syncedCount = 0;
+    const errors = [];
+    for (let i = 0; i < toPush.length; i += 1) {
+      const item = toPush[i];
+      if (typeof onProgress === 'function') {
+        try { onProgress(i + 1, toPush.length, item); } catch {}
+      }
+      try {
+        const res = await fn(`/api/events/${encodeURIComponent(eventId)}/drivers/${encodeURIComponent(item.driverKey)}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...item.payload, confirmReassignment: true }),
+        });
+        const data = await (res && typeof res.json === 'function' ? res.json().catch(() => ({})) : Promise.resolve({}));
+        if (!res || !res.ok) {
+          const msg = (data && (data.error || data.message)) || `HTTP ${res ? res.status : 'error'}`;
+          throw new Error(msg);
+        }
+        removeQueueItems(eventId, [item.driverKey]);
+        syncedCount += 1;
+      } catch (err) {
+        errors.push(`${toDisplayName(item.driverName)}: ${err && err.message ? err.message : err}`);
+      }
+    }
+    if (syncedCount > 0) {
+      if (global.TroopEventCache && typeof global.TroopEventCache.fetchEvent === 'function') {
+        global.TroopEventCache.fetchEvent(eventId, {
+          forceRefresh: false,
+          includeDetails: true,
+          fetchFn: fn,
+        }).catch(() => {});
+      }
+      try {
+        if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+          global.dispatchEvent(new global.CustomEvent('troop:offline-queue-synced', {
+            detail: { eventId: String(eventId), syncedCount, errors },
+          }));
+        }
+      } catch {}
+    }
+    return {
+      ok: errors.length === 0,
+      status: errors.length ? 'partial_error' : 'synced',
+      syncedCount,
+      errors,
+      comparison: insp.comparison,
+    };
+  }
+
   global.TroopCoordOfflineQueue = {
     QUEUE_PREFIX,
     MAX_QUEUE_AGE_MS,
@@ -685,5 +800,7 @@
     clearQueue,
     compareQueueWithLiveEvent,
     applyQueueToCarpoolData,
+    inspectQueueAgainstServer,
+    syncCleanQueue,
   };
 })(window);

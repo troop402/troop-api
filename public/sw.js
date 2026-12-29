@@ -6,7 +6,7 @@
  */
 const COLLAPSE_THRESHOLD = 3;
 const DIGEST_TAG = 'troop-digest';
-const SHELL_CACHE = 'troop-shell-v10';
+const SHELL_CACHE = 'troop-shell-v11';
 const PHOTO_CACHE = 'troop-photos-v1';
 const PHOTO_ORIGIN = 'https://troopwebhost.blob.core.windows.net';
 const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law', '/coordinator-mobile']);

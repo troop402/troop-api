@@ -1315,6 +1315,8 @@
     let currentData = null;
     let offlineSyncComparison = null;
     let offlineSyncDecisions = new Map(); // driverKey -> 'mine' | 'server'
+    let quickSyncInProgress = false;
+    let quickSyncProgressLabel = '⏳ Checking…';
     let activeTab = 'cars';
     let carFilter = 'all';
     let expandedDriverKey = null;
@@ -1442,12 +1444,14 @@
         return;
       }
       banner.className = 'cm-offline-banner is-ready no-print';
+      const qBtnLabel = quickSyncInProgress ? esc(quickSyncProgressLabel) : `🚀 Sync Now (${count})`;
+      const qBtnDis = quickSyncInProgress ? ' disabled' : '';
       banner.innerHTML = `
         <div><strong>✅ Clean · ${count} offline change${count === 1 ? '' : 's'} ready to sync</strong><div style="font-size:0.74rem;opacity:0.9;margin-top:0.12rem;">We&rsquo;ll re-check for last-second conflicts before committing.</div></div>
         <div class="cm-offline-banner-actions">
-          <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" onclick="discardOfflineQueue()">Discard</button>
-          <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="openOfflineSyncDialog()">Review</button>
-          <button type="button" id="cmQuickSyncBtn" class="troop-btn troop-btn-positive troop-btn-xs" onclick="quickSyncCleanOfflineChanges()">🚀 Sync Now (${count})</button>
+          <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" onclick="discardOfflineQueue()"${qBtnDis}>Discard</button>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="openOfflineSyncDialog()"${qBtnDis}>Review</button>
+          <button type="button" id="cmQuickSyncBtn" class="troop-btn troop-btn-positive troop-btn-xs" onclick="quickSyncCleanOfflineChanges()"${qBtnDis}>${qBtnLabel}</button>
         </div>
       `;
     }
@@ -1658,7 +1662,10 @@
         } else if (offlineSyncComparison.cleanCount > 0) {
           statusBanner.className = 'troop-banner success';
           statusBanner.style.display = 'block';
-          statusBanner.innerHTML = `<strong>✅ Safe to Sync — No remote conflicts detected.</strong> All ${offlineSyncComparison.cleanCount} queued change${offlineSyncComparison.cleanCount === 1 ? '' : 's'} match their pre-offline starting state and can commit cleanly.`;
+          const cleanCopy = offlineSyncComparison.cleanCount === 1
+            ? 'This queued change matches its pre-offline starting state and can commit cleanly.'
+            : `All ${offlineSyncComparison.cleanCount} queued changes match their pre-offline starting state and can commit cleanly.`;
+          statusBanner.innerHTML = `<strong>✅ Safe to Sync — No remote conflicts detected.</strong> ${cleanCopy}`;
         } else {
           statusBanner.style.display = 'none';
           statusBanner.innerHTML = '';
@@ -1715,44 +1722,60 @@
     }
 
     async function quickSyncCleanOfflineChanges() {
+      if (quickSyncInProgress) return;
       const queue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
       if (!queue) return;
       if (isOfflineNow()) {
         showToast('Reconnect to internet to sync changes', '📡', false, 3000);
         return;
       }
-      const btn = document.getElementById('cmQuickSyncBtn');
-      const prevLabel = btn ? btn.textContent : '';
-      if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Checking…';
-      }
+      quickSyncInProgress = true;
+      quickSyncProgressLabel = '⏳ Checking…';
+      renderOfflineBanner();
+      showToast('Checking & syncing offline changes…', '📡', true);
       try {
-        await loadCarpool(false, { silent: true });
+        const res = await window.TroopCoordOfflineQueue.syncCleanQueue(eventId, {
+          userKey: getQueueUserKey(),
+          fetchFn: authFetch,
+          onProgress: (i, n) => {
+            quickSyncProgressLabel = `⏳ Syncing ${i}/${n}…`;
+            renderOfflineBanner();
+          },
+        });
+        if (res.status === 'conflict') {
+          if (res.liveData) rawServerData = res.liveData;
+          recomputeCurrentDataFromQueue();
+          renderAll();
+          hideToast();
+          showToast(`⚠️ ${res.comparison.conflictCount} conflict${res.comparison.conflictCount === 1 ? '' : 's'} found — review required`, '🚨', false, 3500);
+          await openOfflineSyncDialog({ skipReload: true, comparison: res.comparison });
+          return;
+        }
+        await loadCarpool(false, { silent: true }).catch(() => {});
+        loadAuditHistory(true);
+        window.TroopAuth?.refreshPendingOfflineBanner?.();
+        if (res.ok) {
+          showToast(
+            res.syncedCount > 0 ? `✅ Synced ${res.syncedCount} offline change${res.syncedCount === 1 ? '' : 's'}` : 'Offline queue cleared',
+            '✅',
+            false,
+            3500,
+          );
+        } else {
+          await openOfflineSyncDialog({ skipReload: true, comparison: res.comparison });
+          const errBox = document.getElementById('cmOfflineSyncErr');
+          if (errBox && res.errors?.length) {
+            errBox.textContent = `Some changes could not sync (kept in queue): ${res.errors.join(' • ')}`;
+            errBox.style.display = 'flex';
+          }
+        }
       } catch (err) {
-        if (btn) { btn.disabled = false; btn.textContent = prevLabel; }
         showToast(`Could not check live server state: ${err?.message || err}`, '⚠️', false, 3500);
-        return;
-      }
-      const latestQueue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
-      if (!latestQueue || !rawServerData) {
-        if (btn) { btn.disabled = false; btn.textContent = prevLabel; }
-        return;
-      }
-      const cmp = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(latestQueue, rawServerData);
-      if (cmp.conflictCount > 0) {
+      } finally {
+        quickSyncInProgress = false;
+        quickSyncProgressLabel = '⏳ Checking…';
         renderOfflineBanner();
-        showToast(`⚠️ ${cmp.conflictCount} conflict${cmp.conflictCount === 1 ? '' : 's'} found — review required`, '🚨', false, 3500);
-        await openOfflineSyncDialog({ skipReload: true, comparison: cmp });
-        return;
       }
-      offlineSyncComparison = cmp;
-      offlineSyncDecisions = new Map();
-      for (const item of cmp.items) {
-        offlineSyncDecisions.set(item.driverKey, item.status === 'already_synced' ? 'server' : 'mine');
-      }
-      if (btn) btn.textContent = 'Syncing…';
-      await executeOfflineSync();
     }
 
     async function openOfflineSyncDialog({ skipReload = false, comparison = null } = {}) {

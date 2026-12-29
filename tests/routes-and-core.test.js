@@ -1395,7 +1395,7 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('navigator.connection'));
     assert.ok(authJs.includes('manualCheck'));
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v10'"));
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v11'"));
     assert.ok(swJs.includes("cache: 'no-cache'"));
     assert.ok(swJs.includes("url.pathname === '/coordinator'"));
     assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
@@ -1407,10 +1407,15 @@ describe('Performance & Security Hardening', () => {
     assert.ok(swJs.includes('/^\\/coordinator-mobile\\/\\d+$/'), 'SW must handle /coordinator-mobile/:id offline fallback');
     assert.ok(authJs.includes('troopPendingOfflineSyncBar'), 'auth.js must render global pending offline sync bar');
     assert.ok(authJs.includes('refreshPendingOfflineBanner'), 'auth.js must export refreshPendingOfflineBanner');
-    assert.ok(carpoolHtml.includes('carpoolPendingOfflineBanner'), 'carpool.html must include prominent pending offline banner');
-    assert.ok(carpoolHtml.includes('&sync=1'), 'carpool.html must deep-link online pending sync with ?sync=1');
-    assert.ok(eventsHtml.includes('&sync=1'), 'events.html must deep-link online pending sync with ?sync=1');
+    assert.ok(authJs.includes('syncOfflineEventNow'), 'auth.js must export syncOfflineEventNow for universal 1-tap sync');
+    assert.ok(authJs.includes('is-clean'), 'auth.js global bar must support clean green state');
+    assert.ok(authJs.includes('is-conflict'), 'auth.js global bar must support conflict red state');
+    assert.ok(carpoolHtml.includes('carpoolPendingOfflineBanner'), 'carpool.html must include offline pending banner');
+    assert.ok(carpoolHtml.includes('troop:offline-queue-synced'), 'carpool.html must refresh after universal 1-tap sync');
+    assert.ok(eventsHtml.includes('data-quick-sync-event'), 'events.html must wire 1-tap Sync Edits button');
+    assert.ok(eventsHtml.includes('syncOfflineEventNow'), 'events.html must call TroopAuth.syncOfflineEventNow');
     assert.ok(cmHtml.includes('quickSyncCleanOfflineChanges'), 'coordinator-mobile must include 1-tap clean sync');
+    assert.ok(cmHtml.includes('quickSyncInProgress'), 'coordinator-mobile must guard Sync Now button from re-render detach');
     assert.ok(cmHtml.includes('.cm-offline-banner.is-conflict'), 'coordinator-mobile must style conflict banner in red');
     assert.ok(cmHtml.includes('.cm-sync-card.is-clean'), 'coordinator-mobile must style clean cards in green');
     assert.ok(cmHtml.includes('cmOfflineSyncStatusBanner'), 'coordinator-mobile sync modal must include status banner');
@@ -1458,7 +1463,8 @@ describe('Performance & Security Hardening', () => {
     assert.ok(!indexHtml.includes('5-Step Seat Fit'), 'Home compliance must strictly follow 2-state booster rule');
     assert.ok(indexHtml.includes("if (c.contact?.status && c.contact.status !== 'ok')"));
     assert.ok(indexHtml.includes('📡 Edit Offline'));
-    assert.ok(indexHtml.includes('&sync=1'), 'index.html must deep-link online pending sync with ?sync=1');
+    assert.ok(indexHtml.includes('data-quick-sync-event'), 'index.html must wire 1-tap Sync Edits button');
+    assert.ok(indexHtml.includes('syncOfflineEventNow'), 'index.html must call TroopAuth.syncOfflineEventNow');
     assert.ok(indexHtml.includes('/shared/coord-offline-queue.js'));
     assert.ok(carpoolHtml.includes('carpool-driver-edit-link'));
     assert.ok(carpoolHtml.includes('.troop-travel-action[data-travel-scout-id]'));
@@ -1557,5 +1563,161 @@ describe('Performance & Security Hardening', () => {
     assert.equal(d.claimedRidersTo.length, 2, 'adult passenger must not be double-counted in claimedRidersTo');
     assert.equal(d.claimedRidersFrom.length, 2, 'adult passenger must not be double-counted in claimedRidersFrom');
     assert.equal(d.claimedAdultsTo[0].twhMemberId, 'adult:55');
+  });
+
+  it('TroopCoordOfflineQueue.syncCleanQueue commits clean edits, blocks conflicts, and clears already-matched edits', async () => {
+    const store = new Map();
+    const dispatched = [];
+    const sandbox = {
+      window: null,
+      CustomEvent: class CustomEvent { constructor(type, opts = {}) { this.type = type; this.detail = opts.detail; } },
+      dispatchEvent(ev) { dispatched.push(ev); },
+      localStorage: {
+        get length() { return store.size; },
+        key(i) { return Array.from(store.keys())[i] || null; },
+        getItem(k) { return store.has(k) ? store.get(k) : null; },
+        setItem(k, v) { store.set(k, String(v)); },
+        removeItem(k) { store.delete(k); },
+      },
+      Date, Math, Number, String, Array, Object, Set, Map, JSON, RegExp, Error, Promise, encodeURIComponent,
+    };
+    sandbox.window = sandbox;
+    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'coord-offline-queue.js'), 'utf8');
+    vm.runInNewContext(src, sandbox, { filename: 'coord-offline-queue.js' });
+    const Q = sandbox.window.TroopCoordOfflineQueue;
+
+    const now = Date.now();
+    const futureDate = new Date(now + 10 * 24 * 60 * 60 * 1000);
+    const futureMeta = {
+      end: `${futureDate.getMonth() + 1}/${futureDate.getDate()}/${String(futureDate.getFullYear()).slice(-2)} 2:00 PM`,
+    };
+    const liveCleanDriver = {
+      twhMemberId: 'adult:10',
+      name: 'Simone, Jason',
+      drivingToFrom: 'To and From',
+      toSeats: 2,
+      fromSeats: 2,
+      claimedScoutsTo: [{ name: 'Doe, Jane' }],
+      claimedScoutsFrom: [{ name: 'Doe, Jane' }],
+      cleanNote: '',
+    };
+    const baseSnap = Q.normalizeDriverSnapshot(liveCleanDriver, true);
+
+    // 1. Clean edit commits with confirmReassignment: true, clears queue, emits synced event
+    Q.upsertQueueItems('902', {
+      eventMeta: futureMeta,
+      userKey: 'coord1|',
+      nowMs: now,
+      entries: [{
+        driverKey: 'adult:10',
+        driverName: 'Simone, Jason',
+        baseSnapshot: baseSnap,
+        payload: {
+          driverName: 'Simone, Jason',
+          drivingToFrom: 'To and From',
+          passengerSeats: 3,
+          toSeats: 3,
+          fromSeats: 3,
+          toRiders: ['Doe, Jane'],
+          fromRiders: ['Doe, Jane'],
+          shortNote: '',
+        },
+      }],
+    });
+    const callsClean = [];
+    const resClean = await Q.syncCleanQueue('902', {
+      userKey: 'coord1|',
+      fetchFn: async (url, opts = {}) => {
+        callsClean.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+        if ((opts.method || 'GET') === 'GET') {
+          return { ok: true, status: 200, json: async () => ({ drivers: [liveCleanDriver], scouts: [], adults: [] }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      },
+    });
+    assert.equal(resClean.ok, true);
+    assert.equal(resClean.status, 'synced');
+    assert.equal(resClean.syncedCount, 1);
+    const putCalls = callsClean.filter((c) => c.method === 'PUT');
+    assert.equal(putCalls.length, 1);
+    assert.equal(putCalls[0].body.confirmReassignment, true);
+    assert.equal(Q.getQueueCount('902', 'coord1|', now + 1000), 0);
+    assert.ok(dispatched.some((e) => e.type === 'troop:offline-queue-synced' && e.detail.eventId === '902' && e.detail.syncedCount === 1));
+
+    // 2. Conflicting edit triggers ZERO PUT calls and preserves queue intact
+    Q.upsertQueueItems('903', {
+      eventMeta: futureMeta,
+      userKey: 'coord1|',
+      nowMs: now,
+      entries: [{
+        driverKey: 'adult:10',
+        driverName: 'Simone, Jason',
+        baseSnapshot: baseSnap,
+        payload: {
+          driverName: 'Simone, Jason',
+          drivingToFrom: 'To and From',
+          passengerSeats: 3,
+          toSeats: 3,
+          fromSeats: 3,
+          toRiders: ['Doe, Jane'],
+          fromRiders: ['Doe, Jane'],
+          shortNote: 'Offline note',
+        },
+      }],
+    });
+    const callsConflict = [];
+    const resConflict = await Q.syncCleanQueue('903', {
+      userKey: 'coord1|',
+      fetchFn: async (url, opts = {}) => {
+        callsConflict.push({ url, method: opts.method || 'GET' });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ drivers: [{ ...liveCleanDriver, toSeats: 4, cleanNote: 'Remote edit' }], scouts: [], adults: [] }),
+        };
+      },
+    });
+    assert.equal(resConflict.ok, false);
+    assert.equal(resConflict.status, 'conflict');
+    assert.equal(callsConflict.filter((c) => c.method === 'PUT').length, 0);
+    assert.equal(Q.getQueueCount('903', 'coord1|', now + 1000), 1);
+
+    // 3. Already-matched edit clears queue with ZERO PUT calls
+    Q.upsertQueueItems('904', {
+      eventMeta: futureMeta,
+      userKey: 'coord1|',
+      nowMs: now,
+      entries: [{
+        driverKey: 'adult:10',
+        driverName: 'Simone, Jason',
+        baseSnapshot: baseSnap,
+        payload: {
+          driverName: 'Simone, Jason',
+          drivingToFrom: 'To and From',
+          passengerSeats: 3,
+          toSeats: 3,
+          fromSeats: 3,
+          toRiders: ['Doe, Jane'],
+          fromRiders: ['Doe, Jane'],
+          shortNote: '',
+        },
+      }],
+    });
+    const callsMatched = [];
+    const resMatched = await Q.syncCleanQueue('904', {
+      userKey: 'coord1|',
+      fetchFn: async (url, opts = {}) => {
+        callsMatched.push({ url, method: opts.method || 'GET' });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ drivers: [{ ...liveCleanDriver, toSeats: 3, fromSeats: 3 }], scouts: [], adults: [] }),
+        };
+      },
+    });
+    assert.equal(resMatched.ok, true);
+    assert.equal(resMatched.syncedCount, 0);
+    assert.equal(callsMatched.filter((c) => c.method === 'PUT').length, 0);
+    assert.equal(Q.getQueueCount('904', 'coord1|', now + 1000), 0);
   });
 });

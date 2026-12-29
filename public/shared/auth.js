@@ -873,6 +873,64 @@
     }
   }
 
+  const OFFLINE_QUEUE_STATUS_KEY = 'troop_offline_q_status_v1';
+  const OFFLINE_QUEUE_STATUS_TTL_MS = 45000;
+  let offlineQueueEnginePromise = null;
+  let offlineQueueStatusCache = new Map();
+  let inspectingQueuePromises = new Map();
+  let syncingOfflineEvents = new Map();
+
+  function loadOfflineQueueStatusCache() {
+    try {
+      const raw = sessionStorage.getItem(OFFLINE_QUEUE_STATUS_KEY);
+      if (!raw) return;
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === 'object') {
+        Object.entries(obj).forEach(([k, v]) => {
+          if (v && typeof v === 'object') offlineQueueStatusCache.set(k, v);
+        });
+      }
+    } catch {}
+  }
+  function saveOfflineQueueStatusCache() {
+    try {
+      const obj = {};
+      offlineQueueStatusCache.forEach((v, k) => { obj[k] = v; });
+      sessionStorage.setItem(OFFLINE_QUEUE_STATUS_KEY, JSON.stringify(obj));
+    } catch {}
+  }
+  loadOfflineQueueStatusCache();
+
+  function ensureOfflineQueueEngine() {
+    if (global.TroopCoordOfflineQueue) return Promise.resolve(global.TroopCoordOfflineQueue);
+    if (offlineQueueEnginePromise) return offlineQueueEnginePromise;
+    offlineQueueEnginePromise = new Promise((resolve, reject) => {
+      if (typeof document === 'undefined' || !document.head) {
+        offlineQueueEnginePromise = null;
+        reject(new Error('Document unavailable'));
+        return;
+      }
+      const existing = document.querySelector('script[src="/shared/coord-offline-queue.js"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(global.TroopCoordOfflineQueue || null), { once: true });
+        existing.addEventListener('error', () => { offlineQueueEnginePromise = null; reject(new Error('Failed to load offline queue engine')); }, { once: true });
+        return;
+      }
+      const s = document.createElement('script');
+      s.src = '/shared/coord-offline-queue.js';
+      s.async = true;
+      s.onload = () => resolve(global.TroopCoordOfflineQueue || null);
+      s.onerror = () => { offlineQueueEnginePromise = null; reject(new Error('Failed to load offline queue engine')); };
+      document.head.appendChild(s);
+    });
+    return offlineQueueEnginePromise;
+  }
+
+  function getCurrentQueueUserKey() {
+    if (!currentUser) return '';
+    return `${String(currentUser.userId || '').trim().toLowerCase()}|${String(currentUser.previewRole || '')}`;
+  }
+
   function listPendingOfflineQueuesForUser(user) {
     if (!user?.capabilities?.canCoordinate) return [];
     const uid = String(user.userId || '').trim().toLowerCase();
@@ -897,10 +955,130 @@
           eventId,
           title: String(q.eventTitle || `Event #${eventId}`),
           count,
+          updatedAt: Number(q.updatedAt || q.firstQueuedAt || 0),
         });
       }
     } catch {}
     return out;
+  }
+
+  function getCachedQueueStatus(q) {
+    const entry = offlineQueueStatusCache.get(q.eventId);
+    if (!entry) return null;
+    if (Number(entry.updatedAt || 0) !== Number(q.updatedAt || 0)) return null;
+    if (Date.now() - Number(entry.checkedAt || 0) > OFFLINE_QUEUE_STATUS_TTL_MS) return null;
+    return entry;
+  }
+
+  function checkPendingOfflineQueueStatuses(queues) {
+    const userKey = getCurrentQueueUserKey();
+    for (const q of queues) {
+      if (getCachedQueueStatus(q)) continue;
+      const inflightKey = `${q.eventId}|${q.updatedAt}`;
+      if (inspectingQueuePromises.has(inflightKey) || syncingOfflineEvents.has(q.eventId)) continue;
+      const p = ensureOfflineQueueEngine()
+        .then((eng) => {
+          if (!eng || typeof eng.inspectQueueAgainstServer !== 'function') return null;
+          return eng.inspectQueueAgainstServer(q.eventId, { userKey, fetchFn: apiFetch });
+        })
+        .then((insp) => {
+          if (!insp) return;
+          if (insp.status === 'empty') {
+            offlineQueueStatusCache.delete(q.eventId);
+          } else {
+            offlineQueueStatusCache.set(q.eventId, {
+              status: insp.status,
+              cleanCount: Number(insp.comparison?.cleanCount || 0),
+              conflictCount: Number(insp.comparison?.conflictCount || 0),
+              syncedCount: Number(insp.comparison?.syncedCount || 0),
+              updatedAt: q.updatedAt,
+              checkedAt: Date.now(),
+            });
+          }
+          saveOfflineQueueStatusCache();
+          renderPendingOfflineSyncBar();
+        })
+        .catch(() => {})
+        .finally(() => {
+          inspectingQueuePromises.delete(inflightKey);
+        });
+      inspectingQueuePromises.set(inflightKey, p);
+    }
+  }
+
+  async function clearAlreadySyncedOfflineEvent(eventId) {
+    const id = String(eventId || '').trim();
+    if (!id) return;
+    try {
+      const eng = await ensureOfflineQueueEngine();
+      eng?.clearQueue?.(id);
+      offlineQueueStatusCache.delete(id);
+      saveOfflineQueueStatusCache();
+      showConnectivityToast('Offline queue cleared', '✅', 2500);
+      renderPendingOfflineSyncBar();
+    } catch {}
+  }
+
+  async function syncOfflineEventNow(eventId, { navigateOnConflict = true } = {}) {
+    const id = String(eventId || '').trim();
+    if (!id || syncingOfflineEvents.has(id)) return { ok: false, status: 'busy' };
+    if (isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+      showConnectivityToast('Reconnect to internet to sync offline edits', '📡', 3000);
+      return { ok: false, status: 'offline' };
+    }
+    syncingOfflineEvents.set(id, { label: '⏳ Checking…' });
+    renderPendingOfflineSyncBar();
+    try {
+      const eng = await ensureOfflineQueueEngine();
+      if (!eng || typeof eng.syncCleanQueue !== 'function') {
+        throw new Error('Offline sync engine unavailable');
+      }
+      const res = await eng.syncCleanQueue(id, {
+        userKey: getCurrentQueueUserKey(),
+        fetchFn: apiFetch,
+        onProgress: (i, n) => {
+          syncingOfflineEvents.set(id, { label: `⏳ Syncing ${i}/${n}…` });
+          renderPendingOfflineSyncBar();
+        },
+      });
+      syncingOfflineEvents.delete(id);
+      offlineQueueStatusCache.delete(id);
+      if (res.status === 'conflict') {
+        const q = eng.readQueue?.(id, getCurrentQueueUserKey());
+        offlineQueueStatusCache.set(id, {
+          status: 'conflict',
+          cleanCount: Number(res.comparison?.cleanCount || 0),
+          conflictCount: Number(res.comparison?.conflictCount || 0),
+          syncedCount: Number(res.comparison?.syncedCount || 0),
+          updatedAt: Number(q?.updatedAt || q?.firstQueuedAt || 0),
+          checkedAt: Date.now(),
+        });
+        saveOfflineQueueStatusCache();
+        renderPendingOfflineSyncBar();
+        showConnectivityToast('🚨 Remote conflict detected — review required', '🚨', 3500);
+        if (navigateOnConflict) {
+          window.location.href = `/coordinator-mobile?id=${encodeURIComponent(id)}&sync=1`;
+        }
+        return res;
+      }
+      saveOfflineQueueStatusCache();
+      renderPendingOfflineSyncBar();
+      if (res.status === 'synced' || res.status === 'empty') {
+        const msg = res.syncedCount > 0
+          ? `Synced ${res.syncedCount} offline edit${res.syncedCount === 1 ? '' : 's'}`
+          : 'Offline queue cleared';
+        showConnectivityToast(msg, '✅', 3500);
+      } else if (res.status === 'partial_error') {
+        const firstErr = (res.errors && res.errors[0]) || 'Some edits failed to sync';
+        showConnectivityToast(`Sync incomplete: ${firstErr}`, '⚠️', 4200);
+      }
+      return res;
+    } catch (err) {
+      syncingOfflineEvents.delete(id);
+      renderPendingOfflineSyncBar();
+      showConnectivityToast(`Could not sync: ${err?.message || err}`, '⚠️', 3800);
+      return { ok: false, status: 'error', errors: [String(err?.message || err)] };
+    }
   }
 
   function renderPendingOfflineSyncBar() {
@@ -922,27 +1100,100 @@
       if (!spacer) return;
       const barEl = existing || document.createElement('div');
       barEl.id = 'troopPendingOfflineSyncBar';
-      barEl.className = 'troop-pending-sync-bar no-print';
       barEl.setAttribute('role', 'status');
       barEl.setAttribute('aria-live', 'polite');
 
-      const total = queues.reduce((sum, q) => sum + q.count, 0);
+      if (!existing) {
+        barEl.addEventListener('click', (e) => {
+          const syncBtn = e.target.closest?.('[data-sync-offline-event]');
+          if (syncBtn) {
+            e.preventDefault();
+            const evId = syncBtn.getAttribute('data-sync-offline-event');
+            if (evId) syncOfflineEventNow(evId);
+            return;
+          }
+          const clrBtn = e.target.closest?.('[data-clear-synced-event]');
+          if (clrBtn) {
+            e.preventDefault();
+            const evId = clrBtn.getAttribute('data-clear-synced-event');
+            if (evId) clearAlreadySyncedOfflineEvent(evId);
+          }
+        });
+      }
+
+      // Kick off background conflict inspection for uncached/expired queues
+      checkPendingOfflineQueueStatuses(queues);
+
       if (queues.length === 1) {
         const q = queues[0];
         const enc = encodeURIComponent(q.eventId);
-        barEl.innerHTML = `
-          <div>📡 <strong>${q.count} unsynced offline edit${q.count === 1 ? '' : 's'}</strong> for <strong>${escapeHtml(q.title)}</strong> — back online and ready to sync.</div>
-          <div class="troop-pending-sync-bar-actions">
-            <a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-positive troop-btn-xs">🚀 Review &amp; Sync</a>
-          </div>
-        `;
+        const st = getCachedQueueStatus(q);
+        const syncState = syncingOfflineEvents.get(q.eventId);
+        const syncBtnLabel = syncState ? escapeHtml(syncState.label) : '🚀 Sync Now';
+        const dis = syncState ? ' disabled' : '';
+
+        if (st?.status === 'conflict') {
+          barEl.className = 'troop-pending-sync-bar is-conflict no-print';
+          barEl.innerHTML = `
+            <div>🚨 <strong>Remote conflict on ${q.count} offline edit${q.count === 1 ? '' : 's'}</strong> for <strong>${escapeHtml(q.title)}</strong> — review required.</div>
+            <div class="troop-pending-sync-bar-actions">
+              <a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-danger troop-btn-xs">⚠️ Resolve Conflicts</a>
+            </div>
+          `;
+        } else if (st?.status === 'already_synced') {
+          barEl.className = 'troop-pending-sync-bar is-clean no-print';
+          barEl.innerHTML = `
+            <div>✅ <strong>Local edits for ${escapeHtml(q.title)} already match the live server.</strong></div>
+            <div class="troop-pending-sync-bar-actions">
+              <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" data-clear-synced-event="${enc}">✓ Clear</button>
+            </div>
+          `;
+        } else if (st?.status === 'clean') {
+          barEl.className = 'troop-pending-sync-bar is-clean no-print';
+          barEl.innerHTML = `
+            <div>✅ <strong>${q.count} offline edit${q.count === 1 ? '' : 's'} for ${escapeHtml(q.title)}</strong> ready to sync (no conflicts).</div>
+            <div class="troop-pending-sync-bar-actions">
+              <a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-secondary troop-btn-xs">Review</a>
+              <button type="button" class="troop-btn troop-btn-positive troop-btn-xs" data-sync-offline-event="${enc}"${dis}>${syncBtnLabel}</button>
+            </div>
+          `;
+        } else {
+          barEl.className = 'troop-pending-sync-bar no-print';
+          barEl.innerHTML = `
+            <div>📡 <strong>${q.count} unsynced offline edit${q.count === 1 ? '' : 's'} for ${escapeHtml(q.title)}</strong> — checking for conflicts…</div>
+            <div class="troop-pending-sync-bar-actions">
+              <a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-secondary troop-btn-xs">Review</a>
+              <button type="button" class="troop-btn troop-btn-positive troop-btn-xs" data-sync-offline-event="${enc}"${dis}>${syncBtnLabel}</button>
+            </div>
+          `;
+        }
       } else {
+        const total = queues.reduce((sum, q) => sum + q.count, 0);
+        const statuses = queues.map((q) => getCachedQueueStatus(q)?.status || 'checking');
+        const hasConflict = statuses.includes('conflict');
+        const allClean = statuses.every((s) => s === 'clean' || s === 'already_synced');
+        barEl.className = `troop-pending-sync-bar${hasConflict ? ' is-conflict' : (allClean ? ' is-clean' : '')} no-print`;
         const links = queues.slice(0, 3).map((q) => {
           const enc = encodeURIComponent(q.eventId);
-          return `<a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-positive troop-btn-xs">🚀 ${escapeHtml(q.title)} (${q.count})</a>`;
+          const st = getCachedQueueStatus(q);
+          const syncState = syncingOfflineEvents.get(q.eventId);
+          if (st?.status === 'conflict') {
+            return `<a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-danger troop-btn-xs">⚠️ Resolve ${escapeHtml(q.title)} (${q.count})</a>`;
+          }
+          if (st?.status === 'already_synced') {
+            return `<button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" data-clear-synced-event="${enc}">✓ Clear ${escapeHtml(q.title)}</button>`;
+          }
+          const lbl = syncState ? escapeHtml(syncState.label) : `🚀 Sync ${escapeHtml(q.title)} (${q.count})`;
+          const dis = syncState ? ' disabled' : '';
+          return `<button type="button" class="troop-btn troop-btn-positive troop-btn-xs" data-sync-offline-event="${enc}"${dis}>${lbl}</button>`;
         }).join('');
+        const headline = hasConflict
+          ? `🚨 <strong>Conflicts detected across ${queues.length} events (${total} unsynced edits)</strong>`
+          : (allClean
+            ? `✅ <strong>${total} offline edits across ${queues.length} events</strong> ready to sync (no conflicts).`
+            : `📡 <strong>${total} unsynced offline edits</strong> across <strong>${queues.length} events</strong> — checking for conflicts…`);
         barEl.innerHTML = `
-          <div>📡 <strong>${total} unsynced offline edits</strong> across <strong>${queues.length} events</strong> — back online and ready to sync.</div>
+          <div>${headline}</div>
           <div class="troop-pending-sync-bar-actions">${links}</div>
         `;
       }
@@ -1072,6 +1323,10 @@
   function markOnline({ manualCheck = false } = {}) {
     const changed = isOfflineMode;
     setOfflineUiFlag(false);
+    const pillEl = document.getElementById('troopSyncStatus');
+    if (lastSyncState.state === 'offline' || pillEl?.dataset?.state === 'offline') {
+      setSyncState('fresh', 'Back online', 3000);
+    }
     if (currentUser?.photoThumbUrl) syncHeaderAvatarDom();
     renderPendingOfflineSyncBar();
     if (changed || manualCheck) {
@@ -1588,6 +1843,7 @@
       }
       window.addEventListener('focus', maybeProbeReconnect);
       window.addEventListener('troop:offline-queue-changed', renderPendingOfflineSyncBar);
+      window.addEventListener('troop:offline-queue-synced', renderPendingOfflineSyncBar);
       window.addEventListener('storage', (ev) => {
         if (!ev || !ev.key || ev.key.startsWith('troop_coord_offline_queue_')) {
           renderPendingOfflineSyncBar();
@@ -1604,6 +1860,7 @@
     markOffline,
     markOnline,
     refreshPendingOfflineBanner: renderPendingOfflineSyncBar,
+    syncOfflineEventNow,
     probeConnectivity,
     updateUserPhoto,
     precacheOfflineShells,
