@@ -501,6 +501,31 @@
           else if (t === 'adults') btn.textContent = `Adults (${adults})`;
           else if (t === 'scouts') btn.textContent = `Scouts (${scouts})`;
         });
+
+        if (state.user && window.TroopAuth?.updateUserPhoto && !state.user.photoThumbUrl) {
+          const uId = String(state.user.userId || '').trim().toLowerCase();
+          const uMemberId = String(state.user.memberId || '').trim();
+          const uTwhId = String(state.user.twhMemberId || '').trim();
+          const uIsAdult = Boolean(state.user.isAdult);
+          const uNames = new Set(
+            [state.user.displayName, state.user.name]
+              .map((n) => String(n || '').trim().toLowerCase())
+              .filter(Boolean),
+          );
+          const me = state.membersList.find((m) => {
+            if (!m) return false;
+            if (uId && m.userId && String(m.userId).trim().toLowerCase() === uId) return true;
+            if (uTwhId && m.twhMemberId && String(m.twhMemberId).trim() === uTwhId) return true;
+            if (uMemberId && (String(m.memberId || '').trim() === uMemberId || String(m.twhMemberId || '').trim() === uMemberId)) return true;
+            if (Boolean(m.isAdult) !== uIsAdult) return false;
+            const mDisp = String(m.displayName || '').trim().toLowerCase();
+            const mName = String(m.name || '').trim().toLowerCase();
+            return (mDisp && uNames.has(mDisp)) || (mName && uNames.has(mName));
+          });
+          if (me?.photoThumbUrl) {
+            window.TroopAuth.updateUserPhoto(me.photoThumbUrl, me.photoUrl || '');
+          }
+        }
       }
 
       function renderPhoneLinesHtml(phones, { compact = false } = {}) {

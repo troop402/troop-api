@@ -1046,9 +1046,9 @@
                     <button type="button" class="troop-info-btn" aria-label="More info about Roster Cache Lifetime" aria-expanded="false" aria-controls="tipRosterCacheTtlHours" aria-describedby="tipRosterCacheTtlHours">i</button>
                     <div id="tipRosterCacheTtlHours" class="troop-tooltip" role="tooltip">How often member names, contact info, and user role permissions refresh from TroopWebHost (1–168 hours).</div>
                   </span>
-                  <span class="troop-default-hint">Default: 12 hours</span>
+                  <span class="troop-default-hint">Default: 24 hours</span>
                 </div>
-                <input type="number" id="settingRosterCacheTtlHours" class="troop-input" min="1" max="168" value="12" required>
+                <input type="number" id="settingRosterCacheTtlHours" class="troop-input" min="1" max="168" value="24" required>
               </div>
 
               <div class="troop-field">
@@ -1056,11 +1056,11 @@
                   <span class="troop-info-wrap">
                     <label class="troop-label troop-info-label" for="settingAdultTrainingCacheTtlMinutes">Adult Youth-Protection Training Cache (Minutes)</label>
                     <button type="button" class="troop-info-btn" aria-label="More info about Adult Training Cache" aria-expanded="false" aria-controls="tipAdultTrainingCacheTtlMinutes" aria-describedby="tipAdultTrainingCacheTtlMinutes">i</button>
-                    <div id="tipAdultTrainingCacheTtlMinutes" class="troop-tooltip" role="tooltip">How long adult AB-506 / Live Scan training compliance badges stay cached (5–1440 min).</div>
+                    <div id="tipAdultTrainingCacheTtlMinutes" class="troop-tooltip" role="tooltip">How long adult AB-506 / Live Scan training compliance badges stay cached (5–2880 min / up to 48 hours).</div>
                   </span>
-                  <span class="troop-default-hint">Default: 120 min</span>
+                  <span class="troop-default-hint">Default: 720 min (12 hr)</span>
                 </div>
-                <input type="number" id="settingAdultTrainingCacheTtlMinutes" class="troop-input" min="5" max="1440" value="120" required>
+                <input type="number" id="settingAdultTrainingCacheTtlMinutes" class="troop-input" min="5" max="2880" value="720" required>
               </div>
 
               <div class="troop-field">
@@ -2094,8 +2094,8 @@
         if (devBoxEl && isProduction !== undefined) devBoxEl.style.display = isProduction === false ? 'block' : 'none';
         renderNotifRulesTable(settings.notifTypePolicies || {});
         setVal('settingEventsCacheTtlMinutes', settings.eventsCacheTtlMinutes ?? 120);
-        setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 12);
-        setVal('settingAdultTrainingCacheTtlMinutes', settings.adultTrainingCacheTtlMinutes ?? 120);
+        setVal('settingRosterCacheTtlHours', settings.rosterCacheTtlHours ?? 24);
+        setVal('settingAdultTrainingCacheTtlMinutes', settings.adultTrainingCacheTtlMinutes ?? 720);
         setVal('settingEventFormWarmupTtlMinutes', settings.eventFormWarmupTtlMinutes ?? 3);
         setVal('settingTwhSessionTtlMinutes', settings.twhSessionTtlMinutes ?? 20);
         setVal('settingFutureParticipationMenuItemId', settings.futureParticipationMenuItemId ?? 59976);

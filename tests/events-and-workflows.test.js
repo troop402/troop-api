@@ -3486,4 +3486,449 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
       for (const [k, v] of origItems.entries()) cache.twhMemberIdItemsByKey.set(k, v);
     }
   });
+
+  it('hydrates stale (>24h) twh-member-photos and stale (>7d) twh-member-ids caches on cold start and serves photos in /api/auth/me and /api/roster', async () => {
+    const http = await import('node:http');
+    const {
+      app,
+      cache,
+      storage,
+      createSignedToken,
+      hydrateMemberPhotosFromStorage,
+      hydrateTwhMemberIdMapFromStorage,
+      resolveMemberPhotoUrls,
+    } = await import('../server.js');
+
+    const origGetCache = storage.getCache;
+    const origReadJson = storage.readJson;
+    const origPhotosByKey = cache.memberPhotosByKey;
+    const origPhotosByName = cache.memberPhotosByName;
+    const origPhotosTs = cache.memberPhotosTimestamp;
+    const origRosterSummary = cache.rosterSummary;
+    const origRosterTs = cache.rosterTimestamp;
+    const origMap = cache.twhMemberIdMap;
+    const origIdTs = cache.twhMemberIdMapTimestamp;
+    const origRoles = new Set(cache.twhMemberIdRolesLoaded);
+    const origItems = new Map(cache.twhMemberIdItemsByKey);
+
+    const stalePhotoIso = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString(); // 4 days old (>24h)
+    const staleIdIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(); // 10 days old (>7d)
+    const photo642 = 'https://troopwebhost.blob.core.windows.net/troop402lafayette/Thumbnails/elena_642.JPG';
+    const photoJason = 'https://troopwebhost.blob.core.windows.net/troop402lafayette/Thumbnails/jason_simone.JPG';
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const portBase = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      cache.memberPhotosByKey = new Map();
+      cache.memberPhotosByName = new Map();
+      cache.memberPhotosTimestamp = 0;
+      cache.twhMemberIdItemsByKey.clear();
+      cache.twhMemberIdRolesLoaded.clear();
+      cache.twhMemberIdMap = null;
+      cache.twhMemberIdMapTimestamp = 0;
+
+      storage.getCache = async (key) => {
+        if (key === 'twh-member-photos') {
+          return {
+            cachedAt: stalePhotoIso,
+            byKey: { 'adult:642': photo642 },
+            byName: { 'adult:simone jason': photoJason },
+          };
+        }
+        if (key === 'twh-member-ids') {
+          return {
+            cachedAt: staleIdIso,
+            roles: ['adult'],
+            items: [{ memberId: '642', name: 'Ayers, Elena', isAdult: true, menuItemId: 45883, formId: 127 }],
+          };
+        }
+        return null;
+      };
+      storage.readJson = async (p) => {
+        if (p === 'users/member-profiles.json') return { members: {}, updatedAt: null };
+        return origReadJson.call(storage, p);
+      };
+
+      const hydratedPhotos = await hydrateMemberPhotosFromStorage();
+      assert.equal(hydratedPhotos, true, 'Stale >24h photo cache should still hydrate immediately');
+      assert.equal(cache.memberPhotosByKey.get('adult:642'), photo642);
+      assert.equal(cache.memberPhotosByName.get('adult:simone jason'), photoJason);
+      assert.equal(cache.memberPhotosTimestamp, Date.parse(stalePhotoIso));
+
+      const hydratedIds = await hydrateTwhMemberIdMapFromStorage();
+      assert.equal(hydratedIds, true, 'Stale >7d member ID cache should still hydrate immediately');
+      assert.equal(cache.twhMemberIdItemsByKey.get('adult:642')?.name, 'Ayers, Elena');
+      assert.equal(cache.twhMemberIdMapTimestamp, Date.parse(staleIdIso));
+
+      // Verify ID and name matching without double-prefix misses
+      assert.equal(resolveMemberPhotoUrls({ isAdult: true, twhMemberId: 'adult:642', name: 'Unknown' }).photoThumbUrl, photo642);
+      assert.equal(resolveMemberPhotoUrls({ isAdult: true, twhNumericId: '642', name: 'Unknown' }).photoThumbUrl, photo642);
+      assert.equal(resolveMemberPhotoUrls({ isAdult: true, name: 'Simone, Jason' }).photoThumbUrl, photoJason);
+      assert.equal(resolveMemberPhotoUrls({ isAdult: true, name: 'Jason Simone' }).photoThumbUrl, photoJason);
+
+      // Reset RAM photo cache to verify /api/auth/me and /api/roster hydrate stale photos automatically
+      cache.memberPhotosByKey = new Map();
+      cache.memberPhotosByName = new Map();
+      cache.memberPhotosTimestamp = 0;
+
+      const jasonMember = {
+        memberId: 'adult:999',
+        twhMemberId: 'adult:999',
+        userId: 'jsimone',
+        name: 'Simone, Jason',
+        displayName: 'Jason Simone',
+        isAdult: true,
+      };
+      cache.rosterSummary = {
+        totalMembers: 1,
+        adultsCount: 1,
+        scoutsCount: 0,
+        members: [jasonMember],
+        membersById: new Map([[jasonMember.memberId, jasonMember]]),
+        membersByName: new Map([['simone, jason', jasonMember]]),
+        membersByUserId: new Map([['jsimone', jasonMember]]),
+        crossRef: { adultToScouts: new Map(), scoutToParents: new Map() },
+        security: { usersByUserId: new Map(), usersByName: new Map(), rolesByTask: new Map() },
+      };
+      cache.rosterTimestamp = Date.now();
+
+      const cookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'jsimone',
+        name: 'Jason Simone',
+        displayName: 'Jason Simone',
+        isAdult: true,
+        authMethod: 'twh',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+
+      const meRes = await fetch(`${portBase}/api/auth/me`, { headers: { Cookie: cookie } });
+      assert.equal(meRes.status, 200);
+      const meJson = await meRes.json();
+      assert.equal(meJson.user?.photoThumbUrl, photoJason);
+
+      // Also verify /api/roster hydrates from cold RAM photo cache
+      cache.memberPhotosByKey = new Map();
+      cache.memberPhotosByName = new Map();
+      cache.memberPhotosTimestamp = 0;
+
+      const rosterRes = await fetch(`${portBase}/api/roster`, { headers: { Cookie: cookie } });
+      assert.equal(rosterRes.status, 200);
+      const rosterJson = await rosterRes.json();
+      const jasonRow = rosterJson.members.find((m) => m.memberId === 'adult:999');
+      assert.equal(jasonRow?.photoThumbUrl, photoJason);
+      assert.equal(rosterJson.photosCachedAt, stalePhotoIso);
+    } finally {
+      storage.getCache = origGetCache;
+      storage.readJson = origReadJson;
+      cache.memberPhotosByKey = origPhotosByKey;
+      cache.memberPhotosByName = origPhotosByName;
+      cache.memberPhotosTimestamp = origPhotosTs;
+      cache.rosterSummary = origRosterSummary;
+      cache.rosterTimestamp = origRosterTs;
+      cache.twhMemberIdMap = origMap;
+      cache.twhMemberIdMapTimestamp = origIdTs;
+      cache.twhMemberIdRolesLoaded.clear();
+      for (const r of origRoles) cache.twhMemberIdRolesLoaded.add(r);
+      cache.twhMemberIdItemsByKey.clear();
+      for (const [k, v] of origItems.entries()) cache.twhMemberIdItemsByKey.set(k, v);
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('hydrates cache/roster/* mock-CDN snapshot within 14 days, attaches photos/IDs onto rosterSummary, enforces 14-day hard expiry, and guards partial scrapes', async () => {
+    const http = await import('node:http');
+    const {
+      app,
+      cache,
+      storage,
+      createSignedToken,
+      hydrateRosterFromStorage,
+      hydrateMemberDirectoryFromStorage,
+      hydrateAdultTrainingFromStorage,
+      ensureRosterSnapshotHydrated,
+      mergeDirectorySnapshotSafely,
+    } = await import('../server.js');
+
+    const origGetRosterCache = storage.getRosterCache;
+    const origGetCache = storage.getCache;
+    const origReadJson = storage.readJson;
+    const origPhotosByKey = cache.memberPhotosByKey;
+    const origPhotosByName = cache.memberPhotosByName;
+    const origPhotosTs = cache.memberPhotosTimestamp;
+    const origRosterSummary = cache.rosterSummary;
+    const origRosterBuffer = cache.rosterBuffer;
+    const origRosterTs = cache.rosterTimestamp;
+    const origTrainingMap = cache.adultTrainingMap;
+    const origTrainingTs = cache.adultTrainingTimestamp;
+    const origMap = cache.twhMemberIdMap;
+    const origIdTs = cache.twhMemberIdMapTimestamp;
+    const origRoles = new Set(cache.twhMemberIdRolesLoaded);
+    const origItems = new Map(cache.twhMemberIdItemsByKey);
+
+    const fourDaysAgo = new Date(Date.now() - 4 * 24 * 60 * 60 * 1000).toISOString();
+    const fifteenDaysAgo = new Date(Date.now() - 15 * 24 * 60 * 60 * 1000).toISOString();
+    const photoUrl = 'https://troopwebhost.blob.core.windows.net/troop402lafayette/Thumbnails/mock_cdn_901.JPG';
+    const rosterCsv = [
+      'Name,Adult,Patrol,Cell Phone,E-mail Address,Leadership Position,Rank,Age,Grade,Left Unit,BSA Reg Ends',
+      '"Simone, Jason",Y,,916-555-0199,jsimone@example.com,Driver,,,, ,12/31/2027'.replace(', ,', ',,'),
+    ].join('\n');
+    const trainingCsv = [
+      'Name,Training Course,Last Completed,Expires',
+      '"Simone, Jason",California AB-506 Mandated Reporter,01/15/2026,01/15/2028',
+      '"Simone, Jason",Live Scan Fingerprinting,02/01/2026,',
+    ].join('\n');
+
+    const server = http.createServer(app);
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    const portBase = `http://127.0.0.1:${server.address().port}`;
+
+    try {
+      // 1. Test 14-day HARD expiry ceiling rejects 15-day-old files
+      storage.getCache = async () => null;
+      storage.getRosterCache = async (key) => {
+        if (key === 'roster-bundle') return { cachedAt: fifteenDaysAgo, rosterCsv };
+        if (key === 'member-directory') {
+          return {
+            cachedAt: fifteenDaysAgo,
+            roles: ['adult'],
+            items: [{ memberId: '901', name: 'Simone, Jason', isAdult: true, menuItemId: 45883, formId: 127 }],
+            photos: { byKey: { 'adult:901': photoUrl }, byName: { 'adult:simone jason': photoUrl } },
+          };
+        }
+        if (key === 'adult-training') return { cachedAt: fifteenDaysAgo, csvText: trainingCsv };
+        return null;
+      };
+      cache.rosterSummary = null;
+      cache.rosterTimestamp = 0;
+      cache.adultTrainingMap = null;
+      cache.adultTrainingTimestamp = 0;
+      cache.memberPhotosByKey = new Map();
+      cache.memberPhotosByName = new Map();
+      cache.memberPhotosTimestamp = 0;
+      cache.twhMemberIdItemsByKey.clear();
+      cache.twhMemberIdRolesLoaded.clear();
+      cache.twhMemberIdMap = null;
+      cache.twhMemberIdMapTimestamp = 0;
+
+      assert.equal(await hydrateRosterFromStorage(), null, '15-day-old roster-bundle should be hard-rejected');
+      assert.equal(await hydrateMemberDirectoryFromStorage(), false, '15-day-old member-directory should be hard-rejected');
+      assert.equal(await hydrateAdultTrainingFromStorage(), false, '15-day-old adult-training should be hard-rejected');
+
+      // 2. Test 4-day-old cache/roster/* snapshot hydrates cleanly and attaches IDs + photos onto rosterSummary
+      storage.getRosterCache = async (key) => {
+        if (key === 'roster-bundle') return { cachedAt: fourDaysAgo, rosterCsv };
+        if (key === 'member-directory') {
+          return {
+            cachedAt: fourDaysAgo,
+            roles: ['adult'],
+            items: [{ memberId: '901', name: 'Simone, Jason', isAdult: true, menuItemId: 45883, formId: 127 }],
+            photos: { byKey: { 'adult:901': photoUrl }, byName: { 'adult:simone jason': photoUrl } },
+          };
+        }
+        if (key === 'adult-training') return { cachedAt: fourDaysAgo, csvText: trainingCsv };
+        return null;
+      };
+      storage.readJson = async (p) => {
+        if (p === 'users/member-profiles.json') return { members: {}, updatedAt: null };
+        return origReadJson.call(storage, p);
+      };
+
+      const status = await ensureRosterSnapshotHydrated({ includeTraining: true, backgroundRefresh: false });
+      assert.equal(status.hasRoster, true);
+      assert.equal(status.hasDirectory, true);
+      assert.equal(status.hasTraining, true);
+
+      const jason = cache.rosterSummary.members.find((m) => m.name === 'Simone, Jason');
+      assert.ok(jason);
+      assert.equal(jason.twhMemberId, 'adult:901');
+      assert.equal(jason.photoThumbUrl, photoUrl, 'Photo URL should be attached directly on rosterSummary member');
+      assert.equal(jason.photoUrl, photoUrl.replace('/Thumbnails/', '/'));
+
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'jsimone',
+        name: 'Jason Simone',
+        displayName: 'Jason Simone',
+        isAdult: true,
+        authMethod: 'twh',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+
+      const meRes = await fetch(`${portBase}/api/auth/me`, { headers: { Cookie: coordCookie } });
+      assert.equal(meRes.status, 200);
+      const meJson = await meRes.json();
+      assert.equal(meJson.user?.photoThumbUrl, photoUrl);
+
+      const rosterRes = await fetch(`${portBase}/api/roster`, { headers: { Cookie: coordCookie } });
+      assert.equal(rosterRes.status, 200);
+      const rosterJson = await rosterRes.json();
+      const row = rosterJson.members.find((m) => m.twhMemberId === 'adult:901');
+      assert.equal(row?.photoThumbUrl, photoUrl);
+      assert.equal(row?.compliance?.training?.ab506?.status, 'current');
+      assert.equal(row?.compliance?.training?.liveScan?.status, 'current');
+
+      // 3. Test monotonic partial-scrape protection (0-result and >50% drop preserve prior entries)
+      const prevItemsMap = new Map();
+      const prevPhotosByKey = new Map();
+      const prevPhotosByName = new Map();
+      for (let i = 1; i <= 20; i += 1) {
+        prevItemsMap.set(`adult:${i}`, { memberId: String(i), name: `Member ${i}, Test`, isAdult: true, menuItemId: 45883, formId: 127 });
+        prevPhotosByKey.set(`adult:${i}`, `https://troopwebhost.blob.core.windows.net/t/Thumbnails/m${i}.jpg`);
+        prevPhotosByName.set(`adult:member ${i} test`, `https://troopwebhost.blob.core.windows.net/t/Thumbnails/m${i}.jpg`);
+      }
+
+      const emptyMerged = mergeDirectorySnapshotSafely({
+        prevItemsMap,
+        prevPhotosByKey,
+        prevPhotosByName,
+        nextItems: [],
+        nextPhotosByKey: {},
+        nextPhotosByName: {},
+      });
+      assert.equal(emptyMerged.preservedPreviousPhotos, true);
+      assert.equal(emptyMerged.preservedPreviousIds, true);
+      assert.equal(Object.keys(emptyMerged.byKey).length, 20);
+      assert.equal(emptyMerged.items.length, 20);
+
+      const partialMerged = mergeDirectorySnapshotSafely({
+        prevItemsMap,
+        prevPhotosByKey,
+        prevPhotosByName,
+        nextItems: [{ memberId: '999', name: 'New, Person', isAdult: true, menuItemId: 45883, formId: 127 }],
+        nextPhotosByKey: { 'adult:999': 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/new.jpg' },
+        nextPhotosByName: { 'adult:new person': 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/new.jpg' },
+      });
+      assert.equal(partialMerged.preservedPreviousPhotos, true);
+      assert.equal(partialMerged.preservedPreviousIds, true);
+      assert.equal(Object.keys(partialMerged.byKey).length, 21);
+      assert.equal(partialMerged.items.length, 21);
+
+      const fullNextItems = Array.from({ length: 15 }, (_, idx) => ({
+        memberId: String(100 + idx),
+        name: `Full ${idx}, Test`,
+        isAdult: true,
+        menuItemId: 45883,
+        formId: 127,
+      }));
+      const fullNextPhotos = Object.fromEntries(
+        fullNextItems.map((it) => [`adult:${it.memberId}`, `https://troopwebhost.blob.core.windows.net/t/Thumbnails/f${it.memberId}.jpg`]),
+      );
+      const fullMerged = mergeDirectorySnapshotSafely({
+        prevItemsMap,
+        prevPhotosByKey,
+        prevPhotosByName,
+        nextItems: fullNextItems,
+        nextPhotosByKey: fullNextPhotos,
+        nextPhotosByName: {},
+      });
+      assert.equal(fullMerged.preservedPreviousPhotos, false);
+      assert.equal(fullMerged.preservedPreviousIds, false);
+      assert.equal(Object.keys(fullMerged.byKey).length, 15);
+      assert.equal(fullMerged.items.length, 15);
+    } finally {
+      storage.getRosterCache = origGetRosterCache;
+      storage.getCache = origGetCache;
+      storage.readJson = origReadJson;
+      cache.memberPhotosByKey = origPhotosByKey;
+      cache.memberPhotosByName = origPhotosByName;
+      cache.memberPhotosTimestamp = origPhotosTs;
+      cache.rosterSummary = origRosterSummary;
+      cache.rosterBuffer = origRosterBuffer;
+      cache.rosterTimestamp = origRosterTs;
+      cache.adultTrainingMap = origTrainingMap;
+      cache.adultTrainingTimestamp = origTrainingTs;
+      cache.twhMemberIdMap = origMap;
+      cache.twhMemberIdMapTimestamp = origIdTs;
+      cache.twhMemberIdRolesLoaded.clear();
+      for (const r of origRoles) cache.twhMemberIdRolesLoaded.add(r);
+      cache.twhMemberIdItemsByKey.clear();
+      for (const [k, v] of origItems.entries()) cache.twhMemberIdItemsByKey.set(k, v);
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  it('detects stale cache/roster/* components in maybeRefreshStaleRosterCaches and defaults adult training TTL to 12h (720m)', async () => {
+    const {
+      cache,
+      DEFAULT_APP_SETTINGS,
+      maybeRefreshStaleRosterCaches,
+    } = await import('../server.js');
+
+    assert.equal(DEFAULT_APP_SETTINGS.rosterCacheTtlHours, 24);
+    assert.equal(DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes, 720);
+
+    const prevUrl = process.env.TWH_TROOP_URL;
+    const prevUser = process.env.TWH_USERNAME;
+    const prevPass = process.env.TWH_PASSWORD;
+    const origRosterBuffer = cache.rosterBuffer;
+    const origRosterSummary = cache.rosterSummary;
+    const origRosterTs = cache.rosterTimestamp;
+    const origRosterTtl = cache.rosterTtlMs;
+    const origTrainingMap = cache.adultTrainingMap;
+    const origTrainingTs = cache.adultTrainingTimestamp;
+    const origTrainingTtl = cache.adultTrainingTtlMs;
+    const origPhotosByKey = cache.memberPhotosByKey;
+    const origPhotosTs = cache.memberPhotosTimestamp;
+    const origIdMap = cache.twhMemberIdMap;
+    const origIdTs = cache.twhMemberIdMapTimestamp;
+    const origRoles = new Set(cache.twhMemberIdRolesLoaded);
+
+    try {
+      process.env.TWH_TROOP_URL = 'https://example.troopwebhost.com';
+      process.env.TWH_USERNAME = 'bot';
+      process.env.TWH_PASSWORD = 'secret';
+
+      const now = Date.now();
+      cache.rosterBuffer = Buffer.from('Name,Adult\n"A, B",Y');
+      cache.rosterSummary = { members: [], membersByName: new Map(), security: {} };
+      cache.rosterTimestamp = now;
+      cache.rosterTtlMs = 24 * 60 * 60 * 1000;
+      cache.adultTrainingMap = new Map([['a, b', { hasAb506: true }]]);
+      cache.adultTrainingTimestamp = now;
+      cache.adultTrainingTtlMs = 12 * 60 * 60 * 1000;
+      cache.memberPhotosByKey = new Map([['adult:1', 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/1.jpg']]);
+      cache.memberPhotosTimestamp = now;
+      cache.twhMemberIdMap = new Map([['adult:b a', { memberId: '1' }]]);
+      cache.twhMemberIdMapTimestamp = now;
+      cache.twhMemberIdRolesLoaded.clear();
+      cache.twhMemberIdRolesLoaded.add('adult');
+      cache.twhMemberIdRolesLoaded.add('scout');
+
+      const freshRes = await maybeRefreshStaleRosterCaches({ dryRun: true });
+      assert.equal(freshRes.skipped, false);
+      assert.deepEqual(freshRes.staleKeys, []);
+
+      // Expire only adult-training (>12h) and verify only adult-training is flagged stale
+      cache.adultTrainingTimestamp = now - 13 * 60 * 60 * 1000;
+      const trainingOnly = await maybeRefreshStaleRosterCaches({ dryRun: true });
+      assert.deepEqual(trainingOnly.staleKeys, ['adult-training']);
+
+      // Expire roster (>24h) and member-directory (>24h) as well
+      cache.rosterTimestamp = now - 25 * 60 * 60 * 1000;
+      cache.memberPhotosTimestamp = now - 25 * 60 * 60 * 1000;
+      const allStale = await maybeRefreshStaleRosterCaches({ dryRun: true });
+      assert.deepEqual(allStale.staleKeys, ['roster', 'member-directory', 'adult-training']);
+    } finally {
+      if (prevUrl === undefined) delete process.env.TWH_TROOP_URL;
+      else process.env.TWH_TROOP_URL = prevUrl;
+      if (prevUser === undefined) delete process.env.TWH_USERNAME;
+      else process.env.TWH_USERNAME = prevUser;
+      if (prevPass === undefined) delete process.env.TWH_PASSWORD;
+      else process.env.TWH_PASSWORD = prevPass;
+      cache.rosterBuffer = origRosterBuffer;
+      cache.rosterSummary = origRosterSummary;
+      cache.rosterTimestamp = origRosterTs;
+      cache.rosterTtlMs = origRosterTtl;
+      cache.adultTrainingMap = origTrainingMap;
+      cache.adultTrainingTimestamp = origTrainingTs;
+      cache.adultTrainingTtlMs = origTrainingTtl;
+      cache.memberPhotosByKey = origPhotosByKey;
+      cache.memberPhotosTimestamp = origPhotosTs;
+      cache.twhMemberIdMap = origIdMap;
+      cache.twhMemberIdMapTimestamp = origIdTs;
+      cache.twhMemberIdRolesLoaded.clear();
+      for (const r of origRoles) cache.twhMemberIdRolesLoaded.add(r);
+    }
+  });
 });

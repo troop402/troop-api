@@ -651,7 +651,7 @@ async function globalPageAuthMiddleware(req, res, next) {
 
 const ROSTER_CACHE_TTL_MS = process.env.ROSTER_CACHE_TTL_MS !== undefined
   ? Math.max(0, parseInt(process.env.ROSTER_CACHE_TTL_MS, 10) || 0)
-  : 12 * 60 * 60 * 1000; // default 12 hours
+  : 24 * 60 * 60 * 1000; // default 24 hours
 
 const APP_SETTINGS_PATH = 'config/app-settings.json';
 let runtimePastEventGraceDays = DEFAULT_APP_SETTINGS.pastEventGraceDays;
@@ -684,7 +684,7 @@ const cache = {
 
   adultTrainingMap: null,
   adultTrainingTimestamp: 0,
-  adultTrainingTtlMs: 2 * 60 * 60 * 1000, // 2 hours
+  adultTrainingTtlMs: 12 * 60 * 60 * 1000, // 12 hours default (720 min)
 
   eventDetailsByEventId: new Map(), // 15-min TTL
   locationById: new Map(), // 60-min TTL
@@ -700,9 +700,18 @@ const cache = {
   profileFormWarmupByKey: new Map(), // 2-min pre-warmed TWH profile edit HTML
 };
 
+const ROSTER_CACHE_HARD_MAX_AGE_MS = CACHE_POLICY.server.rosterCacheHardMaxAgeMs || (14 * 24 * 60 * 60 * 1000);
+const MEMBER_DIRECTORY_TTL_MS = CACHE_POLICY.server.memberDirectoryTtlMs || CACHE_POLICY.server.memberPhotosTtlMs;
 const TWH_MEMBER_IDS_TTL_MS = CACHE_POLICY.server.twhMemberIdsTtlMs;
 const TWH_MEMBER_PHOTOS_TTL_MS = CACHE_POLICY.server.memberPhotosTtlMs;
 let activeMemberPhotosPromise = null;
+let activeMemberPhotosHydratePromise = null;
+let lastMemberPhotosHash = null;
+let activeMemberDirectoryHydratePromise = null;
+let activeMemberDirectoryRefreshPromise = null;
+let lastMemberDirectoryHash = null;
+let activeAdultTrainingHydratePromise = null;
+let lastAdultTrainingHash = null;
 const PROFILE_FORM_WARMUP_TTL_MS = CACHE_POLICY.server.profileFormWarmupTtlMs;
 const activeProfileWarmupPromises = new Map();
 let profileRosterRefreshTimer = null;
@@ -1298,6 +1307,49 @@ app.get(['/healthz', '/api/health'], async (req, res) => {
 let lastOpportunisticCheckMs = 0;
 let activeOpportunisticSweepPromise = null;
 
+async function maybeRefreshStaleRosterCaches({ dryRun = false } = {}) {
+  try {
+    getTroopWebHostConfig();
+  } catch {
+    return { skipped: true, reason: 'twh_unconfigured', staleKeys: [], refreshed: [] };
+  }
+
+  await ensureRosterSnapshotHydrated({ includeTraining: true, backgroundRefresh: false }).catch(() => null);
+
+  const rosterStale = !isRosterCacheFresh();
+  const directoryStale = !isMemberDirectoryFresh();
+  const trainingStale = !isAdultTrainingFresh();
+
+  const staleKeys = [];
+  if (rosterStale) staleKeys.push('roster');
+  if (directoryStale) staleKeys.push('member-directory');
+  if (trainingStale) staleKeys.push('adult-training');
+
+  if (staleKeys.length === 0 || dryRun) {
+    return { skipped: false, dryRun, staleKeys, refreshed: [] };
+  }
+
+  const jobs = [];
+  if (rosterStale && !activeRosterPromise) {
+    jobs.push({ key: 'roster', promise: getRosterData(true) });
+  }
+  if (directoryStale && !activeMemberDirectoryRefreshPromise) {
+    jobs.push({ key: 'member-directory', promise: refreshMemberDirectoryFromTwh({ forceRefresh: true }) });
+  }
+  if (trainingStale && !activeAdultTrainingPromise) {
+    jobs.push({ key: 'adult-training', promise: getAdultTrainingData(true) });
+  }
+
+  const settled = await Promise.allSettled(jobs.map((j) => j.promise));
+  const refreshed = jobs.map((j, idx) => (
+    settled[idx].status === 'fulfilled'
+      ? { key: j.key, ok: true }
+      : { key: j.key, ok: false, error: settled[idx].reason?.message || 'Refresh failed' }
+  ));
+
+  return { skipped: false, dryRun: false, staleKeys, refreshed };
+}
+
 function maybeRunOpportunisticJobs(req) {
   if (!req || req.method !== 'GET') return null;
   const p = req.path || '';
@@ -1324,8 +1376,11 @@ function maybeRunOpportunisticJobs(req) {
   activeOpportunisticSweepPromise = (async () => {
     try {
       await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-      // Unified notification & scheduled morning digest sweep (self-gated by digestTime PT + ledger)
-      await runNotificationSweep({ source: 'opportunistic', dryRun: false, req }).catch(() => null);
+      // Unified notification digest sweep + proactive background refresh of stale cache/roster/* files
+      await Promise.allSettled([
+        runNotificationSweep({ source: 'opportunistic', dryRun: false, req }).catch(() => null),
+        maybeRefreshStaleRosterCaches().catch(() => null),
+      ]);
     } catch {
       // Never impact live user requests
     } finally {
@@ -2205,7 +2260,12 @@ function computeRosterSummary(
 }
 
 function attachTwhMemberIdsToRosterSummary(summary) {
-  if (!summary?.membersByName || !(cache.twhMemberIdMap instanceof Map) || cache.twhMemberIdMap.size === 0) {
+  if (!summary?.membersByName) {
+    return summary;
+  }
+  const hasIdMap = cache.twhMemberIdMap instanceof Map && cache.twhMemberIdMap.size > 0;
+  const hasPhotos = cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0;
+  if (!hasIdMap && !hasPhotos) {
     return summary;
   }
   if (!(summary.membersById instanceof Map)) summary.membersById = new Map();
@@ -2218,30 +2278,39 @@ function attachTwhMemberIdsToRosterSummary(summary) {
   const uniqueMembers = Array.from(allMembers);
   for (const memberObj of uniqueMembers) {
     if (!memberObj || !memberObj.name) continue;
-    const entry = lookupTwhMemberIdEntry(cache.twhMemberIdMap, memberObj.name, Boolean(memberObj.isAdult));
-    if (entry && entry.memberId) {
-      const rk = memberObj.isAdult ? 'adult' : 'scout';
-      const twhMemberId = `${rk}:${entry.memberId}`;
-      memberObj.twhNumericId = String(entry.memberId);
-      memberObj.twhMemberId = twhMemberId;
-      memberObj.twhFormId = entry.formId;
-      memberObj.twhMenuItemId = entry.menuItemId;
-      memberObj.memberId = twhMemberId;
-      summary.membersById.set(twhMemberId, memberObj);
-    } else if (!memberObj.memberId) {
-      memberObj.memberId = buildCanonicalMemberId(memberObj);
+    if (hasIdMap) {
+      const entry = lookupTwhMemberIdEntry(cache.twhMemberIdMap, memberObj.name, Boolean(memberObj.isAdult));
+      if (entry && entry.memberId) {
+        const rk = memberObj.isAdult ? 'adult' : 'scout';
+        const twhMemberId = `${rk}:${entry.memberId}`;
+        memberObj.twhNumericId = String(entry.memberId);
+        memberObj.twhMemberId = twhMemberId;
+        memberObj.twhFormId = entry.formId;
+        memberObj.twhMenuItemId = entry.menuItemId;
+        memberObj.memberId = twhMemberId;
+        summary.membersById.set(twhMemberId, memberObj);
+      } else if (!memberObj.memberId) {
+        memberObj.memberId = buildCanonicalMemberId(memberObj);
+      }
+      if (memberObj.memberId && !summary.membersById.has(memberObj.memberId)) {
+        summary.membersById.set(memberObj.memberId, memberObj);
+      }
+      if (memberObj.userId) {
+        const uidLower = String(memberObj.userId).trim().toLowerCase();
+        summary.membersByUserId.set(uidLower, memberObj);
+        const secRec = summary.security?.usersByUserId?.get(uidLower);
+        if (secRec) {
+          secRec.memberId = memberObj.memberId;
+          secRec.twhMemberId = memberObj.twhMemberId || secRec.twhMemberId || null;
+          secRec.twhNumericId = memberObj.twhNumericId || secRec.twhNumericId || null;
+        }
+      }
     }
-    if (memberObj.memberId && !summary.membersById.has(memberObj.memberId)) {
-      summary.membersById.set(memberObj.memberId, memberObj);
-    }
-    if (memberObj.userId) {
-      const uidLower = String(memberObj.userId).trim().toLowerCase();
-      summary.membersByUserId.set(uidLower, memberObj);
-      const secRec = summary.security?.usersByUserId?.get(uidLower);
-      if (secRec) {
-        secRec.memberId = memberObj.memberId;
-        secRec.twhMemberId = memberObj.twhMemberId || secRec.twhMemberId || null;
-        secRec.twhNumericId = memberObj.twhNumericId || secRec.twhNumericId || null;
+    if (hasPhotos) {
+      const photos = resolveMemberPhotoUrls(memberObj);
+      if (photos.photoThumbUrl) {
+        memberObj.photoThumbUrl = photos.photoThumbUrl;
+        memberObj.photoUrl = photos.photoUrl;
       }
     }
   }
@@ -2254,6 +2323,24 @@ function attachTwhMemberIdsToRosterSummary(summary) {
       if (m.twhMemberId) item.twhMemberId = m.twhMemberId;
       if (m.twhNumericId) item.twhNumericId = m.twhNumericId;
       if (m.userId) item.userId = m.userId;
+      if (m.photoThumbUrl) {
+        item.photoThumbUrl = m.photoThumbUrl;
+        item.photoUrl = m.photoUrl;
+      }
+    }
+    if (!item.photoThumbUrl && hasPhotos) {
+      const photos = resolveMemberPhotoUrls({
+        memberId: item.memberId,
+        twhMemberId: item.twhMemberId,
+        twhNumericId: item.twhNumericId,
+        name: item.name,
+        displayName: item.displayName,
+        isAdult: Boolean(isAdultTarget),
+      });
+      if (photos.photoThumbUrl) {
+        item.photoThumbUrl = photos.photoThumbUrl;
+        item.photoUrl = photos.photoUrl;
+      }
     }
   };
   if (summary.crossRef?.adultToScouts instanceof Map) {
@@ -2268,6 +2355,8 @@ function attachTwhMemberIdsToRosterSummary(summary) {
   }
   return summary;
 }
+
+const attachMemberDirectoryToRosterSummary = attachTwhMemberIdsToRosterSummary;
 
 let lastRosterBundleHash = null;
 
@@ -2292,12 +2381,29 @@ function computeRosterBundleHash({
     .digest('hex');
 }
 
+function isWithinHardCacheAge(savedAtMs, hardMaxAgeMs = ROSTER_CACHE_HARD_MAX_AGE_MS) {
+  return Boolean(
+    savedAtMs
+    && Number.isFinite(savedAtMs)
+    && (Date.now() - savedAtMs < hardMaxAgeMs),
+  );
+}
+
 async function hydrateRosterFromStorage() {
   try {
-    const bundle = await storage.getCache('roster-bundle');
+    const bundle = (await storage.getRosterCache('roster-bundle').catch(() => null))
+      || (await storage.getCache('roster-bundle').catch(() => null));
     if (!bundle || !bundle.rosterCsv) return null;
-    if (cache.twhMemberIdRolesLoaded.size < 2) {
-      await hydrateTwhMemberIdMapFromStorage().catch(() => false);
+    if (bundle.cachedAt) {
+      const savedAtMs = Date.parse(bundle.cachedAt);
+      if (!isWithinHardCacheAge(savedAtMs)) {
+        return null;
+      }
+    }
+    const needsDir = cache.twhMemberIdRolesLoaded.size < 2
+      || (cache.memberPhotosByKey.size === 0 && cache.memberPhotosByName.size === 0);
+    if (needsDir) {
+      await hydrateMemberDirectoryFromStorage().catch(() => false);
     }
     const rosterBuffer = Buffer.from(bundle.rosterCsv, 'utf8');
     const crossRef52053Buffer = bundle.crossRef52053Csv ? Buffer.from(bundle.crossRef52053Csv, 'utf8') : null;
@@ -2312,10 +2418,7 @@ async function hydrateRosterFromStorage() {
       userPerm45973Buffer,
       taskRole46073Buffer,
     );
-    attachTwhMemberIdsToRosterSummary(summary);
-    if (!isTestEnvironment && (!cache.twhMemberIdRolesLoaded.has('adult') || !cache.twhMemberIdRolesLoaded.has('scout'))) {
-      getTwhMemberIdMap({ role: 'all', forceRefresh: false }).catch(() => {});
-    }
+    attachMemberDirectoryToRosterSummary(summary);
     const ts = bundle.cachedAt ? new Date(bundle.cachedAt).getTime() : Date.now();
     cache.rosterBuffer = rosterBuffer;
     cache.crossRef52053Buffer = crossRef52053Buffer;
@@ -2342,7 +2445,7 @@ async function getRosterData(forceRefresh = false) {
   // return it immediately (<5ms) even if a background TWH refresh is currently in flight.
   if (!forceRefresh && cache.rosterSummary) {
     const fresh = isRosterCacheFresh();
-    if (!fresh && !activeRosterPromise) {
+    if (!fresh && !activeRosterPromise && !isTestEnvironment) {
       getRosterData(true).catch(() => {});
     }
     return {
@@ -2353,12 +2456,12 @@ async function getRosterData(forceRefresh = false) {
     };
   }
 
-  // Tier 1 Hydrate-First Policy: if in-memory cache is cold, hydrate instantly from storage.js
-  // and trigger a non-blocking background TWH refresh if persisted data is older than TTL.
+  // Tier 1 Hydrate-First Policy: if in-memory cache is cold, hydrate instantly from cache/roster/roster-bundle.json
+  // (up to 14-day hard expiry ceiling) and trigger a non-blocking background TWH refresh if older than soft TTL.
   if (!forceRefresh && !cache.rosterSummary) {
     const hydrated = await hydrateRosterFromStorage();
     if (hydrated) {
-      if (!isRosterCacheFresh() && !activeRosterPromise) {
+      if (!isRosterCacheFresh() && !activeRosterPromise && !isTestEnvironment) {
         // Trigger non-blocking background refresh (never blocks caller or crashes if TWH is down)
         getRosterData(true).catch(() => {});
       }
@@ -2385,12 +2488,12 @@ async function getRosterData(forceRefresh = false) {
       userPerm45973Buffer,
       taskRole46073Buffer,
     );
-    if (cache.twhMemberIdRolesLoaded.size < 2 && !isTestEnvironment) {
-      await hydrateTwhMemberIdMapFromStorage().catch(() => false);
+    if ((cache.twhMemberIdRolesLoaded.size < 2 || (cache.memberPhotosByKey.size === 0 && cache.memberPhotosByName.size === 0)) && !isTestEnvironment) {
+      await hydrateMemberDirectoryFromStorage().catch(() => false);
     }
-    attachTwhMemberIdsToRosterSummary(summary);
-    if (!isTestEnvironment && (!cache.twhMemberIdRolesLoaded.has('adult') || !cache.twhMemberIdRolesLoaded.has('scout'))) {
-      getTwhMemberIdMap({ role: 'all', forceRefresh: false }).catch(() => {});
+    attachMemberDirectoryToRosterSummary(summary);
+    if (!isTestEnvironment && !isMemberDirectoryFresh() && !activeMemberDirectoryRefreshPromise) {
+      refreshMemberDirectoryFromTwh({ forceRefresh: true }).catch(() => {});
     }
 
     cache.rosterBuffer = rosterBuffer;
@@ -2416,8 +2519,8 @@ async function getRosterData(forceRefresh = false) {
     // Content-hash gate: skip persisting unchanged roster bundles (avoids noisy 379 KB GitHub commits)
     if (nextBundleHash !== lastRosterBundleHash) {
       lastRosterBundleHash = nextBundleHash;
-      storage.setCache('roster-bundle', rosterBundlePayload).catch((err) => {
-        console.warn('[Storage] Failed to persist roster-bundle cache:', err.message);
+      storage.setRosterCache('roster-bundle', rosterBundlePayload).catch((err) => {
+        console.warn('[Storage] Failed to persist cache/roster/roster-bundle.json:', err.message);
       });
     }
 
@@ -2772,14 +2875,100 @@ async function updateMemberProfileEntry({
   return resultEntry;
 }
 
+function parseAdultTrainingCsv(text) {
+  const rows = parseCsv(String(text || ''));
+  const trainingMap = new Map();
+
+  for (const row of rows) {
+    const adultName = String(row.Name || row.Adult || '').trim().toLowerCase();
+    if (!adultName) continue;
+
+    const trainingName = String(row['Training Course'] || row.Training || '').toLowerCase();
+    const completed = String(row['Last Completed'] || row.Completed || '').trim();
+
+    if (!trainingMap.has(adultName)) {
+      trainingMap.set(adultName, {
+        name: row.Name || row.Adult,
+        hasAb506: false,
+        hasLiveScan: false,
+        ab506Completed: '',
+        liveScanCompleted: '',
+        courses: [],
+      });
+    }
+
+    const entry = trainingMap.get(adultName);
+    entry.courses.push({
+      training: row['Training Course'] || row.Training,
+      completed,
+      expires: row.Expires,
+    });
+
+    if ((trainingName.includes('ab-506') || trainingName.includes('mandated reporter')) && completed) {
+      entry.hasAb506 = true;
+      entry.ab506Completed = completed;
+    }
+
+    if ((trainingName.includes('live scan') || trainingName.includes('finger print')) && completed) {
+      entry.hasLiveScan = true;
+      entry.liveScanCompleted = completed;
+    }
+  }
+  return { rows, trainingMap };
+}
+
+function isAdultTrainingFresh() {
+  return Boolean(
+    cache.adultTrainingMap
+    && cache.adultTrainingTimestamp
+    && (Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs),
+  );
+}
+
+async function hydrateAdultTrainingFromStorage() {
+  if (activeAdultTrainingHydratePromise) return activeAdultTrainingHydratePromise;
+  activeAdultTrainingHydratePromise = (async () => {
+    try {
+      const saved = await storage.getRosterCache('adult-training').catch(() => null);
+      if (!saved || typeof saved !== 'object' || !saved.csvText) return false;
+      const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
+      if (!isWithinHardCacheAge(savedAtMs)) return false;
+      const { trainingMap } = parseAdultTrainingCsv(saved.csvText);
+      if (trainingMap.size === 0) return false;
+      cache.adultTrainingMap = trainingMap;
+      cache.adultTrainingTimestamp = savedAtMs;
+      lastAdultTrainingHash = saved.contentHash || crypto.createHash('sha256').update(String(saved.csvText)).digest('hex');
+      return true;
+    } catch {
+      return false;
+    } finally {
+      activeAdultTrainingHydratePromise = null;
+    }
+  })();
+  return activeAdultTrainingHydratePromise;
+}
+
 async function getAdultTrainingData(forceRefresh = false) {
   await getAppSettings().catch(() => null);
-  const isTrainingFresh =
-    Boolean(cache.adultTrainingMap) &&
-    Date.now() - cache.adultTrainingTimestamp < cache.adultTrainingTtlMs;
 
-  if (!forceRefresh && isTrainingFresh) {
+  if (!forceRefresh && cache.adultTrainingMap) {
+    if (!isAdultTrainingFresh() && !isTestEnvironment && !activeAdultTrainingPromise) {
+      getAdultTrainingData(true).catch(() => {});
+    }
     return cache.adultTrainingMap;
+  }
+
+  if (!forceRefresh && !cache.adultTrainingMap) {
+    const hydrated = await hydrateAdultTrainingFromStorage().catch(() => false);
+    if (hydrated) {
+      if (!isAdultTrainingFresh() && !isTestEnvironment && !activeAdultTrainingPromise) {
+        getAdultTrainingData(true).catch(() => {});
+      }
+      return cache.adultTrainingMap;
+    }
+    if (isTestEnvironment) {
+      return cache.adultTrainingMap || new Map();
+    }
   }
 
   if (activeAdultTrainingPromise) {
@@ -2804,7 +2993,7 @@ async function getAdultTrainingData(forceRefresh = false) {
       });
 
       let text = typeof res.body === 'string' ? res.body : String(res.body ?? '');
-      let rows = parseCsv(text);
+      let { rows, trainingMap } = parseAdultTrainingCsv(text);
 
       // If Menu_Item_ID=46029 returns empty or non-CSV, fallback to Section 1243
       if (rows.length === 0) {
@@ -2817,50 +3006,26 @@ async function getAdultTrainingData(forceRefresh = false) {
           timeout: { request: 25000 },
         });
         text = typeof res.body === 'string' ? res.body : String(res.body ?? '');
-        rows = parseCsv(text);
+        ({ rows, trainingMap } = parseAdultTrainingCsv(text));
       }
 
-      const trainingMap = new Map();
-
-      for (const row of rows) {
-        const adultName = String(row.Name || row.Adult || '').trim().toLowerCase();
-        if (!adultName) continue;
-
-        const trainingName = String(row['Training Course'] || row.Training || '').toLowerCase();
-        const completed = String(row['Last Completed'] || row.Completed || '').trim();
-
-        if (!trainingMap.has(adultName)) {
-          trainingMap.set(adultName, {
-            name: row.Name || row.Adult,
-            hasAb506: false,
-            hasLiveScan: false,
-            ab506Completed: '',
-            liveScanCompleted: '',
-            courses: [],
+      if (trainingMap.size > 0) {
+        const nowMs = Date.now();
+        cache.adultTrainingMap = trainingMap;
+        cache.adultTrainingTimestamp = nowMs;
+        const nextHash = crypto.createHash('sha256').update(String(text)).digest('hex');
+        if (nextHash !== lastAdultTrainingHash) {
+          lastAdultTrainingHash = nextHash;
+          storage.setRosterCache('adult-training', {
+            cachedAt: new Date(nowMs).toISOString(),
+            contentHash: nextHash,
+            csvText: text,
+          }).catch((err) => {
+            console.warn('[Storage] Failed to persist cache/roster/adult-training.json:', err.message);
           });
         }
-
-        const entry = trainingMap.get(adultName);
-        entry.courses.push({
-          training: row['Training Course'] || row.Training,
-          completed,
-          expires: row.Expires,
-        });
-
-        if ((trainingName.includes('ab-506') || trainingName.includes('mandated reporter')) && completed) {
-          entry.hasAb506 = true;
-          entry.ab506Completed = completed;
-        }
-
-        if ((trainingName.includes('live scan') || trainingName.includes('finger print')) && completed) {
-          entry.hasLiveScan = true;
-          entry.liveScanCompleted = completed;
-        }
       }
-
-      cache.adultTrainingMap = trainingMap;
-      cache.adultTrainingTimestamp = Date.now();
-      return trainingMap;
+      return cache.adultTrainingMap || trainingMap;
     } catch (err) {
       console.error('Failed to fetch adult training data from TWH:', err.message);
       return cache.adultTrainingMap || new Map();
@@ -3444,86 +3609,296 @@ function rebuildTwhMemberIdMapFromItems() {
   return map;
 }
 
-async function hydrateTwhMemberIdMapFromStorage({ replace = false } = {}) {
-  try {
-    const saved = await storage.getCache('twh-member-ids');
-    if (!saved || !Array.isArray(saved.items) || saved.items.length === 0) return false;
-    const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
-    if (!savedAtMs || Date.now() - savedAtMs >= TWH_MEMBER_IDS_TTL_MS) return false;
+function computeMemberPhotosHash(byKey = {}, byName = {}) {
+  const sortEntries = (obj) => (
+    obj && typeof obj === 'object'
+      ? Object.entries(obj).sort(([a], [b]) => a.localeCompare(b))
+      : []
+  );
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify([sortEntries(byKey), sortEntries(byName)]))
+    .digest('hex');
+}
 
-    if (replace) {
-      cache.twhMemberIdItemsByKey.clear();
-      cache.twhMemberIdRolesLoaded.clear();
-    }
-    const storedRoles = new Set(
-      Array.isArray(saved.roles)
-        ? saved.roles.filter((r) => r === 'adult' || r === 'scout')
-        : [],
-    );
-    for (const item of saved.items) {
-      if (!item || !item.memberId || !item.name) continue;
-      const rk = item.isAdult ? 'adult' : 'scout';
-      const key = `${rk}:${item.memberId}`;
-      // Merge without clobbering already-loaded in-memory roles
-      if (replace || !cache.twhMemberIdRolesLoaded.has(rk) || !cache.twhMemberIdItemsByKey.has(key)) {
-        cache.twhMemberIdItemsByKey.set(key, item);
-      }
-      if (!Array.isArray(saved.roles)) {
-        storedRoles.add(rk);
-      }
-    }
-    for (const r of storedRoles) {
-      cache.twhMemberIdRolesLoaded.add(r);
-    }
-    if (cache.twhMemberIdItemsByKey.size === 0) return false;
-    rebuildTwhMemberIdMapFromItems();
-    cache.twhMemberIdMapTimestamp = Math.max(cache.twhMemberIdMapTimestamp || 0, savedAtMs);
-    if (cache.rosterSummary) {
-      attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
-    }
-    return true;
-  } catch {
-    return false;
+function computeMemberDirectoryHash(items = [], byKey = {}, byName = {}) {
+  const sortEntries = (obj) => (
+    obj && typeof obj === 'object'
+      ? Object.entries(obj).sort(([a], [b]) => a.localeCompare(b))
+      : []
+  );
+  const sortedItems = Array.isArray(items)
+    ? [...items].sort((a, b) => `${a.isAdult ? 'a' : 's'}:${a.memberId}`.localeCompare(`${b.isAdult ? 'a' : 's'}:${b.memberId}`))
+    : [];
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ items: sortedItems, photos: { byKey: sortEntries(byKey), byName: sortEntries(byName) } }))
+    .digest('hex');
+}
+
+function mergeDirectorySnapshotSafely({
+  prevItemsMap = new Map(),
+  prevPhotosByKey = new Map(),
+  prevPhotosByName = new Map(),
+  nextItems = [],
+  nextPhotosByKey = {},
+  nextPhotosByName = {},
+  rolesScraped = ['adult', 'scout'],
+} = {}) {
+  const scrapedSet = new Set((rolesScraped || ['adult', 'scout']).filter((r) => r === 'adult' || r === 'scout'));
+  const prevByKeyObj = Object.fromEntries(prevPhotosByKey instanceof Map ? prevPhotosByKey.entries() : Object.entries(prevPhotosByKey || {}));
+  const prevByNameObj = Object.fromEntries(prevPhotosByName instanceof Map ? prevPhotosByName.entries() : Object.entries(prevPhotosByName || {}));
+  const prevPhotoCount = Math.max(Object.keys(prevByKeyObj).length, Object.keys(prevByNameObj).length);
+  const nextPhotoCount = Math.max(Object.keys(nextPhotosByKey || {}).length, Object.keys(nextPhotosByName || {}).length);
+  const preservePhotos = nextPhotoCount === 0 || (prevPhotoCount >= 10 && nextPhotoCount < Math.floor(prevPhotoCount * 0.5));
+  const mergedByKey = preservePhotos ? { ...prevByKeyObj, ...(nextPhotosByKey || {}) } : { ...(nextPhotosByKey || {}) };
+  const mergedByName = preservePhotos ? { ...prevByNameObj, ...(nextPhotosByName || {}) } : { ...(nextPhotosByName || {}) };
+
+  const prevMap = prevItemsMap instanceof Map ? prevItemsMap : new Map();
+  let prevScrapedIdCount = 0;
+  for (const [k, item] of prevMap.entries()) {
+    const rk = item?.isAdult ? 'adult' : (String(k).startsWith('adult:') ? 'adult' : 'scout');
+    if (scrapedSet.has(rk)) prevScrapedIdCount += 1;
   }
+  const cleanNextItems = Array.isArray(nextItems) ? nextItems.filter((it) => it && it.memberId && it.name) : [];
+  const preserveIds = cleanNextItems.length === 0 || (prevScrapedIdCount >= 10 && cleanNextItems.length < Math.floor(prevScrapedIdCount * 0.5));
+
+  const mergedItemsMap = new Map();
+  for (const [k, item] of prevMap.entries()) {
+    const rk = item?.isAdult ? 'adult' : (String(k).startsWith('adult:') ? 'adult' : 'scout');
+    if (preserveIds || !scrapedSet.has(rk)) {
+      mergedItemsMap.set(k, item);
+    }
+  }
+  for (const item of cleanNextItems) {
+    const rk = item.isAdult ? 'adult' : 'scout';
+    mergedItemsMap.set(`${rk}:${item.memberId}`, item);
+  }
+
+  return {
+    byKey: mergedByKey,
+    byName: mergedByName,
+    items: Array.from(mergedItemsMap.values()),
+    preservedPreviousPhotos: preservePhotos,
+    preservedPreviousIds: preserveIds,
+  };
+}
+
+function isMemberPhotosCacheFresh() {
+  return Boolean(
+    cache.memberPhotosTimestamp
+    && (Date.now() - cache.memberPhotosTimestamp < MEMBER_DIRECTORY_TTL_MS)
+    && (cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0),
+  );
+}
+
+function isMemberDirectoryFresh() {
+  const hasBothRoles = cache.twhMemberIdRolesLoaded.has('adult') && cache.twhMemberIdRolesLoaded.has('scout');
+  const idsFresh = hasBothRoles
+    && cache.twhMemberIdMap instanceof Map
+    && cache.twhMemberIdMapTimestamp
+    && (Date.now() - cache.twhMemberIdMapTimestamp < MEMBER_DIRECTORY_TTL_MS);
+  return Boolean(idsFresh && isMemberPhotosCacheFresh());
+}
+
+function applyLegacyMemberIdsPayload(saved, { replace = false } = {}) {
+  if (!saved || !Array.isArray(saved.items) || saved.items.length === 0) return false;
+  const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
+  if (!isWithinHardCacheAge(savedAtMs)) return false;
+
+  if (replace) {
+    cache.twhMemberIdItemsByKey.clear();
+    cache.twhMemberIdRolesLoaded.clear();
+  }
+  const storedRoles = new Set(
+    Array.isArray(saved.roles)
+      ? saved.roles.filter((r) => r === 'adult' || r === 'scout')
+      : [],
+  );
+  for (const item of saved.items) {
+    if (!item || !item.memberId || !item.name) continue;
+    const rk = item.isAdult ? 'adult' : 'scout';
+    const key = `${rk}:${item.memberId}`;
+    // Merge without clobbering already-loaded in-memory roles
+    if (replace || !cache.twhMemberIdRolesLoaded.has(rk) || !cache.twhMemberIdItemsByKey.has(key)) {
+      cache.twhMemberIdItemsByKey.set(key, item);
+    }
+    if (!Array.isArray(saved.roles)) {
+      storedRoles.add(rk);
+    }
+  }
+  for (const r of storedRoles) {
+    cache.twhMemberIdRolesLoaded.add(r);
+  }
+  if (cache.twhMemberIdItemsByKey.size === 0) return false;
+  rebuildTwhMemberIdMapFromItems();
+  cache.twhMemberIdMapTimestamp = Math.max(cache.twhMemberIdMapTimestamp || 0, savedAtMs);
+  return true;
+}
+
+function applyLegacyMemberPhotosPayload(saved) {
+  if (!saved || typeof saved !== 'object') return false;
+  const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
+  if (!isWithinHardCacheAge(savedAtMs)) return false;
+  const byKeyObj = (saved.byKey && typeof saved.byKey === 'object') ? saved.byKey : {};
+  const byNameObj = (saved.byName && typeof saved.byName === 'object') ? saved.byName : {};
+  const keyEntries = Object.entries(byKeyObj);
+  const nameEntries = Object.entries(byNameObj);
+  if (keyEntries.length === 0 && nameEntries.length === 0) return false;
+  cache.memberPhotosByKey = new Map(keyEntries);
+  cache.memberPhotosByName = new Map(nameEntries);
+  cache.memberPhotosTimestamp = savedAtMs;
+  lastMemberPhotosHash = saved.contentHash || computeMemberPhotosHash(byKeyObj, byNameObj);
+  return true;
+}
+
+async function hydrateMemberDirectoryFromStorage({ replace = false } = {}) {
+  if (!replace && activeMemberDirectoryHydratePromise) return activeMemberDirectoryHydratePromise;
+  const run = (async () => {
+    try {
+      const saved = await storage.getRosterCache('member-directory').catch(() => null);
+      if (saved && typeof saved === 'object') {
+        const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
+        if (!isWithinHardCacheAge(savedAtMs)) return false;
+        const loadedIds = applyLegacyMemberIdsPayload(
+          { cachedAt: saved.cachedAt, roles: saved.roles, items: saved.items },
+          { replace },
+        );
+        const photosObj = (saved.photos && typeof saved.photos === 'object') ? saved.photos : {};
+        const loadedPhotos = applyLegacyMemberPhotosPayload({
+          cachedAt: saved.cachedAt,
+          byKey: photosObj.byKey,
+          byName: photosObj.byName,
+        });
+        if (loadedIds || loadedPhotos) {
+          lastMemberDirectoryHash = saved.contentHash || computeMemberDirectoryHash(
+            saved.items || [],
+            photosObj.byKey || {},
+            photosObj.byName || {},
+          );
+          if (cache.rosterSummary) {
+            attachMemberDirectoryToRosterSummary(cache.rosterSummary);
+          }
+          return true;
+        }
+        return false;
+      }
+
+      // Zero-downtime legacy fallback while migrating from cache/twh-member-{ids,photos}.json
+      const [legacyIds, legacyPhotos] = await Promise.all([
+        storage.getCache('twh-member-ids').catch(() => null),
+        storage.getCache('twh-member-photos').catch(() => null),
+      ]);
+      const loadedLegacyIds = applyLegacyMemberIdsPayload(legacyIds, { replace });
+      const loadedLegacyPhotos = applyLegacyMemberPhotosPayload(legacyPhotos);
+      if ((loadedLegacyIds || loadedLegacyPhotos) && cache.rosterSummary) {
+        attachMemberDirectoryToRosterSummary(cache.rosterSummary);
+      }
+      return loadedLegacyIds || loadedLegacyPhotos;
+    } catch {
+      return false;
+    }
+  })();
+
+  if (replace) return run;
+  activeMemberDirectoryHydratePromise = run.finally(() => {
+    activeMemberDirectoryHydratePromise = null;
+  });
+  return activeMemberDirectoryHydratePromise;
+}
+
+async function hydrateTwhMemberIdMapFromStorage({ replace = false } = {}) {
+  const prevCount = cache.twhMemberIdItemsByKey.size;
+  const ok = await hydrateMemberDirectoryFromStorage({ replace });
+  return Boolean(ok && (cache.twhMemberIdItemsByKey.size > 0 || prevCount > 0));
 }
 
 async function hydrateMemberPhotosFromStorage() {
-  try {
-    const saved = await storage.getCache('twh-member-photos');
-    if (!saved || typeof saved !== 'object') return false;
-    const savedAtMs = saved.cachedAt ? Date.parse(saved.cachedAt) : 0;
-    if (!savedAtMs || Date.now() - savedAtMs >= TWH_MEMBER_PHOTOS_TTL_MS) return false;
-    if (saved.byKey && typeof saved.byKey === 'object') {
-      cache.memberPhotosByKey = new Map(Object.entries(saved.byKey));
-    }
-    if (saved.byName && typeof saved.byName === 'object') {
-      cache.memberPhotosByName = new Map(Object.entries(saved.byName));
-    }
-    cache.memberPhotosTimestamp = savedAtMs;
-    return cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0;
-  } catch {
-    return false;
+  const ok = await hydrateMemberDirectoryFromStorage({ replace: false });
+  return Boolean(ok && (cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0));
+}
+
+async function ensureRosterSnapshotHydrated({ includeTraining = false, backgroundRefresh = true } = {}) {
+  const needRoster = !cache.rosterSummary;
+  const needDir = (cache.twhMemberIdRolesLoaded.size < 2)
+    || (cache.memberPhotosByKey.size === 0 && cache.memberPhotosByName.size === 0);
+  const needTraining = Boolean(includeTraining && !cache.adultTrainingMap);
+
+  if (needRoster || needDir || needTraining) {
+    await Promise.all([
+      needRoster ? hydrateRosterFromStorage().catch(() => null) : Promise.resolve(null),
+      needDir ? hydrateMemberDirectoryFromStorage().catch(() => false) : Promise.resolve(false),
+      needTraining ? hydrateAdultTrainingFromStorage().catch(() => false) : Promise.resolve(false),
+    ]);
   }
+
+  if (cache.rosterSummary) {
+    attachMemberDirectoryToRosterSummary(cache.rosterSummary);
+  }
+
+  if (backgroundRefresh && !isTestEnvironment) {
+    if (cache.rosterSummary && !isRosterCacheFresh() && !activeRosterPromise) {
+      getRosterData(true).catch(() => {});
+    }
+    if (!isMemberDirectoryFresh() && !activeMemberDirectoryRefreshPromise) {
+      refreshMemberDirectoryFromTwh({ forceRefresh: true }).catch(() => {});
+    }
+    if (includeTraining && cache.adultTrainingMap && !isAdultTrainingFresh() && !activeAdultTrainingPromise) {
+      getAdultTrainingData(true).catch(() => {});
+    }
+  }
+
+  return {
+    hasRoster: Boolean(cache.rosterSummary),
+    hasDirectory: cache.twhMemberIdItemsByKey.size > 0 || cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0,
+    hasTraining: Boolean(cache.adultTrainingMap),
+  };
+}
+
+async function ensureMemberPhotosHydrated({ backgroundRefresh = true } = {}) {
+  await ensureRosterSnapshotHydrated({ includeTraining: false, backgroundRefresh });
+  return cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0;
 }
 
 function resolveMemberPhotoUrls(member) {
   if (!member) return { photoThumbUrl: '', photoUrl: '' };
   const rolePrefix = member.isAdult ? 'adult:' : 'scout:';
-  const keys = [
-    member.twhMemberId ? `${rolePrefix}${member.twhMemberId}` : '',
-    member.memberId,
-    member.twhMemberId,
-  ].filter(Boolean);
+  const candidateKeys = [];
+  for (const rawId of [member.twhMemberId, member.memberId, member.twhNumericId]) {
+    const id = String(rawId || '').trim();
+    if (!id) continue;
+    candidateKeys.push(id);
+    if (!/^(?:adult|scout):/i.test(id)) {
+      candidateKeys.push(`${rolePrefix}${id}`);
+    }
+  }
   let thumb = '';
-  for (const k of keys) {
-    const hit = cache.memberPhotosByKey.get(String(k));
+  for (const k of candidateKeys) {
+    const hit = cache.memberPhotosByKey.get(k);
     if (hit) { thumb = hit; break; }
   }
-  if (!thumb && member.name) {
-    const norm = normalizeFullName(member.name);
-    thumb = cache.memberPhotosByName.get(`${rolePrefix}${norm}`)
-      || cache.memberPhotosByName.get(norm)
-      || '';
+  if (!thumb) {
+    for (const rawName of [member.name, member.displayName]) {
+      if (!rawName) continue;
+      for (const v of getNameVariations(rawName)) {
+        const hit = cache.memberPhotosByName.get(`${rolePrefix}${v}`)
+          || cache.memberPhotosByName.get(v)
+          || '';
+        if (hit) { thumb = hit; break; }
+      }
+      if (!thumb) {
+        const norm = normalizeFullName(rawName);
+        if (norm) {
+          thumb = cache.memberPhotosByName.get(`${rolePrefix}${norm}`)
+            || cache.memberPhotosByName.get(norm)
+            || '';
+        }
+      }
+      if (thumb) break;
+    }
+  }
+  if (!thumb && member.photoThumbUrl) {
+    thumb = String(member.photoThumbUrl || '').trim();
   }
   if (!thumb || !/^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(thumb)) {
     return { photoThumbUrl: '', photoUrl: '' };
@@ -3586,66 +3961,144 @@ function parseMemberPhotosFromHtml(html, isAdult = true) {
   return { byKey, byName };
 }
 
-async function getMemberPhotosMap({ forceRefresh = false } = {}) {
-  if (!forceRefresh && cache.memberPhotosTimestamp && Date.now() - cache.memberPhotosTimestamp < TWH_MEMBER_PHOTOS_TTL_MS && (cache.memberPhotosByKey.size > 0 || cache.memberPhotosByName.size > 0)) {
-    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+async function refreshMemberDirectoryFromTwh({ forceRefresh = false } = {}) {
+  if (!forceRefresh && isMemberDirectoryFresh()) {
+    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName, idMap: cache.twhMemberIdMap };
   }
-  if (!forceRefresh && !cache.memberPhotosTimestamp) {
-    const hydrated = await hydrateMemberPhotosFromStorage();
-    if (hydrated) return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+  if (!forceRefresh && !cache.memberPhotosTimestamp && !cache.twhMemberIdMapTimestamp) {
+    const hydrated = await hydrateMemberDirectoryFromStorage();
+    if (hydrated) {
+      if (!isMemberDirectoryFresh() && !isTestEnvironment && !activeMemberDirectoryRefreshPromise) {
+        refreshMemberDirectoryFromTwh({ forceRefresh: true }).catch(() => {});
+      }
+      return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName, idMap: cache.twhMemberIdMap };
+    }
   }
   if (isTestEnvironment) {
-    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName, idMap: cache.twhMemberIdMap };
   }
-  if (activeMemberPhotosPromise) return activeMemberPhotosPromise;
+  if (activeMemberDirectoryRefreshPromise) return activeMemberDirectoryRefreshPromise;
 
-  activeMemberPhotosPromise = (async () => {
+  activeMemberDirectoryRefreshPromise = (async () => {
     try {
       const config = getTroopWebHostConfig();
-      const session = await authenticateTroopWebHost(config);
-      const { client, loginUrl, rootUrl } = session;
-      const [adultHtml, scoutHtml] = await Promise.all([
-        fetchFormListExpandedHtml(client, loginUrl, rootUrl, { menuItemId: 45883 }).catch(() => ''),
-        fetchFormListExpandedHtml(client, loginUrl, rootUrl, { menuItemId: 45882 }).catch(() => ''),
+      let session = await authenticateTroopWebHost(config);
+
+      const runScrape = async (sess) => Promise.all([
+        fetchFormListExpandedHtml(sess.client, sess.loginUrl, sess.rootUrl, { menuItemId: 45883 }),
+        fetchFormListExpandedHtml(sess.client, sess.loginUrl, sess.rootUrl, { menuItemId: 45882 }),
       ]);
+
+      let adultHtml = '';
+      let scoutHtml = '';
+      try {
+        [adultHtml, scoutHtml] = await runScrape(session);
+      } catch (err) {
+        if (err?.isSessionExpired) {
+          invalidateTwhSession();
+          session = await authenticateTroopWebHost(config, true);
+          [adultHtml, scoutHtml] = await runScrape(session);
+        } else {
+          throw err;
+        }
+      }
+
       const aMap = parseMemberPhotosFromHtml(adultHtml, true);
       const sMap = parseMemberPhotosFromHtml(scoutHtml, false);
-      const nextByKey = { ...aMap.byKey, ...sMap.byKey };
-      const nextByName = { ...aMap.byName, ...sMap.byName };
-      const totalFound = Object.keys(nextByKey).length + Object.keys(nextByName).length;
-      if (totalFound > 0) {
-        const nowMs = Date.now();
-        cache.memberPhotosByKey = new Map(Object.entries(nextByKey));
-        cache.memberPhotosByName = new Map(Object.entries(nextByName));
+      const adultLinks = adultHtml ? parseFormListMemberLinks(adultHtml, { isAdult: true, menuItemId: 45883, formId: 127 }) : [];
+      const scoutLinks = scoutHtml ? parseFormListMemberLinks(scoutHtml, { isAdult: false, menuItemId: 45882, formId: 110 }) : [];
+
+      const merged = mergeDirectorySnapshotSafely({
+        prevItemsMap: cache.twhMemberIdItemsByKey,
+        prevPhotosByKey: cache.memberPhotosByKey,
+        prevPhotosByName: cache.memberPhotosByName,
+        nextItems: [...adultLinks, ...scoutLinks],
+        nextPhotosByKey: { ...aMap.byKey, ...sMap.byKey },
+        nextPhotosByName: { ...aMap.byName, ...sMap.byName },
+        rolesScraped: ['adult', 'scout'],
+      });
+
+      if (merged.preservedPreviousPhotos) {
+        console.warn('[Member Directory] Partial/empty photo scrape detected; preserving existing cached photos.');
+      }
+      if (merged.preservedPreviousIds) {
+        console.warn('[Member Directory] Partial/empty member ID scrape detected; preserving existing cached IDs.');
+      }
+
+      const nowMs = Date.now();
+      cache.twhMemberIdItemsByKey.clear();
+      for (const item of merged.items) {
+        const rk = item.isAdult ? 'adult' : 'scout';
+        cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
+        cache.twhMemberIdRolesLoaded.add(rk);
+      }
+      if (merged.items.length > 0) {
+        rebuildTwhMemberIdMapFromItems();
+        cache.twhMemberIdMapTimestamp = nowMs;
+      }
+
+      const photoCount = Object.keys(merged.byKey).length + Object.keys(merged.byName).length;
+      if (photoCount > 0) {
+        cache.memberPhotosByKey = new Map(Object.entries(merged.byKey));
+        cache.memberPhotosByName = new Map(Object.entries(merged.byName));
         cache.memberPhotosTimestamp = nowMs;
-        storage.setCache('twh-member-photos', {
-          cachedAt: new Date(nowMs).toISOString(),
-          byKey: nextByKey,
-          byName: nextByName,
-        }).catch(() => {});
-      } else {
-        console.warn('[Member Photos] Scrape returned 0 photos; preserving existing cache and skipping empty persist.');
+      }
+
+      if (cache.rosterSummary) {
+        attachMemberDirectoryToRosterSummary(cache.rosterSummary);
+      }
+
+      if (merged.items.length > 0 || photoCount > 0) {
+        const nextHash = computeMemberDirectoryHash(merged.items, merged.byKey, merged.byName);
+        if (nextHash !== lastMemberDirectoryHash) {
+          lastMemberDirectoryHash = nextHash;
+          storage.setRosterCache('member-directory', {
+            cachedAt: new Date(nowMs).toISOString(),
+            contentHash: nextHash,
+            roles: Array.from(cache.twhMemberIdRolesLoaded),
+            items: merged.items,
+            photos: {
+              byKey: merged.byKey,
+              byName: merged.byName,
+            },
+          }).catch((err) => {
+            console.warn('[Storage] Failed to persist cache/roster/member-directory.json:', err.message);
+          });
+        }
       }
     } catch (err) {
-      console.warn('[Member Photos] Refresh skipped:', err?.message || err);
+      console.warn('[Member Directory] Refresh skipped:', err?.message || err);
     } finally {
-      activeMemberPhotosPromise = null;
+      activeMemberDirectoryRefreshPromise = null;
     }
-    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName };
+    return { byKey: cache.memberPhotosByKey, byName: cache.memberPhotosByName, idMap: cache.twhMemberIdMap };
   })();
 
-  return activeMemberPhotosPromise;
+  return activeMemberDirectoryRefreshPromise;
+}
+
+async function getMemberPhotosMap({ forceRefresh = false } = {}) {
+  const res = await refreshMemberDirectoryFromTwh({ forceRefresh });
+  return { byKey: res.byKey, byName: res.byName };
 }
 
 function persistTwhMemberIdMapToStorage() {
   if (isTestEnvironment) return;
   try {
+    const items = Array.from(cache.twhMemberIdItemsByKey.values());
+    const byKey = Object.fromEntries(cache.memberPhotosByKey.entries());
+    const byName = Object.fromEntries(cache.memberPhotosByName.entries());
+    const nextHash = computeMemberDirectoryHash(items, byKey, byName);
+    if (nextHash === lastMemberDirectoryHash) return;
+    lastMemberDirectoryHash = nextHash;
     const payload = {
       cachedAt: new Date(cache.twhMemberIdMapTimestamp || Date.now()).toISOString(),
+      contentHash: nextHash,
       roles: Array.from(cache.twhMemberIdRolesLoaded),
-      items: Array.from(cache.twhMemberIdItemsByKey.values()),
+      items,
+      photos: { byKey, byName },
     };
-    storage.setCache('twh-member-ids', payload).catch(() => {});
+    storage.setRosterCache('member-directory', payload).catch(() => {});
   } catch {
     // Non-blocking best-effort persistence
   }
@@ -4537,6 +4990,7 @@ async function fetchEventCarpoolDetails({
       includeDetails
         ? fetchEventTwhDetails({ eventId: evKey, forceRefresh: forceAll, eventTitle: knownTitle }).catch(() => null)
         : Promise.resolve(null),
+      ensureRosterSnapshotHydrated({ includeTraining: !skipTraining }).catch(() => null),
     ]);
 
     // Only re-authenticate if TWH actually indicated expired session (HTML login page / HTTP auth error),
@@ -5850,12 +6304,7 @@ app.get('/api/auth/me', async (req, res) => {
     return res.status(401).json({ authenticated: false, error: 'Session expired.' });
   }
   const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-  if (cache.memberPhotosByKey.size === 0) {
-    await hydrateMemberPhotosFromStorage().catch(() => null);
-  }
-  if (!cache.rosterSummary && !payload.twhMemberId) {
-    await hydrateRosterFromStorage().catch(() => null);
-  }
+  await ensureRosterSnapshotHydrated({ includeTraining: false }).catch(() => null);
   const rosterMember = cache.rosterSummary ? resolveRosterMemberByIdentity(cache.rosterSummary, payload) : null;
   const photos = resolveMemberPhotoUrls({
     twhMemberId: payload.twhMemberId || rosterMember?.twhMemberId,
@@ -6422,35 +6871,25 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
     const user = req.user || {};
     const canSeeGroupComp = Boolean(user?.capabilities?.canCoordinate || user?.capabilities?.canAdmin);
 
-    if (forceRefresh) {
-      await getRosterData(true);
-    } else if (!cache.rosterSummary) {
-      await hydrateRosterFromStorage().catch(() => null);
-      if (!cache.rosterSummary) {
-        await getRosterData(false).catch(() => null);
-      }
-    } else {
-      // Trigger non-blocking SWR background refresh if cached roster is past TTL
-      await getRosterData(false).catch(() => null);
+    const [profilesDoc, appSettings] = forceRefresh
+      ? await Promise.all([
+        readMemberProfiles().catch(() => ({ members: {} })),
+        getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+        getRosterData(true),
+        refreshMemberDirectoryFromTwh({ forceRefresh: true }).catch(() => null),
+        canSeeGroupComp ? getAdultTrainingData(true).catch(() => null) : Promise.resolve(null),
+      ])
+      : await Promise.all([
+        readMemberProfiles().catch(() => ({ members: {} })),
+        getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+        ensureRosterSnapshotHydrated({ includeTraining: canSeeGroupComp })
+          .then((status) => (!status.hasRoster ? getRosterData(false).catch(() => null) : null))
+          .catch(() => null),
+      ]);
+
+    if (cache.rosterSummary) {
+      attachMemberDirectoryToRosterSummary(cache.rosterSummary);
     }
-
-    const photosPromise = forceRefresh
-      ? getMemberPhotosMap({ forceRefresh: true }).catch(() => null)
-      : (async () => {
-        if (!cache.memberPhotosTimestamp) {
-          const hydrated = await hydrateMemberPhotosFromStorage().catch(() => false);
-          if (!hydrated && !isTestEnvironment) {
-            getMemberPhotosMap({ forceRefresh: false }).catch(() => {});
-          }
-        }
-        return null;
-      })();
-
-    const [profilesDoc, appSettings] = await Promise.all([
-      readMemberProfiles().catch(() => ({ members: {} })),
-      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
-      photosPromise,
-    ]);
 
     const summary = cache.rosterSummary;
     const uniqueMembers = Array.isArray(summary?.members)
@@ -10676,11 +11115,13 @@ function buildCachePolicyReport(appSettings = DEFAULT_APP_SETTINGS) {
       cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
       count: Array.isArray(cache.rosterSummary?.members) ? cache.rosterSummary.members.length : 0,
       effectiveTtlMs: cache.rosterTtlMs,
+      hardMaxAgeMs: ROSTER_CACHE_HARD_MAX_AGE_MS,
     },
     adult_training: {
       cachedAt: cache.adultTrainingTimestamp ? new Date(cache.adultTrainingTimestamp).toISOString() : null,
       count: cache.adultTrainingMap instanceof Map ? cache.adultTrainingMap.size : 0,
       effectiveTtlMs: (appSettings.adultTrainingCacheTtlMinutes || DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes) * 60 * 1000,
+      hardMaxAgeMs: ROSTER_CACHE_HARD_MAX_AGE_MS,
     },
     event_details: { cachedAt: null, count: cache.eventDetailsByEventId.size, effectiveTtlMs: CACHE_POLICY.server.eventDetailsTtlMs },
     event_form_warmup: {
@@ -10693,15 +11134,14 @@ function buildCachePolicyReport(appSettings = DEFAULT_APP_SETTINGS) {
       count: cachedTwhSession ? 1 : 0,
       effectiveTtlMs: (appSettings.twhSessionTtlMinutes || DEFAULT_APP_SETTINGS.twhSessionTtlMinutes) * 60 * 1000,
     },
-    member_photos: {
-      cachedAt: cache.memberPhotosTimestamp ? new Date(cache.memberPhotosTimestamp).toISOString() : null,
-      count: cache.memberPhotosByKey.size,
-      effectiveTtlMs: TWH_MEMBER_PHOTOS_TTL_MS,
-    },
-    member_ids: {
-      cachedAt: cache.twhMemberIdMapTimestamp ? new Date(cache.twhMemberIdMapTimestamp).toISOString() : null,
+    member_directory: {
+      cachedAt: (cache.memberPhotosTimestamp || cache.twhMemberIdMapTimestamp)
+        ? new Date(Math.max(cache.memberPhotosTimestamp || 0, cache.twhMemberIdMapTimestamp || 0)).toISOString()
+        : null,
       count: cache.twhMemberIdItemsByKey.size,
-      effectiveTtlMs: TWH_MEMBER_IDS_TTL_MS,
+      photosCount: cache.memberPhotosByKey.size,
+      effectiveTtlMs: MEMBER_DIRECTORY_TTL_MS,
+      hardMaxAgeMs: ROSTER_CACHE_HARD_MAX_AGE_MS,
     },
     locations: { cachedAt: null, count: cache.locationById.size, effectiveTtlMs: CACHE_POLICY.server.locationTtlMs },
     event_documents: {
@@ -11210,6 +11650,7 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
     cache.eventsTimestamp = 0;
     cache.adultTrainingMap = null;
     cache.adultTrainingTimestamp = 0;
+    lastAdultTrainingHash = null;
     cache.carpoolByEventId.clear();
     cache.eventRevisionByEventId.clear();
     cache.plannedParticipationCsv = null;
@@ -11222,12 +11663,17 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
     cache.twhMemberIdMapTimestamp = 0;
     cache.twhMemberIdRolesLoaded.clear();
     cache.twhMemberIdItemsByKey.clear();
+    cache.memberPhotosByKey = new Map();
+    cache.memberPhotosByName = new Map();
+    cache.memberPhotosTimestamp = 0;
+    lastMemberDirectoryHash = null;
+    lastMemberPhotosHash = null;
     cache.profileFormWarmupByKey.clear();
     cachedEventForms.clear();
     invalidateTwhSession();
 
-    const cleared = ['events', 'adultTraining', 'carpool', 'eventDetails', 'eventFormWarmup', 'memberIds', 'twhSession'];
-    const refreshed = { roster: null, events: null, adultTraining: null };
+    const cleared = ['events', 'adultTraining', 'carpool', 'eventDetails', 'eventFormWarmup', 'memberDirectory', 'twhSession'];
+    const refreshed = { roster: null, memberDirectory: null, events: null, adultTraining: null };
 
     if (req.body?.reload !== false) {
       let hasTwh = false;
@@ -11238,14 +11684,18 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
         hasTwh = false;
       }
       if (hasTwh) {
-        const [rosterRes, eventsRes, trainingRes] = await Promise.allSettled([
+        const [rosterRes, dirRes, eventsRes, trainingRes] = await Promise.allSettled([
           getRosterData(true),
+          refreshMemberDirectoryFromTwh({ forceRefresh: true }),
           fetchUpcomingEvents({ forceRefresh: true }),
           getAdultTrainingData(true),
         ]);
         refreshed.roster = rosterRes.status === 'fulfilled'
           ? { ok: true, count: rosterRes.value?.summary?.totalMembers || 0 }
           : { ok: false, error: rosterRes.reason?.message || 'Roster refresh failed' };
+        refreshed.memberDirectory = dirRes.status === 'fulfilled'
+          ? { ok: true, idsCount: cache.twhMemberIdItemsByKey.size, photosCount: cache.memberPhotosByKey.size }
+          : { ok: false, error: dirRes.reason?.message || 'Member directory refresh failed' };
         refreshed.events = eventsRes.status === 'fulfilled'
           ? { ok: true, count: Array.isArray(eventsRes.value) ? eventsRes.value.length : 0 }
           : { ok: false, error: eventsRes.reason?.message || 'Events refresh failed' };
@@ -14825,6 +15275,18 @@ export {
   evaluateEventSignupWindow,
   extractTwhDetailPairs,
   parseMemberPhotosFromHtml,
+  hydrateMemberPhotosFromStorage,
+  ensureMemberPhotosHydrated,
+  ensureRosterSnapshotHydrated,
+  hydrateMemberDirectoryFromStorage,
+  hydrateAdultTrainingFromStorage,
+  hydrateRosterFromStorage,
+  mergeDirectorySnapshotSafely,
+  resolveMemberPhotoUrls,
+  hydrateTwhMemberIdMapFromStorage,
+  attachMemberDirectoryToRosterSummary,
+  maybeRefreshStaleRosterCaches,
+  ROSTER_CACHE_HARD_MAX_AGE_MS,
   enrichAuditFilesWithTitles,
   DEFAULT_FAQS,
   normalizeEventLogistics,

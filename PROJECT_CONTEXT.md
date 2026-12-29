@@ -654,3 +654,13 @@ During `0.1.0-alpha` development, an alternative architecture was explored and p
 - Expanded `/admin` into role-scoped `⚙️ Tools & Settings`: Coordinators manage Events (`📌 Pin`, `📦 Logistics`), Roster, human-readable Audit Logs, FAQs (`GET/POST /api/faqs`), and Compliance/Deadline Reminders (`GET /api/reminders/preview`, `POST /api/reminders/send` + optional piggyback sweep defaulting OFF); Site Admins retain exclusive access to Settings and `/api/storage/*`.
 - Upgraded `public/carpool` (dual-mode `📱 Event View` ↔ `🖥️ Full Report View`, compact `📊 More ▾` dropdown, inline All Cars cards, My Ride Spotlight, `twhDetails` + logistics display) and `public/coordinator` (Logistics editor modal + TWH missing-field chips + event-end-date compliance warnings).
 
+### 9.38 Dedicated `cache/roster/` Mock-CDN Directory & Anti-Regression Photo Architecture
+- Consolidated the three independent TWH roster scrapes into `cache/roster/` (via `storage.getRosterCache` / `storage.setRosterCache`, synced in Dev↔Live Pull):
+  - `cache/roster/roster-bundle.json` (5 CSV reports, `24h` default soft SWR TTL)
+  - `cache/roster/member-directory.json` (single-pass `45883`/`45882` HTML scrape combining canonical `twhMemberId`s + permanent Azure Blob photo URLs, `24h` soft SWR TTL, monotonic partial-scrape protection on 0-result or `>50%` drop scrapes)
+  - `cache/roster/adult-training.json` (Report `46029`/`1243` CSV for AB-506/Live Scan, `12h` / `720m` default soft SWR TTL)
+- All three files are content-hash gated and enforce a **14-day hard expiry ceiling** (`ROSTER_CACHE_HARD_MAX_AGE_MS`): normal loads within 14 days serve immediately from GitHub/RAM with zero TWH calls (refreshing stale data in the background), while files `>= 14` days old are rejected so the server rebuilds live from TWH.
+- `maybeRefreshStaleRosterCaches()` runs inside `maybeRunOpportunisticJobs()` in parallel with notification sweeps, so external uptime checks (`/healthz`, `/api/health`, awaited up to 20s) and normal user `GET` requests (non-blocking) proactively keep `cache/roster/*` fresh in the background.
+- Legacy root cache files (`cache/roster-bundle.json`, `cache/twh-member-ids.json`, `cache/twh-member-photos.json`) remain zero-downtime read fallbacks until replaced under `cache/roster/`.
+- `ensureRosterSnapshotHydrated()` hydrates all missing snapshot files in parallel and `attachMemberDirectoryToRosterSummary()` attaches `twhMemberId`, `photoThumbUrl`, and `photoUrl` directly onto every `cache.rosterSummary.members` object and cross-ref parent/scout entry.
+
