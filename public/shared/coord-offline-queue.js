@@ -143,12 +143,29 @@
       };
     }
     const dirCode = normalizeDirCode(driverOrPayload.drivingToFrom);
+    const dedupeNames = (list) => {
+      const seen = new Set();
+      const out = [];
+      for (const n of list) {
+        const k = normName(n);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        out.push(n);
+      }
+      return out;
+    };
     const toRiders = Array.isArray(driverOrPayload.toRiders)
       ? extractRiderNamesFromField(driverOrPayload.toRiders)
-      : extractRiderNamesFromField(driverOrPayload.claimedScoutsTo);
+      : dedupeNames([
+        ...extractRiderNamesFromField(driverOrPayload.claimedScoutsTo),
+        ...extractRiderNamesFromField(driverOrPayload.claimedAdultsTo),
+      ]);
     const fromRiders = Array.isArray(driverOrPayload.fromRiders)
       ? extractRiderNamesFromField(driverOrPayload.fromRiders)
-      : extractRiderNamesFromField(driverOrPayload.claimedScoutsFrom);
+      : dedupeNames([
+        ...extractRiderNamesFromField(driverOrPayload.claimedScoutsFrom),
+        ...extractRiderNamesFromField(driverOrPayload.claimedAdultsFrom),
+      ]);
     const note = String(
       driverOrPayload.shortNote !== undefined
         ? driverOrPayload.shortNote
@@ -463,6 +480,26 @@
     };
   }
 
+  function resolveAdultRiderRecord(name, adultsList, rosterList) {
+    const targetNorm = normName(name);
+    const ad = (adultsList || []).find((a) => normName(a?.name) === targetNorm)
+      || (rosterList || []).find((m) => m?.isAdult && normName(m?.name) === targetNorm);
+    if (ad) {
+      return {
+        name: ad.name,
+        originalName: ad.name,
+        twhMemberId: ad.twhMemberId || null,
+        memberId: ad.memberId || null,
+      };
+    }
+    return {
+      name: String(name || '').trim(),
+      originalName: String(name || '').trim(),
+      twhMemberId: null,
+      memberId: null,
+    };
+  }
+
   function applyQueueToCarpoolData(baseData, queue) {
     if (!baseData || typeof baseData !== 'object') return baseData;
     const clone = JSON.parse(JSON.stringify(baseData));
@@ -470,6 +507,40 @@
 
     if (!Array.isArray(clone.drivers)) clone.drivers = [];
     if (!Array.isArray(clone.scouts)) clone.scouts = [];
+    if (!Array.isArray(clone.adults)) clone.adults = [];
+    if (!Array.isArray(clone.roster)) clone.roster = [];
+
+    const scoutNormSet = new Set(clone.scouts.map((s) => normName(s?.name)).filter(Boolean));
+    const adultNormSet = new Set();
+    for (const a of clone.adults) {
+      const k = normName(a?.name);
+      if (k) adultNormSet.add(k);
+    }
+    for (const m of clone.roster) {
+      if (!m?.isAdult) continue;
+      const k = normName(m?.name);
+      if (k) adultNormSet.add(k);
+    }
+    const isAdultRider = (name) => {
+      const k = normName(name);
+      return Boolean(k && adultNormSet.has(k) && !scoutNormSet.has(k));
+    };
+    const partitionLegRiders = (names) => {
+      const scouts = [];
+      const adults = [];
+      const seen = new Set();
+      for (const n of names) {
+        const k = normName(n);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        if (isAdultRider(n)) {
+          adults.push(resolveAdultRiderRecord(n, clone.adults, clone.roster));
+        } else {
+          scouts.push(resolveRiderRecord(n, clone.scouts));
+        }
+      }
+      return { scouts, adults, combined: [...scouts, ...adults] };
+    };
 
     for (const item of Object.values(queue.items)) {
       const p = item.payload || {};
@@ -479,8 +550,8 @@
       const toCap = wantTo ? Math.max(0, Number(p.toSeats ?? p.passengerSeats) || 0) : 0;
       const fromCap = wantFrom ? Math.max(0, Number(p.fromSeats ?? p.passengerSeats) || 0) : 0;
       const passSeats = dirCode === 'none' ? 0 : Math.max(toCap, fromCap, Number(p.passengerSeats) || 0);
-      const toRiders = wantTo ? extractRiderNamesFromField(p.toRiders).map((n) => resolveRiderRecord(n, clone.scouts)) : [];
-      const fromRiders = wantFrom ? extractRiderNamesFromField(p.fromRiders).map((n) => resolveRiderRecord(n, clone.scouts)) : [];
+      const toPart = wantTo ? partitionLegRiders(extractRiderNamesFromField(p.toRiders)) : { scouts: [], adults: [], combined: [] };
+      const fromPart = wantFrom ? partitionLegRiders(extractRiderNamesFromField(p.fromRiders)) : { scouts: [], adults: [], combined: [] };
 
       const existing = findLiveDriver(clone.drivers, item);
       if (existing) {
@@ -489,10 +560,12 @@
         existing.seats = passSeats > 0 ? passSeats + 1 : 0;
         existing.toSeats = toCap;
         existing.fromSeats = fromCap;
-        existing.claimedScoutsTo = toRiders;
-        existing.claimedScoutsFrom = fromRiders;
-        existing.claimedRidersTo = [...toRiders, ...(Array.isArray(existing.claimedAdultsTo) ? existing.claimedAdultsTo : [])];
-        existing.claimedRidersFrom = [...fromRiders, ...(Array.isArray(existing.claimedAdultsFrom) ? existing.claimedAdultsFrom : [])];
+        existing.claimedScoutsTo = toPart.scouts;
+        existing.claimedAdultsTo = toPart.adults;
+        existing.claimedScoutsFrom = fromPart.scouts;
+        existing.claimedAdultsFrom = fromPart.adults;
+        existing.claimedRidersTo = toPart.combined;
+        existing.claimedRidersFrom = fromPart.combined;
         existing.cleanNote = String(p.shortNote || '').trim();
         existing.shortNote = String(p.shortNote || '').trim();
         existing._offlineQueued = true;
@@ -508,12 +581,12 @@
           seats: passSeats > 0 ? passSeats + 1 : 0,
           toSeats: toCap,
           fromSeats: fromCap,
-          claimedScoutsTo: toRiders,
-          claimedScoutsFrom: fromRiders,
-          claimedAdultsTo: [],
-          claimedAdultsFrom: [],
-          claimedRidersTo: toRiders,
-          claimedRidersFrom: fromRiders,
+          claimedScoutsTo: toPart.scouts,
+          claimedScoutsFrom: fromPart.scouts,
+          claimedAdultsTo: toPart.adults,
+          claimedAdultsFrom: fromPart.adults,
+          claimedRidersTo: toPart.combined,
+          claimedRidersFrom: fromPart.combined,
           registeredVehicle: meta.registeredVehicle || meta.vehicle || '',
           sytStatus: meta.sytStatus || 'Unknown',
           stateTraining: meta.stateTraining || 'Missing',

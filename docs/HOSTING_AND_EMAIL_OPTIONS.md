@@ -41,9 +41,9 @@ For diagnostic testing during first-run setup, `/setup` Phase 2 includes **🔌 
 
 ---
 
-## Scheduled Morning Digests (Host-Agnostic `/healthz` Ping)
+## Scheduled Morning Digests (Host-Agnostic `/api/health` Ping)
 
 All notification scheduling, quiet hours, cooldowns, and daily/weekly digest timing live inside the app itself (configured under **Tools & Settings → 🔔 Notifications**), backed by a persisted dispatch ledger so digests never double-send.
 
 - **Zero setup:** Any incoming `GET` page load after the configured digest time (default `05:00 PT`) triggers the non-blocking background sweep automatically.
-- **Exact morning timing on scale-to-zero hosts (optional):** Point any free uptime pinger or cron (e.g., UptimeRobot, GitHub Actions schedule, home cron, or Google Cloud Scheduler) at `GET https://<your-site>/healthz` around your digest time. No secret token, extra endpoint, or vendor lock-in is required because `/healthz` only nudges the app to check its own clock.
+- **Exact morning timing on scale-to-zero hosts (optional):** Point any free uptime pinger or cron (e.g., UptimeRobot, GitHub Actions schedule, home cron, or Google Cloud Scheduler) at `GET https://<your-site>/api/health` around your digest time. No secret token, extra endpoint, or vendor lock-in is required because `/api/health` only nudges the app to check its own clock. *(Note: Google Cloud Run reserves `/healthz` for internal container liveness probes and returns `404` externally.)*

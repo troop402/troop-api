@@ -1275,8 +1275,12 @@
           if (lblEl) lblEl.textContent = 'Coordinator';
         }
       }
-      document.querySelectorAll('.carpool-edit-logistics-link').forEach((el) => {
+      document.querySelectorAll('.carpool-edit-logistics-link, .carpool-driver-edit-link').forEach((el) => {
         el.style.display = offline ? 'none' : '';
+      });
+      document.querySelectorAll('.troop-travel-action[data-travel-scout-id]').forEach((el) => {
+        el.disabled = offline;
+        el.title = offline ? 'Travel plan changes require an internet connection.' : '';
       });
     }
 
@@ -2722,7 +2726,7 @@
         ? `<div style="display:flex;justify-content:flex-start;margin-top:0.65rem;"><button type="button" id="myCarTextParentsBtn" class="troop-btn troop-btn-secondary troop-btn-sm">💬 Text Parents</button></div>`
         : '';
       const driveCtaHtml = canDrive
-        ? `<a href="/driver?id=${encodeURIComponent(eventId)}" class="troop-btn ${isDriving ? 'troop-btn-primary' : 'troop-btn-positive'}">${isDriving ? '🚘 Manage My Car' : '🚘 Register to Drive'}</a>`
+        ? `<a href="/driver?id=${encodeURIComponent(eventId)}" class="troop-btn ${isDriving ? 'troop-btn-primary' : 'troop-btn-positive'} carpool-driver-edit-link">${isDriving ? '🚘 Manage My Car' : '🚘 Register to Drive'}</a>`
         : '';
 
       const signupWindow = data?.signupWindow || null;

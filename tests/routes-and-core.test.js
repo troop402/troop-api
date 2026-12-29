@@ -1395,12 +1395,13 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('navigator.connection'));
     assert.ok(authJs.includes('manualCheck'));
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v6'"));
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v7'"));
     assert.ok(swJs.includes("cache: 'no-cache'"));
     assert.ok(swJs.includes("url.pathname === '/coordinator'"));
     assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
     assert.ok(cmHtml.includes('ev?.detail?.manualCheck'));
     assert.ok(cmHtml.includes('coordinator(?:-mobile)?'));
+    assert.ok(cmHtml.includes('Syncing ${i + 1} of ${toPush.length}'));
 
     const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.ok(!serverJs.includes("max-age=3600, stale-while-revalidate=86400"), 'unversioned /public/shared/* must not use 1h+24h SWR cache');
@@ -1413,5 +1414,107 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('showConnectivityToast('));
     const uiCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'ui.css'), 'utf8');
     assert.ok(uiCss.includes('.troop-auth-toast'));
+
+    // Home compliance cleanup (no Contact Info OK pass pill, strict 2-state booster) & offline parity
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(!indexHtml.includes('Contact Info OK'), 'Home compliance must not render Contact Info OK pass pill');
+    assert.ok(!indexHtml.includes('5-Step Seat Fit'), 'Home compliance must strictly follow 2-state booster rule');
+    assert.ok(indexHtml.includes("if (c.contact?.status && c.contact.status !== 'ok')"));
+    assert.ok(indexHtml.includes('📡 Edit Offline'));
+    assert.ok(indexHtml.includes('/shared/coord-offline-queue.js'));
+    assert.ok(carpoolHtml.includes('carpool-driver-edit-link'));
+    assert.ok(carpoolHtml.includes('.troop-travel-action[data-travel-scout-id]'));
+
+    // Desktop Coordinator warns when unsynced mobile offline edits exist locally
+    const coordHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'coordinator.html'), 'utf8');
+    assert.ok(coordHtml.includes('/shared/coord-offline-queue.js'));
+    assert.ok(coordHtml.includes('coordPendingOfflineQueueBanner'));
+
+    // Setup/Admin external uptime monitor docs recommend /api/health (Cloud Run 404s /healthz externally)
+    const setupHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'setup.html'), 'utf8');
+    const adminHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'admin.html'), 'utf8');
+    assert.ok(setupHtml.includes('/api/health'));
+    assert.ok(adminHtml.includes('/api/health'));
+    assert.ok(!adminHtml.includes('GET /healthz'));
+  });
+
+  it('partitions adult passengers cleanly without duplication in TroopCoordOfflineQueue', () => {
+    const code = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'coord-offline-queue.js'), 'utf8');
+    const store = new Map();
+    const sandbox = {
+      Date,
+      JSON,
+      Math,
+      Number,
+      String,
+      Object,
+      Array,
+      Set,
+      Map,
+      RegExp,
+      console,
+      localStorage: {
+        get length() { return store.size; },
+        key(i) { return Array.from(store.keys())[i] || null; },
+        getItem(k) { return store.has(k) ? store.get(k) : null; },
+        setItem(k, v) { store.set(k, String(v)); },
+        removeItem(k) { store.delete(k); },
+      },
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(code, sandbox);
+    const Q = sandbox.TroopCoordOfflineQueue;
+    const now = Date.parse('2026-12-01T12:00:00Z');
+    const liveDriver = {
+      twhMemberId: 'adult:10',
+      name: 'Simone, Jason',
+      drivingToFrom: 'To and From',
+      toSeats: 3,
+      fromSeats: 3,
+      claimedScoutsTo: [{ name: 'Doe, Jane', twhMemberId: 'scout:1' }],
+      claimedAdultsTo: [{ name: 'Parent, Pat', twhMemberId: 'adult:55' }],
+      claimedScoutsFrom: [{ name: 'Doe, Jane', twhMemberId: 'scout:1' }],
+      claimedAdultsFrom: [{ name: 'Parent, Pat', twhMemberId: 'adult:55' }],
+      cleanNote: '',
+    };
+    const baseSnap = Q.normalizeDriverSnapshot(liveDriver);
+    assert.deepEqual(Array.from(baseSnap.toRiders), ['Doe, Jane', 'Parent, Pat']);
+    assert.deepEqual(Array.from(baseSnap.fromRiders), ['Doe, Jane', 'Parent, Pat']);
+
+    Q.upsertQueueItems('901', {
+      eventMeta: { end: '12/10/26 2:00 PM' },
+      userKey: 'coord1|',
+      nowMs: now,
+      entries: [{
+        driverKey: 'adult:10',
+        driverName: 'Simone, Jason',
+        baseSnapshot: baseSnap,
+        payload: {
+          driverName: 'Simone, Jason',
+          drivingToFrom: 'To and From',
+          passengerSeats: 3,
+          toSeats: 3,
+          fromSeats: 3,
+          toRiders: ['Doe, Jane', 'Parent, Pat'],
+          fromRiders: ['Doe, Jane', 'Parent, Pat'],
+          shortNote: 'With adult passenger',
+        },
+      }],
+    });
+
+    const baseData = {
+      drivers: [liveDriver],
+      scouts: [{ name: 'Doe, Jane', twhMemberId: 'scout:1', attending: 'Y' }],
+      adults: [{ name: 'Parent, Pat', twhMemberId: 'adult:55' }],
+      roster: [],
+      stats: { unassignedScoutsCount: 0 },
+    };
+    const overlaid = Q.applyQueueToCarpoolData(baseData, Q.readQueue('901', 'coord1|', now + 1000));
+    const d = overlaid.drivers[0];
+    assert.equal(d.claimedScoutsTo.length, 1);
+    assert.equal(d.claimedAdultsTo.length, 1);
+    assert.equal(d.claimedRidersTo.length, 2, 'adult passenger must not be double-counted in claimedRidersTo');
+    assert.equal(d.claimedRidersFrom.length, 2, 'adult passenger must not be double-counted in claimedRidersFrom');
+    assert.equal(d.claimedAdultsTo[0].twhMemberId, 'adult:55');
   });
 });

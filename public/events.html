@@ -395,11 +395,15 @@
             const evQueuedCount = (caps.canCoordinate && window.TroopCoordOfflineQueue?.getQueueCount)
               ? window.TroopCoordOfflineQueue.getQueueCount(ev.id, queueUserKey)
               : 0;
-            const driveBtn = (offlineNow && caps.canCoordinate)
-              ? `<a href="/coordinator-mobile?id=${id}" class="troop-btn troop-btn-secondary">📡 Edit Offline${evQueuedCount > 0 ? ` (${evQueuedCount})` : ''}</a>`
-              : (caps.canDrive
-                ? `<a href="/driver?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
-                : '');
+            const driveBtn = offlineNow
+              ? (caps.canCoordinate
+                ? `<a href="/coordinator-mobile?id=${id}" class="troop-btn troop-btn-secondary">📡 Edit Offline${evQueuedCount > 0 ? ` (${evQueuedCount})` : ''}</a>`
+                : '')
+              : (evQueuedCount > 0 && caps.canCoordinate
+                ? `<a href="/coordinator-mobile?id=${id}" class="troop-btn troop-btn-secondary">📡 Sync Edits (${evQueuedCount})</a>`
+                : (caps.canDrive
+                  ? `<a href="/driver?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
+                  : ''));
             const coordItem = caps.canCoordinate
               ? (offlineNow
                 ? `<a href="/coordinator-mobile?id=${id}" class="troop-dropdown-item" role="menuitem">📡 Edit Offline</a>`

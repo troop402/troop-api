@@ -1141,7 +1141,7 @@
         </div>
 
         <div id="notifRunnerStatusStrip" style="margin-bottom:0.9rem;padding:0.65rem 0.85rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;">
-          <strong>Runner status:</strong> Click <em>Preview Due Alerts</em> to inspect last sweep, next digest time (PT), and lookahead window. Digests run automatically on the first visit after digest time, or point any free uptime monitor at <code>GET /healthz</code> for exact timing (no secret required).
+          <strong>Runner status:</strong> Click <em>Preview Due Alerts</em> to inspect last sweep, next digest time (PT), and lookahead window. Digests run automatically on the first visit after digest time, or point any free uptime monitor at <code>GET /api/health</code> for exact timing (no secret required).
         </div>
 
         <div id="notifQuietHoursWarning" style="display:none;margin-bottom:0.9rem;padding:0.65rem 0.85rem;border-radius:10px;background:#fffbeb;border:1px solid #fcd34d;font-size:0.82rem;color:#92400e;"></div>
@@ -2954,7 +2954,7 @@
         if (!el || !runnerStatus) return;
         const fmt = (iso) => (iso ? new Date(iso).toLocaleString() : 'Never');
         el.innerHTML = `<strong>Runner status:</strong> Last sweep: <strong>${esc(fmt(runnerStatus.lastSweepAt))}</strong> · Last digest: <strong>${esc(fmt(runnerStatus.lastDigestAt))}</strong> · Next digest: <strong>${esc(runnerStatus.nextDigestTimePT || '06:00 PT')}</strong> · Quiet hours: <strong>${esc(runnerStatus.quietHoursPT || 'Off')}</strong> · Queued: <strong>${esc(queuedCount)}</strong> · Lookahead: <strong>${esc(runnerStatus.maxLookaheadDays || 90)}d</strong>`
-          + `<div style="margin-top:0.25rem;color:var(--troop-muted);font-size:0.78rem;">Self-gated on any <code>GET</code> page load or uptime ping to <code>GET /healthz</code> (no secret required).${runnerStatus.lastSweepSummary ? ` Last: ${esc(runnerStatus.lastSweepSummary)}` : ''}</div>`;
+          + `<div style="margin-top:0.25rem;color:var(--troop-muted);font-size:0.78rem;">Self-gated on any <code>GET</code> page load or uptime ping to <code>GET /api/health</code> (no secret required).${runnerStatus.lastSweepSummary ? ` Last: ${esc(runnerStatus.lastSweepSummary)}` : ''}</div>`;
       }
 
       function syncWeeklyDigestDayVisibility() {

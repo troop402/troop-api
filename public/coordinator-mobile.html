@@ -1697,7 +1697,9 @@
 
       let syncedCount = 0;
       const errors = [];
-      for (const item of toPush) {
+      for (let i = 0; i < toPush.length; i += 1) {
+        const item = toPush[i];
+        if (applyBtn) applyBtn.textContent = `Syncing ${i + 1} of ${toPush.length}…`;
         try {
           await putDriverPlan(item.driverKey, { ...item.payload, confirmReassignment: true });
           window.TroopCoordOfflineQueue.removeQueueItems(eventId, [item.driverKey]);
@@ -1807,17 +1809,24 @@
       return Array.isArray(raw) ? raw : [];
     }
     function getDriverRiderNames(d, leg) {
-      return getDriverLegRiders(d, leg, 'scout')
-        .map((r) => (typeof r === 'string' ? r : (r.originalName || r.name || r.displayName || '')))
-        .filter(Boolean);
+      const seen = new Set();
+      const names = [];
+      [...getDriverLegRiders(d, leg, 'scout'), ...getDriverLegRiders(d, leg, 'adult')].forEach((r) => {
+        const nm = typeof r === 'string' ? r : (r.originalName || r.name || r.displayName || '');
+        const key = normName(toDisp(nm));
+        if (!nm || !key || seen.has(key)) return;
+        seen.add(key);
+        names.push(nm);
+      });
+      return names;
     }
     function getDriverRiderIds(d, leg) {
       const seen = new Set();
       const ids = [];
-      getDriverLegRiders(d, leg, 'scout').forEach((r) => {
+      [...getDriverLegRiders(d, leg, 'scout'), ...getDriverLegRiders(d, leg, 'adult')].forEach((r) => {
         const nm = typeof r === 'string' ? r : (r.originalName || r.name || r.displayName || '');
-        const sc = findScoutByKeyOrName(r?.twhMemberId || r?.memberId || nm);
-        const id = sc ? getScoutKey(sc) : (r?.twhMemberId || r?.memberId || '');
+        const member = findScoutByKeyOrName(r?.twhMemberId || r?.memberId || nm) || findRosterMemberByName(nm);
+        const id = member ? (member.twhMemberId || member.memberId || getScoutKey(member)) : (r?.twhMemberId || r?.memberId || '');
         if (id && !seen.has(id)) {
           seen.add(id);
           ids.push(id);
@@ -3171,7 +3180,7 @@
       const saveAbortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
       let saveSettled = false;
       let abortedForOffline = false;
-      // Fast parallel /healthz probe catches spotty-signal / VPN-airplane-mode hangs
+      // Fast parallel /api/health?_probe=1 connectivity check catches spotty-signal hangs
       // in ~3.5s without prematurely aborting legitimate 8-15s TWH writebacks.
       if (saveAbortCtrl && window.TroopAuth?.probeConnectivity) {
         window.TroopAuth.probeConnectivity({ timeoutMs: 3500 }).then((probe) => {
