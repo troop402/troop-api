@@ -1287,6 +1287,7 @@
     const showToast = (msg, icon, spin, ms) => window.TroopToast?.showRefreshToast?.(msg, icon, spin, ms);
     const hideToast = () => window.TroopToast?.hideRefreshToast?.();
     const dismissDownloadToast = () => window.TroopToast?.dismissDownloadToast?.();
+    const authFetch = (u, o = {}) => (window.TroopAuth?.apiFetch ? window.TroopAuth.apiFetch(u, o) : fetch(u, { ...o, credentials: 'same-origin' }));
 
     let rawServerData = null;
     let currentData = null;
@@ -2065,11 +2066,11 @@
             forceRefresh,
             includeDetails: true,
             cachedEntry: etagCandidate,
-            fetchFn: (u, o) => fetch(u, { ...o, credentials: 'same-origin' }),
+            fetchFn: authFetch,
           })
           : await (async () => {
             const url = `/api/events/${encodeURIComponent(eventId)}/carpool${forceRefresh ? '?forceRefresh=true' : ''}`;
-            const res = await fetch(url, { credentials: 'same-origin' });
+            const res = await authFetch(url);
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return { notModified: false, data: await res.json(), etag: res.headers?.get?.('ETag') || '' };
           })();
@@ -2141,7 +2142,7 @@
       const summaryEl = document.getElementById('cmHistorySummary');
       const feedEl = document.getElementById('cmHistoryFeed');
       try {
-        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/audit?limit=100`, { credentials: 'same-origin' });
+        const res = await authFetch(`/api/events/${encodeURIComponent(eventId)}/audit?limit=100`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         auditEntries = (data.entries || []).slice().reverse();
@@ -2189,9 +2190,8 @@
       const enabled = status.isCarpoolCandidate !== false;
       const nextEnabled = enabled ? false : (status.isCarpoolHeuristic ? null : true);
       try {
-        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
+        const res = await authFetch(`/api/events/${encodeURIComponent(eventId)}/carpool-setting`, {
           method: 'POST',
-          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ carpoolEnabled: nextEnabled }),
         });
@@ -2272,9 +2272,8 @@
       };
       try {
         if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
-        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/logistics`, {
+        const res = await authFetch(`/api/events/${encodeURIComponent(eventId)}/logistics`, {
           method: 'POST',
-          credentials: 'same-origin',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
@@ -2316,7 +2315,7 @@
     async function downloadCoordinatorExcel() {
       try {
         window.TroopToast?.showDownloadToast?.('Preparing spreadsheet (.xlsx)…', '⏳', false);
-        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/carpool.xlsx`, { credentials: 'same-origin' });
+        const res = await authFetch(`/api/events/${encodeURIComponent(eventId)}/carpool.xlsx`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);
@@ -2375,8 +2374,8 @@
       }
       return '';
     }
-    function renderPersonTrigger(name, typeHint) {
-      return `<span class="person-card-trigger" data-person-name="${esc(name)}" data-person-type="${esc(typeHint)}" title="View details">&rsaquo;</span>`;
+    function renderPersonTrigger(name, typeHint, memberId = '') {
+      return `<span class="person-card-trigger" data-person-name="${esc(name)}" data-person-type="${esc(typeHint)}" data-person-id="${esc(memberId || '')}" title="View details">&rsaquo;</span>`;
     }
 
     function getOrCreateDraft(driverKey) {
@@ -2634,7 +2633,7 @@
             <div class="cm-car-info">
               <div class="cm-car-name-row">
                 <span>${esc(toDisp(d.name))}</span>
-                ${renderPersonTrigger(d.name, 'driver')}
+                ${renderPersonTrigger(d.name, 'driver', d.twhMemberId || d.memberId || '')}
               </div>
               <div class="cm-car-vehicle">${esc(d.registeredVehicle || 'No vehicle listed')}</div>
               <div class="cm-badges">${badges.join('')}</div>
@@ -2662,7 +2661,7 @@
         const booster = s.boosterStatus === 'needs_booster' ? '<span class="cm-badge cm-badge-warn">🪑 Booster</span>' : '';
         return `<div class="cm-row-card is-warn">
           <div class="cm-row-main">
-            <div class="cm-row-name">${esc(toDisp(s.name))}${renderPersonTrigger(s.name, 'scout')}</div>
+            <div class="cm-row-name">${esc(toDisp(s.name))}${renderPersonTrigger(s.name, 'scout', s.twhMemberId || s.memberId || '')}</div>
             <div class="cm-row-sub">
               <span class="cm-badge cm-badge-warn">${needs}</span>
               ${s.patrol ? `<span>${esc(s.patrol)}</span>` : ''}
@@ -2700,7 +2699,7 @@
         const booster = s.boosterStatus === 'needs_booster' ? '<span class="cm-badge cm-badge-warn">🪑 Booster</span>' : '';
         return `<div class="cm-row-card ${st.needsRide ? 'is-warn' : ''}">
           <div class="cm-row-main">
-            <div class="cm-row-name">${esc(toDisp(s.name))}${renderPersonTrigger(s.name, 'scout')}</div>
+            <div class="cm-row-name">${esc(toDisp(s.name))}${renderPersonTrigger(s.name, 'scout', s.twhMemberId || s.memberId || '')}</div>
             <div class="cm-row-sub">${s.patrol ? `<span>${esc(s.patrol)}</span>` : ''}${toB}${frB}${booster}</div>
           </div>
           <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs no-print" onclick="openCarPicker('${escJsAttr(sKey)}')">${st.needsRide ? 'Assign' : 'Move'}</button>
@@ -2718,7 +2717,7 @@
         return `<div class="cm-row-card">
           ${renderAvatar(a)}
           <div class="cm-row-main">
-            <div class="cm-row-name">${esc(toDisp(a.name))}${renderPersonTrigger(a.name, 'adult')}</div>
+            <div class="cm-row-name">${esc(toDisp(a.name))}${renderPersonTrigger(a.name, 'adult', a.twhMemberId || a.memberId || '')}</div>
             <div class="cm-row-sub">
               ${a.leadership ? `<span>${esc(a.leadership)}</span>` : ''}
               <span class="cm-badge ${sytOk ? 'cm-badge-ok' : 'cm-badge-danger'}">SYT: ${esc(a.sytStatus || 'Missing')}</span>
@@ -3097,9 +3096,8 @@
     }
 
     async function putDriverPlan(driverKey, payload, { signal = null } = {}) {
-      const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/drivers/${encodeURIComponent(driverKey)}`, {
+      const res = await authFetch(`/api/events/${encodeURIComponent(eventId)}/drivers/${encodeURIComponent(driverKey)}`, {
         method: 'PUT',
-        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
         signal: signal || undefined,
@@ -3353,7 +3351,13 @@
       const trig = e.target.closest?.('.person-card-trigger');
       if (!trig || !window.TroopAllCarsDrawer?.openPersonPop) return;
       e.stopPropagation();
-      window.TroopAllCarsDrawer.openPersonPop(trig, trig.getAttribute('data-person-name') || '', trig.getAttribute('data-person-type') || 'scout', currentData || {});
+      window.TroopAllCarsDrawer.openPersonPop(
+        trig,
+        trig.getAttribute('data-person-name') || '',
+        trig.getAttribute('data-person-type') || 'scout',
+        currentData || {},
+        trig.getAttribute('data-person-id') || '',
+      );
     });
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') window.TroopAllCarsDrawer?.closePersonPop?.();

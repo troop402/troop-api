@@ -167,25 +167,28 @@
     const d = data || activeData;
     const utils = window.TroopUtils || {};
     const targetRef = { twhMemberId: /^(adult|scout):\d+$/i.test(memberId) ? memberId : '', memberId, name };
+    const adPool = [...(d?.adults || []), ...(d?.roster || []).filter((m) => m?.isAdult)];
     const drv = (d?.drivers || []).find((x) => (memberId ? sameMember(x, targetRef) : samePerson(x.name, name)));
     const sc = (d?.scouts || []).find((s) => (memberId ? sameMember(s, targetRef) : samePerson(s.name, name)));
-    const ad = (d?.adults || []).find((a) => (memberId ? sameMember(a, targetRef) : samePerson(a.name, name)));
+    const ad = adPool.find((a) => (memberId ? sameMember(a, targetRef) : samePerson(a.name, name)));
     const typedPhones = (obj) => (utils.extractTypedPhones ? utils.extractTypedPhones(obj) : []);
+    const wantsAdult = kindHint === 'driver' || kindHint === 'adult' || /^adult:/i.test(String(memberId || ''));
 
-    if (kindHint === 'driver' && drv) {
-      const veh = drv.registeredVehicle || drv.vehicle || '';
+    if (wantsAdult && (drv || ad)) {
+      const p = drv || ad;
+      const veh = p.registeredVehicle || p.vehicle || '';
       return {
-        memberId: drv.twhMemberId || drv.memberId || '',
-        name: drv.name,
-        displayName: utils.toDisplayName ? utils.toDisplayName(drv.name) : drv.name,
-        role: `Driver${drv.attending === 'N' ? ' • Not Attending' : ' • Adult'}`,
+        memberId: p.twhMemberId || p.memberId || '',
+        name: p.name,
+        displayName: utils.toDisplayName ? utils.toDisplayName(p.name) : p.name,
+        role: drv ? `Driver${drv.attending === 'N' ? ' • Not Attending' : ' • Adult'}` : 'Adult',
         isScout: false,
-        photoThumbUrl: drv.photoThumbUrl || '',
-        phones: typedPhones(drv),
-        email: drv.email || '',
+        photoThumbUrl: p.photoThumbUrl || '',
+        phones: typedPhones(p),
+        email: p.email || '',
         parents: [],
-        venmoHandle: (drv.venmoShareConsent && drv.venmoHandle) ? drv.venmoHandle : '',
-        extra: [veh ? `🚗 ${veh}` : '', drv.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
+        venmoHandle: (p.venmoShareConsent && p.venmoHandle) ? p.venmoHandle : '',
+        extra: [veh ? `🚗 ${veh}` : '', drv?.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
       };
     }
     if (sc) {
@@ -272,11 +275,13 @@
     });
     personPopEl?.addEventListener('mouseleave', scheduleClosePersonPop);
     document.addEventListener('click', (e) => {
+      if (e.target.closest?.('#troopPhotoLightbox')) return;
       if (personPopEl && personPopEl.classList.contains('open') && !personPopEl.contains(e.target) && !e.target.closest('[data-pop-person], .person-card-trigger, [data-mycar-pop-person]')) {
         closePersonPop();
       }
     });
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.getElementById('troopPhotoLightbox')?.open) return;
       if (e.key === 'Escape' && personPopEl && personPopEl.classList.contains('open')) {
         closePersonPop();
       }
@@ -362,11 +367,14 @@
 
   function renderRiderPillsHtml(names, openCount, data) {
     const scouts = data?.scouts || [];
+    const adultsPool = [...(data?.adults || []), ...(data?.drivers || []), ...(data?.roster || []).filter((m) => m?.isAdult)];
     const pills = names.map((nm) => {
       const sc = scouts.find((s) => samePerson(s.name, nm));
+      const ad = !sc ? adultsPool.find((a) => samePerson(a.name, nm)) : null;
       const bIcon = sc?.boosterStatus === 'needs_booster' ? ' 🪑' : '';
-      const mId = sc?.twhMemberId || sc?.memberId || '';
-      return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(nm)}" data-pop-member-id="${esc(mId)}" data-pop-kind="rider">${esc(compactName(nm, data))}${bIcon}</button>`;
+      const mId = (sc?.twhMemberId || sc?.memberId || ad?.twhMemberId || ad?.memberId || '');
+      const kind = ad ? 'adult' : 'rider';
+      return `<button type="button" class="troop-rider-pill" data-pop-person="${esc(nm)}" data-pop-member-id="${esc(mId)}" data-pop-kind="${kind}">${esc(compactName(nm, data))}${bIcon}</button>`;
     });
     if (openCount > 0) pills.push(`<span class="troop-rider-pill-open">+${openCount} open</span>`);
     if (!pills.length) return '<span style="font-size:0.78rem;color:var(--troop-muted);font-style:italic;">No riders assigned</span>';
@@ -696,6 +704,7 @@
     document.getElementById('troopSharedAllCarsDone')?.addEventListener('click', closeDrawer);
     backdropEl.addEventListener('click', (e) => { if (e.target === backdropEl) closeDrawer(); });
     document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && document.getElementById('troopPhotoLightbox')?.open) return;
       if (e.key === 'Escape' && (!personPopEl || !personPopEl.classList.contains('open')) && backdropEl && backdropEl.classList.contains('open')) {
         closeDrawer();
       }

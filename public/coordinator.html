@@ -4397,7 +4397,7 @@
       };
       try {
         if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
-        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/logistics`, {
+        const res = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/logistics`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -4405,21 +4405,7 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         carpoolBaseline.logistics = data.logistics || payload;
-        const offlineBanner = document.getElementById('coordPendingOfflineQueueBanner');
-      if (offlineBanner && eventId && window.TroopCoordOfflineQueue?.getQueueCount) {
-        const u = window.TroopAuth?.getUser?.();
-        const qUserKey = u ? `${String(u.userId || '').toLowerCase()}|${String(u.previewRole || '')}` : '';
-        const qCount = window.TroopCoordOfflineQueue.getQueueCount(eventId, qUserKey);
-        if (qCount > 0) {
-          offlineBanner.style.display = 'flex';
-          offlineBanner.innerHTML = `<div style="display:flex;align-items:center;gap:0.65rem;"><span style="font-size:1.25rem;">📡</span><div><div style="font-weight:800;color:#92400e;font-size:0.92rem;">${qCount} Unsynced Offline Mobile Edit${qCount === 1 ? '' : 's'} on This Device</div><div style="font-size:0.8rem;color:#78350f;">Review and sync these queued changes from Mobile View before making conflicting desktop edits.</div></div></div><a href="/coordinator-mobile?id=${encodeURIComponent(eventId)}" class="troop-btn troop-btn-primary troop-btn-sm">📡 Review &amp; Sync on Mobile View →</a>`;
-        } else {
-          offlineBanner.style.display = 'none';
-          offlineBanner.innerHTML = '';
-        }
-      }
-
-      renderCoordinatorLogisticsStrip();
+        renderCoordinatorLogisticsStrip();
         closeModal('logisticsModal');
         if (typeof window.refreshCoordinatorHistory === 'function') {
           window.refreshCoordinatorHistory({ silent: true });

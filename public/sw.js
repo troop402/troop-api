@@ -6,7 +6,7 @@
  */
 const COLLAPSE_THRESHOLD = 3;
 const DIGEST_TAG = 'troop-digest';
-const SHELL_CACHE = 'troop-shell-v8';
+const SHELL_CACHE = 'troop-shell-v9';
 const PHOTO_CACHE = 'troop-photos-v1';
 const PHOTO_ORIGIN = 'https://troopwebhost.blob.core.windows.net';
 const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law', '/coordinator-mobile']);
@@ -24,8 +24,13 @@ const PRECACHE_STATIC_ASSETS = [
   '/icons/icon-512.png',
   '/icons/favicon-32x32.png',
   '/icons/apple-touch-icon.png',
+  '/images/seatbelt-step-1.png',
+  '/images/seatbelt-step-2.png',
+  '/images/seatbelt-step-3.png',
+  '/images/seatbelt-step-4.png',
+  '/images/seatbelt-step-5.png',
 ];
-const STATIC_PATH_RE = /^(?:\/shared\/|\/icons\/|\/manifest\.webmanifest$|\/favicon\.ico$|\/favicon\.svg$|\/apple-touch-icon\.png$)/;
+const STATIC_PATH_RE = /^(?:\/shared\/|\/icons\/|\/images\/|\/manifest\.webmanifest$|\/favicon\.ico$|\/favicon\.svg$|\/apple-touch-icon\.png$)/;
 
 function buildOfflineFallbackResponse(pathname = '/') {
   const safePath = String(pathname || '/').replace(/[<>&"']/g, '');
@@ -180,8 +185,16 @@ self.addEventListener('fetch', (event) => {
         try {
           return await fetch(req);
         } catch {
+          const cache = await caches.open(SHELL_CACHE);
           if (url.pathname === '/coordinator' || /^\/coordinator\/\d+$/.test(url.pathname)) {
-            const cache = await caches.open(SHELL_CACHE);
+            const mobileCoord = await cache.match('/coordinator-mobile');
+            if (mobileCoord) return mobileCoord;
+          }
+          if (/^\/carpool\/\d+$/.test(url.pathname)) {
+            const carpoolShell = await cache.match('/carpool');
+            if (carpoolShell) return carpoolShell;
+          }
+          if (/^\/coordinator-mobile\/\d+$/.test(url.pathname)) {
             const mobileCoord = await cache.match('/coordinator-mobile');
             if (mobileCoord) return mobileCoord;
           }
