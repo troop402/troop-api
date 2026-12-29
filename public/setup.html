@@ -718,7 +718,7 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           <div id="setupTwhResult" style="margin-top:0.7rem;"></div>
 
           <div style="margin-top:0.9rem;padding:0.7rem 0.85rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;">
-            <strong>Optional Tip — Scheduled Morning Alerts:</strong> On scale-to-zero hosts (like Google Cloud Run), digest emails run automatically on the first visit after your configured digest time (default <code>05:00 PT</code>). For exact morning timing even when nobody visits overnight, point any free uptime monitor or cron (e.g., UptimeRobot, GitHub Actions, or Cloud Scheduler) at <code>GET &lt;your-site&gt;/healthz</code> — no secret or vendor lock-in required.
+            <strong>Optional Tip — Scheduled Morning Alerts:</strong> On scale-to-zero hosts (like Google Cloud Run), digest emails run automatically on the first visit after your configured digest time (default <code>05:00 PT</code>). For exact morning timing even when nobody visits overnight, point any free uptime monitor or cron (e.g., UptimeRobot, GitHub Actions, or Cloud Scheduler) at <code>GET &lt;your-site&gt;/api/health</code> — no secret or vendor lock-in required (note: Cloud Run reserves <code>/healthz</code> for internal probes and returns 404 externally).
           </div>
 
           <div style="margin-top:1rem;display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;border-top:1px solid var(--troop-border);padding-top:0.9rem;">

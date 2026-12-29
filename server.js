@@ -9639,12 +9639,12 @@ async function upsertEventDriverPlan({
     fromRiders = [],
     toRiderIds = [],
     fromRiderIds = [],
-    departureToTime = '',
-    departureToPlace = '',
-    departureFromTime = '',
-    departureFromPlace = '',
-    cargoNotes = '',
-    extendedNotes = '',
+    departureToTime,
+    departureToPlace,
+    departureFromTime,
+    departureFromPlace,
+    cargoNotes,
+    extendedNotes,
     shortNote = '',
     baselineComment,
     confirmReassignment = false,
@@ -9823,12 +9823,34 @@ async function upsertEventDriverPlan({
       fromRiderIds: resolvedFrom.ids,
       toRiders: cleanToRiders,
       fromRiders: cleanFromRiders,
-      departureToTime: String(departureToTime || '').trim().slice(0, 120),
-      departureToPlace: String(departureToPlace || '').trim().slice(0, 160),
-      departureFromTime: String(departureFromTime || '').trim().slice(0, 120),
-      departureFromPlace: String(departureFromPlace || '').trim().slice(0, 160),
-      cargoNotes: String(cargoNotes || '').trim().slice(0, 300),
-      extendedNotes: String(extendedNotes || '').trim().slice(0, 600),
+      departureToTime: isNotDriving
+        ? ''
+        : (departureToTime !== undefined
+          ? String(departureToTime || '').trim().slice(0, 120)
+          : String(prevDriverSidecar?.departureToTime || '').trim().slice(0, 120)),
+      departureToPlace: isNotDriving
+        ? ''
+        : (departureToPlace !== undefined
+          ? String(departureToPlace || '').trim().slice(0, 160)
+          : String(prevDriverSidecar?.departureToPlace || '').trim().slice(0, 160)),
+      departureFromTime: isNotDriving
+        ? ''
+        : (departureFromTime !== undefined
+          ? String(departureFromTime || '').trim().slice(0, 120)
+          : String(prevDriverSidecar?.departureFromTime || '').trim().slice(0, 120)),
+      departureFromPlace: isNotDriving
+        ? ''
+        : (departureFromPlace !== undefined
+          ? String(departureFromPlace || '').trim().slice(0, 160)
+          : String(prevDriverSidecar?.departureFromPlace || '').trim().slice(0, 160)),
+      cargoNotes: isNotDriving
+        ? ''
+        : (cargoNotes !== undefined
+          ? String(cargoNotes || '').trim().slice(0, 300)
+          : String(prevDriverSidecar?.cargoNotes || '').trim().slice(0, 300)),
+      extendedNotes: extendedNotes !== undefined
+        ? String(extendedNotes || '').trim().slice(0, 600)
+        : String(prevDriverSidecar?.extendedNotes || '').trim().slice(0, 600),
       shortNote: String(shortNote || '').trim().slice(0, 100),
       twhComment: updatedComment,
       twhProjection,

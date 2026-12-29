@@ -1236,6 +1236,7 @@
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
   <script src="/shared/event-cache.js"></script>
+  <script src="/shared/coord-offline-queue.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/tabular-export.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
@@ -1367,6 +1368,9 @@
         </div>
       </header>
       <p id="coordV2ToolbarStatus" class="no-print" role="status" aria-live="polite" style="position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);"></p>
+
+      <!-- Pending Offline Mobile Edits Warning Banner -->
+      <div id="coordPendingOfflineQueueBanner" class="no-print" style="display:none; background:#fffbeb; border:1.5px solid #f59e0b; border-radius:10px; padding:0.75rem 1rem; margin-bottom:1rem; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem;"></div>
 
       <!-- Carpool Disabled Banner (shown when event is marked No Carpool or excluded by default) -->
       <div id="carpoolDisabledBanner" class="no-print" style="display:none; background:#f8fafc; border:1.5px dashed #94a3b8; border-radius:10px; padding:0.9rem 1.1rem; margin-bottom:1rem; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.75rem;">
@@ -3297,6 +3301,20 @@
         }
       }
 
+      const offlineBanner = document.getElementById('coordPendingOfflineQueueBanner');
+      if (offlineBanner && eventId && window.TroopCoordOfflineQueue?.getQueueCount) {
+        const u = window.TroopAuth?.getUser?.();
+        const qUserKey = u ? `${String(u.userId || '').toLowerCase()}|${String(u.previewRole || '')}` : '';
+        const qCount = window.TroopCoordOfflineQueue.getQueueCount(eventId, qUserKey);
+        if (qCount > 0) {
+          offlineBanner.style.display = 'flex';
+          offlineBanner.innerHTML = `<div style="display:flex;align-items:center;gap:0.65rem;"><span style="font-size:1.25rem;">📡</span><div><div style="font-weight:800;color:#92400e;font-size:0.92rem;">${qCount} Unsynced Offline Mobile Edit${qCount === 1 ? '' : 's'} on This Device</div><div style="font-size:0.8rem;color:#78350f;">Review and sync these queued changes from Mobile View before making conflicting desktop edits.</div></div></div><a href="/coordinator-mobile?id=${encodeURIComponent(eventId)}" class="troop-btn troop-btn-primary troop-btn-sm">📡 Review &amp; Sync on Mobile View →</a>`;
+        } else {
+          offlineBanner.style.display = 'none';
+          offlineBanner.innerHTML = '';
+        }
+      }
+
       renderCoordinatorLogisticsStrip();
       renderTable('TO');
       renderTable('FROM');
@@ -4387,7 +4405,21 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         carpoolBaseline.logistics = data.logistics || payload;
-        renderCoordinatorLogisticsStrip();
+        const offlineBanner = document.getElementById('coordPendingOfflineQueueBanner');
+      if (offlineBanner && eventId && window.TroopCoordOfflineQueue?.getQueueCount) {
+        const u = window.TroopAuth?.getUser?.();
+        const qUserKey = u ? `${String(u.userId || '').toLowerCase()}|${String(u.previewRole || '')}` : '';
+        const qCount = window.TroopCoordOfflineQueue.getQueueCount(eventId, qUserKey);
+        if (qCount > 0) {
+          offlineBanner.style.display = 'flex';
+          offlineBanner.innerHTML = `<div style="display:flex;align-items:center;gap:0.65rem;"><span style="font-size:1.25rem;">📡</span><div><div style="font-weight:800;color:#92400e;font-size:0.92rem;">${qCount} Unsynced Offline Mobile Edit${qCount === 1 ? '' : 's'} on This Device</div><div style="font-size:0.8rem;color:#78350f;">Review and sync these queued changes from Mobile View before making conflicting desktop edits.</div></div></div><a href="/coordinator-mobile?id=${encodeURIComponent(eventId)}" class="troop-btn troop-btn-primary troop-btn-sm">📡 Review &amp; Sync on Mobile View →</a>`;
+        } else {
+          offlineBanner.style.display = 'none';
+          offlineBanner.innerHTML = '';
+        }
+      }
+
+      renderCoordinatorLogisticsStrip();
         closeModal('logisticsModal');
         if (typeof window.refreshCoordinatorHistory === 'function') {
           window.refreshCoordinatorHistory({ silent: true });

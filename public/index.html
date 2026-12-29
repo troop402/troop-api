@@ -311,6 +311,7 @@
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
   <script src="/shared/event-cache.js"></script>
+  <script src="/shared/coord-offline-queue.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
   <script>
@@ -542,8 +543,20 @@
         if (Array.isArray(log.gearRequirements) && log.gearRequirements.length) chips.push(`<span class="troop-logistics-chip">🎒 ${esc(log.gearRequirements.join(', '))}</span>`);
         if (log.driverDeadline) chips.push(`<span class="troop-logistics-chip">⏰ Driver deadline: ${esc(log.driverDeadline)}</span>`);
 
-        const driveLink = currentUser?.capabilities?.canDrive
+        const offline = isOfflineNow();
+        const canCoord = Boolean(currentUser?.capabilities?.canCoordinate);
+        const queuedCount = (canCoord && window.TroopCoordOfflineQueue?.getQueueCount)
+          ? window.TroopCoordOfflineQueue.getQueueCount(ev.id, getHomeCacheUserKey())
+          : 0;
+        const driveLink = (!offline && currentUser?.capabilities?.canDrive)
           ? `<a href="/driver?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
+          : '';
+        const coordOfflineLink = canCoord
+          ? (offline
+            ? `<a href="/coordinator-mobile?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-secondary">📡 Edit Offline${queuedCount > 0 ? ` (${queuedCount})` : ''}</a>`
+            : (queuedCount > 0
+              ? `<a href="/coordinator-mobile?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-secondary">📡 Sync Edits (${queuedCount})</a>`
+              : ''))
           : '';
 
         const savedOffline = window.TroopEventCache?.isSavedOffline?.(ev.id);
@@ -566,6 +579,7 @@
           <div class="spotlight-actions">
             <button type="button" class="troop-btn troop-btn-primary" data-open-all-cars="${esc(ev.id)}" data-event-title="${esc(ev.title || `Event #${ev.id}`)}">🚗🚗 All Cars</button>
             ${driveLink}
+            ${coordOfflineLink}
           </div>
         `;
         bodyEl.querySelectorAll('[data-open-all-cars]').forEach((btn) => {
@@ -623,9 +637,11 @@
           } else {
             pills.push('<span class="troop-pill troop-pill-muted">🏊 Swim: None on file</span>');
           }
-          pills.push(statusPillHtml(c.contact?.status === 'ok' ? 'Contact Info OK' : 'Missing Phone/Email', c.contact?.status));
-          if (!m.isAdult && m.profile?.boosterStatus) {
-            pills.push(`<span class="troop-pill troop-pill-info">${m.profile.boosterStatus === 'needs_booster' ? '🪑 Booster Needed' : '✓ 5-Step Seat Fit'}</span>`);
+          if (c.contact?.status && c.contact.status !== 'ok') {
+            pills.push(statusPillHtml('Missing Phone/Email', c.contact.status));
+          }
+          if (!m.isAdult && m.profile?.boosterStatus === 'needs_booster') {
+            pills.push('<span class="troop-pill troop-pill-info">🪑 Booster Needed</span>');
           }
 
           const roleLbl = m.isAdult ? 'Adult' : (m.patrol ? `Scout · ${m.patrol}` : 'Scout');
@@ -1120,7 +1136,10 @@
 
         applyHomeOfflineUiState();
         try {
-          window.addEventListener('troop:connectivity', () => applyHomeOfflineUiState());
+          window.addEventListener('troop:connectivity', () => {
+            applyHomeOfflineUiState();
+            if (homeData) renderSpotlight();
+          });
         } catch {}
 
         try {

@@ -3202,7 +3202,8 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       assert.ok(adminHtml.includes(marker), `admin.html must include ${marker}`);
     }
     assert.ok(fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8').includes('collapseThreshold'));
-    assert.ok(fs.readFileSync(path.join(publicDir, 'setup.html'), 'utf8').includes('/healthz'));
+    assert.ok(fs.readFileSync(path.join(publicDir, 'setup.html'), 'utf8').includes('/api/health'));
+    assert.ok(adminHtml.includes('/api/health'));
   });
 });
 
@@ -3434,6 +3435,79 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
         assert.equal(stored.drivers['adult:10'].source, 'app');
         assert.equal(stored.drivers['adult:99'].schemaVersion, 2);
         assert.equal(stored.drivers['adult:99'].drivingToFrom, 'To Only');
+
+        // 4. Partial Coordinator Mobile update preserves Driver Wizard extended fields
+        const wizRes = await fetch(`${baseUrl}/api/events/4242/drivers/me`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+          body: JSON.stringify({
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            toSeats: 3,
+            fromSeats: 3,
+            departureToTime: '5:15 PM',
+            departureToPlace: 'Scout Cabin',
+            departureFromTime: '11:30 AM',
+            departureFromPlace: 'Trailhead',
+            cargoNotes: 'Roof box for tents',
+            extendedNotes: 'Can carry 2 extra backpacks',
+            shortNote: 'Leaving 5:15pm',
+          }),
+        });
+        assert.equal(wizRes.status, 200);
+
+        const partialCoordRes = await fetch(`${baseUrl}/api/events/4242/drivers/adult:10`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+          body: JSON.stringify({
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            toSeats: 4,
+            fromSeats: 4,
+            shortNote: 'Seats bumped to 4',
+          }),
+        });
+        assert.equal(partialCoordRes.status, 200);
+        const afterPartial = eventStates.get('4242').drivers['adult:10'];
+        assert.equal(afterPartial.toSeats, 4);
+        assert.equal(afterPartial.shortNote, 'Seats bumped to 4');
+        assert.equal(afterPartial.departureToTime, '5:15 PM');
+        assert.equal(afterPartial.departureToPlace, 'Scout Cabin');
+        assert.equal(afterPartial.departureFromTime, '11:30 AM');
+        assert.equal(afterPartial.departureFromPlace, 'Trailhead');
+        assert.equal(afterPartial.cargoNotes, 'Roof box for tents');
+        assert.equal(afterPartial.extendedNotes, 'Can carry 2 extra backpacks');
+
+        // 5. Explicit empty string from Driver Wizard clears departure/cargo fields
+        const clearRes = await fetch(`${baseUrl}/api/events/4242/drivers/me`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
+          body: JSON.stringify({
+            attending: 'Y',
+            drivingToFrom: 'To and From',
+            toSeats: 4,
+            fromSeats: 4,
+            cargoNotes: '',
+          }),
+        });
+        assert.equal(clearRes.status, 200);
+        assert.equal(eventStates.get('4242').drivers['adult:10'].cargoNotes, '');
+        assert.equal(eventStates.get('4242').drivers['adult:10'].departureToTime, '5:15 PM');
+
+        // 6. Not Driving clears departure/cargo fields while preserving omitted extendedNotes
+        const notDrvRes = await fetch(`${baseUrl}/api/events/4242/drivers/adult:10`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+          body: JSON.stringify({ attending: 'Y', drivingToFrom: 'Not Driving' }),
+        });
+        assert.equal(notDrvRes.status, 200);
+        const afterNotDrv = eventStates.get('4242').drivers['adult:10'];
+        assert.equal(afterNotDrv.departureToTime, '');
+        assert.equal(afterNotDrv.departureToPlace, '');
+        assert.equal(afterNotDrv.departureFromTime, '');
+        assert.equal(afterNotDrv.departureFromPlace, '');
+        assert.equal(afterNotDrv.cargoNotes, '');
+        assert.equal(afterNotDrv.extendedNotes, 'Can carry 2 extra backpacks');
       });
     } finally {
       cache.rosterSummary = origRoster;
