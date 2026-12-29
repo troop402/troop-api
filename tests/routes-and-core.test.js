@@ -1389,5 +1389,16 @@ describe('Performance & Security Hardening', () => {
     assert.ok(carpoolHtml.includes('carpool-edit-logistics-link'));
     assert.ok(carpoolHtml.includes('📡 Edit Offline'));
     assert.ok(carpoolHtml.includes('Sync Offline Edits'));
+
+    // Offline pill recheck label, navigator.connection listener, and SW /coordinator -> /coordinator-mobile fallback
+    assert.ok(authJs.includes("OFFLINE_PILL_LABEL = 'Offline - Recheck 🔄'"));
+    assert.ok(authJs.includes('navigator.connection'));
+    assert.ok(authJs.includes('manualCheck'));
+    const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v5'"));
+    assert.ok(swJs.includes("url.pathname === '/coordinator'"));
+    assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
+    assert.ok(cmHtml.includes('ev?.detail?.manualCheck'));
+    assert.ok(cmHtml.includes('coordinator(?:-mobile)?'));
   });
 });

@@ -6,7 +6,7 @@
  */
 const COLLAPSE_THRESHOLD = 3;
 const DIGEST_TAG = 'troop-digest';
-const SHELL_CACHE = 'troop-shell-v4';
+const SHELL_CACHE = 'troop-shell-v5';
 const PHOTO_CACHE = 'troop-photos-v1';
 const PHOTO_ORIGIN = 'https://troopwebhost.blob.core.windows.net';
 const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law', '/coordinator-mobile']);
@@ -180,6 +180,11 @@ self.addEventListener('fetch', (event) => {
         try {
           return await fetch(req);
         } catch {
+          if (url.pathname === '/coordinator' || /^\/coordinator\/\d+$/.test(url.pathname)) {
+            const cache = await caches.open(SHELL_CACHE);
+            const mobileCoord = await cache.match('/coordinator-mobile');
+            if (mobileCoord) return mobileCoord;
+          }
           return buildOfflineFallbackResponse(url.pathname);
         }
       })());

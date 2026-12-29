@@ -1279,7 +1279,7 @@
 
   <script>
     const urlParams = new URLSearchParams(window.location.search);
-    const eventId = urlParams.get('id');
+    const eventId = urlParams.get('id') || (window.location.pathname.match(/\/coordinator(?:-mobile)?\/(\d+)/)?.[1] || null);
     let currentCarpoolEtag = '';
     const esc = (s) => (window.TroopUtils?.escapeHtml ? window.TroopUtils.escapeHtml(s) : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
     const escJsAttr = (s) => esc(String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
@@ -1431,7 +1431,7 @@
       }
       try {
         const res = window.TroopAuth?.probeConnectivity
-          ? await window.TroopAuth.probeConnectivity({ timeoutMs: 4000 })
+          ? await window.TroopAuth.probeConnectivity({ timeoutMs: 4000, manualCheck: false })
           : { online: false };
         if (!res || !res.online) {
           if (btn) {
@@ -3293,10 +3293,16 @@
     });
 
     try {
-      window.addEventListener('troop:connectivity', (ev) => {
+      window.addEventListener('troop:connectivity', async (ev) => {
         syncOfflineUiState();
         if (ev?.detail?.online) {
-          loadCarpool(false, { silent: true }).catch(() => {});
+          await loadCarpool(false, { silent: true }).catch(() => {});
+          if (ev?.detail?.manualCheck) {
+            const pendingCount = window.TroopCoordOfflineQueue?.getQueueCount?.(eventId, getQueueUserKey()) || 0;
+            if (pendingCount > 0 && !document.getElementById('cmOfflineSyncDlg')?.open) {
+              openOfflineSyncDialog();
+            }
+          }
         }
       });
     } catch {}
