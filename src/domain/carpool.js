@@ -912,6 +912,7 @@ export function sanitizeCarpoolForViewer(carpool, user) {
     drivers: Array.isArray(carpool.drivers) ? carpool.drivers.map(sanitizeDriver) : [],
     adults: Array.isArray(carpool.adults) ? carpool.adults.map(sanitizeAdult) : [],
     scouts: Array.isArray(carpool.scouts) ? carpool.scouts.map(sanitizeScout) : [],
+    roster: Array.isArray(carpool.roster) ? carpool.roster.map((m) => (m?.isAdult ? sanitizeAdult(m) : m)) : carpool.roster,
     seatRequests: Array.isArray(carpool.seatRequests)
       ? carpool.seatRequests.filter((r) => (
         isFamilyPerson(r.scoutName)

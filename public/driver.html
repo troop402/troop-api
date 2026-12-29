@@ -1289,15 +1289,20 @@
           if (isNotDriving && scoutTravelChoices.size > 0) {
             for (const ch of scoutTravelChoices.values()) {
               try {
-                await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/scout-travel`, {
+                const scId = ch.twhMemberId || ch.memberId || '';
+                const travelRes = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/scout-travel`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
-                    scoutMemberId: ch.twhMemberId || ch.memberId || '',
+                    memberId: scId,
+                    scoutMemberId: scId,
                     toPlan: ch.toPlan,
                     fromPlan: ch.fromPlan,
                   }),
                 });
+                if (!travelRes.ok) {
+                  console.warn('Scout travel plan save returned HTTP', travelRes.status);
+                }
               } catch {
                 // Non-fatal: driver status already saved
               }

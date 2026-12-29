@@ -90,7 +90,8 @@
     window.location.href = `/login?returnTo=${encodeURIComponent(current)}`;
   }
 
-  function clearUserLocalCaches() {
+  function clearUserLocalCaches(options = {}) {
+    const preserveOfflineQueues = Boolean(options && options.preserveOfflineQueues);
     try {
       const exactKeys = [
         'troop_home_cache',
@@ -119,7 +120,7 @@
         'twh_coord_mobile_cache_',
         'twh_coord_draft_',
         'twh_coord_history_',
-        'troop_coord_offline_queue_',
+        ...(preserveOfflineQueues ? [] : ['troop_coord_offline_queue_']),
       ];
       const toRemove = [];
       for (let i = 0; i < localStorage.length; i += 1) {
@@ -127,6 +128,26 @@
         if (key && prefixes.some((p) => key.startsWith(p))) {
           toRemove.push(key);
         }
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
+    } catch {}
+  }
+
+  function pruneForeignOfflineQueues(user) {
+    try {
+      const uid = String(user?.userId || '').trim().toLowerCase();
+      if (!uid) return;
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('troop_coord_offline_queue_')) continue;
+        try {
+          const parsed = JSON.parse(localStorage.getItem(key) || 'null');
+          if (parsed?.userKey) {
+            const ownerUid = String(parsed.userKey).split('|')[0].trim().toLowerCase();
+            if (ownerUid && ownerUid !== uid) toRemove.push(key);
+          }
+        } catch {}
       }
       toRemove.forEach((k) => localStorage.removeItem(k));
     } catch {}
@@ -858,15 +879,21 @@
     try {
       const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
       if (res.status === 401) {
-        clearUserLocalCaches();
+        clearUserLocalCaches({ preserveOfflineQueues: true });
         purgeServiceWorkerCaches();
         redirectToLogin();
         return null;
       }
-      if (!res.ok) return null;
+      if (!res.ok) {
+        if (res.status >= 500) {
+          throw new Error(`Auth endpoint HTTP ${res.status}`);
+        }
+        return null;
+      }
       const data = await res.json();
       setOfflineUiFlag(false);
       currentUser = data.user || null;
+      pruneForeignOfflineQueues(currentUser);
       try {
         if (currentUser) {
           const uid = String(currentUser.userId || currentUser.memberId || currentUser.name || '').toLowerCase();
@@ -997,7 +1024,7 @@
       throw err;
     }
     if (res.status === 401) {
-      clearUserLocalCaches();
+      clearUserLocalCaches({ preserveOfflineQueues: true });
       purgeServiceWorkerCaches();
       redirectToLogin();
       throw new Error('Authentication required.');

@@ -5422,8 +5422,76 @@
       const norm = normalizeName(driverName);
       const toDriver = (localDraft.toDrivers || []).find(d => normalizeName(d.name) === norm);
       const fromDriver = (localDraft.fromDrivers || []).find(d => normalizeName(d.name) === norm);
+      const baselineDrv = (carpoolBaseline?.drivers || []).find(d => normalizeName(d.name) === norm) || null;
 
-      if (!toDriver && !fromDriver) return false;
+      // Driver removed from both TO and FROM legs
+      if (!toDriver && !fromDriver) {
+        if (!baselineDrv) {
+          for (const name of Array.from(pendingDriversToSync)) {
+            if (normalizeName(name) === norm) pendingDriversToSync.delete(name);
+          }
+          return true;
+        }
+        updateSyncBadge('saving', `Removing ${toDisplayName(driverName)} from Website...`);
+        const rmDriverId = baselineDrv.twhMemberId || baselineDrv.memberId || undefined;
+        const rmRes = await coordinatorFetch(`/api/events/${encodeURIComponent(eventId)}/driver-update`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...(rmDriverId ? { driverId: rmDriverId } : {}),
+            driverName: baselineDrv.name || driverName,
+            updatedComment: '',
+            passengerSeats: 0,
+            toSeats: 0,
+            fromSeats: 0,
+            toRiders: [],
+            fromRiders: [],
+            drivingToFrom: 'Not Driving',
+            isDriver: false,
+            baselineComment: baselineDrv.comment || '',
+            force: Boolean(force),
+          }),
+        });
+        if (rmRes.status === 409) {
+          const data = await rmRes.json();
+          activeConflict = {
+            driverName,
+            liveComment: data.liveComment || '',
+            proposedComment: '',
+            passengerSeats: 0,
+            drivingToFrom: 'Not Driving',
+            isDriver: false,
+          };
+          updateSyncBadge('conflict', '⚠️ Conflict on Website');
+          openConflictModal(activeConflict);
+          return false;
+        }
+        if (!rmRes.ok) {
+          const errData = await rmRes.json().catch(() => ({}));
+          throw new Error(errData.error || `HTTP ${rmRes.status}`);
+        }
+        if (carpoolBaseline && Array.isArray(carpoolBaseline.drivers)) {
+          carpoolBaseline.drivers = carpoolBaseline.drivers.filter(d => normalizeName(d.name) !== norm);
+          lastSignature = computeDriverSignature(carpoolBaseline.drivers, false);
+          lastNormalizedSignature = computeDriverSignature(carpoolBaseline.drivers, true);
+        }
+        for (const name of Array.from(pendingDriversToSync)) {
+          if (normalizeName(name) === norm) pendingDriversToSync.delete(name);
+        }
+        currentCarpoolEtag = '';
+        window.TroopEventCache?.writeEvent(eventId, carpoolBaseline, {
+          etag: '',
+          meta: carpoolBaseline?.meta || null,
+          savedAt: Date.now(),
+          hasDetails: true,
+        });
+        updateSyncBadge('success', '✓ Removed from Website');
+        triggerEventWarmup(true);
+        if (typeof window.refreshCoordinatorHistory === 'function') {
+          window.refreshCoordinatorHistory({ silent: true });
+        }
+        return true;
+      }
 
       const updatedComment = synthesizeDriverComment(driverName);
       if (updatedComment.length > 100) {
@@ -5433,13 +5501,17 @@
       }
 
       const passengerSeats = Math.max(toDriver?.seats || 0, fromDriver?.seats || 0);
+      const toSeats = toDriver ? (Number(toDriver.seats) || 0) : 0;
+      const fromSeats = fromDriver ? (Number(fromDriver.seats) || 0) : 0;
+      const hasAmbiguousSlots = [...(toDriver?.riders || []), ...(fromDriver?.riders || [])].some(r => r && r.type === 'ambiguous');
+      const toRiders = toDriver ? (toDriver.riders || []).filter(r => r && r.name).map(r => r.name) : [];
+      const fromRiders = fromDriver ? (fromDriver.riders || []).filter(r => r && r.name).map(r => r.name) : [];
       let drivingToFrom = 'Both';
       if (toDriver && !fromDriver) drivingToFrom = 'To';
       else if (!toDriver && fromDriver) drivingToFrom = 'From';
 
       const isDriver = (toDriver?.attending !== 'N' && fromDriver?.attending !== 'N');
       const baselineComment = toDriver?.baselineComment !== undefined ? toDriver.baselineComment : (fromDriver?.baselineComment || '');
-      const baselineDrv = (carpoolBaseline?.drivers || []).find(d => normalizeName(d.name) === norm) || null;
       const fallbackBaselineSeats = baselineDrv
         ? (baselineDrv.baselinePassengerSeats !== undefined
           ? baselineDrv.baselinePassengerSeats
@@ -5469,6 +5541,9 @@
             driverName,
             updatedComment,
             passengerSeats,
+            toSeats,
+            fromSeats,
+            ...(!hasAmbiguousSlots ? { toRiders, fromRiders } : {}),
             drivingToFrom,
             isDriver,
             baselineComment,

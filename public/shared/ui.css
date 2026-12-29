@@ -826,8 +826,11 @@
 }
 
 @media (max-width: 400px) {
-  .troop-sync-text {
+  .troop-sync-pill:not([data-state="offline"]) .troop-sync-text {
     display: none;
+  }
+  .troop-sync-pill[data-state="offline"] .troop-sync-text {
+    display: inline;
   }
   .troop-btn-icon-mobile .troop-btn-label {
     display: none;
