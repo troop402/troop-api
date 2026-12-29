@@ -1281,12 +1281,14 @@ app.use(express.static(path.join(__dirname, 'public'), {
 }));
 
 app.get(['/healthz', '/api/health'], async (req, res) => {
-  const sweepPromise = maybeRunOpportunisticJobs(req);
+  res.setHeader('Cache-Control', 'no-store');
+  const isFastClientProbe = Boolean(req.query && (req.query._probe !== undefined || req.query.fast === '1'));
+  const sweepPromise = isFastClientProbe ? null : maybeRunOpportunisticJobs(req);
   const ua = String(req.headers?.['user-agent'] || '');
   const isGoogleProbe = /^GoogleHC\b/i.test(ua);
-  // Keep Cloud Run startup/liveness probes fast; external uptime monitors wait for a due sweep
-  // so scale-to-zero containers keep CPU allocated until notifications/digests finish.
-  if (sweepPromise && !isGoogleProbe) {
+  // Keep Cloud Run startup/liveness probes and browser signal probes fast; external uptime monitors
+  // wait for a due sweep so scale-to-zero containers keep CPU allocated until notifications/digests finish.
+  if (sweepPromise && !isGoogleProbe && !isFastClientProbe) {
     await Promise.race([
       sweepPromise,
       new Promise((resolve) => {

@@ -1371,7 +1371,7 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('markOffline,'));
     assert.ok(authJs.includes('markOnline,'));
     assert.ok(authJs.includes('probeConnectivity,'));
-    assert.ok(authJs.includes('/healthz?_probe='));
+    assert.ok(authJs.includes('/api/health?_probe='));
 
     const cmHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'coordinator-mobile.html'), 'utf8');
     assert.ok(cmHtml.includes('body.cm-is-offline'));
@@ -1404,6 +1404,8 @@ describe('Performance & Security Hardening', () => {
 
     const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.ok(!serverJs.includes("max-age=3600, stale-while-revalidate=86400"), 'unversioned /public/shared/* must not use 1h+24h SWR cache');
+    assert.ok(serverJs.includes('isFastClientProbe'), '/api/health must respond immediately for browser _probe checks');
+    assert.ok(serverJs.includes("res.setHeader('Cache-Control', 'no-store')"));
 
     // Offline toast feedback parity & carpool stuck-toast guard
     assert.ok(carpoolHtml.includes('if (hasExistingRender && isCurrentlyOffline())'));
