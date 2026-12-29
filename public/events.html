@@ -170,6 +170,7 @@
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
   <script src="/shared/event-cache.js"></script>
+  <script src="/shared/coord-offline-queue.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
   <script>
@@ -334,6 +335,7 @@
         updateCounts();
         const q = (searchInput.value || '').trim().toLowerCase();
         const caps = currentUser?.capabilities || {};
+        const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
 
         const filtered = allEvents.filter((ev) => {
           if (currentFilter === 'carpool' && !ev.isCarpoolCandidate) return false;
@@ -389,16 +391,30 @@
           let actionsHtml = '';
           if (hasCarpool) {
             const safeTitleAttr = esc(ev.title || `Event #${ev.id}`);
-            const driveBtn = caps.canDrive
-              ? `<a href="/driver?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
-              : '';
+            const queueUserKey = currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
+            const evQueuedCount = (caps.canCoordinate && window.TroopCoordOfflineQueue?.getQueueCount)
+              ? window.TroopCoordOfflineQueue.getQueueCount(ev.id, queueUserKey)
+              : 0;
+            const driveBtn = (offlineNow && caps.canCoordinate)
+              ? `<a href="/coordinator-mobile?id=${id}" class="troop-btn troop-btn-secondary">📡 Edit Offline${evQueuedCount > 0 ? ` (${evQueuedCount})` : ''}</a>`
+              : (caps.canDrive
+                ? `<a href="/driver?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
+                : '');
             const coordItem = caps.canCoordinate
-              ? `<a href="/coordinator?id=${id}" class="troop-dropdown-item">📋 Coordinator Worksheet</a>`
+              ? (offlineNow
+                ? `<a href="/coordinator-mobile?id=${id}" class="troop-dropdown-item" role="menuitem">📡 Edit Offline</a>`
+                : `<a href="/coordinator?id=${id}" class="troop-dropdown-item" role="menuitem">📋 Coordinator Worksheet</a>`)
               : '';
             const savedOfflineInfo = window.TroopEventCache?.isSavedOffline?.(ev.id);
             const saveOfflineLabel = savedOfflineInfo
               ? (savedOfflineInfo.auto ? '📥 Saving Offline (Auto)' : '📥 Saving Offline ✓')
               : '📥 Save Offline';
+            const reportExportsHtml = offlineNow
+              ? ''
+              : `
+                  <div class="troop-dropdown-divider"></div>
+                  <a href="/carpool?id=${id}&openCustomReport=1" class="troop-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
+                  <button type="button" class="troop-dropdown-item" role="menuitem" data-download-legacy="${id}" data-event-title="${safeTitleAttr}">📥 Legacy Spreadsheet (.xlsx)</button>`;
             const reportsMenu = `
               <div class="troop-dropdown">
                 <button type="button" class="troop-btn troop-btn-secondary" data-reports-toggle aria-haspopup="menu" aria-expanded="false">📊 Reports ▾</button>
@@ -406,9 +422,7 @@
                   <a href="/carpool?id=${id}" class="troop-dropdown-item" role="menuitem">🚗 Event Carpool</a>
                   ${coordItem}
                   <button type="button" class="troop-dropdown-item" role="menuitem" data-save-offline="${id}" data-event-title="${safeTitleAttr}">${saveOfflineLabel}</button>
-                  <div class="troop-dropdown-divider"></div>
-                  <a href="/carpool?id=${id}&openCustomReport=1" class="troop-dropdown-item" role="menuitem">📑 Custom Report (.xlsx)</a>
-                  <button type="button" class="troop-dropdown-item" role="menuitem" data-download-legacy="${id}" data-event-title="${safeTitleAttr}">📥 Legacy Spreadsheet (.xlsx)</button>
+                  ${reportExportsHtml}
                 </div>
               </div>
             `;
@@ -429,6 +443,13 @@
           const savedOfflineBadge = window.TroopEventCache?.isSavedOffline?.(ev.id)
             ? `<span class="troop-pill troop-pill-info" style="font-size:0.68rem;">📥 Saving Offline</span>`
             : '';
+          const queueUserKey = currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
+          const queuedEditCount = (currentUser?.capabilities?.canCoordinate && window.TroopCoordOfflineQueue?.getQueueCount)
+            ? window.TroopCoordOfflineQueue.getQueueCount(ev.id, queueUserKey)
+            : 0;
+          const queuedOfflineBadge = queuedEditCount > 0
+            ? `<a href="/coordinator-mobile?id=${id}" class="troop-pill troop-pill-warn" style="font-size:0.68rem;text-decoration:none;">📡 ${queuedEditCount} unsynced edit${queuedEditCount === 1 ? '' : 's'}</a>`
+            : '';
 
           if (isMine && hasCarpool) {
             const badgeText = summary.isDriving ? '🚘 You\'re Driving' : '✓ Signed Up';
@@ -441,6 +462,7 @@
                       <span class="troop-mine-badge">${badgeText}</span>
                       <span class="troop-mine-type">${esc(ev.eventType || 'Troop Event')}</span>
                       ${savedOfflineBadge}
+                      ${queuedOfflineBadge}
                     </div>
                     ${disableCornerBtn}
                   </div>
@@ -472,6 +494,7 @@
                     <span class="event-type" style="margin-bottom:0;">${esc(ev.eventType || 'Troop Event')}</span>
                     ${noCarpoolBadge}
                     ${savedOfflineBadge}
+                    ${queuedOfflineBadge}
                   </div>
                   ${disableCornerBtn}
                 </div>
@@ -764,6 +787,12 @@
         consumePendingToast();
         currentUser = await window.TroopAuth.ready();
         if (!currentUser) return;
+        window.TroopCoordOfflineQueue?.pruneExpiredQueues?.();
+        try {
+          window.addEventListener('troop:connectivity', () => {
+            if (allEvents.length > 0) renderEvents();
+          });
+        } catch {}
         const caps = currentUser.capabilities || {};
         if (caps.canCoordinate) {
           subtitleEl.textContent = 'Select an outing to view carpools or open the Coordinator Worksheet.';

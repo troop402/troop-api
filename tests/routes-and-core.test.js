@@ -1188,4 +1188,206 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes("addEventListener('controllerchange'"));
     assert.ok(authJs.includes("caches.match('/events')"));
   });
+
+  it('Phase 2 Coordinator Mobile offline queue: expiry, baseSnapshot preservation, optimistic overlay, conflict diff, and SW/auth wiring', () => {
+    const queueCode = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'coord-offline-queue.js'), 'utf8');
+    const store = new Map();
+    const localStorage = {
+      get length() { return store.size; },
+      key: (i) => Array.from(store.keys())[i] ?? null,
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(String(k), String(v)),
+      removeItem: (k) => store.delete(String(k)),
+    };
+    const sandbox = { window: null, localStorage, Date, console };
+    sandbox.window = sandbox;
+    vm.runInNewContext(queueCode, sandbox);
+    const Q = sandbox.TroopCoordOfflineQueue;
+    assert.ok(Q, 'TroopCoordOfflineQueue should attach to window');
+
+    // 1. Expiry: day after event ends vs 14-day cap vs already-past event 24h fallback
+    const now = new Date(2026, 11, 1, 10, 0, 0).getTime(); // Dec 1, 2026 10:00 AM
+    const shortEnd = Q.computeQueueExpiresAt({ end: '12/03/26 11:00 AM' }, now);
+    assert.equal(shortEnd, new Date(2026, 11, 4, 23, 59, 59, 999).getTime());
+
+    const longEnd = Q.computeQueueExpiresAt({ end: '12/25/26 5:00 PM' }, now);
+    assert.equal(longEnd, now + Q.MAX_QUEUE_AGE_MS);
+
+    const pastEnd = Q.computeQueueExpiresAt({ end: '11/10/26 5:00 PM' }, now);
+    assert.equal(pastEnd, now + Q.PAST_EVENT_FALLBACK_MS);
+
+    // 2. upsertQueueItems preserves original baseSnapshot across repeated offline edits
+    const baseDriver = {
+      twhMemberId: 'adult:10',
+      name: 'Simone, Jason',
+      drivingToFrom: 'To and From',
+      toSeats: 4,
+      fromSeats: 4,
+      claimedScoutsTo: [{ name: 'Doe, Jane' }],
+      claimedScoutsFrom: [{ name: 'Doe, Jane' }],
+      cleanNote: 'Original note',
+    };
+    const baseSnap = Q.normalizeDriverSnapshot(baseDriver, true);
+
+    Q.upsertQueueItems('900', {
+      userKey: 'coord1|',
+      eventMeta: { title: 'Winter Camp', end: '12/05/26 2:00 PM' },
+      nowMs: now,
+      entries: [{
+        driverKey: 'adult:10',
+        driverName: 'Simone, Jason',
+        baseSnapshot: baseSnap,
+        payload: {
+          driverName: 'Simone, Jason',
+          drivingToFrom: 'To and From',
+          passengerSeats: 4,
+          toSeats: 4,
+          fromSeats: 4,
+          toRiders: ['Doe, Jane', 'Smith, Sam'],
+          fromRiders: ['Doe, Jane'],
+          shortNote: 'First offline edit',
+        },
+      }],
+    });
+
+    // Second edit to same driver tries to pass a DIFFERENT baseSnapshot — must keep the first one!
+    Q.upsertQueueItems('900', {
+      userKey: 'coord1|',
+      eventMeta: { title: 'Winter Camp', end: '12/05/26 2:00 PM' },
+      nowMs: now + 60_000,
+      entries: [{
+        driverKey: 'adult:10',
+        driverName: 'Simone, Jason',
+        baseSnapshot: Q.normalizeDriverSnapshot(null, false),
+        payload: {
+          driverName: 'Simone, Jason',
+          drivingToFrom: 'To and From',
+          passengerSeats: 5,
+          toSeats: 5,
+          fromSeats: 4,
+          toRiders: ['Doe, Jane', 'Smith, Sam'],
+          fromRiders: ['Doe, Jane'],
+          shortNote: 'Second offline edit',
+        },
+      }],
+    });
+
+    const q = Q.readQueue('900', 'coord1|', now + 120_000);
+    assert.ok(q);
+    assert.equal(q.items['adult:10'].baseSnapshot.exists, true);
+    assert.equal(q.items['adult:10'].baseSnapshot.shortNote, 'Original note');
+    assert.equal(q.items['adult:10'].payload.toSeats, 5);
+
+    // 3. Optimistic overlay updates existing driver, adds new non-attending driver, and recomputes scout assignments/stats
+    Q.upsertQueueItems('900', {
+      userKey: 'coord1|',
+      eventMeta: { title: 'Winter Camp', end: '12/05/26 2:00 PM' },
+      nowMs: now + 120_000,
+      entries: [{
+        driverKey: 'adult:20',
+        driverName: 'Lee, Chris',
+        isNewDriver: true,
+        baseSnapshot: Q.normalizeDriverSnapshot(null, false),
+        driverMeta: { twhMemberId: 'adult:20', registeredVehicle: 'Toyota Sienna', sytStatus: 'Current', stateTraining: 'Current', isCompliant: true },
+        payload: {
+          driverName: 'Lee, Chris',
+          attending: 'N',
+          drivingToFrom: 'To and From',
+          passengerSeats: 6,
+          toSeats: 6,
+          fromSeats: 6,
+          toRiders: ['Brown, Max'],
+          fromRiders: ['Brown, Max'],
+          shortNote: 'Backup van',
+        },
+      }],
+    });
+
+    const liveBase = {
+      drivers: [baseDriver],
+      scouts: [
+        { name: 'Doe, Jane', attending: 'Y', assignedDriverTo: 'Simone, Jason', assignedDriverFrom: 'Simone, Jason' },
+        { name: 'Smith, Sam', attending: 'Y', assignedDriverTo: '', assignedDriverFrom: '' },
+        { name: 'Brown, Max', attending: 'Y', assignedDriverTo: '', assignedDriverFrom: '' },
+      ],
+      stats: { unassignedScoutsCount: 2 },
+    };
+    const overlaid = Q.applyQueueToCarpoolData(liveBase, Q.readQueue('900', 'coord1|', now + 120_000));
+    assert.equal(overlaid.drivers.length, 2);
+    assert.equal(overlaid.drivers.find((d) => d.twhMemberId === 'adult:10')._offlineQueued, true);
+    assert.equal(overlaid.drivers.find((d) => d.twhMemberId === 'adult:20').registeredVehicle, 'Toyota Sienna');
+    assert.equal(overlaid.scouts.find((s) => s.name === 'Brown, Max').assignedDriverTo, 'Lee, Chris');
+    assert.equal(overlaid.scouts.find((s) => s.name === 'Smith, Sam').assignedDriverTo, 'Simone, Jason');
+    assert.equal(overlaid.scouts.find((s) => s.name === 'Smith, Sam').assignedDriverFrom, '');
+    assert.equal(overlaid.stats.unassignedScoutsCount, 1);
+
+    // 4. Conflict detection: clean vs remote conflict vs already synced
+    const cmpClean = Q.compareQueueWithLiveEvent(Q.readQueue('900', 'coord1|', now + 120_000), liveBase);
+    assert.equal(cmpClean.cleanCount, 2);
+    assert.equal(cmpClean.conflictCount, 0);
+
+    const liveConflicted = {
+      drivers: [
+        { ...baseDriver, toSeats: 3, cleanNote: 'Changed remotely' },
+        {
+          twhMemberId: 'adult:20',
+          name: 'Lee, Chris',
+          drivingToFrom: 'To and From',
+          toSeats: 6,
+          fromSeats: 6,
+          claimedScoutsTo: [{ name: 'Brown, Max' }],
+          claimedScoutsFrom: [{ name: 'Brown, Max' }],
+          cleanNote: 'Backup van',
+        },
+      ],
+    };
+    const cmpConflict = Q.compareQueueWithLiveEvent(Q.readQueue('900', 'coord1|', now + 120_000), liveConflicted);
+    assert.equal(cmpConflict.conflictCount, 1);
+    assert.equal(cmpConflict.syncedCount, 1);
+    const conflictItem = cmpConflict.items.find((it) => it.driverKey === 'adult:10');
+    assert.ok(conflictItem.changedFields.includes('TO Seats'));
+    assert.ok(conflictItem.changedFields.includes('Note'));
+
+    // 5. Auto-prune expired queue (event ends 12/05/26 -> expires end of day 12/06/26)
+    const dec5Expiry = Q.computeQueueExpiresAt({ end: '12/05/26 2:00 PM' }, now);
+    assert.equal(Q.pruneExpiredQueues(dec5Expiry - 1000), 0);
+    const pruned = Q.pruneExpiredQueues(dec5Expiry + 1000);
+    assert.equal(pruned, 1);
+    assert.equal(Q.readQueue('900', 'coord1|', dec5Expiry + 1000), null);
+
+    // 6. SW, auth.js, and coordinator-mobile wiring assertions
+    const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+    assert.ok(swJs.includes("'/coordinator-mobile'"));
+    assert.ok(swJs.includes("'/shared/coord-offline-queue.js'"));
+    assert.ok(swJs.includes("url.pathname.startsWith('/api/')"));
+
+    const authJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'auth.js'), 'utf8');
+    assert.ok(authJs.includes("'troop_coord_offline_queue_'"));
+    assert.ok(authJs.includes("'/coordinator-mobile'"));
+  });
+
+  it('wires spotty-signal probe, warm-amber offline mode, save-hang abort, and Edit Offline nav links', () => {
+    const authJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'auth.js'), 'utf8');
+    assert.ok(authJs.includes('markOffline,'));
+    assert.ok(authJs.includes('markOnline,'));
+    assert.ok(authJs.includes('probeConnectivity,'));
+    assert.ok(authJs.includes('/healthz?_probe='));
+
+    const cmHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'coordinator-mobile.html'), 'utf8');
+    assert.ok(cmHtml.includes('body.cm-is-offline'));
+    assert.ok(cmHtml.includes('cm-online-only'));
+    assert.ok(cmHtml.includes('checkConnectionAndSync'));
+    assert.ok(cmHtml.includes('probeConnectivity({ timeoutMs: 3500 })'));
+    assert.ok(cmHtml.includes('saveAbortCtrl.abort()'));
+
+    const eventsHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'events.html'), 'utf8');
+    assert.ok(eventsHtml.includes('📡 Edit Offline'));
+    assert.ok(eventsHtml.includes('/coordinator-mobile?id=${id}'));
+
+    const carpoolHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'carpool.html'), 'utf8');
+    assert.ok(carpoolHtml.includes('/shared/coord-offline-queue.js'));
+    assert.ok(carpoolHtml.includes('carpool-edit-logistics-link'));
+    assert.ok(carpoolHtml.includes('📡 Edit Offline'));
+    assert.ok(carpoolHtml.includes('Sync Offline Edits'));
+  });
 });

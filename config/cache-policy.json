@@ -70,7 +70,7 @@
         "maxAgeKey": "rosterMaxAgeMs",
         "maxAgeMs": 1209600000,
         "usesEtag304": true,
-        "notes": "Slow-changing reference list; instant render under 14 days + background ETag check."
+        "notes": "Slow-changing reference list; instant render under 14 days + background ETag check. Includes adult vehicle & seat belt defaults (sourced from cache/roster/roster-bundle.json) for offline roster lookup and Coordinator Mobile Add Driver."
       },
       {
         "id": "coordinator_desktop",
@@ -94,7 +94,7 @@
         "strategy": "splash_etag",
         "maxAgeMs": 0,
         "usesEtag304": true,
-        "notes": "Always verifies via If-None-Match before unlocking; defers POST /warmup until after initial load to avoid TWH contention."
+        "notes": "Online: always verifies via If-None-Match before unlocking and defers POST /warmup until after initial load. Offline (Phase 2): boots from cached TroopEventCache + troop_roster_cache_v1, queues driver/rider/seat/new-driver edits locally in troop_coord_offline_queue_{eventId} (expires day after event ends or 14 days, whichever comes first), and opens a Review & Sync conflict modal on reconnect."
       },
       {
         "id": "driver",
@@ -135,13 +135,15 @@
       }
     ],
     "offlineMode": {
-      "shellCache": "troop-shell-v1",
+      "shellCache": "troop-shell-v4",
       "photoCache": "troop-photos-v1",
       "offlineUserKey": "troop_offline_user_v1",
       "savedEventsKey": "troop_offline_saved_events_v1",
-      "readRoutes": ["/", "/events", "/carpool", "/roster", "/faq", "/seatbelt-law"],
+      "coordQueueKeyPrefix": "troop_coord_offline_queue_",
+      "coordQueueMaxAgeMs": 1209600000,
+      "readRoutes": ["/", "/events", "/carpool", "/roster", "/faq", "/seatbelt-law", "/coordinator-mobile"],
       "excludesApi": true,
-      "notes": "Phase 1 Read-Only Campout Mode: Service Worker caches app shells & allowlisted Azure photo thumbnails (never /api/*). Per-event manual Save Offline pins prevent eviction & expiry; Home auto-caches the closest upcoming spotlight outing + Roster."
+      "notes": "Phase 1 & 2 Offline Campout Mode: Service Worker caches app shells & allowlisted Azure photo thumbnails (never /api/*). Per-event manual Save Offline pins prevent eviction & expiry; Home auto-caches the closest upcoming spotlight outing + Roster. Phase 2 enables Coordinator Mobile offline scratchpad editing with per-event local queues (expiring end of day after event ends or 14 days, whichever comes first), non-attending adult vehicle/seat defaults from cached Roster, and a Review & Sync conflict modal on reconnect."
     }
   },
   "server": {
@@ -200,7 +202,7 @@
         "settingKey": "rosterCacheTtlHours",
         "settingUnit": "hours",
         "invalidatedOn": "?forceRefresh=true or Admin Clear Caches",
-        "notes": "Editable under Settings → Advanced (default 24h soft SWR TTL, 14-day hard expiry ceiling). Persisted in cache/roster/roster-bundle.json with content-hash gating; refreshed proactively in the background during uptime checks (/healthz, /api/health) and user requests."
+        "notes": "Editable under Settings → Advanced (default 24h soft SWR TTL, 14-day hard expiry ceiling). Persisted in cache/roster/roster-bundle.json with content-hash gating; includes adult vehicle & seat belt defaults exposed on /api/roster and /roster; refreshed proactively in the background during uptime checks (/healthz, /api/health) and user requests."
       },
       {
         "id": "adult_training",

@@ -4073,4 +4073,65 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
       cache.memberPhotosByKey = origPhotosByKey;
     }
   });
+
+  it('exposes adult vehicle and seatBelts in GET /api/roster (omitted for scouts) and renders/searches them in roster.html', async () => {
+    const { app, createSignedToken, cache } = await import('../server.js');
+    const origSummary = cache.rosterSummary;
+    const origTs = cache.rosterTimestamp;
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      cache.rosterSummary = {
+        members: [
+          {
+            memberId: 'adult:1',
+            twhMemberId: 'adult:1',
+            name: 'Driver, Alex',
+            displayName: 'Alex Driver',
+            isAdult: true,
+            vehicle: '2022 Subaru Ascent',
+            seatBelts: 7,
+          },
+          {
+            memberId: 'scout:2',
+            twhMemberId: 'scout:2',
+            name: 'Scout, Taylor',
+            displayName: 'Taylor Scout',
+            isAdult: false,
+            patrol: 'Fox',
+            vehicle: 'ShouldNotExpose',
+            seatBelts: 5,
+          },
+        ],
+        membersByName: new Map(),
+        crossRef: { adultToScouts: new Map(), scoutToParents: new Map() },
+      };
+      cache.rosterTimestamp = Date.now();
+      const cookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'alex1',
+        name: 'Driver, Alex',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      }))}`;
+      const res = await fetch(`${baseUrl}/api/roster`, { headers: { Cookie: cookie } });
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      const adult = data.members.find((m) => m.isAdult);
+      const scout = data.members.find((m) => !m.isAdult);
+      assert.equal(adult.vehicle, '2022 Subaru Ascent');
+      assert.equal(adult.seatBelts, 7);
+      assert.equal(scout.vehicle, undefined);
+      assert.equal(scout.seatBelts, undefined);
+
+      const rosterHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'roster.html'), 'utf8');
+      assert.ok(rosterHtml.includes('m.isAdult ? m.vehicle'));
+      assert.ok(rosterHtml.includes('roster-vehicle-line'));
+      assert.ok(rosterHtml.includes('Vehicle &amp; Seats'));
+    } finally {
+      cache.rosterSummary = origSummary;
+      cache.rosterTimestamp = origTs;
+      await new Promise((r) => server.close(r));
+    }
+  });
 });

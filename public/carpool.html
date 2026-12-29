@@ -1117,6 +1117,7 @@
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
   <script src="/shared/event-cache.js"></script>
+  <script src="/shared/coord-offline-queue.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/tabular-export.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
@@ -1235,6 +1236,48 @@
         refreshBtn.disabled = offline;
         refreshBtn.title = offline ? 'Reconnect to refresh from TroopWebHost.' : '';
       }
+
+      const curUser = window.TroopAuth?.getUser?.();
+      const qUserKey = curUser ? `${String(curUser.userId || '').toLowerCase()}|${String(curUser.previewRole || '')}` : '';
+      const queuedCount = (eventId && window.TroopCoordOfflineQueue?.getQueueCount)
+        ? window.TroopCoordOfflineQueue.getQueueCount(eventId, qUserKey)
+        : 0;
+      const mobileCoordLink = document.getElementById('mobileCoordLink');
+      if (mobileCoordLink && eventId) {
+        const encId = encodeURIComponent(eventId);
+        if (offline) {
+          mobileCoordLink.href = `/coordinator-mobile?id=${encId}`;
+          mobileCoordLink.textContent = queuedCount > 0 ? `📡 Edit Offline (${queuedCount})` : '📡 Edit Offline';
+        } else if (queuedCount > 0) {
+          mobileCoordLink.href = `/coordinator-mobile?id=${encId}`;
+          mobileCoordLink.textContent = `📡 Sync Offline Edits (${queuedCount})`;
+        } else {
+          mobileCoordLink.href = `/coordinator?id=${encId}`;
+          mobileCoordLink.textContent = '🗂️ Coordinator View';
+        }
+      }
+      const coordGridLink = document.getElementById('coordGridLink');
+      if (coordGridLink && eventId) {
+        const encId = encodeURIComponent(eventId);
+        const icoEl = coordGridLink.querySelector('.rib-ico');
+        const lblEl = coordGridLink.querySelector('.rib-lbl');
+        if (offline) {
+          coordGridLink.href = `/coordinator-mobile?id=${encId}`;
+          if (icoEl) icoEl.textContent = '📡';
+          if (lblEl) lblEl.textContent = queuedCount > 0 ? `Edit Offline (${queuedCount})` : 'Edit Offline';
+        } else if (queuedCount > 0) {
+          coordGridLink.href = `/coordinator-mobile?id=${encId}`;
+          if (icoEl) icoEl.textContent = '📡';
+          if (lblEl) lblEl.textContent = `Sync Edits (${queuedCount})`;
+        } else {
+          coordGridLink.href = `/coordinator?id=${encId}`;
+          if (icoEl) icoEl.textContent = '🗂️';
+          if (lblEl) lblEl.textContent = 'Coordinator';
+        }
+      }
+      document.querySelectorAll('.carpool-edit-logistics-link').forEach((el) => {
+        el.style.display = offline ? 'none' : '';
+      });
     }
 
     async function toggleSaveEventOffline() {
@@ -2563,7 +2606,7 @@
       return `
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.45rem;">
           <strong style="font-size:0.95rem;">📁 Event Resources</strong>
-          ${isCoord ? `<a href="/coordinator?id=${encodeURIComponent(eventId)}" class="btn" style="padding:0.25rem 0.6rem; font-size:0.78rem;">📦 Edit Logistics</a>` : ''}
+          ${isCoord ? `<a href="/coordinator?id=${encodeURIComponent(eventId)}" class="btn carpool-edit-logistics-link" style="padding:0.25rem 0.6rem; font-size:0.78rem;">📦 Edit Logistics</a>` : ''}
         </div>
         ${chips.length > 0 ? `<div class="troop-logistics-grid" style="margin-bottom:0.45rem;">${chips.join('')}</div>` : ''}
         ${log.gearNotes ? `<div class="carpool-meta-note" style="margin-bottom:0.35rem;"><strong>Gear notes:</strong> ${escapeHtml(log.gearNotes)}</div>` : ''}
