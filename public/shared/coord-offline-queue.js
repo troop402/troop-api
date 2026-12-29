@@ -328,6 +328,16 @@
     return q ? Object.keys(q.items).length : 0;
   }
 
+  function notifyQueueChanged(eventId) {
+    try {
+      if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+        global.dispatchEvent(new global.CustomEvent('troop:offline-queue-changed', {
+          detail: { eventId: String(eventId || '') },
+        }));
+      }
+    } catch {}
+  }
+
   function upsertQueueItems(eventId, {
     userKey = '',
     eventMeta = null,
@@ -378,6 +388,7 @@
     try {
       global.localStorage.setItem(key, JSON.stringify(q));
     } catch {}
+    notifyQueueChanged(eventId);
     return q;
   }
 
@@ -387,6 +398,7 @@
     const q = readQueue(eventId);
     if (!q) {
       try { global.localStorage.removeItem(key); } catch {}
+      notifyQueueChanged(eventId);
       return null;
     }
     for (const dk of (driverKeys || [])) {
@@ -394,12 +406,14 @@
     }
     if (Object.keys(q.items).length === 0) {
       try { global.localStorage.removeItem(key); } catch {}
+      notifyQueueChanged(eventId);
       return null;
     }
     q.updatedAt = Date.now();
     try {
       global.localStorage.setItem(key, JSON.stringify(q));
     } catch {}
+    notifyQueueChanged(eventId);
     return q;
   }
 
@@ -408,6 +422,7 @@
     try {
       global.localStorage.removeItem(getStorageKey(eventId));
     } catch {}
+    notifyQueueChanged(eventId);
   }
 
   function compareQueueWithLiveEvent(queue, liveData) {

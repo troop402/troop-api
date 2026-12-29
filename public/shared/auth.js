@@ -440,7 +440,7 @@
     if (!user) return;
     if (window.location.pathname === '/login') return;
 
-    ['troopGlobalAuthBar', 'troopAuthBarSpacer', 'troopMobileNav'].forEach((id) => {
+    ['troopGlobalAuthBar', 'troopAuthBarSpacer', 'troopPendingOfflineSyncBar', 'troopMobileNav'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -869,7 +869,88 @@
       });
 
       applySyncPillDOM();
+      renderPendingOfflineSyncBar();
     }
+  }
+
+  function listPendingOfflineQueuesForUser(user) {
+    if (!user?.capabilities?.canCoordinate) return [];
+    const uid = String(user.userId || '').trim().toLowerCase();
+    const role = String(user.previewRole || '');
+    const expectedKey = uid ? `${uid}|${role}` : '';
+    const nowMs = Date.now();
+    const out = [];
+    try {
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('troop_coord_offline_queue_')) continue;
+        let q = null;
+        try { q = JSON.parse(localStorage.getItem(key) || 'null'); } catch { q = null; }
+        if (!q || typeof q !== 'object') continue;
+        if (q.expiresAt && Number(q.expiresAt) > 0 && nowMs > Number(q.expiresAt)) continue;
+        if (q.userKey && expectedKey && String(q.userKey) !== expectedKey) continue;
+        const count = Object.keys(q.items || {}).length;
+        if (count <= 0) continue;
+        const eventId = String(q.eventId || key.slice('troop_coord_offline_queue_'.length)).trim();
+        if (!eventId) continue;
+        out.push({
+          eventId,
+          title: String(q.eventTitle || `Event #${eventId}`),
+          count,
+        });
+      }
+    } catch {}
+    return out;
+  }
+
+  function renderPendingOfflineSyncBar() {
+    try {
+      const existing = document.getElementById('troopPendingOfflineSyncBar');
+      const path = String(window.location.pathname || '');
+      const skipPage = path === '/login'
+        || path === '/setup'
+        || path === '/unsubscribe'
+        || path === '/coordinator-mobile'
+        || path.startsWith('/coordinator-mobile/');
+      const offline = Boolean(isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false));
+      const queues = (!skipPage && !offline) ? listPendingOfflineQueuesForUser(currentUser) : [];
+      if (!document.body || queues.length === 0) {
+        if (existing) existing.remove();
+        return;
+      }
+      const spacer = document.getElementById('troopAuthBarSpacer');
+      if (!spacer) return;
+      const barEl = existing || document.createElement('div');
+      barEl.id = 'troopPendingOfflineSyncBar';
+      barEl.className = 'troop-pending-sync-bar no-print';
+      barEl.setAttribute('role', 'status');
+      barEl.setAttribute('aria-live', 'polite');
+
+      const total = queues.reduce((sum, q) => sum + q.count, 0);
+      if (queues.length === 1) {
+        const q = queues[0];
+        const enc = encodeURIComponent(q.eventId);
+        barEl.innerHTML = `
+          <div>📡 <strong>${q.count} unsynced offline edit${q.count === 1 ? '' : 's'}</strong> for <strong>${escapeHtml(q.title)}</strong> — back online and ready to sync.</div>
+          <div class="troop-pending-sync-bar-actions">
+            <a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-positive troop-btn-xs">🚀 Review &amp; Sync</a>
+          </div>
+        `;
+      } else {
+        const links = queues.slice(0, 3).map((q) => {
+          const enc = encodeURIComponent(q.eventId);
+          return `<a href="/coordinator-mobile?id=${enc}&sync=1" class="troop-btn troop-btn-positive troop-btn-xs">🚀 ${escapeHtml(q.title)} (${q.count})</a>`;
+        }).join('');
+        barEl.innerHTML = `
+          <div>📡 <strong>${total} unsynced offline edits</strong> across <strong>${queues.length} events</strong> — back online and ready to sync.</div>
+          <div class="troop-pending-sync-bar-actions">${links}</div>
+        `;
+      }
+
+      if (!existing) {
+        spacer.insertAdjacentElement('afterend', barEl);
+      }
+    } catch {}
   }
 
   function renderBootErrorBanner(message) {
@@ -978,6 +1059,7 @@
     const changed = !isOfflineMode;
     setOfflineUiFlag(true);
     setSyncState('offline', OFFLINE_PILL_LABEL);
+    renderPendingOfflineSyncBar();
     if (changed) {
       try {
         if (typeof CustomEvent === 'function') {
@@ -991,6 +1073,7 @@
     const changed = isOfflineMode;
     setOfflineUiFlag(false);
     if (currentUser?.photoThumbUrl) syncHeaderAvatarDom();
+    renderPendingOfflineSyncBar();
     if (changed || manualCheck) {
       try {
         if (typeof CustomEvent === 'function') {
@@ -1504,6 +1587,12 @@
         });
       }
       window.addEventListener('focus', maybeProbeReconnect);
+      window.addEventListener('troop:offline-queue-changed', renderPendingOfflineSyncBar);
+      window.addEventListener('storage', (ev) => {
+        if (!ev || !ev.key || ev.key.startsWith('troop_coord_offline_queue_')) {
+          renderPendingOfflineSyncBar();
+        }
+      });
       setInterval(maybeProbeReconnect, 30000);
     }
   } catch {}
@@ -1514,6 +1603,7 @@
     isOffline: () => Boolean(isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)),
     markOffline,
     markOnline,
+    refreshPendingOfflineBanner: renderPendingOfflineSyncBar,
     probeConnectivity,
     updateUserPhoto,
     precacheOfflineShells,

@@ -833,6 +833,9 @@
         </div>
       </header>
 
+      <!-- Prominent Pending Offline Edits Banner -->
+      <div id="carpoolPendingOfflineBanner" class="no-print" style="display:none; border-radius:12px; padding:0.78rem 0.95rem; margin-bottom:0.9rem; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.65rem;" role="status" aria-live="polite"></div>
+
       <!-- Split Personal Cards: Driving Status (Carpool-First) & Separate Family Attendance -->
       <div id="carpoolPersonalGrid" class="troop-event-personal-grid no-print"></div>
 
@@ -1242,6 +1245,33 @@
       const queuedCount = (eventId && window.TroopCoordOfflineQueue?.getQueueCount)
         ? window.TroopCoordOfflineQueue.getQueueCount(eventId, qUserKey)
         : 0;
+      const pendingBanner = document.getElementById('carpoolPendingOfflineBanner');
+      if (pendingBanner) {
+        if (eventId && curUser?.capabilities?.canCoordinate && queuedCount > 0) {
+          const encId = encodeURIComponent(eventId);
+          pendingBanner.style.display = 'flex';
+          if (offline) {
+            pendingBanner.style.background = '#fef3c7';
+            pendingBanner.style.border = '2px solid #f59e0b';
+            pendingBanner.style.color = '#78350f';
+            pendingBanner.innerHTML = `
+              <div style="font-size:0.86rem;line-height:1.35;"><strong>📡 Offline · ${queuedCount} pending edit${queuedCount === 1 ? '' : 's'} queued</strong><div style="font-size:0.78rem;opacity:0.9;">Changes are saved on this device until you reconnect.</div></div>
+              <a href="/coordinator-mobile?id=${encId}" class="troop-btn troop-btn-secondary troop-btn-sm">Open Scratchpad →</a>
+            `;
+          } else {
+            pendingBanner.style.background = '#ecfdf5';
+            pendingBanner.style.border = '2px solid #16a34a';
+            pendingBanner.style.color = '#065f46';
+            pendingBanner.innerHTML = `
+              <div style="font-size:0.86rem;line-height:1.35;"><strong>✅ ${queuedCount} offline edit${queuedCount === 1 ? '' : 's'} ready to sync</strong><div style="font-size:0.78rem;opacity:0.9;">You&rsquo;re back online — review for conflicts and commit to the troop.</div></div>
+              <a href="/coordinator-mobile?id=${encId}&sync=1" class="troop-btn troop-btn-positive troop-btn-sm">🚀 Review &amp; Sync Now →</a>
+            `;
+          }
+        } else {
+          pendingBanner.style.display = 'none';
+          pendingBanner.innerHTML = '';
+        }
+      }
       const mobileCoordLink = document.getElementById('mobileCoordLink');
       if (mobileCoordLink && eventId) {
         const encId = encodeURIComponent(eventId);
@@ -1249,7 +1279,7 @@
           mobileCoordLink.href = `/coordinator-mobile?id=${encId}`;
           mobileCoordLink.textContent = queuedCount > 0 ? `📡 Edit Offline (${queuedCount})` : '📡 Edit Offline';
         } else if (queuedCount > 0) {
-          mobileCoordLink.href = `/coordinator-mobile?id=${encId}`;
+          mobileCoordLink.href = `/coordinator-mobile?id=${encId}&sync=1`;
           mobileCoordLink.textContent = `📡 Sync Offline Edits (${queuedCount})`;
         } else {
           mobileCoordLink.href = `/coordinator?id=${encId}`;
@@ -1266,7 +1296,7 @@
           if (icoEl) icoEl.textContent = '📡';
           if (lblEl) lblEl.textContent = queuedCount > 0 ? `Edit Offline (${queuedCount})` : 'Edit Offline';
         } else if (queuedCount > 0) {
-          coordGridLink.href = `/coordinator-mobile?id=${encId}`;
+          coordGridLink.href = `/coordinator-mobile?id=${encId}&sync=1`;
           if (icoEl) icoEl.textContent = '📡';
           if (lblEl) lblEl.textContent = `Sync Edits (${queuedCount})`;
         } else {

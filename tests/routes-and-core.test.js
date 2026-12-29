@@ -1395,7 +1395,7 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('navigator.connection'));
     assert.ok(authJs.includes('manualCheck'));
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v9'"));
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v10'"));
     assert.ok(swJs.includes("cache: 'no-cache'"));
     assert.ok(swJs.includes("url.pathname === '/coordinator'"));
     assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
@@ -1405,6 +1405,15 @@ describe('Performance & Security Hardening', () => {
     assert.ok(swJs.includes('\\/images\\/'), 'SW STATIC_PATH_RE must include /images/');
     assert.ok(swJs.includes('/^\\/carpool\\/\\d+$/'), 'SW must handle /carpool/:id offline fallback');
     assert.ok(swJs.includes('/^\\/coordinator-mobile\\/\\d+$/'), 'SW must handle /coordinator-mobile/:id offline fallback');
+    assert.ok(authJs.includes('troopPendingOfflineSyncBar'), 'auth.js must render global pending offline sync bar');
+    assert.ok(authJs.includes('refreshPendingOfflineBanner'), 'auth.js must export refreshPendingOfflineBanner');
+    assert.ok(carpoolHtml.includes('carpoolPendingOfflineBanner'), 'carpool.html must include prominent pending offline banner');
+    assert.ok(carpoolHtml.includes('&sync=1'), 'carpool.html must deep-link online pending sync with ?sync=1');
+    assert.ok(eventsHtml.includes('&sync=1'), 'events.html must deep-link online pending sync with ?sync=1');
+    assert.ok(cmHtml.includes('quickSyncCleanOfflineChanges'), 'coordinator-mobile must include 1-tap clean sync');
+    assert.ok(cmHtml.includes('.cm-offline-banner.is-conflict'), 'coordinator-mobile must style conflict banner in red');
+    assert.ok(cmHtml.includes('.cm-sync-card.is-clean'), 'coordinator-mobile must style clean cards in green');
+    assert.ok(cmHtml.includes('cmOfflineSyncStatusBanner'), 'coordinator-mobile sync modal must include status banner');
     assert.ok(cmHtml.includes('ev?.detail?.manualCheck'));
     assert.ok(cmHtml.includes('coordinator(?:-mobile)?'));
     assert.ok(cmHtml.includes('Syncing ${i + 1} of ${toPush.length}'));
@@ -1449,6 +1458,7 @@ describe('Performance & Security Hardening', () => {
     assert.ok(!indexHtml.includes('5-Step Seat Fit'), 'Home compliance must strictly follow 2-state booster rule');
     assert.ok(indexHtml.includes("if (c.contact?.status && c.contact.status !== 'ok')"));
     assert.ok(indexHtml.includes('📡 Edit Offline'));
+    assert.ok(indexHtml.includes('&sync=1'), 'index.html must deep-link online pending sync with ?sync=1');
     assert.ok(indexHtml.includes('/shared/coord-offline-queue.js'));
     assert.ok(carpoolHtml.includes('carpool-driver-edit-link'));
     assert.ok(carpoolHtml.includes('.troop-travel-action[data-travel-scout-id]'));

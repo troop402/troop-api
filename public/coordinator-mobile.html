@@ -867,9 +867,14 @@
       color: var(--cm-warn);
     }
     .cm-offline-banner.is-ready {
-      border-color: #6ee7b7;
+      border: 2px solid #16a34a;
       background: #ecfdf5;
       color: #065f46;
+    }
+    .cm-offline-banner.is-conflict {
+      border: 2px solid #dc2626;
+      background: #fef2f2;
+      color: #991b1b;
     }
     .cm-offline-banner-actions {
       display: flex;
@@ -884,9 +889,25 @@
       margin-bottom: 0.6rem;
       background: #ffffff;
     }
+    .cm-sync-card.is-clean {
+      border-color: #86efac;
+      border-left: 5px solid #16a34a;
+      background: #f0fdf4;
+    }
     .cm-sync-card.is-conflict {
-      border-color: var(--cm-danger-border);
-      background: #fffafa;
+      border: 2px solid #dc2626;
+      border-left: 6px solid #dc2626;
+      background: #fef2f2;
+    }
+    .cm-sync-conflict-box {
+      border: 1px solid #fca5a5;
+      background: #fee2e2;
+      color: #991b1b;
+      border-radius: 8px;
+      padding: 0.42rem 0.6rem;
+      font-size: 0.76rem;
+      font-weight: 700;
+      margin-bottom: 0.45rem;
     }
     .cm-sync-card.is-synced {
       opacity: 0.72;
@@ -1208,6 +1229,7 @@
     </div>
     <div class="cm-sheet-body">
       <div id="cmOfflineSyncErr" class="troop-banner danger" style="display:none;margin-bottom:0.65rem;"></div>
+      <div id="cmOfflineSyncStatusBanner" style="display:none;margin-bottom:0.65rem;"></div>
       <div id="cmOfflineSyncBody"></div>
     </div>
     <div class="cm-sheet-foot">
@@ -1395,21 +1417,37 @@
       }
 
       // Online with pending offline edits
-      let conflictBadge = '';
-      if (rawServerData && window.TroopCoordOfflineQueue?.compareQueueWithLiveEvent) {
-        const cmp = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(q, rawServerData);
-        if (cmp.conflictCount > 0) {
-          conflictBadge = ` <span class="cm-badge cm-badge-danger">⚠️ ${cmp.conflictCount} conflict${cmp.conflictCount === 1 ? '' : 's'}</span>`;
-        } else if (cmp.syncedCount === count) {
-          conflictBadge = ' <span class="cm-badge cm-badge-ok">✓ Already matched</span>';
-        }
+      const cmp = (rawServerData && window.TroopCoordOfflineQueue?.compareQueueWithLiveEvent)
+        ? window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(q, rawServerData)
+        : null;
+      if (cmp && cmp.conflictCount > 0) {
+        banner.className = 'cm-offline-banner is-conflict no-print';
+        banner.innerHTML = `
+          <div><strong>🚨 Remote Conflict Detected · ${cmp.conflictCount} of ${count} offline edit${count === 1 ? '' : 's'} need review</strong><div style="font-size:0.74rem;opacity:0.92;margin-top:0.12rem;">Another change happened online while you were offline — nothing will overwrite automatically.</div></div>
+          <div class="cm-offline-banner-actions">
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" onclick="discardOfflineQueue()">Discard</button>
+            <button type="button" class="troop-btn troop-btn-danger troop-btn-xs" onclick="openOfflineSyncDialog()">⚠️ Resolve Conflicts (${cmp.conflictCount})</button>
+          </div>
+        `;
+        return;
+      }
+      if (cmp && cmp.syncedCount === count) {
+        banner.className = 'cm-offline-banner is-ready no-print';
+        banner.innerHTML = `
+          <div><strong>✅ Back online · Local edits already match the live server</strong></div>
+          <div class="cm-offline-banner-actions">
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="discardOfflineQueue()">Clear Notice</button>
+          </div>
+        `;
+        return;
       }
       banner.className = 'cm-offline-banner is-ready no-print';
       banner.innerHTML = `
-        <div><strong>🟢 Back online · ${count} offline change${count === 1 ? '' : 's'} ready to sync</strong>${conflictBadge}</div>
+        <div><strong>✅ Clean · ${count} offline change${count === 1 ? '' : 's'} ready to sync</strong><div style="font-size:0.74rem;opacity:0.9;margin-top:0.12rem;">We&rsquo;ll re-check for last-second conflicts before committing.</div></div>
         <div class="cm-offline-banner-actions">
           <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" onclick="discardOfflineQueue()">Discard</button>
-          <button type="button" class="troop-btn troop-btn-primary troop-btn-xs" onclick="openOfflineSyncDialog()">Review &amp; Sync</button>
+          <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="openOfflineSyncDialog()">Review</button>
+          <button type="button" id="cmQuickSyncBtn" class="troop-btn troop-btn-positive troop-btn-xs" onclick="quickSyncCleanOfflineChanges()">🚀 Sync Now (${count})</button>
         </div>
       `;
     }
@@ -1570,11 +1608,25 @@
       const btn = document.getElementById('cmOfflineSyncApplyBtn');
       if (!btn || !offlineSyncComparison) return;
       let count = 0;
+      let selectedConflicts = 0;
       for (const item of offlineSyncComparison.items) {
         if (item.status === 'already_synced') continue;
-        if (offlineSyncDecisions.get(item.driverKey) !== 'server') count += 1;
+        if (offlineSyncDecisions.get(item.driverKey) !== 'server') {
+          count += 1;
+          if (item.status === 'conflict') selectedConflicts += 1;
+        }
       }
-      btn.textContent = count > 0 ? `Sync Selected (${count})` : 'Finish (Discard Selected)';
+      btn.classList.remove('troop-btn-primary', 'troop-btn-positive', 'troop-btn-danger', 'troop-btn-secondary');
+      if (selectedConflicts > 0) {
+        btn.classList.add('troop-btn-danger');
+        btn.textContent = `⚠️ Overwrite ${selectedConflicts} Conflict${selectedConflicts === 1 ? '' : 's'} & Sync (${count})`;
+      } else if (count > 0) {
+        btn.classList.add('troop-btn-positive');
+        btn.textContent = `🚀 Sync Clean Changes (${count})`;
+      } else {
+        btn.classList.add('troop-btn-secondary');
+        btn.textContent = 'Finish (Discard Selected)';
+      }
       btn.disabled = false;
     }
 
@@ -1587,27 +1639,61 @@
     function renderOfflineSyncModalBody() {
       const bodyEl = document.getElementById('cmOfflineSyncBody');
       if (!bodyEl || !offlineSyncComparison) return;
+      const titleEl = document.getElementById('cmOfflineSyncTitle');
+      const statusBanner = document.getElementById('cmOfflineSyncStatusBanner');
+      if (titleEl) {
+        if (offlineSyncComparison.conflictCount > 0) {
+          titleEl.textContent = '🚨 Resolve Sync Conflicts';
+        } else if (offlineSyncComparison.cleanCount > 0) {
+          titleEl.textContent = '✅ Review Clean Offline Changes';
+        } else {
+          titleEl.textContent = '✓ Offline Queue Already Synced';
+        }
+      }
+      if (statusBanner) {
+        if (offlineSyncComparison.conflictCount > 0) {
+          statusBanner.className = 'troop-banner danger';
+          statusBanner.style.display = 'block';
+          statusBanner.innerHTML = `<strong>⚠️ ${offlineSyncComparison.conflictCount} remote conflict${offlineSyncComparison.conflictCount === 1 ? '' : 's'} detected.</strong> Another edit occurred online while you were offline. Nothing will overwrite automatically — choose <strong>Keep Mine (Overwrite)</strong> or <strong>Use Server (Discard)</strong> for each red card below.`;
+        } else if (offlineSyncComparison.cleanCount > 0) {
+          statusBanner.className = 'troop-banner success';
+          statusBanner.style.display = 'block';
+          statusBanner.innerHTML = `<strong>✅ Safe to Sync — No remote conflicts detected.</strong> All ${offlineSyncComparison.cleanCount} queued change${offlineSyncComparison.cleanCount === 1 ? '' : 's'} match their pre-offline starting state and can commit cleanly.`;
+        } else {
+          statusBanner.style.display = 'none';
+          statusBanner.innerHTML = '';
+        }
+      }
       if (!offlineSyncComparison.items.length) {
         bodyEl.innerHTML = '<div class="cm-empty">No pending offline edits left.</div>';
         return;
       }
       bodyEl.innerHTML = offlineSyncComparison.items.map((item) => {
         const decision = offlineSyncDecisions.get(item.driverKey) || 'mine';
-        const badge = item.status === 'conflict'
-          ? '<span class="cm-badge cm-badge-danger">⚠️ Remote Conflict</span>'
-          : (item.status === 'already_synced'
+        const isConflict = item.status === 'conflict';
+        const isSynced = item.status === 'already_synced';
+        const badge = isConflict
+          ? '<span class="cm-badge cm-badge-danger">🚨 Remote Conflict</span>'
+          : (isSynced
             ? '<span class="cm-badge cm-badge-ok">✓ Already synced</span>'
-            : '<span class="cm-badge cm-badge-info">✅ Clean</span>');
-        const conflictMsg = (item.status === 'conflict' && item.changedFields.length)
-          ? `<div style="font-size:0.75rem;color:var(--cm-danger);font-weight:700;margin-bottom:0.35rem;">Edited remotely while offline: ${esc(item.changedFields.join(', '))}</div>`
+            : '<span class="cm-badge cm-badge-ok">✅ Clean · Safe</span>');
+        const conflictMsg = (isConflict && item.changedFields.length)
+          ? `<div class="cm-sync-conflict-box">⚠️ Edited remotely while offline: ${esc(item.changedFields.join(', '))}</div>`
           : '';
-        const toggleHtml = item.status === 'already_synced'
+        const mineClass = decision === 'mine'
+          ? (isConflict ? 'troop-btn-danger' : 'troop-btn-positive')
+          : 'troop-btn-secondary';
+        const mineLabel = isConflict
+          ? `${decision === 'mine' ? '✓ ' : ''}Keep Mine (Overwrite)`
+          : `${decision === 'mine' ? '✓ ' : ''}Keep Mine (Sync)`;
+        const toggleHtml = isSynced
           ? '<div style="font-size:0.75rem;color:var(--cm-ok);font-weight:600;">Matches live server — will clear automatically.</div>'
           : `<div class="cm-sync-choice" role="group" aria-label="Conflict choice for ${esc(toDisp(item.driverName))}">
-              <button type="button" class="troop-btn troop-btn-xs ${decision === 'mine' ? 'troop-btn-primary' : 'troop-btn-secondary'}" onclick="setOfflineSyncDecision('${escJsAttr(item.driverKey)}','mine')">${decision === 'mine' ? '✓ ' : ''}Keep Mine (Sync)</button>
+              <button type="button" class="troop-btn troop-btn-xs ${mineClass}" onclick="setOfflineSyncDecision('${escJsAttr(item.driverKey)}','mine')">${mineLabel}</button>
               <button type="button" class="troop-btn troop-btn-xs ${decision === 'server' ? 'troop-btn-primary' : 'troop-btn-secondary'}" onclick="setOfflineSyncDecision('${escJsAttr(item.driverKey)}','server')">${decision === 'server' ? '✓ ' : ''}Use Server (Discard)</button>
             </div>`;
-        return `<div class="cm-sync-card ${item.status === 'conflict' ? 'is-conflict' : (item.status === 'already_synced' ? 'is-synced' : '')}">
+        const cardCls = isConflict ? 'is-conflict' : (isSynced ? 'is-synced' : 'is-clean');
+        return `<div class="cm-sync-card ${cardCls}">
           <div class="cm-sync-head">
             <strong style="font-size:0.9rem;">${esc(toDisp(item.driverName))}</strong>
             ${badge}
@@ -1628,7 +1714,48 @@
       }).join('');
     }
 
-    async function openOfflineSyncDialog() {
+    async function quickSyncCleanOfflineChanges() {
+      const queue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
+      if (!queue) return;
+      if (isOfflineNow()) {
+        showToast('Reconnect to internet to sync changes', '📡', false, 3000);
+        return;
+      }
+      const btn = document.getElementById('cmQuickSyncBtn');
+      const prevLabel = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Checking…';
+      }
+      try {
+        await loadCarpool(false, { silent: true });
+      } catch (err) {
+        if (btn) { btn.disabled = false; btn.textContent = prevLabel; }
+        showToast(`Could not check live server state: ${err?.message || err}`, '⚠️', false, 3500);
+        return;
+      }
+      const latestQueue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
+      if (!latestQueue || !rawServerData) {
+        if (btn) { btn.disabled = false; btn.textContent = prevLabel; }
+        return;
+      }
+      const cmp = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(latestQueue, rawServerData);
+      if (cmp.conflictCount > 0) {
+        renderOfflineBanner();
+        showToast(`⚠️ ${cmp.conflictCount} conflict${cmp.conflictCount === 1 ? '' : 's'} found — review required`, '🚨', false, 3500);
+        await openOfflineSyncDialog({ skipReload: true, comparison: cmp });
+        return;
+      }
+      offlineSyncComparison = cmp;
+      offlineSyncDecisions = new Map();
+      for (const item of cmp.items) {
+        offlineSyncDecisions.set(item.driverKey, item.status === 'already_synced' ? 'server' : 'mine');
+      }
+      if (btn) btn.textContent = 'Syncing…';
+      await executeOfflineSync();
+    }
+
+    async function openOfflineSyncDialog({ skipReload = false, comparison = null } = {}) {
       const queue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
       if (!queue) return;
       if (isOfflineNow()) {
@@ -1636,24 +1763,28 @@
         return;
       }
       const errBox = document.getElementById('cmOfflineSyncErr');
+      const statusBanner = document.getElementById('cmOfflineSyncStatusBanner');
       const bodyEl = document.getElementById('cmOfflineSyncBody');
       const subEl = document.getElementById('cmOfflineSyncSub');
       const applyBtn = document.getElementById('cmOfflineSyncApplyBtn');
       if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+      if (statusBanner) { statusBanner.style.display = 'none'; statusBanner.innerHTML = ''; }
       if (bodyEl) bodyEl.innerHTML = '<div class="cm-empty">Checking live server state…</div>';
       if (subEl) subEl.textContent = 'Refreshing latest event state before comparing…';
       if (applyBtn) applyBtn.disabled = true;
       openDialog('cmOfflineSyncDlg');
 
-      try {
-        await loadCarpool(false, { silent: true });
-      } catch {}
+      if (!skipReload) {
+        try {
+          await loadCarpool(false, { silent: true });
+        } catch {}
+      }
       const latestQueue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
       if (!latestQueue || !rawServerData) {
         closeDialog('cmOfflineSyncDlg');
         return;
       }
-      offlineSyncComparison = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(latestQueue, rawServerData);
+      offlineSyncComparison = comparison || window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(latestQueue, rawServerData);
       offlineSyncDecisions = new Map();
       for (const item of offlineSyncComparison.items) {
         offlineSyncDecisions.set(item.driverKey, item.status === 'already_synced' ? 'server' : 'mine');
@@ -1665,6 +1796,7 @@
         if (offlineSyncComparison.syncedCount) parts.push(`${offlineSyncComparison.syncedCount} already synced`);
         subEl.textContent = parts.join(' · ') || 'Ready to review';
       }
+      renderOfflineBanner();
       renderOfflineSyncModalBody();
       updateSyncApplyBtnLabel();
     }
@@ -1712,6 +1844,7 @@
 
       await loadCarpool(false, { silent: true }).catch(() => {});
       loadAuditHistory(true);
+      window.TroopAuth?.refreshPendingOfflineBanner?.();
 
       if (errors.length) {
         const rem = window.TroopCoordOfflineQueue.readQueue(eventId, getQueueUserKey());
@@ -1719,6 +1852,9 @@
           offlineSyncComparison = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(rem, rawServerData);
           renderOfflineSyncModalBody();
           updateSyncApplyBtnLabel();
+          if (!document.getElementById('cmOfflineSyncDlg')?.open) {
+            openDialog('cmOfflineSyncDlg');
+          }
         }
         if (errBox) {
           errBox.textContent = `Some changes could not sync (kept in queue): ${errors.join(' • ')}`;
@@ -3394,6 +3530,16 @@
       if (!isOfflineNow()) {
         loadAuditHistory(true);
         warmupEventForm();
+        const wantSyncNow = new URLSearchParams(window.location.search).get('sync') === '1';
+        const pendingCount = window.TroopCoordOfflineQueue?.getQueueCount?.(eventId, getQueueUserKey()) || 0;
+        if (wantSyncNow && pendingCount > 0 && !document.getElementById('cmOfflineSyncDlg')?.open) {
+          try {
+            const cleanUrl = new URL(window.location.href);
+            cleanUrl.searchParams.delete('sync');
+            window.history.replaceState({}, '', cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+          } catch {}
+          openOfflineSyncDialog({ skipReload: Boolean(rawServerData) });
+        }
       }
     });
   </script>

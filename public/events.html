@@ -400,7 +400,7 @@
                 ? `<a href="/coordinator-mobile?id=${id}" class="troop-btn troop-btn-secondary">📡 Edit Offline${evQueuedCount > 0 ? ` (${evQueuedCount})` : ''}</a>`
                 : '')
               : (evQueuedCount > 0 && caps.canCoordinate
-                ? `<a href="/coordinator-mobile?id=${id}" class="troop-btn troop-btn-secondary">📡 Sync Edits (${evQueuedCount})</a>`
+                ? `<a href="/coordinator-mobile?id=${id}&sync=1" class="troop-btn troop-btn-positive">📡 Sync Edits (${evQueuedCount})</a>`
                 : (caps.canDrive
                   ? `<a href="/driver?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
                   : ''));
