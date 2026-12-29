@@ -962,7 +962,7 @@
       const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
       const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, Math.max(1000, Number(timeoutMs) || 4000)) : null;
       try {
-        const res = await fetch(`/healthz?_probe=${Date.now()}`, {
+        const res = await fetch(`/api/health?_probe=${Date.now()}`, {
           method: 'GET',
           cache: 'no-store',
           credentials: 'same-origin',
