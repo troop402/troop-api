@@ -139,11 +139,23 @@
     } catch {}
   }
 
-  async function precacheOfflineShells() {
+  async function precacheOfflineShells({ force = false } = {}) {
     try {
       if (!window.isSecureContext || typeof navigator === 'undefined' || !navigator.serviceWorker) return false;
       if (navigator.onLine === false) return false;
-      if (sessionStorage.getItem(SW_SHELLS_WARMED_KEY) === '1') return true;
+      if (!force && sessionStorage.getItem(SW_SHELLS_WARMED_KEY) === '1') {
+        let shellsPresent = true;
+        try {
+          if (typeof caches !== 'undefined' && caches && typeof caches.match === 'function') {
+            const [homeHit, eventsHit] = await Promise.all([caches.match('/'), caches.match('/events')]);
+            shellsPresent = Boolean(homeHit && eventsHit);
+          }
+        } catch {
+          shellsPresent = true;
+        }
+        if (shellsPresent) return true;
+        sessionStorage.removeItem(SW_SHELLS_WARMED_KEY);
+      }
       const ok = await postToServiceWorker({ type: 'PRECACHE_SHELLS', urls: OFFLINE_READ_SHELLS });
       if (ok) sessionStorage.setItem(SW_SHELLS_WARMED_KEY, '1');
       return ok;
@@ -1157,9 +1169,17 @@
     });
   }
 
+  let swControllerListenerBound = false;
   function registerServiceWorkerSafe() {
     try {
       if (window.isSecureContext && 'serviceWorker' in navigator) {
+        if (!swControllerListenerBound && typeof navigator.serviceWorker.addEventListener === 'function') {
+          swControllerListenerBound = true;
+          navigator.serviceWorker.addEventListener('controllerchange', () => {
+            try { sessionStorage.removeItem(SW_SHELLS_WARMED_KEY); } catch {}
+            precacheOfflineShells({ force: true });
+          });
+        }
         navigator.serviceWorker.register('/sw.js').catch(() => {});
       }
     } catch {}

@@ -1170,6 +1170,7 @@
     }
 
     let hasUnsavedFamilyAttendanceDraft = false;
+    let syncFamilyAttDirtyUi = null;
     let carpoolAutoRefresh = null;
     let currentCarpoolEtag = '';
 
@@ -1219,14 +1220,20 @@
 
       const offline = isCurrentlyOffline();
       const saveAttBtn = document.getElementById('saveFamilyAttBtn');
-      if (saveAttBtn && offline) {
-        saveAttBtn.disabled = true;
-        saveAttBtn.title = 'Attendance updates require an internet connection.';
+      if (typeof syncFamilyAttDirtyUi === 'function') {
+        syncFamilyAttDirtyUi();
+      } else if (saveAttBtn) {
+        if (offline) {
+          saveAttBtn.disabled = true;
+          saveAttBtn.title = 'Attendance updates require an internet connection.';
+        } else {
+          saveAttBtn.title = '';
+        }
       }
       const refreshBtn = document.getElementById('refreshBtn');
-      if (refreshBtn && offline) {
-        refreshBtn.disabled = true;
-        refreshBtn.title = 'Reconnect to refresh from TroopWebHost.';
+      if (refreshBtn) {
+        refreshBtn.disabled = offline;
+        refreshBtn.title = offline ? 'Reconnect to refresh from TroopWebHost.' : '';
       }
     }
 
@@ -2951,6 +2958,7 @@
 
       // Interactive draft state for household family attendance (scoped to #carpoolPersonalGrid)
       hasUnsavedFamilyAttendanceDraft = false;
+      syncFamilyAttDirtyUi = null;
       if (personalGrid && familyList.length > 0) {
         const savedAtt = new Map();
         const draftAtt = new Map();
@@ -2969,9 +2977,11 @@
           for (const [mId, val] of draftAtt.entries()) {
             if (savedAtt.get(mId) !== val) dirtyCount += 1;
           }
+          const offline = isCurrentlyOffline();
           hasUnsavedFamilyAttendanceDraft = dirtyCount > 0;
           if (saveBtn) {
-            saveBtn.disabled = attendanceLocked || dirtyCount === 0;
+            saveBtn.disabled = offline || attendanceLocked || dirtyCount === 0;
+            saveBtn.title = offline ? 'Attendance updates require an internet connection.' : '';
             saveBtn.textContent = dirtyCount > 0 ? `💾 Save Attendance (${dirtyCount})` : '💾 Save Attendance';
           }
           if (statusEl) {
@@ -2979,6 +2989,8 @@
             statusEl.textContent = dirtyCount > 0 ? 'Unsaved changes' : '';
           }
         };
+        syncFamilyAttDirtyUi = syncDirtyUi;
+        syncDirtyUi();
 
         personalGrid.querySelectorAll('.troop-att-btn[data-fam-member-id]').forEach((btn) => {
           btn.addEventListener('click', () => {

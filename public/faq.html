@@ -637,46 +637,73 @@
         } catch {}
       }
 
+      function isOfflineNow() {
+        return Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
+      }
+
       async function init() {
         const user = await window.TroopAuth.ready();
         if (!user) return;
         const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
         document.title = `Frequently Asked Questions — ${brandName}`;
         const caps = user.capabilities || {};
-        const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
-        canManageFaqs = Boolean((caps.canCoordinate || caps.canAdmin) && !offlineNow);
-        if (canManageFaqs) {
-          openNewBtn.classList.remove('hidden');
-          resetDefaultsBtn.classList.remove('hidden');
-        }
+        const canManageRole = Boolean(caps.canCoordinate || caps.canAdmin);
+
+        const syncFaqOfflineUi = () => {
+          const nextCanManage = Boolean(canManageRole && !isOfflineNow());
+          const changed = nextCanManage !== canManageFaqs;
+          canManageFaqs = nextCanManage;
+          openNewBtn.classList.toggle('hidden', !canManageFaqs);
+          resetDefaultsBtn.classList.toggle('hidden', !canManageFaqs);
+          if (!canManageFaqs && !editorCard.classList.contains('hidden')) {
+            closeEditor();
+          }
+          if (changed && allFaqs.length > 0) {
+            renderList({ scrollHash: false });
+          }
+        };
+
+        syncFaqOfflineUi();
+        try { window.addEventListener('troop:connectivity', syncFaqOfflineUi); } catch {}
+
         const cached = readCachedFaqs();
         if (cached) {
           allFaqs = cached.faqs;
           renderCategories(cached.categories || []);
           renderList({ scrollHash: true });
         }
-        try {
-          await window.TroopAuth.trackSync('FAQs…', async () => {
-            try {
-              const res = await window.TroopAuth.apiFetch('/api/faqs');
-              if (!res.ok) throw new Error('Failed to load FAQs');
-              const data = await res.json();
-              allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
-              const cats = Array.isArray(data.categories) ? data.categories : [];
-              writeCachedFaqs(allFaqs, cats);
-              renderCategories(cats);
-              renderList({ scrollHash: true });
-              return { updated: false };
-            } catch (err) {
-              if (cached && ((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.())) {
-                return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
-              }
-              throw err;
+
+        const refreshFaqs = async () => {
+          const prevStr = JSON.stringify(allFaqs);
+          try {
+            const res = await window.TroopAuth.apiFetch('/api/faqs');
+            if (!res.ok) throw new Error('Failed to load FAQs');
+            const data = await res.json();
+            allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
+            const cats = Array.isArray(data.categories) ? data.categories : [];
+            writeCachedFaqs(allFaqs, cats);
+            renderCategories(cats);
+            renderList({ scrollHash: true });
+            return { updated: prevStr !== JSON.stringify(allFaqs) };
+          } catch (err) {
+            if ((cached || allFaqs.length > 0) && isOfflineNow()) {
+              return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
             }
-          });
+            throw err;
+          }
+        };
+
+        try {
+          await window.TroopAuth.trackSync('FAQs…', refreshFaqs);
         } catch (err) {
           if (!cached) throw err;
         }
+
+        window.TroopAuth?.registerAutoRefresh?.({
+          label: 'FAQs…',
+          refresh: refreshFaqs,
+          isBusy: () => !editorCard.classList.contains('hidden'),
+        });
       }
 
       init().catch((err) => {

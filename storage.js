@@ -111,10 +111,10 @@ export function createStorage(options = {}) {
   }
 
   function invalidateGithubDirCache(relPath) {
-    const clean = normalizeRelPath(relPath);
-    const slashIdx = clean.indexOf('/');
-    if (slashIdx > 0) {
-      githubDirCache.delete(clean.slice(0, slashIdx));
+    let dir = normalizeRelPath(relPath);
+    while (dir.includes('/')) {
+      dir = dir.slice(0, dir.lastIndexOf('/'));
+      githubDirCache.delete(dir);
     }
     githubDirCache.delete('');
   }

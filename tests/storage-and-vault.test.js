@@ -1191,5 +1191,68 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     assert.deepEqual(directRead, readBack);
     assert.equal(await mem.getCache('member-directory'), null);
   });
+
+  it('invalidates nested GitHub directory caches (e.g. cache/roster) on setRosterCache', async () => {
+    const { createStorage } = await import('../storage.js');
+    const calls = [];
+    let rosterDirItems = [];
+    const fakeFetch = async (url, opts = {}) => {
+      const u = String(url);
+      const method = String(opts.method || 'GET').toUpperCase();
+      calls.push(`${method} ${u}`);
+      if (method === 'GET' && u.includes('/contents/cache/roster?')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => rosterDirItems,
+        };
+      }
+      if (method === 'GET' && u.includes('/contents/cache?')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          json: async () => [],
+        };
+      }
+      if (method === 'GET' && u.includes('/contents/cache/roster/roster-bundle.json?')) {
+        return { ok: false, status: 404, headers: { get: () => null }, text: async () => '' };
+      }
+      if (method === 'PUT' && u.includes('/contents/cache/roster/roster-bundle.json')) {
+        rosterDirItems = [{
+          type: 'file',
+          name: 'roster-bundle.json',
+          path: 'cache/roster/roster-bundle.json',
+          sha: 'sha_bundle_1',
+          size: 42,
+        }];
+        return {
+          ok: true,
+          status: 201,
+          headers: { get: () => null },
+          json: async () => ({ content: { sha: 'sha_bundle_1' } }),
+        };
+      }
+      return { ok: false, status: 404, headers: { get: () => null }, text: async () => '' };
+    };
+
+    const gh = createStorage({
+      dataDir: '',
+      githubRepo: 'org/repo',
+      githubToken: 'tok',
+      githubDirCacheTtlMs: 60_000,
+      fetchImpl: fakeFetch,
+    });
+
+    const before = await gh.listFiles('cache/roster');
+    assert.equal(before.length, 0);
+
+    await gh.setRosterCache('roster-bundle', { cachedAt: new Date().toISOString(), rosterCsv: 'a,b' });
+
+    const after = await gh.listFiles('cache/roster');
+    assert.equal(after.length, 1);
+    assert.equal(after[0].path, 'cache/roster/roster-bundle.json');
+  });
 });
 

@@ -2391,8 +2391,12 @@ function isWithinHardCacheAge(savedAtMs, hardMaxAgeMs = ROSTER_CACHE_HARD_MAX_AG
 
 async function hydrateRosterFromStorage() {
   try {
-    const bundle = (await storage.getRosterCache('roster-bundle').catch(() => null))
-      || (await storage.getCache('roster-bundle').catch(() => null));
+    let hydratedFromLegacy = false;
+    let bundle = await storage.getRosterCache('roster-bundle').catch(() => null);
+    if (!bundle || !bundle.rosterCsv) {
+      bundle = await storage.getCache('roster-bundle').catch(() => null);
+      if (bundle && bundle.rosterCsv) hydratedFromLegacy = true;
+    }
     if (!bundle || !bundle.rosterCsv) return null;
     if (bundle.cachedAt) {
       const savedAtMs = Date.parse(bundle.cachedAt);
@@ -2410,7 +2414,11 @@ async function hydrateRosterFromStorage() {
     const crossRef52055Buffer = bundle.crossRef52055Csv ? Buffer.from(bundle.crossRef52055Csv, 'utf8') : null;
     const userPerm45973Buffer = bundle.userPerm45973Csv ? Buffer.from(bundle.userPerm45973Csv, 'utf8') : null;
     const taskRole46073Buffer = bundle.taskRole46073Csv ? Buffer.from(bundle.taskRole46073Csv, 'utf8') : null;
-    lastRosterBundleHash = bundle.contentHash || computeRosterBundleHash(bundle);
+    // Do NOT seed lastRosterBundleHash from legacy cache/roster-bundle.json so the next
+    // refresh writes the bundle into cache/roster/roster-bundle.json even if CSVs are unchanged.
+    lastRosterBundleHash = hydratedFromLegacy
+      ? null
+      : (bundle.contentHash || computeRosterBundleHash(bundle));
     const summary = computeRosterSummary(
       rosterBuffer,
       crossRef52053Buffer,
@@ -4082,14 +4090,30 @@ async function getMemberPhotosMap({ forceRefresh = false } = {}) {
   return { byKey: res.byKey, byName: res.byName };
 }
 
-function persistTwhMemberIdMapToStorage() {
-  if (isTestEnvironment) return;
+async function persistTwhMemberIdMapToStorage() {
+  if (isTestEnvironment && process.env.ALLOW_DIRECTORY_PERSIST_IN_TEST !== 'true') return false;
   try {
+    let byKey = Object.fromEntries(cache.memberPhotosByKey.entries());
+    let byName = Object.fromEntries(cache.memberPhotosByName.entries());
+    if (Object.keys(byKey).length === 0 && Object.keys(byName).length === 0) {
+      const existing = await storage.getRosterCache('member-directory').catch(() => null);
+      const existingPhotos = (existing?.photos && typeof existing.photos === 'object') ? existing.photos : {};
+      if (existingPhotos.byKey && typeof existingPhotos.byKey === 'object') {
+        byKey = { ...existingPhotos.byKey };
+      }
+      if (existingPhotos.byName && typeof existingPhotos.byName === 'object') {
+        byName = { ...existingPhotos.byName };
+      }
+      if (Object.keys(byKey).length > 0 && cache.memberPhotosByKey.size === 0) {
+        cache.memberPhotosByKey = new Map(Object.entries(byKey));
+      }
+      if (Object.keys(byName).length > 0 && cache.memberPhotosByName.size === 0) {
+        cache.memberPhotosByName = new Map(Object.entries(byName));
+      }
+    }
     const items = Array.from(cache.twhMemberIdItemsByKey.values());
-    const byKey = Object.fromEntries(cache.memberPhotosByKey.entries());
-    const byName = Object.fromEntries(cache.memberPhotosByName.entries());
     const nextHash = computeMemberDirectoryHash(items, byKey, byName);
-    if (nextHash === lastMemberDirectoryHash) return;
+    if (nextHash === lastMemberDirectoryHash) return false;
     lastMemberDirectoryHash = nextHash;
     const payload = {
       cachedAt: new Date(cache.twhMemberIdMapTimestamp || Date.now()).toISOString(),
@@ -4098,9 +4122,11 @@ function persistTwhMemberIdMapToStorage() {
       items,
       photos: { byKey, byName },
     };
-    storage.setRosterCache('member-directory', payload).catch(() => {});
+    await storage.setRosterCache('member-directory', payload);
+    return true;
   } catch {
     // Non-blocking best-effort persistence
+    return false;
   }
 }
 
@@ -4149,6 +4175,12 @@ async function getTwhMemberIdMap(opts = false) {
   }
 
   const promise = (async () => {
+    // Ensure cached photos/IDs are hydrated even during forceRefresh so a cold-start ID-only
+    // scrape never overwrites cache/roster/member-directory.json with empty photos.
+    if (cache.memberPhotosByKey.size === 0 && cache.memberPhotosByName.size === 0) {
+      await hydrateMemberDirectoryFromStorage({ replace: false }).catch(() => false);
+    }
+
     const config = getTroopWebHostConfig();
     let session = await authenticateTroopWebHost(config);
 
@@ -4170,29 +4202,38 @@ async function getTwhMemberIdMap(opts = false) {
       results = await runFetch(session);
     }
 
-    if (forceRefresh && normalizedRole === 'all') {
-      cache.twhMemberIdItemsByKey.clear();
-      cache.twhMemberIdRolesLoaded.clear();
+    const merged = mergeDirectorySnapshotSafely({
+      prevItemsMap: cache.twhMemberIdItemsByKey,
+      prevPhotosByKey: cache.memberPhotosByKey,
+      prevPhotosByName: cache.memberPhotosByName,
+      nextItems: results.flat(),
+      nextPhotosByKey: Object.fromEntries(cache.memberPhotosByKey.entries()),
+      nextPhotosByName: Object.fromEntries(cache.memberPhotosByName.entries()),
+      rolesScraped: rolesToFetch,
+    });
+    if (merged.preservedPreviousIds) {
+      console.warn('[Member Directory] Partial/empty member ID scrape detected; preserving existing cached IDs.');
     }
 
-    rolesToFetch.forEach((rk, idx) => {
-      for (const existingKey of Array.from(cache.twhMemberIdItemsByKey.keys())) {
-        if (existingKey.startsWith(`${rk}:`)) {
-          cache.twhMemberIdItemsByKey.delete(existingKey);
-        }
+    cache.twhMemberIdItemsByKey.clear();
+    for (const item of merged.items) {
+      const rk = item.isAdult ? 'adult' : 'scout';
+      cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
+    }
+    for (const rk of rolesToFetch) {
+      if (!merged.preservedPreviousIds || merged.items.some((it) => (it.isAdult ? 'adult' : 'scout') === rk)) {
+        cache.twhMemberIdRolesLoaded.add(rk);
       }
-      for (const item of results[idx] || []) {
-        cache.twhMemberIdItemsByKey.set(`${rk}:${item.memberId}`, item);
-      }
-      cache.twhMemberIdRolesLoaded.add(rk);
-    });
+    }
 
     const map = rebuildTwhMemberIdMapFromItems();
-    cache.twhMemberIdMapTimestamp = Date.now();
+    if (merged.items.length > 0) {
+      cache.twhMemberIdMapTimestamp = Date.now();
+    }
     if (cache.rosterSummary) {
       attachTwhMemberIdsToRosterSummary(cache.rosterSummary);
     }
-    persistTwhMemberIdMapToStorage();
+    persistTwhMemberIdMapToStorage().catch(() => {});
     return map;
   })().finally(() => {
     activeTwhMemberIdPromises.delete(dedupeKey);
@@ -11167,6 +11208,8 @@ function buildCachePolicyReport(appSettings = DEFAULT_APP_SETTINGS) {
       effectiveTtlMs: live.effectiveTtlMs ?? (entry.policyKey ? CACHE_POLICY.server[entry.policyKey] : null),
       cachedAt: live.cachedAt || null,
       count: live.count ?? null,
+      photosCount: live.photosCount ?? null,
+      hardMaxAgeMs: live.hardMaxAgeMs ?? null,
     };
   });
 
@@ -11191,6 +11234,7 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
     const isSiteAdmin = Boolean(req.user?.capabilities?.canAdmin);
     const [
       cacheFiles,
+      rosterCacheFiles,
       eventFiles,
       auditFiles,
       configFiles,
@@ -11202,6 +11246,7 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       faqsList,
     ] = await Promise.all([
       isSiteAdmin ? storage.listFiles('cache') : Promise.resolve([]),
+      isSiteAdmin ? storage.listFiles('cache/roster') : Promise.resolve([]),
       storage.listFiles('events'),
       storage.listFiles('audit'),
       isSiteAdmin ? storage.listFiles('config') : Promise.resolve([]),
@@ -11212,6 +11257,11 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       isSiteAdmin ? secretsVault.getPublicStatus() : Promise.resolve(null),
       readFaqs().catch(() => DEFAULT_FAQS),
     ]);
+    const mergedCacheFilesMap = new Map();
+    for (const f of [...cacheFiles, ...rosterCacheFiles]) {
+      if (f && f.path) mergedCacheFilesMap.set(f.path, f);
+    }
+    const mergedCacheFiles = Array.from(mergedCacheFilesMap.values()).sort((a, b) => a.path.localeCompare(b.path));
     const appSettings = runtimeCfg.settings || DEFAULT_APP_SETTINGS;
     const branding = getAppBranding(appSettings);
 
@@ -11325,7 +11375,7 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       branding,
       docsBaseUrl: getDocsBaseUrl(),
       files: isSiteAdmin
-        ? { cache: cacheFiles, events: eventFiles, audit: enrichedAuditFiles, config: configFiles, users: usersFiles, notifications: notificationsFiles }
+        ? { cache: mergedCacheFiles, events: eventFiles, audit: enrichedAuditFiles, config: configFiles, users: usersFiles, notifications: notificationsFiles }
         : { audit: enrichedAuditFiles },
       auditFilesCount: enrichedAuditFiles.length,
       pinnedEvents,
@@ -15302,6 +15352,8 @@ export {
   getPendingSeatRequestsForScout,
   getPendingSeatRequestsForDriver,
   getTwhMemberIdMap,
+  persistTwhMemberIdMapToStorage,
+  buildCachePolicyReport,
   buildCanonicalMemberId,
   attachTwhMemberIdsToRosterSummary,
   resolveRosterMemberByIdentity,

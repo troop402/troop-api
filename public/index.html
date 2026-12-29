@@ -988,6 +988,7 @@
         renderComplianceHub();
         populateProfileEditor();
         renderPinnedFaqs();
+        applyHomeOfflineUiState();
       }
 
       function getHomeCacheUserKey() {
@@ -1082,12 +1083,13 @@
 
       function applyHomeOfflineUiState() {
         const offline = isOfflineNow();
-        document.querySelectorAll('[data-dismiss-notif], [data-quick-own-ride-event], #editProfileBtn, #profileSaveBtn').forEach((el) => {
+        document.querySelectorAll('[data-dismiss-notif], [data-quick-own-ride-event], #toggleEditProfileBtn, #saveProfileBtn, #openEmailReqModalBtn, #scoutEmailReqBtn').forEach((el) => {
           if (offline) {
             el.disabled = true;
             el.title = 'Available when back online.';
           } else {
             el.disabled = false;
+            el.title = '';
           }
         });
       }

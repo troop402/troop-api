@@ -865,23 +865,36 @@
           return { updated: Boolean(eventsChanged || sidecarsChanged || ridesChanged) };
         };
 
+        const runInitialSync = async () => {
+          try {
+            return await syncFn();
+          } catch (err) {
+            const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
+            if (offlineNow && renderedFromCache) {
+              return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
+            }
+            throw err;
+          }
+        };
+
         try {
           if (window.TroopAuth && window.TroopAuth.trackSync) {
-            await window.TroopAuth.trackSync('Events…', syncFn);
+            await window.TroopAuth.trackSync('Events…', runInitialSync);
           } else {
-            await syncFn();
+            await runInitialSync();
           }
-          window.TroopAuth?.registerAutoRefresh?.({
-            label: 'Checking events…',
-            refresh: syncFn,
-            isBusy: () => Boolean(document.querySelector('.troop-drawer-backdrop.open')) || document.activeElement === searchInput,
-          });
         } catch (err) {
           if (!renderedFromCache) {
             container.className = 'status-box';
             container.textContent = 'Could not load upcoming events from TroopWebHost. Please refresh in a moment.';
           }
         }
+
+        window.TroopAuth?.registerAutoRefresh?.({
+          label: 'Checking events…',
+          refresh: syncFn,
+          isBusy: () => Boolean(document.querySelector('.troop-drawer-backdrop.open')) || document.activeElement === searchInput,
+        });
       }
 
       init();

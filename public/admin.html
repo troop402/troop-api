@@ -1775,11 +1775,15 @@
             const statusParts = [];
             if (e.cachedAt) statusParts.push(`Cached ${esc(fmtTime(e.cachedAt))}`);
             if (e.count !== null && e.count !== undefined) statusParts.push(`${esc(e.count)} item${Number(e.count) === 1 ? '' : 's'}`);
+            if (e.photosCount !== null && e.photosCount !== undefined) statusParts.push(`${esc(e.photosCount)} photo${Number(e.photosCount) === 1 ? '' : 's'}`);
             const statusHtml = statusParts.length ? statusParts.join(' · ') : '<span style="color:var(--troop-muted);">On-demand</span>';
+            const hardMaxHtml = e.hardMaxAgeMs
+              ? `<div style="font-size:0.72rem;color:var(--troop-muted);">Hard max ${esc(formatDurationShort(e.hardMaxAgeMs))}</div>`
+              : '';
             return `<tr>
               <td><strong>${esc(e.label)}</strong><div style="font-size:0.76rem;color:var(--troop-muted);margin-top:0.12rem;">${esc(e.notes || '')}</div></td>
               <td style="font-size:0.8rem;">${esc(e.source || '')}</td>
-              <td><strong>${esc(formatDurationShort(e.effectiveTtlMs))}</strong></td>
+              <td><strong>${esc(formatDurationShort(e.effectiveTtlMs))}</strong>${hardMaxHtml}</td>
               <td>${srcBadge}</td>
               <td style="font-size:0.8rem;">${statusHtml}</td>
               <td style="font-size:0.78rem;color:#334155;">${esc(e.invalidatedOn || '')}</td>
