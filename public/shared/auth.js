@@ -1081,9 +1081,42 @@
     return detectDefaultViewMode();
   }
 
+  function updateUserPhoto(photoThumbUrl, photoUrl = '') {
+    const thumb = String(photoThumbUrl || '').trim();
+    if (!thumb || !/^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(thumb)) return false;
+    if (!currentUser) return false;
+    const full = String(photoUrl || '').trim() || thumb.replace('/Thumbnails/', '/');
+    if (currentUser.photoThumbUrl === thumb && currentUser.photoUrl === full) return false;
+    currentUser.photoThumbUrl = thumb;
+    currentUser.photoUrl = full;
+
+    ['troopGlobalAuthBar', 'troopMobileNav'].forEach((rootId) => {
+      const root = document.getElementById(rootId);
+      if (!root) return;
+      root.querySelectorAll('.troop-avatar').forEach((wrap) => {
+        wrap.classList.add('has-photo');
+        let img = wrap.querySelector('img');
+        if (!img) {
+          img = document.createElement('img');
+          img.alt = '';
+          img.decoding = 'async';
+          img.setAttribute('referrerpolicy', 'no-referrer');
+          img.addEventListener('error', () => {
+            wrap.classList.remove('has-photo');
+            img.remove();
+          });
+          wrap.insertBefore(img, wrap.firstChild);
+        }
+        img.src = thumb;
+      });
+    });
+    return true;
+  }
+
   global.TroopAuth = {
     ready,
     getUser: () => currentUser,
+    updateUserPhoto,
     getBranding: () => currentBranding,
     getClientConfig: () => ({ ...currentClientConfig }),
     apiFetch,

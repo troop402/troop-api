@@ -812,7 +812,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     cachedEventForms.set('1985', { eventId: '1985', fetchedAt: Date.now() });
 
     storage.getCache = async (key) => (key === 'roster-bundle' ? {
-      cachedAt: '2026-12-07T00:00:00Z',
+      cachedAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
       rosterCsv,
       userPerm45973Csv: perm45973,
       taskRole46073Csv: task46073,
@@ -1179,6 +1179,17 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
       storage.readJson = origReadJson;
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+
+  it('persists and reads roster mock-CDN cache files under cache/roster/<key>.json', async () => {
+    const { createStorage } = await import('../storage.js');
+    const mem = createStorage({ dataDir: '', githubRepo: '', githubToken: '' });
+    await mem.setRosterCache('member-directory', { cachedAt: '2026-12-28T00:00:00.000Z', items: [{ memberId: '1' }] });
+    const readBack = await mem.getRosterCache('member-directory');
+    assert.deepEqual(readBack, { cachedAt: '2026-12-28T00:00:00.000Z', items: [{ memberId: '1' }] });
+    const directRead = await mem.readJson('cache/roster/member-directory.json');
+    assert.deepEqual(directRead, readBack);
+    assert.equal(await mem.getCache('member-directory'), null);
   });
 });
 

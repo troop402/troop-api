@@ -128,7 +128,10 @@
     "eventDetailsTtlMs": 900000,
     "locationTtlMs": 3600000,
     "eventDocumentsTtlMs": 1800000,
-    "twhMemberIdsTtlMs": 604800000,
+    "rosterCacheDir": "cache/roster",
+    "rosterCacheHardMaxAgeMs": 1209600000,
+    "memberDirectoryTtlMs": 86400000,
+    "twhMemberIdsTtlMs": 86400000,
     "memberPhotosTtlMs": 86400000,
     "profileFormWarmupTtlMs": 120000,
     "githubShortTtlMs": 60000,
@@ -175,7 +178,7 @@
         "settingKey": "rosterCacheTtlHours",
         "settingUnit": "hours",
         "invalidatedOn": "?forceRefresh=true or Admin Clear Caches",
-        "notes": "Editable under Settings → Advanced; content-hash gated before writing roster-bundle.json to GitHub."
+        "notes": "Editable under Settings → Advanced (default 24h soft SWR TTL, 14-day hard expiry ceiling). Persisted in cache/roster/roster-bundle.json with content-hash gating; refreshed proactively in the background during uptime checks (/healthz, /api/health) and user requests."
       },
       {
         "id": "adult_training",
@@ -186,7 +189,7 @@
         "settingKey": "adultTrainingCacheTtlMinutes",
         "settingUnit": "minutes",
         "invalidatedOn": "?forceAll=true or Admin Clear Caches",
-        "notes": "Editable under Settings → Advanced."
+        "notes": "Editable under Settings → Advanced (default 12h / 720m soft SWR TTL, 14-day hard expiry ceiling). Persisted in cache/roster/adult-training.json with content-hash gating; refreshed proactively in the background during uptime checks (/healthz, /api/health) and user requests."
       },
       {
         "id": "event_details",
@@ -221,24 +224,14 @@
         "notes": "Editable under Settings → Advanced; proactively refreshed by background keep-alive."
       },
       {
-        "id": "member_photos",
-        "label": "Member Thumbnail Photos",
-        "source": "TWH Member Photo URLs",
-        "policyKey": "memberPhotosTtlMs",
+        "id": "member_directory",
+        "label": "Member Directory (IDs & Photos)",
+        "source": "TWH FormList HTML (45883 Adults, 45882 Scouts)",
+        "policyKey": "memberDirectoryTtlMs",
         "envOverride": null,
         "settingKey": null,
-        "invalidatedOn": "?forceRefresh=true on /api/roster",
-        "notes": "Persisted in storage cache to avoid re-crawling member photos."
-      },
-      {
-        "id": "member_ids",
-        "label": "TWH Member ID Map",
-        "source": "TWH FormList Member Links",
-        "policyKey": "twhMemberIdsTtlMs",
-        "envOverride": null,
-        "settingKey": null,
-        "invalidatedOn": "Admin Clear Caches",
-        "notes": "Canonicalizes adults and scouts by numeric TWH member ID."
+        "invalidatedOn": "?forceRefresh=true on /api/roster or Admin Refresh Caches",
+        "notes": "Persisted in cache/roster/member-directory.json (24h soft SWR refresh, 14-day hard expiry ceiling). Single HTML pass extracts both canonical numeric TWH IDs and Azure Blob photo URLs with monotonic partial-scrape protection and content-hash gating; refreshed proactively during uptime checks (/healthz, /api/health) and user requests."
       },
       {
         "id": "locations",

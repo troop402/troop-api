@@ -586,6 +586,16 @@ export function createStorage(options = {}) {
     return writeJson(`cache/${safeKey}.json`, data, `chore(cache): update ${safeKey}`);
   }
 
+  async function getRosterCache(key) {
+    const safeKey = String(key || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return readJson(`cache/roster/${safeKey}.json`);
+  }
+
+  async function setRosterCache(key, data) {
+    const safeKey = String(key || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    return writeJson(`cache/roster/${safeKey}.json`, data, `chore(roster-cache): update ${safeKey}`);
+  }
+
   function getEventStatePath(eventId) {
     return `events/event-${String(eventId).replace(/[^0-9a-zA-Z_-]/g, '')}-state.json`;
   }
@@ -762,6 +772,7 @@ export function createStorage(options = {}) {
       githubMissingCache.clear();
       const dirCalls = [
         githubListDir('cache'),
+        githubListDir('cache/roster'),
         githubListDir('events'),
         githubListDir('audit'),
         githubListDir('users'),
@@ -954,6 +965,8 @@ export function createStorage(options = {}) {
     updateJson,
     getCache,
     setCache,
+    getRosterCache,
+    setRosterCache,
     getEventState,
     saveEventState,
     updateEventState,
