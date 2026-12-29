@@ -774,6 +774,7 @@
 @media print {
   .troop-auth-bar,
   .troop-auth-spacer,
+  .troop-pending-sync-bar,
   .troop-mobile-nav,
   .troop-nav-drawer,
   .troop-account-menu {
@@ -835,6 +836,32 @@
   .troop-btn-icon-mobile .troop-btn-label {
     display: none;
   }
+}
+
+.troop-pending-sync-bar {
+  background: #fef3c7;
+  border-bottom: 2px solid #f59e0b;
+  color: #78350f;
+  padding: 0.58rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.85rem;
+  font-size: 0.84rem;
+  line-height: 1.35;
+  box-shadow: 0 2px 8px rgba(180, 83, 9, 0.10);
+  box-sizing: border-box;
+  width: 100%;
+}
+.troop-pending-sync-bar strong {
+  color: #78350f;
+}
+.troop-pending-sync-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
 }
 
 /* ============================================================

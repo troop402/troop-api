@@ -555,7 +555,7 @@
           ? (offline
             ? `<a href="/coordinator-mobile?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-secondary">📡 Edit Offline${queuedCount > 0 ? ` (${queuedCount})` : ''}</a>`
             : (queuedCount > 0
-              ? `<a href="/coordinator-mobile?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-secondary">📡 Sync Edits (${queuedCount})</a>`
+              ? `<a href="/coordinator-mobile?id=${encodeURIComponent(ev.id)}&sync=1" class="troop-btn troop-btn-positive">📡 Sync Edits (${queuedCount})</a>`
               : ''))
           : '';
 
