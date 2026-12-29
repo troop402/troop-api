@@ -6,7 +6,7 @@
  */
 const COLLAPSE_THRESHOLD = 3;
 const DIGEST_TAG = 'troop-digest';
-const SHELL_CACHE = 'troop-shell-v5';
+const SHELL_CACHE = 'troop-shell-v6';
 const PHOTO_CACHE = 'troop-photos-v1';
 const PHOTO_ORIGIN = 'https://troopwebhost.blob.core.windows.net';
 const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law', '/coordinator-mobile']);
@@ -85,7 +85,7 @@ self.addEventListener('install', (event) => {
       await Promise.allSettled(
         PRECACHE_STATIC_ASSETS.map(async (assetUrl) => {
           try {
-            const res = await fetch(assetUrl, { credentials: 'same-origin' });
+            const res = await fetch(assetUrl, { credentials: 'same-origin', cache: 'no-cache' });
             if (res && res.ok) {
               await cache.put(assetUrl, res);
             }
@@ -196,7 +196,10 @@ self.addEventListener('fetch', (event) => {
   if (STATIC_PATH_RE.test(url.pathname)) {
     event.respondWith((async () => {
       try {
-        const netRes = await fetch(req);
+        const fetchReq = url.pathname.startsWith('/shared/')
+          ? new Request(req, { cache: 'no-cache' })
+          : req;
+        const netRes = await fetch(fetchReq);
         if (netRes && netRes.ok) {
           const cache = await caches.open(SHELL_CACHE);
           cache.put(req, netRes.clone()).catch(() => {});
@@ -330,7 +333,7 @@ self.addEventListener('message', (event) => {
         await Promise.allSettled(
           targets.map(async (path) => {
             try {
-              const res = await fetch(path, { credentials: 'same-origin' });
+              const res = await fetch(path, { credentials: 'same-origin', cache: 'no-cache' });
               if (isCacheableShellResponse(res)) {
                 await cache.put(new Request(path), res);
               }
