@@ -541,4 +541,20 @@ describe('Design, Contract & Security Guardrails', () => {
       `renderCombinedAdultsDriversTable (index ${fnIdx}) must be defined before loadCarpool(); (index ${bootIdx})`,
     );
   });
+
+  it('forbids retired duplicate event cache keys in HTML pages (use shared TroopEventCache)', () => {
+    const retiredCacheRe = /twh_coord_carpool_|twh_coord_mobile_cache_/;
+    const violations = [];
+    for (const file of allHtmlFiles) {
+      const content = fs.readFileSync(path.join(publicDir, file), 'utf8');
+      if (retiredCacheRe.test(content)) {
+        violations.push(`public/${file}`);
+      }
+    }
+    assert.deepEqual(
+      violations,
+      [],
+      `Retired duplicate event cache keys found in HTML (use /shared/event-cache.js): ${violations.join(', ')}`,
+    );
+  });
 });

@@ -1,0 +1,83 @@
+{
+  "version": 1,
+  "configFile": "config/security-policy.json",
+  "description": "Canonical codebase policy mapping TroopWebHost roles (Menu_Item_ID=45973) and authorized tasks (Menu_Item_ID=46073) to Troop Data app capabilities.",
+  "sources": {
+    "userPermissionsMenuItemId": 45973,
+    "taskRoleMenuItemId": 46073
+  },
+  "adultRoleHints": ["Adult", "Adult Leader", "ASM Leader"],
+  "scoutRoleHints": ["Scout", "Scout Leader"],
+  "adultFallbackRoles": ["Adult", "Adult Leader", "ASM Leader", "Event Planner", "Site Administrator"],
+  "capabilities": [
+    {
+      "key": "canAdmin",
+      "roleKey": "admin",
+      "label": "Site Admin",
+      "ruleType": "twh_role",
+      "twhRoles": ["Site Administrator"],
+      "twhTasks": [],
+      "requiresAdult": false,
+      "fallbackCapabilities": [],
+      "summary": "Granted directly to any TroopWebHost account holding the Site Administrator role.",
+      "grants": [
+        "Edit app settings, email/SMTP, branding, and encrypted secrets (/admin → Settings)",
+        "Manage GitHub/local storage Pull & Push sync and Clear & Refresh All Caches",
+        "Preview the app as any role (View-As switcher) and view the Style Guide",
+        "Manage notification policies, opt-out overrides, and test dispatches",
+        "Download full roster CSV exports and view all audit logs"
+      ]
+    },
+    {
+      "key": "canCoordinate",
+      "roleKey": "coordinator",
+      "label": "Coordinator",
+      "ruleType": "twh_task",
+      "twhRoles": [],
+      "twhTasks": ["Maintain Events"],
+      "requiresAdult": false,
+      "fallbackCapabilities": [],
+      "summary": "Strictly driven by TroopWebHost task \"Maintain Events\" (no manual overrides in this app).",
+      "grants": [
+        "Open Desktop & Mobile Coordinator worksheets (/coordinator, /coordinator-mobile)",
+        "Edit any driver's seats, legs, riders, and comments (including TWH sync)",
+        "Edit event logistics (miles, gas cost, gear, deadlines) and toggle No Carpool",
+        "Export carpool and custom tabular Excel workbooks (.xlsx)",
+        "View group-wide compliance warnings, scout contacts, Events/Roster/Audit tabs in /admin"
+      ]
+    },
+    {
+      "key": "canDrive",
+      "roleKey": "driver",
+      "label": "Driver (Adult)",
+      "ruleType": "adult_with_task_or_coordinator",
+      "twhRoles": [],
+      "twhTasks": ["Sign Myself Up For Events"],
+      "requiresAdult": true,
+      "fallbackCapabilities": ["canCoordinate"],
+      "summary": "Adult roster member authorized for \"Sign Myself Up For Events\" (or holding Coordinator access).",
+      "grants": [
+        "Open My Car / Driver Wizard (/driver) to volunteer seats and choose TO/FROM legs",
+        "Claim or drop scout/adult riders in their own car and accept/decline seat requests",
+        "Update their own and linked scouts' family profile, vehicle, and Venmo opt-in on Home"
+      ]
+    },
+    {
+      "key": "canView",
+      "roleKey": "viewer",
+      "label": "Member / Scout",
+      "ruleType": "authenticated",
+      "twhRoles": [],
+      "twhTasks": [],
+      "requiresAdult": false,
+      "fallbackCapabilities": [],
+      "summary": "Base capability for every authenticated TroopWebHost account (adult or scout).",
+      "grants": [
+        "View Home dashboard, compliance status, Upcoming Events, and Carpool assignments",
+        "View Troop Roster directory (scout contacts & group compliance masked unless Coordinator+)",
+        "Submit scout travel plans (Own Ride / Needs Ride) and open-seat requests for own family",
+        "Manage personal email/push notification preferences and view FAQs / Seat Belt Law guide"
+      ]
+    }
+  ]
+}

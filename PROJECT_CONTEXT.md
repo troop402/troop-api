@@ -37,7 +37,7 @@ The core vision established during early brainstorming:
   - **Implementation Guardrails:**
     - **Frontend Scope, Contrast & Mobile Wrapping:** When editing inline HTML `<script>` blocks, verify every helper called is defined in that page or its loaded shared scripts (`node --check` won't catch missing globals). Whenever overriding `background` on an existing CSS class, explicitly verify/set contrasting `color`. Keep mobile header and filter rows unwrapped by placing secondary actions (e.g., `Text Group`, `Text Parents`) on their own bottom row and using `flex-wrap: nowrap` with compact labels on sticky action bars.
     - **Verify Server Producer Shapes & Past-Record Fallbacks:** Before writing UI consumers or mock tests, inspect the actual server producer shape (e.g., `evaluateMemberCompliance()`, `Map` vs. plain objects, `getNameVariations()` keys without commas) and verify metadata fallbacks for past records that age out of upcoming-only caches (like `cache.events`).
-- **Alpha Framing:** The project is in active alpha development (`0.3.4-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
+- **Alpha Framing:** The project is in active alpha development (`0.3.5-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
 
 ---
 
@@ -108,31 +108,31 @@ To prevent architectural drift and regressions across sessions, the repository m
 
 ## 5. Current State & Roadmap
 
-### Current Status: `0.3.4-alpha` (`main` — release `v0.3.4-alpha`)
+### Current Status: `0.3.5-alpha` (`main`)
 * **4-Capability Global Auth & Persistent Cookie Sessions**:
-  - Users log in at `/login` using **TroopWebHost credentials** (`POST /api/auth/login/twh`), **Phone + Family Selector** (`POST /api/auth/login/phone/start` + `/select`), **6-digit Email OTP**, or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`).
-  - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are resolved dynamically from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster). Programmatic `x-troop-key` headers remain supported for read-only viewer endpoints (`COORDINATOR_PASSWORD` has been retired).
-  - Shared top bar (`public/shared/auth.js`, `public/shared/ui.css`, `public/shared/person-utils.js`) provides unified navigation, mobile drawer, top-bar sync status pill (`↻` / `✓` / `✨` / `⚠`), and Site Admin **View As Role** preview switching (`POST /api/auth/preview-role`).
-* **Pluggable Persistent Storage (`storage.js`)**:
-  - Supports `fs`, `github` (via private `troop-api-data` repo), `hybrid` (local disk + GitHub Pull/Push sync), and `memory` fallback across canonical paths: `config/app-settings.json`, `cache/roster-bundle.json`, `events/event-settings.json`, `events/event-<id>-state.json`, `audit/audit-event-settings.jsonl`, and `audit/audit-event-<id>.jsonl`.
-* **Carpool Cache + Progressive 6-Month Event & Signup Discovery**:
-  - Server-side carpool caching defaults to **60 seconds** (`carpoolTtlMs` = 60s), immediately invalidated on local writeback and bypassed when `?forceRefresh=true` is requested.
-  - Home (`/`, `public/index.html`) and Events (`/events`) load progressively inside `trackSync`, pairing Stage 1 server `sidecarSummaries` (`GET /api/events`, default `180`-day horizon) with live TWH `Menu_Item_ID=59976` (*Planned Participation In Future Events*) discovery and chunked `/api/events/my-summary` hydration (`skipTraining: true`).
-* **Unified Mobile-First UI, FAQs & Role-Scoped Tools & Settings**:
-  - `/` (`index.html`): Mobile-first Home dashboard with primary event spotlight, family compliance & attendance controls, driver Venmo prompt, and direct quick actions.
-  - `/events`: Full upcoming Events list with `My Car` / `Signed-Up Scout` highlighted summary cards, shared `All Cars` drawer (`all-cars-drawer.js`), `My Car` links, and `More ▾` tools.
-  - `/driver?id=:id`: Mobile-first `My Car` wizard strictly self-scoped via `POST /api/events/:id/my-driver-update`.
-  - `/carpool?id=:id`: Shareable event carpool view, event resources scroller, All Cars cards, My Ride spotlight, and sortable/searchable attending scouts waitlist table.
-  - `/coordinator?id=:id`: Desktop spreadsheet Coordinator Worksheet (`1-9` slots, optimistic concurrency, pre-warmed forms, logistics modal, `History` JSONL audit drawer, `.xlsx` exports).
-  - `/admin`: Role-scoped **Tools & Settings** console where Coordinators manage Events, Roster, Audit Logs, FAQs, and Reminders, and Site Admins retain exclusive access to Settings (`config/app-settings.json`) and Storage & Sync.
-  - `/faq`: Permalink FAQ hub including California AB 435 5-Step Seat Belt Fit Test guidance.
-  - `/style-guide`: Living Visual Style Guide enforced by `tests/smoke.test.js` Style-Guide-First CI parity checks.
-* **Pluggable Conflict & Reminder Email Notifications (`notifications.js`)**:
-  - Dispatches coordinator conflict emails, compliance/deadline reminder emails, and email login/setup codes via **Gmail / SMTP** (`nodemailer`) or **Resend HTTPS API**, gracefully falling back to in-app audit logs when unconfigured.
+  - Users log in at `/login` using **6-digit Email OTP** (`POST /api/auth/login/email/start` + `/verify` + `/select` with stateless signed `twh_email_otp` backup cookie), **TroopWebHost credentials** (`POST /api/auth/login/twh`), or optional dev/testing demo mode (`ENABLE_DEMO_LOGIN=true`), receiving an `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`). Legacy unverified phone login and `COORDINATOR_PASSWORD` are retired.
+  - Four explicit capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and single highest `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are defined canonically in **`config/security-policy.json`** (`src/config/policies.js`), resolved live from TWH reports `45973` (User Permissions), `46073` (Task Roles), and `45897` (Roster), and reported live on `/admin?tab=security` (**🔐 Roles & Access**). `TROOP_APP_KEY` has no default and stays dormant for future opt-in public endpoints.
+  - Shared frontend modules (`public/shared/auth.js`, `public/shared/ui.css`, `public/shared/person-utils.js`, `public/shared/toast.js`, `public/shared/tabular-export.js`, `public/shared/all-cars-drawer.js`, `public/shared/event-cache.js`) provide unified navigation, allowlisted TWH header profile photos, mobile drawer, top-bar sync status pill, and Site Admin **View As Role** preview switching (`POST /api/auth/preview-role`).
+* **Codebase Policy Files, Shared Event Cache & `ETag` / `304` Dirty-Checking**:
+  - **`config/cache-policy.json`** (`src/config/policies.js`) defines all browser strategies (`2-day` non-edit optimistic+ETag on `/`, `/events`, `/carpool`, All Cars Drawer; `14-day` on `/roster`; strict splash+ETag on `/coordinator`, `/coordinator-mobile`, `/driver`; live-only on `/admin`) and all 16 server/GitHub storage TTLs (including `3 min` default `CARPOOL_CACHE_TTL_MS` with in-place training upgrade, `5 min` `59976` Planned Participation cache, `60s` GitHub `listEventStateIds` dir cache, and `5 min` GitHub `config/*`/`users/*` TTL), reported read-only on `/admin?tab=caching` (**⚡ Cache Policy**).
+  - `/api/events/:id/carpool`, `/api/events`, `/api/home`, and `/api/roster` emit role-scoped `ETag` headers and return `304 Not Modified` on matching `If-None-Match` (bypassed on `?forceRefresh=true`).
+* **Pluggable Persistent Storage (`storage.js`) & Cold-Start Resilience**:
+  - Supports `fs`, `github` (private `troop-api-data` repo), `hybrid` (local disk + GitHub Pull/Push sync), and `memory` fallback with atomic local writes, merge-safe `storage.updateJson()` (jittered GitHub 409/422 retry), transient `githubGetFile` retry/timeout, non-poisoning `secrets-vault.js` read coalescing, and `ensureRuntimeConfigReady()` middleware in `server.js`.
+* **Clean Extensionless Routes, Smart View-Mode Routing & Unified UI**:
+  - All `*.html` page URLs return `404` (guardrail-enforced). Server-side UA (`Sec-CH-UA-Mobile` + phone UA excluding tablets/macOS) + sticky `troop_view_mode` cookie stamp `data-server-view-mode` on `/carpool` and serve `coordinator-mobile.html` vs `coordinator.html` on `/coordinator`.
+  - `/` (`index.html`): Mobile-first Home dashboard with primary event spotlight, 2-tier notifications, family compliance & attendance controls, and profile editing.
+  - `/events`: Full upcoming Events list with `My Car` / `Signed-Up Scout` summaries, shared `All Cars` drawer, and `Reports` dropdown.
+  - `/driver?id=:id`: Mobile-first `My Car` wizard strictly self-scoped via canonical `PUT /api/events/:id/drivers/:driverId` (legacy `POST /api/events/:id/my-driver-update` delegates to the same service).
+  - `/carpool?id=:id`: Dual-mode event carpool view with MS Office–style full-height ribbon (desktop), TO → FROM → Combined Adults & Drivers → Scouts, full-width Family Attendance, and mobile spotlight.
+  - `/coordinator?id=:id` & `/coordinator-mobile?id=:id`: Desktop spreadsheet ribbon Coordinator Worksheet (2-line floating History bar, draft conflict detection) and 2-tab mobile Coordinator Worksheet (collapsible TO/FROM cards, driver-wizard `.troop-chip` picker, full parity).
+  - `/admin`: Role-scoped **Tools & Settings** console where Coordinators & Site Admins access Events, Roster Health, Audit Logs, **⚡ Cache Policy** (`?tab=caching`), and **🔐 Roles & Access** (`?tab=security`), while Site Admins retain exclusive access to Settings, Notifications, and Storage & Sync.
+  - `/faq`, `/seatbelt-law`, `/notifications`, `/roster`, `/style-guide`: Standalone hubs following Style-Guide-First `.troop-*` parity.
+* **Pluggable Email & Push Notifications (`notifications.js`)**:
+  - Unified per-channel policy engine (`inApp`, `push`, `email`, disabled `sms`) with host-agnostic zero-cron opportunistic sweeps on `GET` requests including `/healthz` (legacy Reminders tab retired).
 * **Hosting & Environment**:
   - Target Troop: `https://www.troopwebhost.org/Troop402lafayette/` (Troop 402 Lafayette, CA).
-  - **Primary Live Deployment (Google Cloud Run, outbound email enabled):** `https://app.troop402.org` (custom Cloud Run URL `https://troop402.cloud.run` and subdomain `https://carpool.troop402.org` redirect here in production)
-  - Test suite: **125/125** deterministic offline tests across 8 domain suites (`tests/smoke.test.js`, `tests/comment-parser.test.js`, `tests/roster-and-excel.test.js`, `tests/auth-and-admin.test.js`, `tests/storage-and-vault.test.js`, `tests/events-and-workflows.test.js`, `tests/static-guardrails.test.js`, `tests/routes-and-core.test.js`, isolated via `tests/helpers/isolate-env.js`) + zero-warning Redocly OpenAPI lint (80/80 `/api/` routes documented) + live TWH integration tests (`tests/twh-integration.test.js`).
+  - **Primary Live Deployment (Google Cloud Run, outbound email enabled):** `https://app.troop402.org` (custom Cloud Run URL `https://troop402.cloud.run` and subdomain `https://carpool.troop402.org` redirect here in production).
+  - Test suite: **143/143** deterministic offline tests across 8 domain suites (`tests/smoke.test.js`, `tests/comment-parser.test.js`, `tests/roster-and-excel.test.js`, `tests/auth-and-admin.test.js`, `tests/storage-and-vault.test.js`, `tests/events-and-workflows.test.js`, `tests/static-guardrails.test.js`, `tests/routes-and-core.test.js`, isolated via `tests/helpers/isolate-env.js`) + zero-warning Redocly OpenAPI lint + live TWH integration tests (`tests/twh-integration.test.js`).
 
 
 ---

@@ -310,6 +310,7 @@
 
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/event-cache.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
   <script>
@@ -459,7 +460,7 @@
               const data = await res.json().catch(() => ({}));
               if (!res.ok) throw new Error(data.error || 'Could not save travel plan');
               homeData.notifications = (homeData.notifications || []).filter((x) => x.id !== notifId);
-              try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey: getHomeCacheUserKey(), data: homeData })); } catch {}
+              persistHomeCache(homeData, '');
               try {
                 const evCacheKey = `twh_event_carpool_${evId}`;
                 const rawEv = localStorage.getItem(evCacheKey);
@@ -482,6 +483,7 @@
                     parsedEv.data.scouts.forEach((s) => { if (matchId(s)) s.travelPlan = { ...tpObj }; });
                   }
                   parsedEv.savedAt = Date.now();
+                  parsedEv.etag = '';
                   localStorage.setItem(evCacheKey, JSON.stringify(parsedEv));
                 }
               } catch {}
@@ -510,7 +512,7 @@
               const data = await res.json().catch(() => ({}));
               if (!res.ok) throw new Error(data.error || 'Could not dismiss notification');
               homeData.notifications = (homeData.notifications || []).filter((x) => x.id !== key);
-              try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey: getHomeCacheUserKey(), data: homeData })); } catch {}
+              persistHomeCache(homeData, '');
               renderNotifications();
               showToast('✓ Dismissed', 'Notification cleared.', 'success');
             } catch (err) {
@@ -885,10 +887,7 @@
             };
           }
           profileEditorDirty = false;
-          try {
-            const userKey = currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
-            localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey, data: homeData }));
-          } catch {}
+          persistHomeCache(homeData, '');
           renderAll();
           showToast('✓ Profile Saved', `Updated profile for ${target.displayName}.`, 'success');
           statusEl.textContent = 'Saved ✓';
@@ -989,15 +988,34 @@
         return currentUser ? `${String(currentUser.userId || '').toLowerCase()}|${String(currentUser.previewRole || '')}` : '';
       }
 
+      let homeEtag = '';
+      function persistHomeCache(data, etagOverride = null) {
+        try {
+          if (typeof etagOverride === 'string') homeEtag = etagOverride;
+          localStorage.setItem(CACHE_KEY, JSON.stringify({
+            userKey: getHomeCacheUserKey(),
+            savedAt: Date.now(),
+            etag: homeEtag,
+            data,
+          }));
+        } catch {}
+      }
+
       async function refreshHomeData() {
         const hadPrev = Boolean(homeData && typeof homeData === 'object');
         const prevStr = hadPrev ? JSON.stringify(homeData) : '';
-        const res = await window.TroopAuth.apiFetch('/api/home');
+        const headers = {};
+        if (homeEtag && hadPrev) headers['If-None-Match'] = homeEtag;
+        const res = await window.TroopAuth.apiFetch('/api/home', { headers });
+        if (res.status === 304 && hadPrev) {
+          persistHomeCache(homeData, res.headers?.get?.('ETag') || homeEtag);
+          return { updated: false };
+        }
         if (!res.ok) throw new Error('Failed to load Home overview');
         const data = await res.json();
         const nextStr = JSON.stringify(data || {});
         homeData = data;
-        try { localStorage.setItem(CACHE_KEY, JSON.stringify({ userKey: getHomeCacheUserKey(), data })); } catch {}
+        persistHomeCache(homeData, res.headers?.get?.('ETag') || '');
         const updated = !hadPrev || prevStr !== nextStr;
         if (updated) {
           renderAll();
@@ -1031,12 +1049,16 @@
         if (!currentUser) return;
         consumePendingToast();
 
+        const HOME_MAX_AGE_MS = window.TroopEventCache?.NON_EDIT_MAX_AGE_MS || (2 * 24 * 60 * 60 * 1000);
         try {
           const raw = localStorage.getItem(CACHE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
-            if (parsed && parsed.userKey === getHomeCacheUserKey() && parsed.data && typeof parsed.data === 'object') {
+            const savedAt = Number(parsed?.savedAt) || 0;
+            const isFresh = savedAt > 0 && (Date.now() - savedAt < HOME_MAX_AGE_MS);
+            if (parsed && parsed.userKey === getHomeCacheUserKey() && parsed.data && typeof parsed.data === 'object' && isFresh) {
               homeData = parsed.data;
+              homeEtag = typeof parsed.etag === 'string' ? parsed.etag : '';
               renderAll();
               scrollToHashIfNeeded(false);
             }

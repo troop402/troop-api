@@ -2288,6 +2288,10 @@ describe('Home Alert Sidecar Merge & PWA Auto-Refresh', () => {
         autoRefreshMinutes: 7,
         notifPromptCooldownDays: 7,
         notifAdoptionPreset: 'conservative',
+        cachePolicy: {
+          nonEditMaxAgeMs: 172800000,
+          rosterMaxAgeMs: 1209600000,
+        },
       });
     } finally {
       cache.carpoolByEventId.delete('4200');

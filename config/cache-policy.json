@@ -1,0 +1,305 @@
+{
+  "version": 1,
+  "configFile": "config/cache-policy.json",
+  "description": "Canonical codebase defaults for browser and server caching, ETag/304 dirty-checking, and GitHub storage TTLs. Runtime Admin Settings and env vars override specific entries where marked.",
+  "browser": {
+    "nonEditMaxAgeMs": 172800000,
+    "rosterMaxAgeMs": 1209600000,
+    "defaultAutoRefreshMinutes": 5,
+    "pages": [
+      {
+        "id": "carpool",
+        "label": "Carpool Details",
+        "route": "/carpool",
+        "category": "non-edit",
+        "storageKey": "twh_event_carpool_{eventId}",
+        "shared": true,
+        "strategy": "optimistic_etag",
+        "maxAgeKey": "nonEditMaxAgeMs",
+        "maxAgeMs": 172800000,
+        "usesEtag304": true,
+        "notes": "Instant render under 2 days, then background If-None-Match check. Shared with Drawer, Coordinator, and Driver."
+      },
+      {
+        "id": "all_cars_drawer",
+        "label": "All Cars Drawer",
+        "route": "Drawer (Home / Events / Driver)",
+        "category": "non-edit",
+        "storageKey": "twh_event_carpool_{eventId}",
+        "shared": true,
+        "strategy": "optimistic_etag",
+        "maxAgeKey": "nonEditMaxAgeMs",
+        "maxAgeMs": 172800000,
+        "usesEtag304": true,
+        "notes": "Reads shared cache immediately and refreshes in background; lite (?includeDetails=0) fetches never downgrade full entries."
+      },
+      {
+        "id": "events",
+        "label": "Upcoming Events",
+        "route": "/events",
+        "category": "non-edit",
+        "storageKey": "twh_manager_events_cache",
+        "shared": false,
+        "strategy": "optimistic_etag",
+        "maxAgeKey": "nonEditMaxAgeMs",
+        "maxAgeMs": 172800000,
+        "usesEtag304": true,
+        "notes": "Instant render under 2 days + background ETag check, followed by progressive My Car / ride summary hydration."
+      },
+      {
+        "id": "home",
+        "label": "Home Dashboard",
+        "route": "/",
+        "category": "non-edit",
+        "storageKey": "troop_home_cache",
+        "shared": false,
+        "strategy": "optimistic_etag",
+        "maxAgeKey": "nonEditMaxAgeMs",
+        "maxAgeMs": 172800000,
+        "usesEtag304": true,
+        "notes": "Instant render under 2 days + background ETag check. Scoped by user ID and View-As preview role."
+      },
+      {
+        "id": "roster",
+        "label": "Troop Roster",
+        "route": "/roster",
+        "category": "reference",
+        "storageKey": "troop_roster_cache_v1",
+        "shared": false,
+        "strategy": "optimistic_etag",
+        "maxAgeKey": "rosterMaxAgeMs",
+        "maxAgeMs": 1209600000,
+        "usesEtag304": true,
+        "notes": "Slow-changing reference list; instant render under 14 days + background ETag check."
+      },
+      {
+        "id": "coordinator_desktop",
+        "label": "Coordinator (Desktop)",
+        "route": "/coordinator",
+        "category": "edit",
+        "storageKey": "twh_event_carpool_{eventId}",
+        "shared": true,
+        "strategy": "splash_etag",
+        "maxAgeMs": 0,
+        "usesEtag304": true,
+        "notes": "Always shows splash until If-None-Match completes (~150ms on 304) so edits never start on stale data. Preserves unsaved local drafts for conflict detection."
+      },
+      {
+        "id": "coordinator_mobile",
+        "label": "Coordinator (Mobile)",
+        "route": "/coordinator-mobile",
+        "category": "edit",
+        "storageKey": "twh_event_carpool_{eventId}",
+        "shared": true,
+        "strategy": "splash_etag",
+        "maxAgeMs": 0,
+        "usesEtag304": true,
+        "notes": "Always verifies via If-None-Match before unlocking; defers POST /warmup until after initial load to avoid TWH contention."
+      },
+      {
+        "id": "driver",
+        "label": "Driver Wizard (My Car)",
+        "route": "/driver",
+        "category": "edit",
+        "storageKey": "twh_event_carpool_{eventId}",
+        "shared": true,
+        "strategy": "splash_etag",
+        "maxAgeMs": 0,
+        "usesEtag304": true,
+        "notes": "Always verifies via If-None-Match before editing; clears shared cache entry on save so other views pick up fresh server state."
+      },
+      {
+        "id": "admin",
+        "label": "Tools & Settings",
+        "route": "/admin",
+        "category": "live",
+        "storageKey": "(none)",
+        "shared": false,
+        "strategy": "live_only",
+        "maxAgeMs": 0,
+        "usesEtag304": false,
+        "notes": "Always fetches live truth for settings, audit logs, storage sync, and policy reports."
+      }
+    ]
+  },
+  "server": {
+    "carpoolTtlMs": 180000,
+    "plannedParticipationTtlMs": 300000,
+    "eventDetailsTtlMs": 900000,
+    "locationTtlMs": 3600000,
+    "eventDocumentsTtlMs": 1800000,
+    "twhMemberIdsTtlMs": 604800000,
+    "memberPhotosTtlMs": 86400000,
+    "profileFormWarmupTtlMs": 120000,
+    "githubShortTtlMs": 60000,
+    "githubSlowTtlMs": 300000,
+    "githubDirListTtlMs": 60000,
+    "entries": [
+      {
+        "id": "carpool",
+        "label": "Event Carpool Snapshot",
+        "source": "TWH CSVs (38199, 730, 967) + sidecar",
+        "policyKey": "carpoolTtlMs",
+        "envOverride": "CARPOOL_CACHE_TTL_MS",
+        "settingKey": null,
+        "invalidatedOn": "Any driver/attendance/logistics/travel/seat-request write, ?forceRefresh=true, or Admin Clear Caches",
+        "notes": "Upgrades skipTraining entries in place by merging cached adult training without re-scraping CSVs."
+      },
+      {
+        "id": "planned_participation",
+        "label": "Planned Participation (59976)",
+        "source": "TWH Report 59976 CSV",
+        "policyKey": "plannedParticipationTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Any event driver/attendance write or Admin Clear Caches",
+        "notes": "Powers /api/events/my-signups discovery without re-downloading CSV on every /events load."
+      },
+      {
+        "id": "events",
+        "label": "Upcoming Events List",
+        "source": "TWH Calendar (45931)",
+        "policyKey": null,
+        "envOverride": null,
+        "settingKey": "eventsCacheTtlMinutes",
+        "settingUnit": "minutes",
+        "invalidatedOn": "?forceRefresh=true or Admin Clear Caches",
+        "notes": "Editable under Settings → Advanced."
+      },
+      {
+        "id": "roster",
+        "label": "Roster & Security Permissions",
+        "source": "TWH CSVs (45897, 52053, 52055, 45973, 46073)",
+        "policyKey": null,
+        "envOverride": "ROSTER_CACHE_TTL_MS",
+        "settingKey": "rosterCacheTtlHours",
+        "settingUnit": "hours",
+        "invalidatedOn": "?forceRefresh=true or Admin Clear Caches",
+        "notes": "Editable under Settings → Advanced; content-hash gated before writing roster-bundle.json to GitHub."
+      },
+      {
+        "id": "adult_training",
+        "label": "Adult Training & SYT Compliance",
+        "source": "TWH Report 46029 CSV",
+        "policyKey": null,
+        "envOverride": null,
+        "settingKey": "adultTrainingCacheTtlMinutes",
+        "settingUnit": "minutes",
+        "invalidatedOn": "?forceAll=true or Admin Clear Caches",
+        "notes": "Editable under Settings → Advanced."
+      },
+      {
+        "id": "event_details",
+        "label": "Event Details & Deadlines HTML",
+        "source": "TWH Forms (5429, 180, 45925)",
+        "policyKey": "eventDetailsTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "?forceAll=true or Admin Clear Caches",
+        "notes": "Parsed location, map links, attached documents, and sign-up deadlines."
+      },
+      {
+        "id": "event_form_warmup",
+        "label": "Driver EasyForm Warmup Tokens",
+        "source": "TWH Form 3707 HTML",
+        "policyKey": null,
+        "envOverride": null,
+        "settingKey": "eventFormWarmupTtlMinutes",
+        "settingUnit": "minutes",
+        "invalidatedOn": "Any TWH driver/attendance save or Admin Clear Caches",
+        "notes": "Editable under Settings → Advanced; deferred after load on Mobile Coordinator."
+      },
+      {
+        "id": "twh_session",
+        "label": "TroopWebHost Service Session",
+        "source": "TWH Auth Cookie Jar",
+        "policyKey": null,
+        "envOverride": null,
+        "settingKey": "twhSessionTtlMinutes",
+        "settingUnit": "minutes",
+        "invalidatedOn": "Auth expiration, TWH settings change, or Admin Clear Caches",
+        "notes": "Editable under Settings → Advanced; proactively refreshed by background keep-alive."
+      },
+      {
+        "id": "member_photos",
+        "label": "Member Thumbnail Photos",
+        "source": "TWH Member Photo URLs",
+        "policyKey": "memberPhotosTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "?forceRefresh=true on /api/roster",
+        "notes": "Persisted in storage cache to avoid re-crawling member photos."
+      },
+      {
+        "id": "member_ids",
+        "label": "TWH Member ID Map",
+        "source": "TWH FormList Member Links",
+        "policyKey": "twhMemberIdsTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Admin Clear Caches",
+        "notes": "Canonicalizes adults and scouts by numeric TWH member ID."
+      },
+      {
+        "id": "locations",
+        "label": "Event Location Details",
+        "source": "TWH Location HTML",
+        "policyKey": "locationTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Admin Clear Caches",
+        "notes": "Caches parsed street addresses and map URLs per TWH location ID."
+      },
+      {
+        "id": "event_documents",
+        "label": "Event Documents Catalog",
+        "source": "TWH Document Listing",
+        "policyKey": "eventDocumentsTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Admin Clear Caches",
+        "notes": "Caches document metadata attached to outings."
+      },
+      {
+        "id": "profile_form_warmup",
+        "label": "Profile Edit Form Warmup",
+        "source": "TWH Member Profile Form HTML",
+        "policyKey": "profileFormWarmupTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Admin Clear Caches",
+        "notes": "Short-lived pre-warmed profile edit form HTML per member."
+      },
+      {
+        "id": "github_short",
+        "label": "GitHub Storage (events/, audit/, notifications/)",
+        "source": "GitHub Contents API + ETag",
+        "policyKey": "githubShortTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Immediate on any local write / updateJson",
+        "notes": "Active mutable state revalidates via GitHub If-None-Match (304) after TTL."
+      },
+      {
+        "id": "github_slow",
+        "label": "GitHub Storage (config/, users/)",
+        "source": "GitHub Contents API + ETag",
+        "policyKey": "githubSlowTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Immediate on any local write / updateJson",
+        "notes": "Slow-changing config & member profile docs stay warm longer to cut API latency."
+      },
+      {
+        "id": "github_dir_list",
+        "label": "GitHub Directory Listing (listEventStateIds)",
+        "source": "GitHub Contents API",
+        "policyKey": "githubDirListTtlMs",
+        "envOverride": null,
+        "settingKey": null,
+        "invalidatedOn": "Immediate on saveEventState / write / appendAuditEntry",
+        "notes": "Prevents live directory listing round-trips on every /api/events and /api/home call."
+      }
+    ]
+  }
+}

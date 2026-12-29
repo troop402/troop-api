@@ -53,6 +53,57 @@
     .admin-tab-panel.active {
       display: block;
     }
+    .admin-cap-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.85rem;
+      margin-bottom: 1rem;
+    }
+    .admin-cap-card {
+      border: 1px solid var(--troop-border);
+      border-radius: 12px;
+      padding: 0.9rem 1rem;
+      background: #f8fafc;
+    }
+    .admin-cap-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.5rem;
+      margin-bottom: 0.35rem;
+    }
+    .admin-cap-title {
+      font-weight: 800;
+      font-size: 0.96rem;
+      color: var(--troop-ink);
+    }
+    .admin-cap-rule {
+      font-size: 0.78rem;
+      color: var(--troop-muted);
+      margin-bottom: 0.5rem;
+    }
+    .admin-pill-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem;
+      margin: 0.35rem 0 0.55rem;
+    }
+    .admin-grant-list {
+      margin: 0.4rem 0 0 1.15rem;
+      padding: 0;
+      font-size: 0.8rem;
+      color: #334155;
+      line-height: 1.45;
+    }
+    .admin-policy-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      align-items: center;
+      font-size: 0.82rem;
+      color: var(--troop-muted);
+      margin-top: 0.25rem;
+    }
 
     .admin-table-wrap {
       width: 100%;
@@ -263,7 +314,115 @@
       <button type="button" class="troop-tab-btn" data-tab="audit" role="tab">📜 Audit Logs</button>
       <button type="button" class="troop-tab-btn" data-tab="notifications" role="tab">🔔 Notifications</button>
       <button type="button" class="troop-tab-btn" data-tab="storage" role="tab">📦 Storage &amp; Sync</button>
+      <button type="button" class="troop-tab-btn" data-tab="caching" role="tab">⚡ Cache Policy</button>
+      <button type="button" class="troop-tab-btn" data-tab="security" role="tab">🔐 Roles &amp; Access</button>
     </div>
+
+    <!-- TAB: Cache Policy (Read-Only Report backed by config/cache-policy.json) -->
+    <section class="admin-tab-panel" id="tab-caching">
+      <div class="troop-card" style="margin-bottom:1rem;">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0;font-size:1.08rem;">Browser &amp; Server Cache Policy</h2>
+            <div class="admin-policy-meta" id="cachePolicyMeta">Loading policy from <code>config/cache-policy.json</code>…</div>
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;" id="cachePolicyActions">
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="cachePolicySettingsBtn" style="display:none;">⚙️ Edit Adjustable TTLs</button>
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="cachePolicyRefreshBtn" style="display:none;">🔄 Clear &amp; Refresh All Caches</button>
+          </div>
+        </div>
+        <div class="troop-banner info" style="margin-bottom:0.85rem;">
+          <div>
+            <strong>How caching works:</strong> Non-edit pages render instantly from browser cache when younger than their expiry and check the server via <code>If-None-Match</code> (<code>304 Not Modified</code>). Edit pages always verify with the server behind a splash before unlocking so you never edit stale assignments. Defaults live in <code>config/cache-policy.json</code>.
+          </div>
+        </div>
+        <h3 style="margin:0 0 0.5rem;font-size:0.96rem;">Browser Cache Strategy (Per Page)</h3>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Page / Surface</th>
+                <th>Category</th>
+                <th>Storage Key</th>
+                <th>Strategy</th>
+                <th>Expiry</th>
+                <th>ETag / 304</th>
+                <th>Behavior Notes</th>
+              </tr>
+            </thead>
+            <tbody id="cachePolicyBrowserBody">
+              <tr><td colspan="7" style="color:var(--troop-muted);">Loading browser cache policy…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="troop-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+          <div>
+            <h2 style="margin:0;font-size:1.08rem;">Server Cache &amp; GitHub Storage TTLs</h2>
+            <div style="font-size:0.82rem;color:var(--troop-muted);margin-top:0.15rem;">Live effective TTLs combining <code>config/cache-policy.json</code>, Admin Settings overrides, and environment variables.</div>
+          </div>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>Cache</th>
+                <th>Upstream Source</th>
+                <th>Effective TTL</th>
+                <th>Config Source</th>
+                <th>Live Status</th>
+                <th>Invalidated On</th>
+              </tr>
+            </thead>
+            <tbody id="cachePolicyServerBody">
+              <tr><td colspan="6" style="color:var(--troop-muted);">Loading server cache policy…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: Roles & Access (Read-Only Report backed by config/security-policy.json + TWH 45973/46073) -->
+    <section class="admin-tab-panel" id="tab-security">
+      <div class="troop-card" style="margin-bottom:1rem;">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0;font-size:1.08rem;">App Capability Rules &amp; Role Mapping</h2>
+            <div class="admin-policy-meta" id="securityPolicyMeta">Loading policy from <code>config/security-policy.json</code>…</div>
+          </div>
+        </div>
+        <div class="admin-cap-grid" id="securityCapabilitiesGrid">
+          <div style="color:var(--troop-muted);font-size:0.84rem;">Loading capability definitions…</div>
+        </div>
+      </div>
+
+      <div class="troop-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-bottom:0.65rem;">
+          <div>
+            <h2 style="margin:0;font-size:1.08rem;">TroopWebHost Roles Breakdown (Live)</h2>
+            <div style="font-size:0.82rem;color:var(--troop-muted);margin-top:0.15rem;">Every TWH role reported by User Permissions (<code>45973</code>) and Task-Role mapping (<code>46073</code>) and what access it grants in this app.</div>
+          </div>
+        </div>
+        <div class="admin-table-wrap">
+          <table class="admin-table">
+            <thead>
+              <tr>
+                <th>TWH Role</th>
+                <th>Active Accounts</th>
+                <th>App Capabilities Granted</th>
+                <th>Matched App Tasks</th>
+                <th>Total TWH Tasks</th>
+              </tr>
+            </thead>
+            <tbody id="securityRolesTableBody">
+              <tr><td colspan="5" style="color:var(--troop-muted);">Loading live TroopWebHost role mappings…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
 
     <!-- TAB 1: Storage & GitHub Sync -->
     <section class="admin-tab-panel" id="tab-storage">
@@ -1224,6 +1383,10 @@
         }
         const csvBtn = document.getElementById('downloadRosterCsvBtn');
         if (csvBtn) csvBtn.style.display = consoleIsAdmin ? '' : 'none';
+        const cpSettingsBtn = document.getElementById('cachePolicySettingsBtn');
+        if (cpSettingsBtn) cpSettingsBtn.style.display = consoleIsAdmin ? '' : 'none';
+        const cpRefreshBtn = document.getElementById('cachePolicyRefreshBtn');
+        if (cpRefreshBtn) cpRefreshBtn.style.display = consoleIsAdmin ? '' : 'none';
 
         // Populate newer audit type filter options cleanly if not already present
         const auditTypeSel = document.getElementById('auditTypeSelect');
@@ -1514,6 +1677,8 @@
 
         // Section 5 (Advanced): Cache freshness summary
         renderCacheFreshnessLine(data.caches);
+        renderCachePolicyReport(data.cachePolicyReport);
+        renderSecurityPolicyReport(data.securityPolicyReport, rc);
 
         // Tab 5: Operational App Settings & Vault (Site Admin only)
         if (isAdmin) {
@@ -1531,6 +1696,169 @@
         if (!el) return;
         const c = caches || {};
         el.innerHTML = `In-memory cache timestamps — <strong>Events:</strong> ${esc(fmtTime(c.eventsCachedAt))} · <strong>Roster:</strong> ${esc(fmtTime(c.rosterCachedAt))} · <strong>Adult training:</strong> ${esc(fmtTime(c.adultTrainingCachedAt))} · <strong>Warmed forms:</strong> ${esc(c.warmedFormsCount ?? 0)}`;
+      }
+
+      function formatDurationShort(ms) {
+        const n = Number(ms);
+        if (!Number.isFinite(n) || n <= 0) return 'Live (no expiry)';
+        if (n < 60000) return `${Math.round(n / 1000)}s`;
+        if (n < 3600000) {
+          const m = n / 60000;
+          return `${Number.isInteger(m) ? m : m.toFixed(1)} min`;
+        }
+        if (n < 86400000) {
+          const h = n / 3600000;
+          return `${Number.isInteger(h) ? h : h.toFixed(1)} hr`;
+        }
+        const d = n / 86400000;
+        return `${Number.isInteger(d) ? d : d.toFixed(1)} day${d === 1 ? '' : 's'}`;
+      }
+
+      function renderCachePolicyReport(report) {
+        const metaEl = document.getElementById('cachePolicyMeta');
+        const browserBody = document.getElementById('cachePolicyBrowserBody');
+        const serverBody = document.getElementById('cachePolicyServerBody');
+        if (!report) {
+          if (metaEl) metaEl.textContent = 'Cache policy report unavailable from server — reload or restart server.';
+          if (browserBody) browserBody.innerHTML = '<tr><td colspan="7" style="color:var(--troop-muted);">Cache policy report unavailable from server — reload or restart server.</td></tr>';
+          if (serverBody) serverBody.innerHTML = '<tr><td colspan="6" style="color:var(--troop-muted);">Cache policy report unavailable from server — reload or restart server.</td></tr>';
+          return;
+        }
+
+        const br = report.browser || {};
+        if (metaEl) {
+          const autoMins = Number(br.effectiveAutoRefreshMinutes ?? br.defaultAutoRefreshMinutes ?? 5);
+          metaEl.innerHTML = [
+            `<span class="admin-badge blue">${esc(report.configFile || 'config/cache-policy.json')}</span>`,
+            `<span>Background auto-refresh: <strong>${autoMins > 0 ? `${autoMins} min` : 'Manual only'}</strong></span>`,
+            `<span>Storage mode: <strong>${esc(report.storageMode || '—')}</strong></span>`,
+          ].join(' · ');
+        }
+
+        if (browserBody) {
+          const pages = Array.isArray(br.pages) ? br.pages : [];
+          browserBody.innerHTML = pages.length ? pages.map((p) => {
+            const stratBadge = p.strategy === 'optimistic_etag'
+              ? '<span class="admin-badge green">Optimistic + ETag</span>'
+              : (p.strategy === 'splash_etag'
+                ? '<span class="admin-badge amber">Splash + ETag</span>'
+                : '<span class="admin-badge blue">Live Only</span>');
+            const catBadge = p.category === 'edit'
+              ? '<span class="admin-badge amber">Edit</span>'
+              : (p.category === 'reference'
+                ? '<span class="admin-badge blue">Reference</span>'
+                : (p.category === 'live' ? '<span class="admin-badge red">Live</span>' : '<span class="admin-badge green">Non-edit</span>'));
+            const etagBadge = p.usesEtag304
+              ? '<span class="admin-badge green">Yes (304)</span>'
+              : '<span style="color:var(--troop-muted);">No</span>';
+            const sharedTag = p.shared ? ' <span class="admin-badge blue">Shared</span>' : '';
+            return `<tr>
+              <td><strong>${esc(p.label)}</strong><div style="font-size:0.74rem;color:var(--troop-muted);"><code>${esc(p.route)}</code></div></td>
+              <td>${catBadge}</td>
+              <td><code>${esc(p.storageKey)}</code>${sharedTag}</td>
+              <td>${stratBadge}</td>
+              <td><strong>${esc(formatDurationShort(p.maxAgeMs))}</strong></td>
+              <td>${etagBadge}</td>
+              <td style="font-size:0.8rem;color:#334155;">${esc(p.notes || '')}</td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="7" style="color:var(--troop-muted);">No browser cache entries found.</td></tr>';
+        }
+
+        if (serverBody) {
+          const entries = Array.isArray(report.server) ? report.server : [];
+          serverBody.innerHTML = entries.length ? entries.map((e) => {
+            const srcBadge = e.sourceKind === 'env_override'
+              ? `<span class="admin-badge amber">Env: ${esc(e.envOverride)}</span>`
+              : (e.sourceKind === 'admin_setting'
+                ? `<span class="admin-badge blue">Admin Setting</span>`
+                : `<span class="admin-badge green">Policy JSON</span>`);
+            const statusParts = [];
+            if (e.cachedAt) statusParts.push(`Cached ${esc(fmtTime(e.cachedAt))}`);
+            if (e.count !== null && e.count !== undefined) statusParts.push(`${esc(e.count)} item${Number(e.count) === 1 ? '' : 's'}`);
+            const statusHtml = statusParts.length ? statusParts.join(' · ') : '<span style="color:var(--troop-muted);">On-demand</span>';
+            return `<tr>
+              <td><strong>${esc(e.label)}</strong><div style="font-size:0.76rem;color:var(--troop-muted);margin-top:0.12rem;">${esc(e.notes || '')}</div></td>
+              <td style="font-size:0.8rem;">${esc(e.source || '')}</td>
+              <td><strong>${esc(formatDurationShort(e.effectiveTtlMs))}</strong></td>
+              <td>${srcBadge}</td>
+              <td style="font-size:0.8rem;">${statusHtml}</td>
+              <td style="font-size:0.78rem;color:#334155;">${esc(e.invalidatedOn || '')}</td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="6" style="color:var(--troop-muted);">No server cache entries found.</td></tr>';
+        }
+      }
+
+      function capBadgeHtml(capKey, driveRequiresAdult = false) {
+        if (capKey === 'canAdmin') return '<span class="admin-badge red">Admin</span>';
+        if (capKey === 'canCoordinate') return '<span class="admin-badge amber">Coordinator</span>';
+        if (capKey === 'canDrive') return `<span class="admin-badge green">Driver${driveRequiresAdult ? ' (Adult)' : ''}</span>`;
+        return '<span class="admin-badge blue">View</span>';
+      }
+
+      function renderSecurityPolicyReport(report, rosterCache) {
+        const metaEl = document.getElementById('securityPolicyMeta');
+        const gridEl = document.getElementById('securityCapabilitiesGrid');
+        const rolesBody = document.getElementById('securityRolesTableBody');
+        if (!report) {
+          if (metaEl) metaEl.textContent = 'Roles & access policy report unavailable from server — reload or restart server.';
+          if (gridEl) gridEl.innerHTML = '<div style="color:var(--troop-muted);font-size:0.84rem;">Roles &amp; access policy report unavailable from server — reload or restart server.</div>';
+          if (rolesBody) rolesBody.innerHTML = '<tr><td colspan="5" style="color:var(--troop-muted);">Roles &amp; access policy report unavailable from server — reload or restart server.</td></tr>';
+          return;
+        }
+
+        if (metaEl) {
+          const srcs = report.sources || {};
+          metaEl.innerHTML = [
+            `<span class="admin-badge blue">${esc(report.configFile || 'config/security-policy.json')}</span>`,
+            `<span>Sources: TWH <code>${esc(srcs.userPermissionsMenuItemId || 45973)}</code> (Users) &amp; <code>${esc(srcs.taskRoleMenuItemId || 46073)}</code> (Tasks)</span>`,
+            `<span>${esc(report.totalTwhAccounts || 0)} accounts · ${esc(report.totalDistinctRoles || 0)} roles</span>`,
+            rosterCache?.cachedAt ? `<span>Synced ${esc(fmtTime(rosterCache.cachedAt))}</span>` : '<span class="admin-badge amber">Roster not synced yet</span>',
+          ].join(' · ');
+        }
+
+        if (gridEl) {
+          const caps = Array.isArray(report.capabilities) ? report.capabilities : [];
+          gridEl.innerHTML = caps.map((cap) => {
+            const roles = Array.isArray(cap.resolvedTwhRoles) && cap.resolvedTwhRoles.length
+              ? cap.resolvedTwhRoles.map((r) => `<span class="admin-badge blue">${esc(r)}</span>`).join('')
+              : '<span style="font-size:0.78rem;color:var(--troop-muted);">No live TWH roles matched yet</span>';
+            const grants = (Array.isArray(cap.grants) ? cap.grants : [])
+              .map((g) => `<li>${esc(g)}</li>`).join('');
+            return `<div class="admin-cap-card">
+              <div class="admin-cap-head">
+                <div>
+                  <div class="admin-cap-title">${capBadgeHtml(cap.key)} ${esc(cap.label)}</div>
+                  <div style="font-size:0.74rem;color:var(--troop-muted);margin-top:0.15rem;"><code>${esc(cap.key)}</code></div>
+                </div>
+                <span class="admin-badge green">${esc(cap.memberCount || 0)} account${Number(cap.memberCount) === 1 ? '' : 's'}</span>
+              </div>
+              <div class="admin-cap-rule"><strong>Rule:</strong> ${esc(cap.ruleLabel || cap.summary || '')}</div>
+              <div style="font-size:0.74rem;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.03em;">Granted by TWH roles:</div>
+              <div class="admin-pill-list">${roles}</div>
+              ${grants ? `<ul class="admin-grant-list">${grants}</ul>` : ''}
+            </div>`;
+          }).join('');
+        }
+
+        if (rolesBody) {
+          const roles = Array.isArray(report.twhRoles) ? report.twhRoles : [];
+          rolesBody.innerHTML = roles.length ? roles.map((r) => {
+            const capPills = (r.grantedCapabilities || []).map((k) => capBadgeHtml(k, r.driveRequiresAdult)).join(' ');
+            const tasksHtml = (r.matchingAppTasks && r.matchingAppTasks.length)
+              ? r.matchingAppTasks.map((t) => `<code>${esc(t)}</code>`).join(', ')
+              : '<span style="color:var(--troop-muted);">—</span>';
+            const split = r.memberCount > 0
+              ? ` <span style="font-size:0.74rem;color:var(--troop-muted);">(${esc(r.adultMemberCount || 0)}A / ${esc(r.scoutMemberCount || 0)}S)</span>`
+              : '';
+            return `<tr>
+              <td><strong>${esc(r.role)}</strong></td>
+              <td>${esc(r.memberCount || 0)}${split}</td>
+              <td><div style="display:flex;flex-wrap:wrap;gap:0.25rem;">${capPills}</div></td>
+              <td style="font-size:0.8rem;">${tasksHtml}</td>
+              <td>${esc(r.totalTwhTaskCount || 0)}</td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="5" style="color:var(--troop-muted);">No TroopWebHost roles loaded yet. Sync the roster to inspect live roles.</td></tr>';
+        }
       }
 
       function renderRosterMissing() {
@@ -2335,6 +2663,21 @@
         });
       });
       document.getElementById('rosterMissingSearch')?.addEventListener('input', renderRosterMissing);
+
+      document.getElementById('cachePolicySettingsBtn')?.addEventListener('click', () => {
+        activateAdminTab('settings');
+        requestAnimationFrame(() => {
+          const adv = document.querySelector('[data-settings-section="advanced"]');
+          if (adv) adv.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          const firstInput = document.getElementById('settingClientAutoRefreshMinutes');
+          if (firstInput && typeof firstInput.focus === 'function') {
+            firstInput.focus({ preventScroll: true });
+          }
+        });
+      });
+      document.getElementById('cachePolicyRefreshBtn')?.addEventListener('click', () => {
+        document.getElementById('refreshAllCachesBtn')?.click();
+      });
 
       document.getElementById('refreshAllCachesBtn')?.addEventListener('click', async () => {
         const btn = document.getElementById('refreshAllCachesBtn');

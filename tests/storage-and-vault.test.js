@@ -1018,5 +1018,167 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     assert.deepEqual(data, { hello: 'world' });
     assert.equal(attempts, 3);
   });
+
+  it('caches GitHub listEventStateIds and invalidates on saveEventState, with 5-min default TTL on config/*', async () => {
+    const { createStorage } = await import('../storage.js');
+
+    let dirCalls = 0;
+    let configCalls = 0;
+    let eventCalls = 0;
+    const fakeFetch = async (url, opts = {}) => {
+      const method = (opts.method || 'GET').toUpperCase();
+      const u = String(url);
+      if (method === 'GET' && u.includes('/contents/events?')) {
+        dirCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => null },
+          async json() {
+            return [{ type: 'file', path: 'events/event-1980-state.json', name: 'event-1980-state.json', sha: 's1', size: 12 }];
+          },
+        };
+      }
+      if (method === 'PUT' && u.includes('/contents/events/event-1980-state.json')) {
+        return { ok: true, status: 200, headers: { get: () => null }, async json() { return { content: { sha: 's2' } }; } };
+      }
+      if (method === 'GET' && u.includes('/contents/events/event-1980-state.json')) {
+        eventCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => '"ev-1"' },
+          async json() { return { sha: 's1', content: Buffer.from('{"eventId":"1980"}', 'utf8').toString('base64') }; },
+        };
+      }
+      if (method === 'GET' && u.includes('/contents/config/app-settings.json')) {
+        configCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => '"cfg-1"' },
+          async json() { return { sha: 'c1', content: Buffer.from('{"ok":true}', 'utf8').toString('base64') }; },
+        };
+      }
+      return { ok: false, status: 404, headers: { get: () => null }, async text() { return ''; } };
+    };
+
+    const st = createStorage({
+      dataDir: '',
+      githubRepo: 'org/repo',
+      githubToken: 'fake-token',
+      githubCacheTtlMs: 25,
+      githubSlowCacheTtlMs: 5 * 60 * 1000,
+      githubDirCacheTtlMs: 60 * 1000,
+      fetchImpl: fakeFetch,
+    });
+
+    const ids1 = await st.listEventStateIds();
+    const ids2 = await st.listEventStateIds();
+    assert.deepEqual(Array.from(ids1), ['1980']);
+    assert.deepEqual(Array.from(ids2), ['1980']);
+    assert.equal(dirCalls, 1, 'Second listEventStateIds call must hit dir cache');
+
+    await st.readJson('config/app-settings.json');
+    await st.readJson('events/event-1980-state.json');
+    assert.equal(configCalls, 1);
+    assert.equal(eventCalls, 1);
+
+    await new Promise((r) => setTimeout(r, 40));
+    await st.readJson('config/app-settings.json');
+    await st.readJson('events/event-1980-state.json');
+    assert.equal(configCalls, 1, 'config/* must stay cached under 5-min slow TTL');
+    assert.equal(eventCalls, 2, 'events/* must revalidate after short TTL');
+
+    await st.saveEventState('1980', { drivers: {} });
+    await st.listEventStateIds();
+    assert.equal(dirCalls, 2, 'saveEventState must invalidate dir cache');
+  });
+
+  it('loads canonical config/cache-policy.json & config/security-policy.json and exposes live reports in GET /api/admin/overview', async () => {
+    const {
+      CACHE_POLICY,
+      SECURITY_POLICY,
+      evaluateCapabilitiesFromPolicy,
+      buildSecurityPolicyReport,
+    } = await import('../src/config/policies.js');
+    const { app, storage, cache, createSignedToken } = await import('../server.js');
+
+    assert.equal(CACHE_POLICY.browser.nonEditMaxAgeMs, 2 * 24 * 60 * 60 * 1000);
+    assert.equal(CACHE_POLICY.browser.rosterMaxAgeMs, 14 * 24 * 60 * 60 * 1000);
+    assert.equal(CACHE_POLICY.server.carpoolTtlMs, 3 * 60 * 1000);
+    assert.ok(CACHE_POLICY.browser.pages.some((p) => p.id === 'carpool'));
+    assert.ok(CACHE_POLICY.server.entries.some((e) => e.id === 'planned_participation'));
+
+    assert.equal(SECURITY_POLICY.sources.userPermissionsMenuItemId, 45973);
+    assert.equal(SECURITY_POLICY.sources.taskRoleMenuItemId, 46073);
+    const mockSec = {
+      rolesByTask: new Map([
+        ['maintain events', new Set(['Event Planner'])],
+        ['sign myself up for events', new Set(['Adult'])],
+      ]),
+      tasksByRole: new Map([
+        ['event planner', new Set(['Maintain Events'])],
+        ['adult', new Set(['Sign Myself Up For Events'])],
+      ]),
+      usersByUserId: new Map([
+        ['adm1', { userId: 'adm1', name: 'Admin, One', isAdult: true, roles: ['Site Administrator', 'Adult'] }],
+        ['crd1', { userId: 'crd1', name: 'Coord, One', isAdult: true, roles: ['Event Planner', 'Adult'] }],
+        ['sct1', { userId: 'sct1', name: 'Scout, One', isAdult: false, roles: ['Scout'] }],
+      ]),
+      usersByName: new Map(),
+      usersByRoleName: new Map(),
+    };
+    assert.deepEqual(
+      evaluateCapabilitiesFromPolicy(mockSec.usersByUserId.get('adm1'), mockSec),
+      { canView: true, canDrive: true, canCoordinate: false, canAdmin: true },
+    );
+    assert.deepEqual(
+      evaluateCapabilitiesFromPolicy(mockSec.usersByUserId.get('crd1'), mockSec),
+      { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+    );
+    assert.deepEqual(
+      evaluateCapabilitiesFromPolicy(mockSec.usersByUserId.get('sct1'), mockSec),
+      { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+    );
+
+    const secReport = buildSecurityPolicyReport(mockSec, { members: [{}, {}, {}] });
+    assert.equal(secReport.totalTwhAccounts, 3);
+    assert.equal(secReport.capabilities.length, 4);
+    assert.ok(secReport.twhRoles.some((r) => r.role === 'Event Planner' && r.grantedCapabilities.includes('canCoordinate')));
+
+    const prevSummary = cache.rosterSummary;
+    const origListFiles = storage.listFiles;
+    const origReadJson = storage.readJson;
+    cache.rosterSummary = { members: [{ name: 'Coord, One', isAdult: true }], membersByName: new Map(), security: mockSec };
+    storage.listFiles = async () => [];
+    storage.readJson = async () => null;
+
+    const server = app.listen(0);
+    await new Promise((resolve) => server.once('listening', resolve));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const coordCookie = `twh_session=${encodeURIComponent(createSignedToken({
+        userId: 'crd1',
+        name: 'Coord, One',
+        authMethod: 'demo',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+      }))}`;
+      const res = await fetch(`${baseUrl}/api/admin/overview`, { headers: { Cookie: coordCookie } });
+      assert.equal(res.status, 200);
+      const ov = await res.json();
+      assert.equal(ov.cachePolicyReport.configFile, 'config/cache-policy.json');
+      assert.ok(ov.cachePolicyReport.browser.pages.length >= 9);
+      assert.ok(ov.cachePolicyReport.server.length >= 10);
+      assert.equal(ov.securityPolicyReport.configFile, 'config/security-policy.json');
+      assert.equal(ov.securityPolicyReport.capabilities.length, 4);
+      assert.ok(ov.securityPolicyReport.twhRoles.some((r) => r.role === 'Site Administrator'));
+    } finally {
+      cache.rosterSummary = prevSummary;
+      storage.listFiles = origListFiles;
+      storage.readJson = origReadJson;
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });
 

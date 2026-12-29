@@ -312,6 +312,7 @@
 
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/event-cache.js"></script>
   <script>
     (function () {
       const CACHE_KEY = 'troop_roster_cache_v1';
@@ -324,6 +325,7 @@
       const state = {
         user: null,
         roster: null,
+        rosterEtag: '',
         membersList: [],
         memberIndexMap: new WeakMap(),
         membersById: new Map(),
@@ -397,6 +399,8 @@
         };
       }
 
+      const ROSTER_MAX_AGE_MS = window.TroopEventCache?.ROSTER_MAX_AGE_MS || (14 * 24 * 60 * 60 * 1000);
+
       function readCachedRoster(user) {
         try {
           const raw = localStorage.getItem(CACHE_KEY);
@@ -407,18 +411,22 @@
           if (parsed.userKey !== scope.userKey) return null;
           if (Boolean(parsed.data.canSeeScoutContacts) !== scope.canSeeScoutContacts) return null;
           if (Boolean(parsed.data.canSeeCompliance) !== scope.canSeeCompliance) return null;
+          const savedMs = parsed.savedAt ? Date.parse(parsed.savedAt) : NaN;
+          if (!Number.isFinite(savedMs) || (Date.now() - savedMs >= ROSTER_MAX_AGE_MS)) return null;
           return parsed;
         } catch {
           return null;
         }
       }
 
-      function writeCachedRoster(user, data) {
+      function writeCachedRoster(user, data, etag = '') {
         try {
           const scope = expectedScope(user);
+          if (typeof etag === 'string') state.rosterEtag = etag;
           localStorage.setItem(CACHE_KEY, JSON.stringify({
             userKey: scope.userKey,
             savedAt: new Date().toISOString(),
+            etag: state.rosterEtag || '',
             data,
           }));
         } catch {
@@ -928,10 +936,20 @@
         errEl.classList.add('hidden');
         try {
           const url = forceRefresh ? '/api/roster?forceRefresh=true' : '/api/roster';
-          const res = await window.TroopAuth.apiFetch(url);
+          const headers = {};
+          if (!forceRefresh && state.rosterEtag && state.roster) {
+            headers['If-None-Match'] = state.rosterEtag;
+          }
+          const res = await window.TroopAuth.apiFetch(url, { headers });
+          if (res.status === 304 && state.roster) {
+            writeCachedRoster(state.user, state.roster, res.headers?.get?.('ETag') || state.rosterEtag);
+            const ts = res.headers?.get?.('X-Data-Cached-At') || state.roster.cachedAt;
+            syncEl.textContent = ts ? `Synced ${formatSyncTime(ts)}` : 'Up to date';
+            return { updated: false };
+          }
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          writeCachedRoster(state.user, data);
+          writeCachedRoster(state.user, data, res.headers?.get?.('ETag') || '');
           indexRoster(data);
           syncEl.textContent = data.cachedAt ? `Synced ${formatSyncTime(data.cachedAt)}` : '';
           renderRoster();
@@ -1024,6 +1042,7 @@
 
         const cached = readCachedRoster(user);
         if (cached) {
+          state.rosterEtag = typeof cached.etag === 'string' ? cached.etag : '';
           indexRoster(cached.data);
           syncEl.textContent = `Cached ${formatSyncTime(cached.data.cachedAt || cached.savedAt)}`;
           renderRoster();

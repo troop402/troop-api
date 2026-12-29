@@ -1080,6 +1080,7 @@
 
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/event-cache.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/tabular-export.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
@@ -1134,42 +1135,16 @@
 
     let hasUnsavedFamilyAttendanceDraft = false;
     let carpoolAutoRefresh = null;
+    let currentCarpoolEtag = '';
 
     function persistLocalCarpoolCache(savedAtMs = Date.now()) {
       if (!eventId || !currentData) return;
-      const targetKey = `twh_event_carpool_${eventId}`;
-      const payload = JSON.stringify({
-        savedAt: savedAtMs,
-        data: currentData,
+      window.TroopEventCache?.writeEvent(eventId, currentData, {
+        etag: currentCarpoolEtag,
         meta: currentData.meta || null,
+        savedAt: savedAtMs,
+        hasDetails: true,
       });
-      try {
-        localStorage.setItem(targetKey, payload);
-      } catch (e) {
-        // On mobile 5 MB quota limits, evict oldest other event caches and retry
-        if (e && (e.name === 'QuotaExceededError' || e.code === 22)) {
-          try {
-            const others = [];
-            for (let i = 0; i < localStorage.length; i += 1) {
-              const k = localStorage.key(i);
-              if (k && k.startsWith('twh_event_carpool_') && k !== targetKey) {
-                let ts = 0;
-                try { ts = Number(JSON.parse(localStorage.getItem(k) || '{}').savedAt) || 0; } catch {}
-                others.push({ key: k, savedAt: ts });
-              }
-            }
-            others.sort((a, b) => a.savedAt - b.savedAt);
-            for (let j = 0; j < Math.min(5, others.length); j += 1) {
-              localStorage.removeItem(others[j].key);
-              try {
-                localStorage.setItem(targetKey, payload);
-                return;
-              } catch {}
-            }
-          } catch {}
-        }
-        console.warn('LocalStorage carpool cache save error:', e);
-      }
     }
 
     async function loadCarpool(forceRefresh = false, opts = {}) {
@@ -1181,9 +1156,17 @@
         return { updated: false, failed: true, errorMessage: 'Missing event ID' };
       }
 
-      const storageKey = `twh_event_carpool_${eventId}`;
       let renderedFromCache = false;
       let cachedDriversSignature = computeCarpoolViewSignature(currentData);
+      const cachedEntry = window.TroopEventCache
+        ? window.TroopEventCache.readEvent(eventId, {
+          maxAgeMs: window.TroopEventCache.NON_EDIT_MAX_AGE_MS,
+          requireDetails: true,
+        })
+        : null;
+      if (cachedEntry?.etag && !currentCarpoolEtag) {
+        currentCarpoolEtag = cachedEntry.etag;
+      }
 
       // Detect if user performed a browser reload (F5 / Cmd+R / reload button)
       let isBrowserReload = false;
@@ -1196,23 +1179,17 @@
 
       const shouldForceRefresh = forceRefresh || (!isSilent && isBrowserReload);
 
-      // 1. Instant Render from LocalStorage if available (even on F5 reload — Contract §10.1 + §10.15.2)
-      if (!isSilent && !(currentData && currentData.drivers)) {
+      // 1. Instant Render from shared cache if within 2-day non-edit expiry (even on F5 reload — Contract §10.1 + §10.15.2)
+      if (!isSilent && !(currentData && currentData.drivers) && cachedEntry && !cachedEntry.isExpired) {
         const prevData = currentData;
         try {
-          const cachedJson = localStorage.getItem(storageKey);
-          if (cachedJson) {
-            const cached = JSON.parse(cachedJson);
-            if (cached && cached.data && Array.isArray(cached.data.drivers)) {
-              currentData = cached.data;
-              cachedDriversSignature = computeCarpoolViewSignature(currentData);
-              renderPage(currentData, cached.meta || currentData.meta || null, cached.savedAt);
-              document.getElementById('loadingView').style.display = 'none';
-              document.getElementById('errorView').style.display = 'none';
-              document.getElementById('carpoolContent').style.display = 'block';
-              renderedFromCache = true;
-            }
-          }
+          currentData = cachedEntry.data;
+          cachedDriversSignature = computeCarpoolViewSignature(currentData);
+          renderPage(currentData, cachedEntry.meta || currentData.meta || null, cachedEntry.savedAt);
+          document.getElementById('loadingView').style.display = 'none';
+          document.getElementById('errorView').style.display = 'none';
+          document.getElementById('carpoolContent').style.display = 'block';
+          renderedFromCache = true;
         } catch (e) {
           currentData = prevData;
           window.currentData = prevData;
@@ -1222,7 +1199,7 @@
 
       const hasExistingRender = renderedFromCache || Boolean(currentData && currentData.drivers);
 
-      // If no cache or prior render, show initial loading spinner
+      // If expired/missing cache and no prior render, show initial loading spinner
       if (!hasExistingRender) {
         document.getElementById('loadingView').style.display = 'block';
         document.getElementById('errorView').style.display = 'none';
@@ -1243,14 +1220,53 @@
       }
 
       try {
-        const res = await fetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
-        if (!res.ok) {
-          const errBody = await res.json().catch(() => ({}));
-          throw new Error(errBody?.error ? `${errBody.error} (HTTP ${res.status})` : `Server returned HTTP ${res.status}`);
+        const etagCandidate = currentCarpoolEtag
+          ? { ...(cachedEntry || { data: currentData, meta: currentData?.meta || null, hasDetails: true }), etag: currentCarpoolEtag }
+          : cachedEntry;
+        const result = window.TroopEventCache
+          ? await window.TroopEventCache.fetchEvent(eventId, {
+            forceRefresh: shouldForceRefresh,
+            includeDetails: true,
+            cachedEntry: etagCandidate,
+            fetchFn: (u, o) => fetch(u, { ...o, credentials: 'same-origin' }),
+          })
+          : await (async () => {
+            const res = await fetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
+            if (!res.ok) {
+              const errBody = await res.json().catch(() => ({}));
+              throw new Error(errBody?.error ? `${errBody.error} (HTTP ${res.status})` : `Server returned HTTP ${res.status}`);
+            }
+            const nextData = await res.json();
+            return { notModified: false, data: nextData, meta: nextData.meta || null, etag: res.headers?.get?.('ETag') || '', savedAt: Date.now() };
+          })();
+
+        if (result.etag) currentCarpoolEtag = result.etag;
+
+        if (result.notModified) {
+          if (!hasExistingRender) {
+            currentData = result.data;
+            renderPage(currentData, result.meta || currentData.meta || null, result.savedAt);
+          }
+          if (!isSilent) {
+            if (window.TroopAuth && window.TroopAuth.setSyncState) {
+              window.TroopAuth.setSyncState('fresh', 'Up to date', 3500);
+            }
+            if (renderedFromCache) {
+              showRefreshToast('Up to date with TroopWebHost', '✅', false, 3000);
+            } else {
+              hideRefreshToast();
+            }
+            carpoolAutoRefresh?.markFresh();
+          }
+          document.getElementById('loadingView').style.display = 'none';
+          document.getElementById('errorView').style.display = 'none';
+          document.getElementById('carpoolContent').style.display = 'block';
+          return { updated: false, notModified: true };
         }
-        const nextData = await res.json();
-        const eventMeta = nextData.meta || null;
-        const now = Date.now();
+
+        const nextData = result.data;
+        const eventMeta = result.meta || nextData.meta || null;
+        const now = result.savedAt || Date.now();
         const freshSignature = computeCarpoolViewSignature(nextData);
         const didChange = Boolean(!hasExistingRender || (cachedDriversSignature && freshSignature !== cachedDriversSignature));
         currentData = nextData;
@@ -1274,7 +1290,7 @@
           carpoolAutoRefresh?.markFresh();
         }
 
-        // Save to localStorage for instant subsequent loads
+        // Persist in shared cache for instant subsequent loads across all event pages
         persistLocalCarpoolCache(now);
 
         document.getElementById('loadingView').style.display = 'none';

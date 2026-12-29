@@ -44,6 +44,12 @@ import {
   getOwnerEmail,
 } from './src/config/settings.js';
 import {
+  CACHE_POLICY,
+  SECURITY_POLICY,
+  evaluateCapabilitiesFromPolicy,
+  buildSecurityPolicyReport,
+} from './src/config/policies.js';
+import {
   NICKNAMES,
   normalizeFullName,
   toDisplayName,
@@ -198,7 +204,7 @@ function getActiveSessionSecret() {
 const VIEWER_SESSION_TIMEOUT_MS = parseInt(process.env.VIEWER_SESSION_TIMEOUT_MS || '86400000', 10); // default 24 hours
 const CARPOOL_CACHE_TTL_MS = process.env.CARPOOL_CACHE_TTL_MS !== undefined
   ? Math.max(0, parseInt(process.env.CARPOOL_CACHE_TTL_MS, 10) || 0)
-  : 60 * 1000; // default 60 seconds (reduces repeated TWH scrapes across Home/Events -> All Cars)
+  : CACHE_POLICY.server.carpoolTtlMs; // default from config/cache-policy.json (3 min)
 
 function createSignedToken(payload) {
   const payloadStr = Buffer.from(JSON.stringify(payload)).toString('base64url');
@@ -669,6 +675,11 @@ const cache = {
 
   carpoolByEventId: new Map(), // in-memory carpool cache
   carpoolTtlMs: CARPOOL_CACHE_TTL_MS, // 0 = live queries; >0 = configurable TTL in ms
+  eventRevisionByEventId: new Map(), // monotonically bumped on in-app writes
+  plannedParticipationCsv: null,
+  plannedParticipationTimestamp: 0,
+  plannedParticipationMenuId: null,
+  plannedParticipationTtlMs: CACHE_POLICY.server.plannedParticipationTtlMs, // from config/cache-policy.json (5 min)
   participationByEventId: new Map(), // parsed Form 3707 Y/N/? map cache by eventId
 
   adultTrainingMap: null,
@@ -689,10 +700,10 @@ const cache = {
   profileFormWarmupByKey: new Map(), // 2-min pre-warmed TWH profile edit HTML
 };
 
-const TWH_MEMBER_IDS_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const TWH_MEMBER_PHOTOS_TTL_MS = 24 * 60 * 60 * 1000;
+const TWH_MEMBER_IDS_TTL_MS = CACHE_POLICY.server.twhMemberIdsTtlMs;
+const TWH_MEMBER_PHOTOS_TTL_MS = CACHE_POLICY.server.memberPhotosTtlMs;
 let activeMemberPhotosPromise = null;
-const PROFILE_FORM_WARMUP_TTL_MS = 2 * 60 * 1000;
+const PROFILE_FORM_WARMUP_TTL_MS = CACHE_POLICY.server.profileFormWarmupTtlMs;
 const activeProfileWarmupPromises = new Map();
 let profileRosterRefreshTimer = null;
 
@@ -702,6 +713,50 @@ let activeEventsPromise = null;
 let activeParticipationPromise = null;
 const activeCarpoolPromises = new Map();
 const activeTwhMemberIdPromises = new Map();
+
+function invalidateEventCarpoolCache(eventId) {
+  const key = String(eventId || '');
+  if (key) {
+    cache.carpoolByEventId.delete(key);
+    cache.eventRevisionByEventId.set(key, (cache.eventRevisionByEventId.get(key) || 0) + 1);
+  }
+  cache.plannedParticipationCsv = null;
+  cache.plannedParticipationTimestamp = 0;
+}
+
+function computePayloadEtag(payload, volatileKeys = ['cachedAt', 'generatedAt']) {
+  const src = (payload && typeof payload === 'object') ? payload : {};
+  const clean = { ...src };
+  for (const k of volatileKeys) {
+    if (k in clean) delete clean[k];
+  }
+  const hash = crypto.createHash('sha256').update(JSON.stringify(clean)).digest('base64url').slice(0, 20);
+  return `W/"${hash}"`;
+}
+
+function requestMatchesEtag(req, etag) {
+  if (!etag) return false;
+  const raw = String(req?.headers?.['if-none-match'] || '').trim();
+  if (!raw) return false;
+  if (raw === '*') return true;
+  const norm = (t) => String(t || '').trim().replace(/^W\//i, '');
+  const target = norm(etag);
+  return raw.split(',').some((part) => norm(part) === target);
+}
+
+function sendJsonWithEtag(req, res, payload, { forceRefresh = false, volatileKeys = ['cachedAt', 'generatedAt'] } = {}) {
+  const etag = computePayloadEtag(payload, volatileKeys);
+  res.setHeader('ETag', etag);
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.vary('Cookie');
+  if (!forceRefresh && requestMatchesEtag(req, etag)) {
+    if (payload?.cachedAt) {
+      res.setHeader('X-Data-Cached-At', String(payload.cachedAt));
+    }
+    return res.status(304).end();
+  }
+  return res.status(200).json(payload);
+}
 
 function applyAppSettingsToRuntime(settings, { overrideRosterEnv = false } = {}) {
   const norm = normalizeAppSettings(settings);
@@ -1858,10 +1913,14 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
     }
 
     const builtUserRecords = [];
+    const adultRoleHints = new Set((SECURITY_POLICY.adultRoleHints || []).map((r) => String(r).toLowerCase()));
+    const scoutRoleHints = new Set((SECURITY_POLICY.scoutRoleHints || []).map((r) => String(r).toLowerCase()));
+    const adultFallbackRoles = new Set((SECURITY_POLICY.adultFallbackRoles || []).map((r) => String(r).toLowerCase()));
+
     for (const [uidKey, entry] of grouped.entries()) {
       // Link to authoritative roster member using role-aware lookup (note: Scouts can hold Site Administrator)
-      const hasAdultRole = entry.roles.some((r) => /^(Adult|Adult Leader|ASM Leader)$/i.test(r));
-      const hasScoutRole = entry.roles.some((r) => /^(Scout|Scout Leader)$/i.test(r));
+      const hasAdultRole = entry.roles.some((r) => adultRoleHints.has(String(r).toLowerCase()));
+      const hasScoutRole = entry.roles.some((r) => scoutRoleHints.has(String(r).toLowerCase()));
       const expectedIsAdult = (hasScoutRole && !hasAdultRole)
         ? false
         : (hasAdultRole && !hasScoutRole ? true : null);
@@ -1872,7 +1931,7 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
         ? Boolean(member.isAdult)
         : (hasScoutRole && !hasAdultRole
           ? false
-          : entry.roles.some((r) => /^(Adult|Adult Leader|ASM Leader|Event Planner|Site Administrator)$/i.test(r)));
+          : entry.roles.some((r) => adultFallbackRoles.has(String(r).toLowerCase())));
       const phones = member
         ? extract10DigitPhones(member.cellPhone, member.homePhone, member.workPhone, member.phone)
         : [];
@@ -1976,30 +2035,7 @@ function computeSecurityMaps(userPerm45973Buffer, taskRole46073Buffer, membersBy
  *  - canDrive:      Adult member authorized for "Sign Myself Up For Events" (or canCoordinate)
  */
 function resolveUserCapabilities(userRecord, securityMaps) {
-  if (!userRecord) {
-    return { canView: false, canDrive: false, canCoordinate: false, canAdmin: false };
-  }
-
-  const roles = Array.isArray(userRecord.roles) ? userRecord.roles : [];
-  const roleSetLower = new Set(roles.map((r) => String(r).toLowerCase()));
-  const rolesByTask = securityMaps?.rolesByTask || new Map();
-
-  function hasTask(taskName) {
-    const allowedRoles = rolesByTask.get(String(taskName).toLowerCase());
-    if (!allowedRoles || allowedRoles.size === 0) return false;
-    for (const r of allowedRoles) {
-      if (roleSetLower.has(String(r).toLowerCase())) return true;
-    }
-    return false;
-  }
-
-  const canView = true;
-  const canCoordinate = hasTask('Maintain Events');
-  const canAdmin = roleSetLower.has('site administrator');
-  const canSignUpSelf = hasTask('Sign Myself Up For Events');
-  const canDrive = Boolean(userRecord.isAdult) && (canSignUpSelf || canCoordinate);
-
-  return { canView, canDrive, canCoordinate, canAdmin };
+  return evaluateCapabilitiesFromPolicy(userRecord, securityMaps, SECURITY_POLICY);
 }
 
 function computeRosterSummary(
@@ -3069,7 +3105,7 @@ function extractTwhDetailPairs($, scopeEl) {
 }
 
 async function fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh = false) {
-  const TTL_MS = 30 * 60 * 1000;
+  const TTL_MS = CACHE_POLICY.server.eventDocumentsTtlMs;
   if (!forceRefresh && Array.isArray(cache.eventDocumentsList) && Date.now() - cache.eventDocumentsTimestamp < TTL_MS) {
     return cache.eventDocumentsList;
   }
@@ -3115,7 +3151,7 @@ async function fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh = 
 }
 
 async function fetchTwhLocationDetail(client, loginUrl, rootUrl, locId, forceRefresh = false) {
-  const TTL_MS = 60 * 60 * 1000;
+  const TTL_MS = CACHE_POLICY.server.locationTtlMs;
   const cached = cache.locationById.get(String(locId));
   if (!forceRefresh && cached && Date.now() - cached.ts < TTL_MS) {
     return cached.data;
@@ -3162,7 +3198,7 @@ async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle 
   const evId = String(eventId || '').trim();
   if (!evId) return null;
 
-  const TTL_MS = 15 * 60 * 1000;
+  const TTL_MS = CACHE_POLICY.server.eventDetailsTtlMs;
   const cached = cache.eventDetailsByEventId.get(evId);
   if (!forceRefresh && cached && Date.now() - cached.ts < TTL_MS) {
     return cached.data;
@@ -4241,9 +4277,19 @@ function parsePlannedParticipationCsv(csvText, eventsList = []) {
   return { ok: true, rows };
 }
 
-async function fetchPlannedFutureParticipation({ eventsList = [], menuItemId } = {}) {
+async function fetchPlannedFutureParticipation({ eventsList = [], menuItemId, forceRefresh = false } = {}) {
   const settings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
   const targetMenuId = clampIntSetting(menuItemId, settings.futureParticipationMenuItemId || 59976, 1, 9999999);
+
+  if (
+    !forceRefresh
+    && cache.plannedParticipationCsv
+    && cache.plannedParticipationMenuId === targetMenuId
+    && cache.plannedParticipationTtlMs > 0
+    && (Date.now() - cache.plannedParticipationTimestamp < cache.plannedParticipationTtlMs)
+  ) {
+    return parsePlannedParticipationCsv(cache.plannedParticipationCsv, eventsList);
+  }
 
   if (!activeParticipationPromise) {
     activeParticipationPromise = (async () => {
@@ -4258,7 +4304,11 @@ async function fetchPlannedFutureParticipation({ eventsList = [], menuItemId } =
       if (!buf) {
         throw new Error(`TroopWebHost report Menu_Item_ID=${targetMenuId} could not be retrieved.`);
       }
-      return buf.toString('utf8');
+      const csvText = buf.toString('utf8');
+      cache.plannedParticipationCsv = csvText;
+      cache.plannedParticipationMenuId = targetMenuId;
+      cache.plannedParticipationTimestamp = Date.now();
+      return csvText;
     })();
   }
 
@@ -4329,33 +4379,125 @@ async function fetchEventCarpoolDetails({
     && cache.carpoolTtlMs > 0
     && (Date.now() - cachedEntry.timestamp < cache.carpoolTtlMs),
   );
-  if (cacheValid && (skipTraining || cachedEntry.hasTraining)) {
-    if (!includeDetails || cachedEntry.hasDetails) {
-      return cachedEntry.data;
-    }
-    const twhDetails = await fetchEventTwhDetails({
-      eventId: evKey,
-      forceRefresh: false,
-      eventTitle: cachedEntry.data.meta?.title || knownTitle,
-    }).catch(() => null);
-    const upgraded = { ...cachedEntry.data, twhDetails };
-    if (upgraded.meta && (!upgraded.meta.title || upgraded.meta.title === `Event #${evKey}`) && twhDetails?.title) {
-      upgraded.meta = {
-        ...upgraded.meta,
-        title: twhDetails.title,
-        eventType: (upgraded.meta.eventType && upgraded.meta.eventType !== 'Troop Event') ? upgraded.meta.eventType : (twhDetails.eventType || upgraded.meta.eventType),
-        location: upgraded.meta.location || twhDetails.locationLabel || '',
-        start: upgraded.meta.start || twhDetails.start || '',
-        end: upgraded.meta.end || twhDetails.end || '',
+  if (cacheValid) {
+    let workingData = cachedEntry.data;
+    let workingHasTraining = Boolean(cachedEntry.hasTraining);
+    let workingHasDetails = Boolean(cachedEntry.hasDetails);
+    let upgradedAny = false;
+
+    if (!skipTraining && !workingHasTraining) {
+      const trainingMap = await getAdultTrainingData(false).catch(() => cache.adultTrainingMap || new Map());
+      const [appSettings, rosterSummaryObj] = await Promise.all([
+        prefetchedAppSettings !== undefined
+          ? Promise.resolve(prefetchedAppSettings)
+          : getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+        cache.rosterSummary ? Promise.resolve(cache.rosterSummary) : hydrateRosterFromStorage().catch(() => null),
+      ]);
+      const meta = workingData.meta || {};
+      const eventStartDate = parseEventDate(meta.start);
+      const eventEndDate = parseEventDate(meta.end || meta.start) || eventStartDate || new Date();
+      const eventDurationHours = (eventStartDate && eventEndDate && eventEndDate >= eventStartDate)
+        ? Math.round((eventEndDate.getTime() - eventStartDate.getTime()) / 3600000)
+        : 0;
+      const upgradedAdults = (workingData.adults || []).map((a) => {
+        const rosterInfo = resolveRosterMemberByIdentity(rosterSummaryObj, a) || {};
+        const trainingInfo = resolveAdultTrainingInfo(trainingMap, a.name);
+        const stateTraining = a.stateTraining && a.stateTraining !== 'Missing' && a.stateTraining !== 'Unknown'
+          ? a.stateTraining
+          : evaluateStateTrainingStatus(trainingInfo);
+        return {
+          ...a,
+          stateTraining,
+          eventCompliance: evaluateMemberCompliance(
+            {
+              ...rosterInfo,
+              isAdult: true,
+              sytStatus: a.sytStatus,
+              registered: a.registered,
+            },
+            {
+              adultTrainingInfo: trainingInfo,
+              targetDate: eventEndDate,
+              eventDurationHours,
+              annualMedFormDeadline: appSettings.annualMedFormDeadline,
+            },
+          ),
+        };
+      });
+      const upgradedDrivers = (workingData.drivers || []).map((d) => {
+        const rosterInfo = resolveRosterMemberByIdentity(rosterSummaryObj, d) || {};
+        const trainingInfo = resolveAdultTrainingInfo(trainingMap, d.name);
+        const matchingAdult = upgradedAdults.find((a) => a.name.toLowerCase() === String(d.name || '').toLowerCase());
+        const stateTraining = (matchingAdult?.stateTraining && matchingAdult.stateTraining !== 'Missing')
+          ? matchingAdult.stateTraining
+          : (d.stateTraining && d.stateTraining !== 'Missing' ? d.stateTraining : evaluateStateTrainingStatus(trainingInfo));
+        const isCompliant = String(d.sytStatus || '').toLowerCase() === 'current' && String(stateTraining || '').toLowerCase() === 'current';
+        const eventCompliance = evaluateMemberCompliance(
+          {
+            ...rosterInfo,
+            isAdult: true,
+            sytStatus: d.sytStatus,
+            registered: d.bsaRegistered,
+          },
+          {
+            adultTrainingInfo: trainingInfo,
+            targetDate: eventEndDate,
+            eventDurationHours,
+            annualMedFormDeadline: appSettings.annualMedFormDeadline,
+          },
+        );
+        return {
+          ...d,
+          stateTraining,
+          isCompliant,
+          eventCompliance,
+          isCompliantForEvent: isCompliant && !eventCompliance.trainingExpiredBeforeEnd && !eventCompliance.bsaExpiredBeforeEnd,
+        };
+      });
+      const nonCompliantDriversCount = upgradedDrivers.filter((d) => !d.isCompliant).length;
+      workingData = {
+        ...workingData,
+        drivers: upgradedDrivers,
+        adults: upgradedAdults,
+        stats: {
+          ...(workingData.stats || {}),
+          nonCompliantDriversCount,
+        },
       };
+      workingHasTraining = true;
+      upgradedAny = true;
     }
-    cache.carpoolByEventId.set(evKey, {
-      data: upgraded,
-      timestamp: cachedEntry.timestamp,
-      hasTraining: cachedEntry.hasTraining,
-      hasDetails: true,
-    });
-    return upgraded;
+
+    if (includeDetails && !workingHasDetails) {
+      const twhDetails = await fetchEventTwhDetails({
+        eventId: evKey,
+        forceRefresh: false,
+        eventTitle: workingData.meta?.title || knownTitle,
+      }).catch(() => null);
+      workingData = { ...workingData, twhDetails };
+      if (workingData.meta && (!workingData.meta.title || workingData.meta.title === `Event #${evKey}`) && twhDetails?.title) {
+        workingData.meta = {
+          ...workingData.meta,
+          title: twhDetails.title,
+          eventType: (workingData.meta.eventType && workingData.meta.eventType !== 'Troop Event') ? workingData.meta.eventType : (twhDetails.eventType || workingData.meta.eventType),
+          location: workingData.meta.location || twhDetails.locationLabel || '',
+          start: workingData.meta.start || twhDetails.start || '',
+          end: workingData.meta.end || twhDetails.end || '',
+        };
+      }
+      workingHasDetails = true;
+      upgradedAny = true;
+    }
+
+    if (upgradedAny) {
+      cache.carpoolByEventId.set(evKey, {
+        data: workingData,
+        timestamp: cachedEntry.timestamp,
+        hasTraining: workingHasTraining,
+        hasDetails: workingHasDetails,
+      });
+    }
+    return workingData;
   }
 
   const inFlightKey = `${evKey}:${skipTraining ? 'notrain' : 'train'}:${includeDetails ? 'full' : 'lite'}`;
@@ -5731,6 +5873,10 @@ app.get('/api/auth/me', async (req, res) => {
       autoRefreshMinutes: appSettings.clientAutoRefreshMinutes,
       notifPromptCooldownDays: appSettings.notifPromptCooldownDays,
       notifAdoptionPreset: appSettings.notifAdoptionPreset,
+      cachePolicy: {
+        nonEditMaxAgeMs: CACHE_POLICY.browser.nonEditMaxAgeMs,
+        rosterMaxAgeMs: CACHE_POLICY.browser.rosterMaxAgeMs,
+      },
     },
     user: {
       userId: payload.userId || null,
@@ -6453,7 +6599,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
       })
       .sort((a, b) => String(a.displayName || a.name).localeCompare(String(b.displayName || b.name)));
 
-    return res.json({
+    return sendJsonWithEtag(req, res, {
       cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : new Date().toISOString(),
       photosCachedAt: cache.memberPhotosTimestamp ? new Date(cache.memberPhotosTimestamp).toISOString() : null,
       canSeeScoutContacts: canSeeGroupComp,
@@ -6462,7 +6608,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
       adultsCount: members.filter((m) => m.isAdult).length,
       scoutsCount: members.filter((m) => !m.isAdult).length,
       members,
-    });
+    }, { forceRefresh, volatileKeys: ['cachedAt', 'photosCachedAt'] });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to load troop roster.' });
   }
@@ -6595,11 +6741,11 @@ app.get('/api/events', requireUserAuth, async (req, res) => {
       getAdultTrainingData(false).catch(() => {});
     }
 
-    return res.status(200).json({
+    return sendJsonWithEtag(req, res, {
       events,
       sidecarSummaries,
       eventHorizonDays: days,
-    });
+    }, { forceRefresh });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to retrieve upcoming events.' });
   }
@@ -6779,12 +6925,15 @@ app.get('/api/events/my-summary', requireUserAuth, async (req, res) => {
     while (idx < ids.length) {
       const eventId = ids[idx++];
       try {
-        const [carpool, eventState] = await Promise.all([
-          fetchEventCarpoolDetails({ eventId, forceRefresh: false, skipTraining: true }),
-          existingSidecarIds.has(String(eventId))
-            ? storage.getEventState(eventId).catch(() => null)
-            : Promise.resolve(null),
-        ]);
+        const eventState = existingSidecarIds.has(String(eventId))
+          ? await storage.getEventState(eventId).catch(() => null)
+          : null;
+        const carpool = await fetchEventCarpoolDetails({
+          eventId,
+          forceRefresh: false,
+          skipTraining: true,
+          prefetchedEventState: eventState,
+        });
         const nameMap = carpool.nameMap || {};
         const drivers = Array.isArray(carpool.drivers) ? carpool.drivers : [];
         const adults = Array.isArray(carpool.adults) ? carpool.adults : [];
@@ -7431,7 +7580,7 @@ app.get('/api/events/:id/carpool', requireUserAuth, async (req, res) => {
       eventEndDate: carpool.meta?.end || '',
     });
 
-    return res.status(200).json({
+    return sendJsonWithEtag(req, res, {
       ...responseCarpool,
       mySummary,
       signupWindow,
@@ -7442,7 +7591,7 @@ app.get('/api/events/:id/carpool', requireUserAuth, async (req, res) => {
         carpoolOverride,
         isCarpoolCandidate,
       },
-    });
+    }, { forceRefresh });
   } catch (error) {
     console.error(`[Carpool ${eventId}] Error:`, error?.message || error);
     return res.status(500).json({ error: error.message || 'Failed to retrieve event carpool details.' });
@@ -7936,7 +8085,7 @@ async function updateEventDriverInTWH({
     throw new Error(`Failed to update driver in TroopWebHost: ${detail}`);
   }
 
-  cache.carpoolByEventId.delete(String(eventId));
+  invalidateEventCarpoolCache(eventId);
   // Invalidate old cached form and immediately pre-warm in the background with fresh state
   cachedEventForms.delete(String(eventId));
   getWarmedEventForm(eventId, true).catch(() => {});
@@ -7988,7 +8137,7 @@ async function updateFamilyAttendanceInTWH({ eventId, updates = [], force = fals
     throw new Error(detail);
   }
 
-  cache.carpoolByEventId.delete(String(eventId));
+  invalidateEventCarpoolCache(eventId);
   cachedEventForms.delete(String(eventId));
   getWarmedEventForm(eventId, true).catch(() => {});
   return {
@@ -8915,7 +9064,7 @@ app.post('/api/events/:id/driver-update', requireCoordinatorAuth, async (req, re
     }, `Update driver ${targetDrvName} for event ${eventId}`).catch((err) => {
       console.warn('[Storage] Failed to persist canonical driver state on /driver-update:', err?.message || err);
     });
-    cache.carpoolByEventId.delete(String(eventId));
+    invalidateEventCarpoolCache(eventId);
 
     // Record structured audit entry (best-effort, non-blocking to response)
     const auditEntry = buildDriverAuditChangeEntry({
@@ -9216,7 +9365,7 @@ async function upsertEventDriverPlan({
     };
   }, `Update driver plan ${canonicalDriverKey} for event ${eventId}`);
 
-  cache.carpoolByEventId.delete(String(eventId));
+  invalidateEventCarpoolCache(eventId);
 
   // Dispatch conflict notification via unified dispatchNotification() (non-blocking)
   let notification = null;
@@ -9625,7 +9774,7 @@ app.post('/api/events/:id/family-attendance', requireUserAuth, async (req, res) 
       )),
     );
     if (touchesCsvRows) {
-      cache.carpoolByEventId.delete(evKey);
+      invalidateEventCarpoolCache(evKey);
     }
 
     const user = req.user || {};
@@ -10305,7 +10454,7 @@ app.post('/api/events/:id/seat-requests/:reqId/resolve', requireUserAuth, async 
       seatRequests: requests,
     });
     if (action === 'accept') {
-      cache.carpoolByEventId.delete(String(eventId));
+      invalidateEventCarpoolCache(eventId);
     }
 
     const reqResolveEvTitle = resolveKnownEventTitle(eventId);
@@ -10510,6 +10659,93 @@ async function enrichAuditFilesWithTitles(auditFiles = [], { upcomingEvents = []
 // Tools & Settings Console (Role-Scoped Coordinator & Admin)
 // ============================================================
 
+function buildCachePolicyReport(appSettings = DEFAULT_APP_SETTINGS) {
+  const liveByEntry = {
+    carpool: { cachedAt: null, count: cache.carpoolByEventId.size, effectiveTtlMs: cache.carpoolTtlMs },
+    planned_participation: {
+      cachedAt: cache.plannedParticipationTimestamp ? new Date(cache.plannedParticipationTimestamp).toISOString() : null,
+      count: cache.plannedParticipationCsv ? 1 : 0,
+      effectiveTtlMs: cache.plannedParticipationTtlMs,
+    },
+    events: {
+      cachedAt: cache.eventsTimestamp ? new Date(cache.eventsTimestamp).toISOString() : null,
+      count: Array.isArray(cache.events) ? cache.events.length : 0,
+      effectiveTtlMs: (appSettings.eventsCacheTtlMinutes || DEFAULT_APP_SETTINGS.eventsCacheTtlMinutes) * 60 * 1000,
+    },
+    roster: {
+      cachedAt: cache.rosterTimestamp ? new Date(cache.rosterTimestamp).toISOString() : null,
+      count: Array.isArray(cache.rosterSummary?.members) ? cache.rosterSummary.members.length : 0,
+      effectiveTtlMs: cache.rosterTtlMs,
+    },
+    adult_training: {
+      cachedAt: cache.adultTrainingTimestamp ? new Date(cache.adultTrainingTimestamp).toISOString() : null,
+      count: cache.adultTrainingMap instanceof Map ? cache.adultTrainingMap.size : 0,
+      effectiveTtlMs: (appSettings.adultTrainingCacheTtlMinutes || DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes) * 60 * 1000,
+    },
+    event_details: { cachedAt: null, count: cache.eventDetailsByEventId.size, effectiveTtlMs: CACHE_POLICY.server.eventDetailsTtlMs },
+    event_form_warmup: {
+      cachedAt: null,
+      count: cachedEventForms.size,
+      effectiveTtlMs: (appSettings.eventFormWarmupTtlMinutes || DEFAULT_APP_SETTINGS.eventFormWarmupTtlMinutes) * 60 * 1000,
+    },
+    twh_session: {
+      cachedAt: cachedTwhSessionExpiresAt ? new Date(cachedTwhSessionExpiresAt - TWH_SESSION_TTL_MS).toISOString() : null,
+      count: cachedTwhSession ? 1 : 0,
+      effectiveTtlMs: (appSettings.twhSessionTtlMinutes || DEFAULT_APP_SETTINGS.twhSessionTtlMinutes) * 60 * 1000,
+    },
+    member_photos: {
+      cachedAt: cache.memberPhotosTimestamp ? new Date(cache.memberPhotosTimestamp).toISOString() : null,
+      count: cache.memberPhotosByKey.size,
+      effectiveTtlMs: TWH_MEMBER_PHOTOS_TTL_MS,
+    },
+    member_ids: {
+      cachedAt: cache.twhMemberIdMapTimestamp ? new Date(cache.twhMemberIdMapTimestamp).toISOString() : null,
+      count: cache.twhMemberIdItemsByKey.size,
+      effectiveTtlMs: TWH_MEMBER_IDS_TTL_MS,
+    },
+    locations: { cachedAt: null, count: cache.locationById.size, effectiveTtlMs: CACHE_POLICY.server.locationTtlMs },
+    event_documents: {
+      cachedAt: cache.eventDocumentsTimestamp ? new Date(cache.eventDocumentsTimestamp).toISOString() : null,
+      count: Array.isArray(cache.eventDocumentsList) ? cache.eventDocumentsList.length : 0,
+      effectiveTtlMs: CACHE_POLICY.server.eventDocumentsTtlMs,
+    },
+    profile_form_warmup: { cachedAt: null, count: cache.profileFormWarmupByKey.size, effectiveTtlMs: PROFILE_FORM_WARMUP_TTL_MS },
+    github_short: { cachedAt: null, count: null, effectiveTtlMs: CACHE_POLICY.server.githubShortTtlMs },
+    github_slow: { cachedAt: null, count: null, effectiveTtlMs: CACHE_POLICY.server.githubSlowTtlMs },
+    github_dir_list: { cachedAt: null, count: null, effectiveTtlMs: CACHE_POLICY.server.githubDirListTtlMs },
+  };
+
+  const serverEntries = (CACHE_POLICY.server?.entries || []).map((entry) => {
+    const live = liveByEntry[entry.id] || {};
+    const hasEnvOverride = Boolean(entry.envOverride && process.env[entry.envOverride] !== undefined && String(process.env[entry.envOverride]).trim() !== '');
+    const sourceKind = hasEnvOverride
+      ? 'env_override'
+      : (entry.settingKey ? 'admin_setting' : 'policy_file');
+    return {
+      ...entry,
+      sourceKind,
+      effectiveTtlMs: live.effectiveTtlMs ?? (entry.policyKey ? CACHE_POLICY.server[entry.policyKey] : null),
+      cachedAt: live.cachedAt || null,
+      count: live.count ?? null,
+    };
+  });
+
+  return {
+    configFile: CACHE_POLICY.configFile || 'config/cache-policy.json',
+    version: CACHE_POLICY.version || 1,
+    description: CACHE_POLICY.description || '',
+    storageMode: storage.mode,
+    browser: {
+      nonEditMaxAgeMs: CACHE_POLICY.browser.nonEditMaxAgeMs,
+      rosterMaxAgeMs: CACHE_POLICY.browser.rosterMaxAgeMs,
+      defaultAutoRefreshMinutes: CACHE_POLICY.browser.defaultAutoRefreshMinutes,
+      effectiveAutoRefreshMinutes: appSettings.clientAutoRefreshMinutes ?? CACHE_POLICY.browser.defaultAutoRefreshMinutes,
+      pages: CACHE_POLICY.browser.pages || [],
+    },
+    server: serverEntries,
+  };
+}
+
 app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
   try {
     const isSiteAdmin = Boolean(req.user?.capabilities?.canAdmin);
@@ -10688,6 +10924,8 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
         adultTrainingCachedAt: cache.adultTrainingTimestamp ? new Date(cache.adultTrainingTimestamp).toISOString() : null,
         warmedFormsCount: cachedEventForms.size,
       },
+      cachePolicyReport: buildCachePolicyReport(appSettings),
+      securityPolicyReport: buildSecurityPolicyReport(summary?.security, summary, SECURITY_POLICY),
       eventSettings: {
         totalOverrides: settingsEntries.filter((e) => typeof e.carpoolEnabled === 'boolean').length,
         prunableCount: settingsEntries.filter((e) => e.isPastOrMissing && !e.pinned).length,
@@ -10973,6 +11211,9 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
     cache.adultTrainingMap = null;
     cache.adultTrainingTimestamp = 0;
     cache.carpoolByEventId.clear();
+    cache.eventRevisionByEventId.clear();
+    cache.plannedParticipationCsv = null;
+    cache.plannedParticipationTimestamp = 0;
     cache.eventDetailsByEventId.clear();
     cache.locationById.clear();
     cache.eventDocumentsList = null;
@@ -11849,7 +12090,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
 
     const pinnedFaqs = (faqs || []).filter((f) => f.pinned).slice(0, 4);
 
-    return res.json({
+    return sendJsonWithEtag(req, res, {
       branding,
       member: familyRecords[0],
       canSelfEdit: isAdult,
@@ -11860,7 +12101,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       eventsCount: carpoolEvents.length,
       allEventsCount: enrichedEvents.length,
       annualMedFormDeadline: appSettings.annualMedFormDeadline || '',
-    });
+    }, { forceRefresh: req.query.forceRefresh === 'true' });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to load member home overview.' });
   }
@@ -12532,7 +12773,7 @@ app.post('/api/events/:id/logistics', requireCoordinatorAuth, async (req, res) =
       updatedAt: nowIso,
     };
     await storage.saveEventState(eventId, nextState);
-    cache.carpoolByEventId.delete(String(eventId));
+    invalidateEventCarpoolCache(eventId);
 
     const parts = [];
     if (nextLogistics.expectedMiles !== null) parts.push(`${nextLogistics.expectedMiles} mi`);
