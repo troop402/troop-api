@@ -320,7 +320,7 @@
       const SMS_MAX = utils.SMS_MAX_RECIPIENTS || 20;
       const esc = (s) => (utils.escapeHtml ? utils.escapeHtml(s) : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
       const extractPhones = (p) => (utils.extractTypedPhones ? utils.extractTypedPhones(p) : []);
-      const renderAvatar = (name, url, cls) => (utils.renderAvatarHtml ? utils.renderAvatarHtml(name, url, cls) : `<span class="troop-photo-avatar ${esc(cls || '')}"><span>?</span></span>`);
+      const renderAvatar = (name, url, cls, fullUrl) => (utils.renderAvatarHtml ? utils.renderAvatarHtml(name, url, cls, fullUrl) : `<span class="troop-photo-avatar ${esc(cls || '')}"><span>?</span></span>`);
 
       const state = {
         user: null,
@@ -888,7 +888,7 @@
 
       function openMemberDetail(m) {
         const disp = m.displayName || m.name;
-        detailAvatar.innerHTML = renderAvatar(disp, m.photoUrl || m.photoThumbUrl, 'lg');
+        detailAvatar.innerHTML = renderAvatar(disp, m.photoThumbUrl || m.photoUrl, 'lg', m.photoUrl || '');
         detailName.textContent = disp;
         const metaParts = [
           m.isAdult ? 'Adult' : 'Scout',

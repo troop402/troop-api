@@ -6,7 +6,7 @@
  */
 const COLLAPSE_THRESHOLD = 3;
 const DIGEST_TAG = 'troop-digest';
-const SHELL_CACHE = 'troop-shell-v2';
+const SHELL_CACHE = 'troop-shell-v3';
 const PHOTO_CACHE = 'troop-photos-v1';
 const PHOTO_ORIGIN = 'https://troopwebhost.blob.core.windows.net';
 const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law']);
@@ -141,6 +141,12 @@ self.addEventListener('fetch', (event) => {
         const cache = await caches.open(PHOTO_CACHE);
         const fallback = await cache.match(req.url, { ignoreVary: true });
         if (fallback) return fallback;
+        // If a full-res photo isn't cached offline, fall back to its cached /Thumbnails/ sibling
+        if (!/\/Thumbnails\//i.test(url.pathname)) {
+          const thumbUrl = new URL(url.pathname.replace(/\/([^/]+)$/, '/Thumbnails/$1'), url.origin).toString();
+          const thumbFallback = await cache.match(thumbUrl, { ignoreVary: true });
+          if (thumbFallback) return thumbFallback;
+        }
         return new Response('', { status: 504 });
       }
     })());
