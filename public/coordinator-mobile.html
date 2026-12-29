@@ -12,6 +12,7 @@
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
   <script src="/shared/event-cache.js"></script>
+  <script src="/shared/coord-offline-queue.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/tabular-export.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
@@ -846,6 +847,106 @@
       color: var(--cm-danger);
     }
 
+    .cm-offline-banner {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.55rem;
+      border-radius: 12px;
+      padding: 0.68rem 0.85rem;
+      margin-bottom: 0.65rem;
+      font-size: 0.81rem;
+      border: 1px solid #bfdbfe;
+      background: #eff6ff;
+      color: #1e3a8a;
+    }
+    .cm-offline-banner.is-warn {
+      border-color: var(--cm-warn-border);
+      background: var(--cm-warn-bg);
+      color: var(--cm-warn);
+    }
+    .cm-offline-banner.is-ready {
+      border-color: #6ee7b7;
+      background: #ecfdf5;
+      color: #065f46;
+    }
+    .cm-offline-banner-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+    .cm-sync-card {
+      border: 1px solid var(--cm-border);
+      border-radius: 12px;
+      padding: 0.72rem 0.8rem;
+      margin-bottom: 0.6rem;
+      background: #ffffff;
+    }
+    .cm-sync-card.is-conflict {
+      border-color: var(--cm-danger-border);
+      background: #fffafa;
+    }
+    .cm-sync-card.is-synced {
+      opacity: 0.72;
+      background: #f8fafc;
+    }
+    .cm-sync-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.45rem;
+      flex-wrap: wrap;
+      margin-bottom: 0.4rem;
+    }
+    .cm-sync-cols {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 0.45rem;
+      font-size: 0.77rem;
+      margin-bottom: 0.45rem;
+    }
+    .cm-sync-col {
+      background: #f8fafc;
+      border: 1px solid var(--cm-border);
+      border-radius: 8px;
+      padding: 0.45rem 0.55rem;
+    }
+    .cm-sync-col-lbl {
+      font-size: 0.68rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      color: var(--cm-muted);
+      margin-bottom: 0.18rem;
+    }
+    .cm-sync-choice {
+      display: flex;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+
+    /* Distinct Warm-Amber Offline Scratchpad Theme */
+    body.cm-is-offline {
+      background: #fef9e7;
+    }
+    body.cm-is-offline .cm-header {
+      border-color: #fcd34d;
+      border-top: 4px solid #d97706;
+    }
+    body.cm-is-offline .cm-kicker {
+      color: #b45309;
+    }
+    body.cm-is-offline .cm-tabs {
+      background: #fde68a;
+    }
+    body.cm-is-offline .cm-car-card {
+      border-left: 3px solid #f59e0b;
+    }
+    body.cm-is-offline .cm-online-only {
+      display: none !important;
+    }
+
     @media print {
       .cm-header-bar, .cm-tabs, .cm-filter-pills, .cm-expand-btn, .cm-open-pill-btn, .cm-editor, .cm-history-strip, .no-print {
         display: none !important;
@@ -897,31 +998,35 @@
         <div class="cm-header-bar no-print">
           <div class="troop-mode-toggle" role="group" aria-label="Coordinator view mode">
             <span class="troop-mode-btn active" aria-current="page">📱 Mobile</span>
-            <a id="cmDesktopToggleLink" href="/coordinator?view=desktop" class="troop-mode-btn" style="text-decoration:none;" onclick="return switchCoordinatorViewMode('desktop')">🖥️ Desktop</a>
+            <a id="cmDesktopToggleLink" href="/coordinator?view=desktop" class="troop-mode-btn cm-online-only" style="text-decoration:none;" onclick="return switchCoordinatorViewMode('desktop')">🖥️ Desktop</a>
           </div>
           <div style="display:flex;align-items:center;gap:0.4rem;">
             <button type="button" class="troop-btn troop-btn-primary troop-btn-sm" onclick="openAddDriverPicker()">➕ Add Driver</button>
             <details id="cmMoreDropdown" class="cm-more-dropdown">
               <summary class="troop-btn troop-btn-secondary troop-btn-sm">⋯ More ▾</summary>
               <div class="cm-more-menu">
-                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); openLogisticsDialog();">📦 Edit Logistics</button>
-                <button type="button" id="cmMenuCarpoolToggle" class="cm-more-item" onclick="closeMoreMenu(); toggleEventCarpool();">❌ No Carpool</button>
+                <button type="button" id="cmMenuSaveOffline" class="cm-more-item" onclick="closeMoreMenu(); toggleSaveEventOffline();">📥 Save Offline</button>
                 <div class="cm-more-sep"></div>
-                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); openTabularExportModal();">📑 Custom Report (.xlsx)</button>
-                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); downloadCoordinatorExcel();">📥 Legacy Spreadsheet (.xlsx)</button>
+                <button type="button" id="cmMenuEditLogistics" class="cm-more-item cm-online-only" onclick="closeMoreMenu(); openLogisticsDialog();">📦 Edit Logistics</button>
+                <button type="button" id="cmMenuCarpoolToggle" class="cm-more-item cm-online-only" onclick="closeMoreMenu(); toggleEventCarpool();">❌ No Carpool</button>
+                <div class="cm-more-sep cm-online-only"></div>
+                <button type="button" id="cmMenuCustomReport" class="cm-more-item cm-online-only" onclick="closeMoreMenu(); openTabularExportModal();">📑 Custom Report (.xlsx)</button>
+                <button type="button" id="cmMenuLegacyReport" class="cm-more-item cm-online-only" onclick="closeMoreMenu(); downloadCoordinatorExcel();">📥 Legacy Spreadsheet (.xlsx)</button>
                 <button type="button" class="cm-more-item" onclick="closeMoreMenu(); window.print();">🖨️ Print</button>
                 <div class="cm-more-sep"></div>
                 <a id="cmCarpoolLink" href="/carpool" class="cm-more-item">🚗 Carpool View</a>
-                <a id="cmTwhEventLink" href="#" target="_blank" rel="noopener" class="cm-more-item" style="display:none;">📅 Website Event ↗</a>
-                <a id="cmTwhSignupLink" href="#" target="_blank" rel="noopener" class="cm-more-item" style="display:none;">🌐 Website Sign-Ups ↗</a>
-                <button type="button" class="cm-more-item" onclick="closeMoreMenu(); refreshEventData();">🔄 Refresh Website Data</button>
+                <a id="cmTwhEventLink" href="#" target="_blank" rel="noopener" class="cm-more-item cm-online-only" style="display:none;">📅 Website Event ↗</a>
+                <a id="cmTwhSignupLink" href="#" target="_blank" rel="noopener" class="cm-more-item cm-online-only" style="display:none;">🌐 Website Sign-Ups ↗</a>
+                <button type="button" id="cmMenuRefreshBtn" class="cm-more-item cm-online-only" onclick="closeMoreMenu(); refreshEventData();">🔄 Refresh Website Data</button>
               </div>
             </details>
           </div>
         </div>
       </div>
 
-      <div id="cmCarpoolDisabledBanner" class="cm-disabled-banner no-print">
+      <div id="cmOfflineBanner" class="cm-offline-banner no-print" role="status" aria-live="polite"></div>
+
+      <div id="cmCarpoolDisabledBanner" class="cm-disabled-banner cm-online-only no-print">
         <div>
           <strong>🚫 Troop Carpool Disabled</strong>
           <div style="font-size:0.76rem;color:var(--cm-muted);margin-top:2px;">This event is currently marked No Carpool.</div>
@@ -929,7 +1034,7 @@
         <button type="button" id="cmEnableCarpoolBtn" class="troop-btn troop-btn-positive troop-btn-sm" onclick="toggleEventCarpool()">+ Add Carpool</button>
       </div>
 
-      <button type="button" id="cmHistoryStrip" class="cm-history-strip no-print" onclick="openHistorySheet()" aria-label="Open event change history">
+      <button type="button" id="cmHistoryStrip" class="cm-history-strip cm-online-only no-print" onclick="openHistorySheet()" aria-label="Open event change history">
         <span>🕒</span>
         <span class="cm-history-strip-text" id="cmHistorySummary">Checking recent event edits…</span>
         <span aria-hidden="true">▾</span>
@@ -1092,6 +1197,28 @@
     </form>
   </dialog>
 
+  <!-- Dialog: Review & Sync Offline Queue (Phase 2) -->
+  <dialog id="cmOfflineSyncDlg" class="cm-sheet" closedby="any" aria-labelledby="cmOfflineSyncTitle">
+    <div class="cm-sheet-head">
+      <div style="min-width:0;">
+        <h3 class="cm-sheet-title" id="cmOfflineSyncTitle">📡 Review &amp; Sync Offline Changes</h3>
+        <div id="cmOfflineSyncSub" style="font-size:0.75rem;color:var(--cm-muted);margin-top:0.1rem;">Comparing local edits against live server state…</div>
+      </div>
+      <form method="dialog" style="margin:0;"><button type="submit" class="troop-btn troop-btn-ghost troop-btn-sm" aria-label="Close">✕</button></form>
+    </div>
+    <div class="cm-sheet-body">
+      <div id="cmOfflineSyncErr" class="troop-banner danger" style="display:none;margin-bottom:0.65rem;"></div>
+      <div id="cmOfflineSyncBody"></div>
+    </div>
+    <div class="cm-sheet-foot">
+      <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" onclick="closeDialog('cmOfflineSyncDlg')">Cancel</button>
+      <div style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+        <button type="button" class="troop-btn troop-btn-ghost troop-btn-sm" onclick="discardOfflineQueueFromModal()">Discard All</button>
+        <button type="button" id="cmOfflineSyncApplyBtn" class="troop-btn troop-btn-primary troop-btn-sm" onclick="executeOfflineSync()">Sync Selected</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Dialog: History Sheet -->
   <dialog id="cmHistoryDlg" class="cm-sheet" closedby="any" aria-labelledby="cmHistoryTitle">
     <div class="cm-sheet-head">
@@ -1161,7 +1288,10 @@
     const hideToast = () => window.TroopToast?.hideRefreshToast?.();
     const dismissDownloadToast = () => window.TroopToast?.dismissDownloadToast?.();
 
+    let rawServerData = null;
     let currentData = null;
+    let offlineSyncComparison = null;
+    let offlineSyncDecisions = new Map(); // driverKey -> 'mine' | 'server'
     let activeTab = 'cars';
     let carFilter = 'all';
     let expandedDriverKey = null;
@@ -1172,6 +1302,435 @@
     let carPickerState = { scoutKey: null, leg: 'Both' };
     let auditEntries = [];
     let currentUserKey = '';
+    let currentQueueUserKey = '';
+
+    function isOfflineNow() {
+      return Boolean(
+        (typeof navigator !== 'undefined' && navigator.onLine === false)
+        || window.TroopAuth?.isOffline?.(),
+      );
+    }
+
+    function getQueueUserKey() {
+      if (currentQueueUserKey) return currentQueueUserKey;
+      const u = window.TroopAuth?.getUser?.();
+      return u ? `${String(u.userId || '').toLowerCase()}|${String(u.previewRole || '')}` : '';
+    }
+
+    function readCachedRosterMembers() {
+      try {
+        const raw = localStorage.getItem('troop_roster_cache_v1');
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.data || !Array.isArray(parsed.data.members)) return [];
+        const u = window.TroopAuth?.getUser?.();
+        const uid = String(u?.userId || '').toLowerCase();
+        if (parsed.userKey && uid && parsed.userKey !== uid && !parsed.userKey.startsWith(`${uid}|`)) {
+          return [];
+        }
+        return parsed.data.members;
+      } catch {
+        return [];
+      }
+    }
+
+    function findRawServerDriver(driverKey, driverName = '') {
+      const list = Array.isArray(rawServerData?.drivers) ? rawServerData.drivers : [];
+      const targetNorm = normName(driverName);
+      return list.find((d) => {
+        if (!d) return false;
+        const dk = getDriverKey(d);
+        if (driverKey && (dk === driverKey || d.twhMemberId === driverKey || d.memberId === driverKey)) return true;
+        if (targetNorm && normName(d.name) === targetNorm) return true;
+        return false;
+      }) || null;
+    }
+
+    function formatQueueExpiry(ms) {
+      if (!ms || !Number.isFinite(Number(ms))) return '';
+      try {
+        return new Date(Number(ms)).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      } catch {
+        return '';
+      }
+    }
+
+    function renderOfflineBanner() {
+      const banner = document.getElementById('cmOfflineBanner');
+      if (!banner) return;
+      const offline = isOfflineNow();
+      const q = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey()) || null;
+      const count = q ? Object.keys(q.items || {}).length : 0;
+
+      if (!offline && count === 0) {
+        banner.style.display = 'none';
+        banner.innerHTML = '';
+        return;
+      }
+
+      banner.style.display = 'flex';
+      if (offline && count === 0) {
+        banner.className = 'cm-offline-banner is-warn no-print';
+        banner.innerHTML = `
+          <div><strong>📡 Offline Scratchpad Mode</strong> — Driver &amp; seating edits save locally on this device until you reconnect.</div>
+          <div class="cm-offline-banner-actions">
+            <button type="button" id="cmCheckSignalBtn" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="checkConnectionAndSync()">📶 Check Signal</button>
+          </div>
+        `;
+        return;
+      }
+
+      const expLabel = q?.expiresAt ? ` · Kept until ${esc(formatQueueExpiry(q.expiresAt))}` : '';
+      if (offline && count > 0) {
+        banner.className = 'cm-offline-banner is-warn no-print';
+        banner.innerHTML = `
+          <div><strong>📡 Offline · ${count} pending change${count === 1 ? '' : 's'} queued</strong>${expLabel}</div>
+          <div class="cm-offline-banner-actions">
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" onclick="discardOfflineQueue()">Discard</button>
+            <button type="button" id="cmCheckSignalBtn" class="troop-btn troop-btn-secondary troop-btn-xs" onclick="checkConnectionAndSync()">📶 Check Signal</button>
+          </div>
+        `;
+        return;
+      }
+
+      // Online with pending offline edits
+      let conflictBadge = '';
+      if (rawServerData && window.TroopCoordOfflineQueue?.compareQueueWithLiveEvent) {
+        const cmp = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(q, rawServerData);
+        if (cmp.conflictCount > 0) {
+          conflictBadge = ` <span class="cm-badge cm-badge-danger">⚠️ ${cmp.conflictCount} conflict${cmp.conflictCount === 1 ? '' : 's'}</span>`;
+        } else if (cmp.syncedCount === count) {
+          conflictBadge = ' <span class="cm-badge cm-badge-ok">✓ Already matched</span>';
+        }
+      }
+      banner.className = 'cm-offline-banner is-ready no-print';
+      banner.innerHTML = `
+        <div><strong>🟢 Back online · ${count} offline change${count === 1 ? '' : 's'} ready to sync</strong>${conflictBadge}</div>
+        <div class="cm-offline-banner-actions">
+          <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" onclick="discardOfflineQueue()">Discard</button>
+          <button type="button" class="troop-btn troop-btn-primary troop-btn-xs" onclick="openOfflineSyncDialog()">Review &amp; Sync</button>
+        </div>
+      `;
+    }
+
+    function syncSaveOfflineMenuItem() {
+      const btn = document.getElementById('cmMenuSaveOffline');
+      if (!btn || !eventId) return;
+      const saved = window.TroopEventCache?.isSavedOffline?.(eventId);
+      const savedManual = Boolean(saved && !saved.auto);
+      btn.textContent = saved
+        ? (savedManual ? '📥 Saving Offline ✓' : '📥 Saving Offline (Auto)')
+        : '📥 Save Offline';
+    }
+
+    async function checkConnectionAndSync() {
+      const btn = document.getElementById('cmCheckSignalBtn');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Checking…';
+      }
+      try {
+        const res = window.TroopAuth?.probeConnectivity
+          ? await window.TroopAuth.probeConnectivity({ timeoutMs: 4000 })
+          : { online: false };
+        if (!res || !res.online) {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = '📶 Check Signal';
+          }
+          showToast('Still offline — no signal yet', '📡', false, 2800);
+          return;
+        }
+        syncOfflineUiState();
+        await loadCarpool(false, { silent: true }).catch(() => {});
+        const pendingCount = window.TroopCoordOfflineQueue?.getQueueCount?.(eventId, getQueueUserKey()) || 0;
+        if (pendingCount > 0) {
+          openOfflineSyncDialog();
+        } else {
+          showToast('🟢 Back online — event data up to date', '✅', false, 2800);
+        }
+      } catch {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '📶 Check Signal';
+        }
+        showToast('Still offline — no signal yet', '📡', false, 2800);
+      }
+    }
+
+    function syncOfflineUiState() {
+      const offline = isOfflineNow();
+      try {
+        document.body?.classList?.toggle('cm-is-offline', offline);
+        const kicker = document.querySelector('.cm-kicker');
+        if (kicker) {
+          kicker.textContent = offline ? '📡 Coordinator · Offline Scratchpad' : 'Coordinator';
+        }
+      } catch {}
+      syncSaveOfflineMenuItem();
+      const onlineOnlyIds = [
+        'cmMenuEditLogistics',
+        'cmMenuCarpoolToggle',
+        'cmMenuCustomReport',
+        'cmMenuLegacyReport',
+        'cmMenuRefreshBtn',
+        'cmLogSaveBtn',
+        'cmEnableCarpoolBtn',
+        'cmEditLogisticsBtn',
+      ];
+      onlineOnlyIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.disabled = offline;
+        el.title = offline ? 'Available when back online.' : '';
+      });
+      renderOfflineBanner();
+    }
+
+    function recomputeCurrentDataFromQueue() {
+      if (!rawServerData) {
+        currentData = null;
+        renderOfflineBanner();
+        return;
+      }
+      const q = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey()) || null;
+      currentData = (q && window.TroopCoordOfflineQueue?.applyQueueToCarpoolData)
+        ? window.TroopCoordOfflineQueue.applyQueueToCarpoolData(rawServerData, q)
+        : rawServerData;
+      syncOfflineUiState();
+    }
+
+    async function toggleSaveEventOffline() {
+      if (!eventId || !window.TroopEventCache) return;
+      const existing = window.TroopEventCache.isSavedOffline(eventId);
+      if (existing && !existing.auto) {
+        window.TroopEventCache.unmarkSavedOffline(eventId);
+        syncSaveOfflineMenuItem();
+        showToast('Stopped saving offline', 'ℹ️', false, 2800);
+        return;
+      }
+      if (isOfflineNow()) {
+        window.TroopEventCache.markSavedOffline(eventId, { title: currentData?.meta?.title || '', auto: false });
+        syncSaveOfflineMenuItem();
+        showToast('Marked as saving offline (current copy kept)', '📥', false, 3200);
+        return;
+      }
+      try {
+        showToast('Saving event & roster offline…', '📥', true);
+        await window.TroopEventCache.saveEventForOffline(eventId, {
+          title: currentData?.meta?.title || '',
+          auto: false,
+          includeRoster: true,
+        });
+        syncSaveOfflineMenuItem();
+        showToast('Saving offline ✓', '📥', false, 2800);
+      } catch (err) {
+        showToast(`Could not save offline: ${err?.message || err}`, '⚠️', false, 4000);
+      }
+    }
+
+    function discardOfflineQueue() {
+      if (!eventId || !window.TroopCoordOfflineQueue) return;
+      if (!window.confirm('Discard all unsynced offline changes for this event?')) return;
+      window.TroopCoordOfflineQueue.clearQueue(eventId);
+      recomputeCurrentDataFromQueue();
+      renderAll();
+      showToast('Offline queue cleared', '🗑️', false, 2400);
+    }
+
+    function discardOfflineQueueFromModal() {
+      if (!eventId || !window.TroopCoordOfflineQueue) return;
+      if (!window.confirm('Discard all unsynced offline changes for this event?')) return;
+      window.TroopCoordOfflineQueue.clearQueue(eventId);
+      closeDialog('cmOfflineSyncDlg');
+      recomputeCurrentDataFromQueue();
+      renderAll();
+      showToast('Offline queue cleared', '🗑️', false, 2400);
+    }
+
+    function formatSnapSummary(snap) {
+      if (!snap || !snap.exists) return '<span style="color:var(--cm-muted);">Not currently a driver</span>';
+      if (snap.dirCode === 'none') return '<strong>Not Driving</strong>' + (snap.shortNote ? `<div>Note: ${esc(snap.shortNote)}</div>` : '');
+      const dirLbl = snap.dirCode === 'both' ? 'Both' : (snap.dirCode === 'to' ? 'TO only' : 'FROM only');
+      const parts = [`<strong>${dirLbl}</strong>`];
+      if (snap.dirCode === 'both' || snap.dirCode === 'to') {
+        const riders = (snap.toRiders || []).map(toDisp).join(', ') || 'none';
+        parts.push(`TO (${snap.toSeats} seats): ${esc(riders)}`);
+      }
+      if (snap.dirCode === 'both' || snap.dirCode === 'from') {
+        const riders = (snap.fromRiders || []).map(toDisp).join(', ') || 'none';
+        parts.push(`FROM (${snap.fromSeats} seats): ${esc(riders)}`);
+      }
+      if (snap.shortNote) parts.push(`Note: ${esc(snap.shortNote)}`);
+      return parts.join('<br>');
+    }
+
+    function updateSyncApplyBtnLabel() {
+      const btn = document.getElementById('cmOfflineSyncApplyBtn');
+      if (!btn || !offlineSyncComparison) return;
+      let count = 0;
+      for (const item of offlineSyncComparison.items) {
+        if (item.status === 'already_synced') continue;
+        if (offlineSyncDecisions.get(item.driverKey) !== 'server') count += 1;
+      }
+      btn.textContent = count > 0 ? `Sync Selected (${count})` : 'Finish (Discard Selected)';
+      btn.disabled = false;
+    }
+
+    function setOfflineSyncDecision(driverKey, choice) {
+      offlineSyncDecisions.set(driverKey, choice === 'server' ? 'server' : 'mine');
+      renderOfflineSyncModalBody();
+      updateSyncApplyBtnLabel();
+    }
+
+    function renderOfflineSyncModalBody() {
+      const bodyEl = document.getElementById('cmOfflineSyncBody');
+      if (!bodyEl || !offlineSyncComparison) return;
+      if (!offlineSyncComparison.items.length) {
+        bodyEl.innerHTML = '<div class="cm-empty">No pending offline edits left.</div>';
+        return;
+      }
+      bodyEl.innerHTML = offlineSyncComparison.items.map((item) => {
+        const decision = offlineSyncDecisions.get(item.driverKey) || 'mine';
+        const badge = item.status === 'conflict'
+          ? '<span class="cm-badge cm-badge-danger">⚠️ Remote Conflict</span>'
+          : (item.status === 'already_synced'
+            ? '<span class="cm-badge cm-badge-ok">✓ Already synced</span>'
+            : '<span class="cm-badge cm-badge-info">✅ Clean</span>');
+        const conflictMsg = (item.status === 'conflict' && item.changedFields.length)
+          ? `<div style="font-size:0.75rem;color:var(--cm-danger);font-weight:700;margin-bottom:0.35rem;">Edited remotely while offline: ${esc(item.changedFields.join(', '))}</div>`
+          : '';
+        const toggleHtml = item.status === 'already_synced'
+          ? '<div style="font-size:0.75rem;color:var(--cm-ok);font-weight:600;">Matches live server — will clear automatically.</div>'
+          : `<div class="cm-sync-choice" role="group" aria-label="Conflict choice for ${esc(toDisp(item.driverName))}">
+              <button type="button" class="troop-btn troop-btn-xs ${decision === 'mine' ? 'troop-btn-primary' : 'troop-btn-secondary'}" onclick="setOfflineSyncDecision('${escJsAttr(item.driverKey)}','mine')">${decision === 'mine' ? '✓ ' : ''}Keep Mine (Sync)</button>
+              <button type="button" class="troop-btn troop-btn-xs ${decision === 'server' ? 'troop-btn-primary' : 'troop-btn-secondary'}" onclick="setOfflineSyncDecision('${escJsAttr(item.driverKey)}','server')">${decision === 'server' ? '✓ ' : ''}Use Server (Discard)</button>
+            </div>`;
+        return `<div class="cm-sync-card ${item.status === 'conflict' ? 'is-conflict' : (item.status === 'already_synced' ? 'is-synced' : '')}">
+          <div class="cm-sync-head">
+            <strong style="font-size:0.9rem;">${esc(toDisp(item.driverName))}</strong>
+            ${badge}
+          </div>
+          ${conflictMsg}
+          <div class="cm-sync-cols">
+            <div class="cm-sync-col">
+              <div class="cm-sync-col-lbl">Your Offline Edit</div>
+              ${formatSnapSummary(item.queuedSnap)}
+            </div>
+            <div class="cm-sync-col">
+              <div class="cm-sync-col-lbl">Live Server State</div>
+              ${formatSnapSummary(item.liveSnap)}
+            </div>
+          </div>
+          ${toggleHtml}
+        </div>`;
+      }).join('');
+    }
+
+    async function openOfflineSyncDialog() {
+      const queue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
+      if (!queue) return;
+      if (isOfflineNow()) {
+        showToast('Reconnect to internet to review & sync', '📡', false, 3000);
+        return;
+      }
+      const errBox = document.getElementById('cmOfflineSyncErr');
+      const bodyEl = document.getElementById('cmOfflineSyncBody');
+      const subEl = document.getElementById('cmOfflineSyncSub');
+      const applyBtn = document.getElementById('cmOfflineSyncApplyBtn');
+      if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+      if (bodyEl) bodyEl.innerHTML = '<div class="cm-empty">Checking live server state…</div>';
+      if (subEl) subEl.textContent = 'Refreshing latest event state before comparing…';
+      if (applyBtn) applyBtn.disabled = true;
+      openDialog('cmOfflineSyncDlg');
+
+      try {
+        await loadCarpool(false, { silent: true });
+      } catch {}
+      const latestQueue = window.TroopCoordOfflineQueue?.readQueue?.(eventId, getQueueUserKey());
+      if (!latestQueue || !rawServerData) {
+        closeDialog('cmOfflineSyncDlg');
+        return;
+      }
+      offlineSyncComparison = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(latestQueue, rawServerData);
+      offlineSyncDecisions = new Map();
+      for (const item of offlineSyncComparison.items) {
+        offlineSyncDecisions.set(item.driverKey, item.status === 'already_synced' ? 'server' : 'mine');
+      }
+      if (subEl) {
+        const parts = [];
+        if (offlineSyncComparison.cleanCount) parts.push(`${offlineSyncComparison.cleanCount} clean`);
+        if (offlineSyncComparison.conflictCount) parts.push(`${offlineSyncComparison.conflictCount} conflict${offlineSyncComparison.conflictCount === 1 ? '' : 's'}`);
+        if (offlineSyncComparison.syncedCount) parts.push(`${offlineSyncComparison.syncedCount} already synced`);
+        subEl.textContent = parts.join(' · ') || 'Ready to review';
+      }
+      renderOfflineSyncModalBody();
+      updateSyncApplyBtnLabel();
+    }
+
+    async function executeOfflineSync() {
+      if (!offlineSyncComparison || !window.TroopCoordOfflineQueue) return;
+      const errBox = document.getElementById('cmOfflineSyncErr');
+      const applyBtn = document.getElementById('cmOfflineSyncApplyBtn');
+      if (errBox) { errBox.style.display = 'none'; errBox.textContent = ''; }
+      if (applyBtn) { applyBtn.disabled = true; applyBtn.textContent = 'Syncing…'; }
+
+      const toDrop = [];
+      const toPush = [];
+      for (const item of offlineSyncComparison.items) {
+        if (item.status === 'already_synced' || offlineSyncDecisions.get(item.driverKey) === 'server') {
+          toDrop.push(item.driverKey);
+        } else {
+          toPush.push(item);
+        }
+      }
+
+      if (toDrop.length) {
+        window.TroopCoordOfflineQueue.removeQueueItems(eventId, toDrop);
+      }
+
+      // Push drivers who shrank/removed riders before drivers who added riders
+      toPush.sort((a, b) => {
+        const delta = (it) => (it.queuedSnap.toRiders.length + it.queuedSnap.fromRiders.length) - (it.liveSnap.toRiders.length + it.liveSnap.fromRiders.length);
+        return delta(a) - delta(b);
+      });
+
+      let syncedCount = 0;
+      const errors = [];
+      for (const item of toPush) {
+        try {
+          await putDriverPlan(item.driverKey, { ...item.payload, confirmReassignment: true });
+          window.TroopCoordOfflineQueue.removeQueueItems(eventId, [item.driverKey]);
+          syncedCount += 1;
+        } catch (err) {
+          errors.push(`${toDisp(item.driverName)}: ${err?.message || err}`);
+        }
+      }
+
+      await loadCarpool(false, { silent: true }).catch(() => {});
+      loadAuditHistory(true);
+
+      if (errors.length) {
+        const rem = window.TroopCoordOfflineQueue.readQueue(eventId, getQueueUserKey());
+        if (rem && rawServerData) {
+          offlineSyncComparison = window.TroopCoordOfflineQueue.compareQueueWithLiveEvent(rem, rawServerData);
+          renderOfflineSyncModalBody();
+          updateSyncApplyBtnLabel();
+        }
+        if (errBox) {
+          errBox.textContent = `Some changes could not sync (kept in queue): ${errors.join(' • ')}`;
+          errBox.style.display = 'flex';
+        }
+      } else {
+        closeDialog('cmOfflineSyncDlg');
+        showToast(
+          syncedCount > 0 ? `✅ Synced ${syncedCount} offline change${syncedCount === 1 ? '' : 's'}` : 'Offline queue cleared',
+          '✅',
+          false,
+          3500,
+        );
+      }
+    }
 
     function getDriverKey(d) {
       return String(d?.twhMemberId || d?.memberId || d?.driverId || d?.name || '').trim();
@@ -1369,7 +1928,7 @@
       const dd = document.getElementById('cmMoreDropdown');
       if (dd) dd.open = false;
     }
-    ['cmRiderPickerDlg', 'cmCarPickerDlg', 'cmAddDriverPickerDlg', 'cmLogisticsDlg', 'cmHistoryDlg'].forEach((id) => {
+    ['cmRiderPickerDlg', 'cmCarPickerDlg', 'cmAddDriverPickerDlg', 'cmLogisticsDlg', 'cmHistoryDlg', 'cmOfflineSyncDlg'].forEach((id) => {
       installDialogLightDismiss(document.getElementById(id));
     });
 
@@ -1477,6 +2036,18 @@
       }
       try {
         const cachedEntry = loadCachedCarpool();
+        const offlineStart = isOfflineNow();
+        if (offlineStart && cachedEntry?.data) {
+          if (cachedEntry.etag) currentCarpoolEtag = cachedEntry.etag;
+          rawServerData = cachedEntry.data;
+          recomputeCurrentDataFromQueue();
+          renderAll();
+          document.getElementById('cmLoading').style.display = 'none';
+          document.getElementById('cmError').style.display = 'none';
+          document.getElementById('cmContent').style.display = 'block';
+          if (!opts.silent) window.TroopAuth?.setSyncState?.('offline', 'Offline (Cached)');
+          return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
+        }
         const etagCandidate = (cachedEntry && currentCarpoolEtag)
           ? { ...cachedEntry, etag: currentCarpoolEtag }
           : cachedEntry;
@@ -1494,10 +2065,11 @@
             return { notModified: false, data: await res.json(), etag: res.headers?.get?.('ETag') || '' };
           })();
         if (result.etag) currentCarpoolEtag = result.etag;
-        currentData = result.data;
+        rawServerData = result.data;
         if (!result.notModified) {
           persistCachedCarpool(result.data, currentCarpoolEtag);
         }
+        recomputeCurrentDataFromQueue();
         renderAll();
         document.getElementById('cmLoading').style.display = 'none';
         document.getElementById('cmError').style.display = 'none';
@@ -1510,17 +2082,43 @@
         }
         return { updated: !result.notModified };
       } catch (err) {
-        if (!opts.silent) window.TroopAuth?.setSyncState?.('error', hasRender ? 'Cached' : 'Sync failed');
+        const offline = isOfflineNow();
+        const cachedEntry = loadCachedCarpool();
+        if (offline && (rawServerData || cachedEntry?.data)) {
+          if (!rawServerData && cachedEntry?.data) rawServerData = cachedEntry.data;
+          recomputeCurrentDataFromQueue();
+          renderAll();
+          document.getElementById('cmLoading').style.display = 'none';
+          document.getElementById('cmError').style.display = 'none';
+          document.getElementById('cmContent').style.display = 'block';
+          if (!opts.silent) window.TroopAuth?.setSyncState?.('offline', 'Offline (Cached)');
+          return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
+        }
+        if (!opts.silent) {
+          window.TroopAuth?.setSyncState?.(
+            offline ? 'offline' : 'error',
+            offline ? 'Offline (Cached)' : (hasRender ? 'Cached' : 'Sync failed'),
+          );
+        }
         if (!hasRender) {
           document.getElementById('cmLoading').style.display = 'none';
           document.getElementById('cmError').style.display = 'block';
-          document.getElementById('cmErrorMsg').textContent = err.message || 'Failed to load carpool data.';
-        } else if (!opts.silent) {
+          const errMsgEl = document.getElementById('cmErrorMsg');
+          if (offline && errMsgEl) {
+            const savedList = window.TroopEventCache?.listSavedOfflineEvents?.() || [];
+            const linksHtml = savedList.length > 0
+              ? `<div style="margin-top:0.75rem;text-align:left;"><strong>Saved offline events:</strong><ul style="margin:0.35rem 0 0;padding-left:1.25rem;">${savedList.map((ev) => `<li><a href="/coordinator-mobile?id=${encodeURIComponent(ev.eventId)}">${esc(ev.title)}</a></li>`).join('')}</ul></div>`
+              : '';
+            errMsgEl.innerHTML = `You&rsquo;re offline and Event #${esc(eventId)} hasn&rsquo;t been saved on this device yet.${linksHtml}`;
+          } else if (errMsgEl) {
+            errMsgEl.textContent = err.message || 'Failed to load carpool data.';
+          }
+        } else if (!opts.silent && !offline) {
           showToast(`Refresh failed: ${err.message || err}`, '⚠️', false, 4000);
         }
         return { updated: false, failed: true, errorMessage: hasRender ? 'Cached' : 'Sync failed' };
       } finally {
-        if (btn) btn.disabled = false;
+        if (btn && !isOfflineNow()) btn.disabled = false;
       }
     }
 
@@ -1620,7 +2218,7 @@
       strip.innerHTML = `
         <div class="cm-logistics-head">
           <strong style="font-size:0.83rem;">📦 Logistics &amp; Prep</strong>
-          <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs no-print" onclick="openLogisticsDialog()">Edit</button>
+          <button type="button" id="cmEditLogisticsBtn" class="troop-btn troop-btn-secondary troop-btn-xs cm-online-only no-print" onclick="openLogisticsDialog()">Edit</button>
         </div>
         ${chips.length ? `<div class="troop-logistics-grid">${chips.join('')}</div>` : '<div style="color:var(--cm-muted);">No miles, gas estimate, or gear configured yet.</div>'}
         ${log.gearNotes ? `<div style="margin-top:0.3rem;color:#334155;"><strong>Notes:</strong> ${esc(log.gearNotes)}</div>` : ''}
@@ -1759,6 +2357,7 @@
       renderCarsTab();
       renderWaitlist();
       if (activeTab === 'roster') renderRosterTab();
+      syncOfflineUiState();
     }
 
     function renderAvatar(person) {
@@ -1932,6 +2531,7 @@
         ].filter(Boolean).join(' ');
 
         const badges = [];
+        if (d._offlineQueued) badges.push('<span class="cm-badge cm-badge-warn">📡 Queued offline</span>');
         if (isDraftNew) badges.push('<span class="cm-badge cm-badge-info">New Driver (unsaved)</span>');
         if (dir === 'none') badges.push('<span class="cm-badge cm-badge-muted">Not Driving</span>');
         else {
@@ -2013,7 +2613,7 @@
               <span style="font-size:0.74rem;color:var(--cm-primary);font-weight:700;">${isSaving ? '⏳ Saving…' : ''}</span>
               <div style="display:flex;gap:0.4rem;">
                 <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" onclick="cancelExpandDriver('${escJsAttr(dKey)}')">Cancel</button>
-                <button type="button" class="troop-btn troop-btn-primary troop-btn-sm" onclick="saveExpandedDriver('${escJsAttr(dKey)}')">💾 Save Changes</button>
+                <button type="button" class="troop-btn troop-btn-primary troop-btn-sm" onclick="saveExpandedDriver('${escJsAttr(dKey)}')">${isOfflineNow() ? '📡 Save Offline' : '💾 Save Changes'}</button>
               </div>
             </div>
           </div>`;
@@ -2136,22 +2736,48 @@
       }, 60);
     }
 
+    function getAdultDirectoryPool() {
+      const pool = [];
+      const seen = new Set();
+      const attendingNames = new Set((currentData?.adults || []).map((a) => normName(toDisp(a.name))));
+      const add = (a, source) => {
+        if (!a || !a.name) return;
+        const k = normName(toDisp(a.name));
+        if (!k || seen.has(k)) return;
+        seen.add(k);
+        const syt = a.sytStatus || a.compliance?.training?.syt?.status || 'Unknown';
+        const st = a.stateTraining || a.compliance?.training?.ab506?.status || 'Missing';
+        pool.push({
+          ...a,
+          _attendingEvent: source === 'event' || attendingNames.has(k),
+          sytStatus: String(syt).replace(/_/g, ' '),
+          stateTraining: String(st).replace(/_/g, ' '),
+          seatBelts: Number(a.seatBelts) || 0,
+          vehicle: a.vehicle || a.registeredVehicle || '',
+        });
+      };
+      (currentData?.adults || []).forEach((a) => add(a, 'event'));
+      (currentData?.roster || []).filter((m) => m.isAdult).forEach((a) => add(a, 'roster'));
+      readCachedRosterMembers().filter((m) => m.isAdult).forEach((a) => add(a, 'cache'));
+      return pool;
+    }
+
     function stageNewDriverFromAdult(adultName) {
       const existing = getAllDrivers().find((d) => nameMatches(d.name, adultName));
       if (existing) { jumpToDriverCard(getDriverKey(existing)); return; }
-      const adult = (currentData?.adults || []).find((a) => nameMatches(a.name, adultName))
-        || (currentData?.roster || []).find((m) => m.isAdult && nameMatches(m.name, adultName))
-        || { name: adultName };
+      const adult = getAdultDirectoryPool().find((a) => nameMatches(a.name, adultName)) || { name: adultName, _attendingEvent: false };
       const dKey = getDriverKey(adult);
+      const rawBelts = Number(adult.seatBelts) || 0;
+      const defaultPassSeats = rawBelts > 1 ? Math.min(15, rawBelts - 1) : 4;
       const draftObj = {
         memberId: adult.memberId || dKey,
         twhMemberId: adult.twhMemberId || null,
         name: adult.name,
-        attending: 'Y',
+        attending: adult._attendingEvent ? 'Y' : 'N',
         drivingToFrom: 'To and From',
-        seats: 5,
-        toSeats: 4,
-        fromSeats: 4,
+        seats: defaultPassSeats + 1,
+        toSeats: defaultPassSeats,
+        fromSeats: defaultPassSeats,
         claimedScoutsTo: [],
         claimedScoutsFrom: [],
         claimedAdultsTo: [],
@@ -2169,7 +2795,7 @@
       switchTab('cars');
       setCarFilter('all');
       expandedDriverKey = dKey;
-      draftDrivers.set(dKey, { dirCode: 'both', toSeats: 4, fromSeats: 4, toRiders: [], fromRiders: [], shortNote: '' });
+      draftDrivers.set(dKey, { dirCode: 'both', toSeats: defaultPassSeats, fromSeats: defaultPassSeats, toRiders: [], fromRiders: [], shortNote: '' });
       renderAll();
       setTimeout(() => {
         const id = `cm-car-${dKey.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
@@ -2188,25 +2814,30 @@
       if (!wrap) return;
       const q = (document.getElementById('cmAddDriverSearch')?.value || '').trim().toLowerCase();
       const existingNames = getAllDrivers().map((d) => normName(toDisp(d.name)));
-      const adults = [];
-      const seen = new Set();
-      [...(currentData?.adults || []), ...(currentData?.roster || []).filter((m) => m.isAdult)].forEach((a) => {
-        const k = normName(toDisp(a.name));
-        if (!a.name || seen.has(k) || existingNames.includes(k)) return;
-        seen.add(k);
-        if (q && !`${a.name} ${a.leadership || ''}`.toLowerCase().includes(q)) return;
-        adults.push(a);
+      const adults = getAdultDirectoryPool().filter((a) => {
+        if (existingNames.includes(normName(toDisp(a.name)))) return false;
+        if (q && !`${a.name} ${a.leadership || ''} ${a.vehicle || ''}`.toLowerCase().includes(q)) return false;
+        return true;
       });
-      adults.sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-      wrap.innerHTML = adults.length ? adults.map((a) => `
+      adults.sort((a, b) => {
+        if (a._attendingEvent !== b._attendingEvent) return a._attendingEvent ? -1 : 1;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+      wrap.innerHTML = adults.length ? adults.map((a) => {
+        const belts = Number(a.seatBelts) || 0;
+        const vehText = a.vehicle
+          ? `${esc(a.vehicle)}${belts > 1 ? ` · ${belts - 1} pass.` : ''}`
+          : (belts > 1 ? `${belts - 1} pass. seats` : 'Vehicle TBA');
+        const attBadge = a._attendingEvent ? '' : ' <span class="cm-badge cm-badge-warn">Not attending</span>';
+        return `
         <button type="button" class="cm-picker-item" onclick="closeDialog('cmAddDriverPickerDlg'); stageNewDriverFromAdult('${escJsAttr(a.name)}');">
           <div class="cm-picker-item-main">
-            <div class="cm-picker-item-name">${esc(toDisp(a.name))}</div>
-            <div class="cm-picker-item-sub">${esc(a.leadership || 'Adult')} · ${a.vehicle ? esc(a.vehicle) : 'Vehicle TBA'}</div>
+            <div class="cm-picker-item-name">${esc(toDisp(a.name))}${attBadge}</div>
+            <div class="cm-picker-item-sub">${esc(a.leadership || 'Adult')} · ${vehText}</div>
           </div>
           <span class="cm-badge cm-badge-info">+ Add</span>
-        </button>
-      `).join('') : '<div class="cm-empty">All matching adults are already on the driver list.</div>';
+        </button>`;
+      }).join('') : '<div class="cm-empty">All matching adults are already on the driver list.</div>';
     }
 
     // Driver-Wizard-Style Rider Selection Bottom Sheet
@@ -2398,12 +3029,13 @@
       }
     }
 
-    async function putDriverPlan(driverKey, payload) {
+    async function putDriverPlan(driverKey, payload, { signal = null } = {}) {
       const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/drivers/${encodeURIComponent(driverKey)}`, {
         method: 'PUT',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: signal || undefined,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -2412,6 +3044,63 @@
         throw err;
       }
       return data;
+    }
+
+    function queueDriverChangesOffline(driverKey, primaryDriver, primaryPayload, prevUpdates) {
+      if (!window.TroopCoordOfflineQueue) return false;
+      const entries = [];
+      for (const p of prevUpdates) {
+        const rawMatch = findRawServerDriver(p.driverKey, p.driver.name);
+        entries.push({
+          driverKey: p.driverKey,
+          driverName: p.driver.name,
+          isNewDriver: !rawMatch,
+          baseSnapshot: window.TroopCoordOfflineQueue.normalizeDriverSnapshot(rawMatch, Boolean(rawMatch)),
+          payload: p.payload,
+          driverMeta: {
+            memberId: p.driver.memberId || p.driverKey,
+            twhMemberId: p.driver.twhMemberId || null,
+            attending: p.driver.attending || 'Y',
+            registeredVehicle: p.driver.registeredVehicle || p.driver.vehicle || '',
+            sytStatus: p.driver.sytStatus || 'Unknown',
+            stateTraining: p.driver.stateTraining || 'Missing',
+            isCompliant: Boolean(p.driver.isCompliant),
+            photoThumbUrl: p.driver.photoThumbUrl || '',
+            photoUrl: p.driver.photoUrl || '',
+            relatedScouts: p.driver.relatedScouts || [],
+          },
+        });
+      }
+      const rawPrimary = findRawServerDriver(driverKey, primaryDriver.name);
+      entries.push({
+        driverKey,
+        driverName: primaryDriver.name,
+        isNewDriver: !rawPrimary,
+        baseSnapshot: window.TroopCoordOfflineQueue.normalizeDriverSnapshot(rawPrimary, Boolean(rawPrimary)),
+        payload: primaryPayload,
+        driverMeta: {
+          memberId: primaryDriver.memberId || driverKey,
+          twhMemberId: primaryDriver.twhMemberId || null,
+          attending: primaryDriver.attending || 'Y',
+          registeredVehicle: primaryDriver.registeredVehicle || primaryDriver.vehicle || '',
+          sytStatus: primaryDriver.sytStatus || 'Unknown',
+          stateTraining: primaryDriver.stateTraining || 'Missing',
+          isCompliant: Boolean(primaryDriver.isCompliant),
+          photoThumbUrl: primaryDriver.photoThumbUrl || '',
+          photoUrl: primaryDriver.photoUrl || '',
+          relatedScouts: primaryDriver.relatedScouts || [],
+        },
+      });
+      window.TroopCoordOfflineQueue.upsertQueueItems(eventId, {
+        userKey: getQueueUserKey(),
+        eventMeta: rawServerData?.meta || currentData?.meta || null,
+        entries,
+      });
+      pendingNewDrivers.delete(driverKey);
+      recomputeCurrentDataFromQueue();
+      renderAll();
+      showToast('Saved to offline queue — sync when back online', '📡', false, 3200);
+      return true;
     }
 
     async function commitDriverSave(driverKey, dr, successMsg) {
@@ -2433,45 +3122,72 @@
         const filteredTo = oTo.filter((nm) => !nextToNames.some((n2) => nameMatches(n2, nm)));
         const filteredFrom = oFrom.filter((nm) => !nextFromNames.some((n2) => nameMatches(n2, nm)));
         if (filteredTo.length !== oTo.length || filteredFrom.length !== oFrom.length) {
-          prevUpdates.push({ driver: other, driverKey: oKey, nextTo: filteredTo, nextFrom: filteredFrom });
+          const pDir = getDirCode(other.drivingToFrom);
+          prevUpdates.push({
+            driver: other,
+            driverKey: oKey,
+            nextTo: filteredTo,
+            nextFrom: filteredFrom,
+            payload: {
+              driverName: other.name,
+              attending: other.attending || 'Y',
+              drivingToFrom: dirLabelForApi(pDir),
+              passengerSeats: Math.max(getDriverLegSeats(other, 'TO'), getDriverLegSeats(other, 'FROM')),
+              toSeats: getDriverLegSeats(other, 'TO'),
+              fromSeats: getDriverLegSeats(other, 'FROM'),
+              toRiderIds: resolveRiderIdsFromNames(filteredTo),
+              fromRiderIds: resolveRiderIdsFromNames(filteredFrom),
+              toRiders: filteredTo,
+              fromRiders: filteredFrom,
+              shortNote: other.cleanNote || other.shortNote || '',
+            },
+          });
         }
       });
+
+      const primaryPayload = {
+        driverName: d.name,
+        attending: d.attending || 'Y',
+        drivingToFrom: dirLabelForApi(dr.dirCode),
+        passengerSeats: isOff ? 0 : Math.max(dr.toSeats, dr.fromSeats),
+        toSeats: wantTo ? dr.toSeats : 0,
+        fromSeats: wantFrom ? dr.fromSeats : 0,
+        toRiderIds: resolveRiderIdsFromNames(nextToNames),
+        fromRiderIds: resolveRiderIdsFromNames(nextFromNames),
+        toRiders: nextToNames,
+        fromRiders: nextFromNames,
+        shortNote: String(dr.shortNote || '').trim(),
+        confirmReassignment: prevUpdates.length > 0,
+      };
+
+      if (isOfflineNow()) {
+        return queueDriverChangesOffline(driverKey, d, primaryPayload, prevUpdates);
+      }
 
       savingDriverIds.add(driverKey);
       prevUpdates.forEach((p) => savingDriverIds.add(p.driverKey));
       renderCarsTab();
 
+      const saveAbortCtrl = (typeof AbortController === 'function') ? new AbortController() : null;
+      let saveSettled = false;
+      let abortedForOffline = false;
+      // Fast parallel /healthz probe catches spotty-signal / VPN-airplane-mode hangs
+      // in ~3.5s without prematurely aborting legitimate 8-15s TWH writebacks.
+      if (saveAbortCtrl && window.TroopAuth?.probeConnectivity) {
+        window.TroopAuth.probeConnectivity({ timeoutMs: 3500 }).then((probe) => {
+          if (!saveSettled && probe && !probe.online) {
+            abortedForOffline = true;
+            try { saveAbortCtrl.abort(); } catch {}
+          }
+        }).catch(() => {});
+      }
+
       try {
         for (const p of prevUpdates) {
-          const pDir = getDirCode(p.driver.drivingToFrom);
-          await putDriverPlan(p.driverKey, {
-            driverName: p.driver.name,
-            attending: p.driver.attending || 'Y',
-            drivingToFrom: dirLabelForApi(pDir),
-            passengerSeats: Math.max(getDriverLegSeats(p.driver, 'TO'), getDriverLegSeats(p.driver, 'FROM')),
-            toSeats: getDriverLegSeats(p.driver, 'TO'),
-            fromSeats: getDriverLegSeats(p.driver, 'FROM'),
-            toRiderIds: resolveRiderIdsFromNames(p.nextTo),
-            fromRiderIds: resolveRiderIdsFromNames(p.nextFrom),
-            toRiders: p.nextTo,
-            fromRiders: p.nextFrom,
-            shortNote: p.driver.cleanNote || p.driver.shortNote || '',
-          });
+          await putDriverPlan(p.driverKey, p.payload, { signal: saveAbortCtrl?.signal || null });
         }
-        const result = await putDriverPlan(driverKey, {
-          driverName: d.name,
-          attending: d.attending || 'Y',
-          drivingToFrom: dirLabelForApi(dr.dirCode),
-          passengerSeats: isOff ? 0 : Math.max(dr.toSeats, dr.fromSeats),
-          toSeats: wantTo ? dr.toSeats : 0,
-          fromSeats: wantFrom ? dr.fromSeats : 0,
-          toRiderIds: resolveRiderIdsFromNames(nextToNames),
-          fromRiderIds: resolveRiderIdsFromNames(nextFromNames),
-          toRiders: nextToNames,
-          fromRiders: nextFromNames,
-          shortNote: String(dr.shortNote || '').trim(),
-          confirmReassignment: prevUpdates.length > 0,
-        });
+        const result = await putDriverPlan(driverKey, primaryPayload, { signal: saveAbortCtrl?.signal || null });
+        saveSettled = true;
         if (result?.twhWriteback && result.twhWriteback.ok === false && !result.twhWriteback.skipped) {
           showToast(`Saved in app; TWH warning: ${result.twhWriteback.error || 'retry later'}`, '⚠️', false, 5000);
         } else {
@@ -2482,9 +3198,17 @@
         loadAuditHistory(true);
         return true;
       } catch (err) {
+        saveSettled = true;
+        if (abortedForOffline || !err?.status || isOfflineNow()) {
+          window.TroopAuth?.markOffline?.(abortedForOffline ? 'save_probe_failed' : 'save_network_error');
+          queueDriverChangesOffline(driverKey, d, primaryPayload, prevUpdates);
+          showToast('📡 No connection detected — saved to offline queue', '📡', false, 3800);
+          return true;
+        }
         showToast(`Save failed: ${err.message || err}`, '⚠️', false, 5000);
         return false;
       } finally {
+        saveSettled = true;
         savingDriverIds.delete(driverKey);
         prevUpdates.forEach((p) => savingDriverIds.delete(p.driverKey));
         renderCarsTab();
@@ -2568,19 +3292,32 @@
       if (e.key === 'Escape') window.TroopAllCarsDrawer?.closePersonPop?.();
     });
 
+    try {
+      window.addEventListener('troop:connectivity', (ev) => {
+        syncOfflineUiState();
+        if (ev?.detail?.online) {
+          loadCarpool(false, { silent: true }).catch(() => {});
+        }
+      });
+    } catch {}
+
     window.TroopAuth?.registerAutoRefresh?.({
       label: 'Checking updates…',
       refresh: () => loadCarpool(false, { silent: false }),
-      isBusy: () => savingDriverIds.size > 0,
+      isBusy: () => savingDriverIds.size > 0 || Boolean(document.getElementById('cmOfflineSyncDlg')?.open),
     });
 
     (window.TroopAuth ? window.TroopAuth.ready() : Promise.resolve(null)).then(async (user) => {
       currentUserKey = user?.userId || user?.memberId || user?.name || '';
+      currentQueueUserKey = user ? `${String(user.userId || '').toLowerCase()}|${String(user.previewRole || '')}` : '';
+      window.TroopCoordOfflineQueue?.pruneExpiredQueues?.();
       // Option A: Keep splash visible while fast If-None-Match (304 / 200) verifies with server;
       // defer POST /warmup until after initial load so TWH doesn't contend with carpool fetch.
       await loadCarpool(false);
-      loadAuditHistory(true);
-      warmupEventForm();
+      if (!isOfflineNow()) {
+        loadAuditHistory(true);
+        warmupEventForm();
+      }
     });
   </script>
 </body>

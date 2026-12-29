@@ -5099,6 +5099,7 @@ async function fetchEventCarpoolDetails({
         email2: rosterInfo.email2 || '',
         ...resolveMemberPhotoUrls(rosterInfo),
         vehicle: rosterInfo.vehicle || '',
+        seatBelts: Number(rosterInfo.seatBelts) || 0,
         licensePlate: rosterInfo.licensePlate || '',
       };
     });
@@ -5661,6 +5662,11 @@ async function fetchEventCarpoolDetails({
         name: m.name,
         isAdult: Boolean(m.isAdult),
         patrol: m.patrol || '',
+        ...(m.isAdult ? {
+          vehicle: m.vehicle || '',
+          seatBelts: Number(m.seatBelts) || 0,
+          leadership: m.leadership || '',
+        } : {}),
       })),
       nameMap: nameMap || nameDictionary.toPlainObject(),
       cachedAt: new Date().toISOString(),
@@ -7002,6 +7008,8 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
         }
 
         if (isAdult) {
+          base.vehicle = m.vehicle || '';
+          base.seatBelts = Number(m.seatBelts) || 0;
           if (prof.venmoShareConsent && prof.venmoHandle) {
             base.venmoHandle = prof.venmoHandle;
           }

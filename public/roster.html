@@ -113,6 +113,15 @@
       flex-direction: column;
       gap: 0.3rem;
     }
+    .roster-vehicle-line {
+      margin-top: 0.32rem;
+      font-size: 0.78rem;
+      color: #334155;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.32rem;
+    }
     .roster-parent-mini {
       font-size: 0.78rem;
     }
@@ -604,6 +613,7 @@
         const qDigits = q.replace(/\D/g, '');
         const parts = [
           m.displayName, m.name, m.patrol, m.rank, m.leadership,
+          m.isAdult ? m.vehicle : '',
           m.email, m.email2, m.cellPhone, m.homePhone, m.workPhone,
           ...(m.parents || []).flatMap((p) => [p.displayName, p.name, p.email, p.cellPhone, p.homePhone, p.workPhone]),
           ...(m.relatedScouts || []).flatMap((s) => [s.displayName, s.name, s.patrol]),
@@ -764,6 +774,16 @@
             if (directPhones.length) directLines.push(renderPhoneLinesHtml(directPhones, { compact: true }));
             if (m.email) directLines.push(`<a href="mailto:${esc(m.email)}" class="roster-email-link">✉️ ${esc(m.email)}</a>`);
             contactHtml = directLines.length ? `<div class="roster-contact-list">${directLines.join('')}</div>` : '';
+
+            if (m.isAdult && (m.vehicle || Number(m.seatBelts) > 0)) {
+              const belts = Number(m.seatBelts) || 0;
+              const passSeats = belts > 0 ? Math.max(0, belts - 1) : 0;
+              contactHtml += `<div class="roster-vehicle-line">
+                <span aria-hidden="true">🚗</span>
+                <span>${esc(m.vehicle || 'Vehicle on file')}</span>
+                ${belts > 0 ? `<span class="troop-pill" style="font-size:0.67rem;">${belts} belts (${passSeats} pass.)</span>` : ''}
+              </div>`;
+            }
 
             if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
               contactHtml += `<div class="roster-parent-preview">
@@ -944,6 +964,18 @@
                 ${dedupeEmails([p.email, p.email2]).map((em) => `<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(em)}" class="troop-phone-link">${esc(em)}</a></div>`).join('')}
               </div>`;
             }).join('')}
+          </section>`);
+        }
+
+        if (m.isAdult && (m.vehicle || Number(m.seatBelts) > 0)) {
+          const belts = Number(m.seatBelts) || 0;
+          const passSeats = belts > 0 ? Math.max(0, belts - 1) : 0;
+          sections.push(`<section class="roster-dialog-section">
+            <h2>Vehicle &amp; Seats</h2>
+            <div style="display:flex;flex-direction:column;gap:0.28rem;font-size:0.86rem;">
+              <div><span aria-hidden="true">🚗</span> <strong>${esc(m.vehicle || 'Vehicle on file')}</strong></div>
+              ${belts > 0 ? `<div class="troop-pop-muted">${belts} total seat belts (${passSeats} passenger seat${passSeats === 1 ? '' : 's'})</div>` : ''}
+            </div>
           </section>`);
         }
 

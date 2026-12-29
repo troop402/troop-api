@@ -6,16 +6,18 @@
  */
 const COLLAPSE_THRESHOLD = 3;
 const DIGEST_TAG = 'troop-digest';
-const SHELL_CACHE = 'troop-shell-v3';
+const SHELL_CACHE = 'troop-shell-v4';
 const PHOTO_CACHE = 'troop-photos-v1';
 const PHOTO_ORIGIN = 'https://troopwebhost.blob.core.windows.net';
-const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law']);
+const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law', '/coordinator-mobile']);
 const PRECACHE_STATIC_ASSETS = [
   '/shared/ui.css',
   '/shared/auth.js',
   '/shared/event-cache.js',
+  '/shared/coord-offline-queue.js',
   '/shared/person-utils.js',
   '/shared/all-cars-drawer.js',
+  '/shared/tabular-export.js',
   '/shared/toast.js',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
