@@ -1163,4 +1163,29 @@ describe('Performance & Security Hardening', () => {
     assert.equal(savedRoster?.userKey, 'u1', 'troop_roster_cache_v1 userKey must match roster.html format (no trailing |)');
     assert.ok(precachedPhotoBatches.some((batch) => batch.includes(rosterPhoto)), 'saveEventForOffline must precache roster photos');
   });
+
+  it('keeps offline boot/reconnect controls resilient across events, carpool, home, faq, and auth SW updates', () => {
+    const eventsHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'events.html'), 'utf8');
+    const catchIdx = eventsHtml.indexOf("container.textContent = 'Could not load upcoming events");
+    const autoRefreshIdx = eventsHtml.indexOf("registerAutoRefresh?.({", catchIdx);
+    assert.ok(catchIdx > 0 && autoRefreshIdx > catchIdx, 'events.html must register auto-refresh outside the initial sync try/catch');
+
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    assert.ok(!indexHtml.includes('#editProfileBtn'), 'index.html must not reference stale #editProfileBtn');
+    assert.ok(!indexHtml.includes('#profileSaveBtn'), 'index.html must not reference stale #profileSaveBtn');
+    assert.ok(indexHtml.includes('#toggleEditProfileBtn') && indexHtml.includes('#saveProfileBtn'));
+    assert.match(indexHtml, /function renderAll\(\)\s*\{[\s\S]*?applyHomeOfflineUiState\(\);/);
+
+    const carpoolHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'carpool.html'), 'utf8');
+    assert.match(carpoolHtml, /saveBtn\.disabled\s*=\s*offline\s*\|\|\s*attendanceLocked\s*\|\|\s*dirtyCount\s*===\s*0;/);
+    assert.match(carpoolHtml, /refreshBtn\.disabled\s*=\s*offline;/);
+
+    const faqHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'faq.html'), 'utf8');
+    assert.ok(faqHtml.includes("addEventListener('troop:connectivity'"));
+    assert.ok(faqHtml.includes('registerAutoRefresh'));
+
+    const authJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'auth.js'), 'utf8');
+    assert.ok(authJs.includes("addEventListener('controllerchange'"));
+    assert.ok(authJs.includes("caches.match('/events')"));
+  });
 });

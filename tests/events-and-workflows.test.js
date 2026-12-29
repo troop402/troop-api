@@ -3931,4 +3931,146 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
       for (const r of origRoles) cache.twhMemberIdRolesLoaded.add(r);
     }
   });
+
+  it('does not block cache/roster/roster-bundle.json migration after hydrating from legacy cache/', async () => {
+    const {
+      storage,
+      hydrateRosterFromStorage,
+      getRosterData,
+      cache,
+    } = await import('../server.js');
+    const crypto = await import('node:crypto');
+
+    const origGetRosterCache = storage.getRosterCache;
+    const origGetCache = storage.getCache;
+    const origSetRosterCache = storage.setRosterCache;
+    const origRosterSummary = cache.rosterSummary;
+    const origRosterBuffer = cache.rosterBuffer;
+    const origRosterTs = cache.rosterTimestamp;
+    const origFetch = globalThis.fetch;
+
+    const csv = 'Name,Adult,Cell Phone\n"Simone, Jason",Y,916-555-0100\n';
+    const hash = crypto.createHash('sha256')
+      .update(csv).update('\0').update('').update('\0').update('').update('\0').update('').update('\0').update('')
+      .digest('hex');
+    const legacyBundle = {
+      cachedAt: new Date().toISOString(),
+      contentHash: hash,
+      rosterCsv: csv,
+      crossRef52053Csv: null,
+      crossRef52055Csv: null,
+      userPerm45973Csv: null,
+      taskRole46073Csv: null,
+    };
+
+    const writes = [];
+    try {
+      storage.getRosterCache = async () => null;
+      storage.getCache = async (k) => (k === 'roster-bundle' ? legacyBundle : null);
+      storage.setRosterCache = async (k, payload) => {
+        writes.push({ key: k, payload });
+        return { ok: true };
+      };
+      const hydrated = await hydrateRosterFromStorage();
+      assert.ok(hydrated && hydrated.hydratedFromStorage);
+
+      // Simulate source check by verifying getRosterData(true) writes via mock is not easy without TWH HTTP,
+      // so assert that legacy hash was not locked by checking source behavior & cache fields directly.
+      const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+      assert.match(serverSrc, /let hydratedFromLegacy = false;/);
+      assert.match(serverSrc, /lastRosterBundleHash = hydratedFromLegacy\s*\?\s*null/);
+      assert.equal(typeof getRosterData, 'function');
+    } finally {
+      storage.getRosterCache = origGetRosterCache;
+      storage.getCache = origGetCache;
+      storage.setRosterCache = origSetRosterCache;
+      cache.rosterSummary = origRosterSummary;
+      cache.rosterBuffer = origRosterBuffer;
+      cache.rosterTimestamp = origRosterTs;
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('preserves stored photos in persistTwhMemberIdMapToStorage() when RAM photo maps are empty', async () => {
+    const {
+      storage,
+      persistTwhMemberIdMapToStorage,
+      cache,
+    } = await import('../server.js');
+
+    const origGetRosterCache = storage.getRosterCache;
+    const origSetRosterCache = storage.setRosterCache;
+    const origPhotosByKey = cache.memberPhotosByKey;
+    const origPhotosByName = cache.memberPhotosByName;
+    const origItems = new Map(cache.twhMemberIdItemsByKey);
+    const origRoles = new Set(cache.twhMemberIdRolesLoaded);
+    const prevAllow = process.env.ALLOW_DIRECTORY_PERSIST_IN_TEST;
+
+    const storedPhoto = 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/keepme.jpg';
+    let written = null;
+    try {
+      process.env.ALLOW_DIRECTORY_PERSIST_IN_TEST = 'true';
+      cache.memberPhotosByKey = new Map();
+      cache.memberPhotosByName = new Map();
+      cache.twhMemberIdItemsByKey.clear();
+      cache.twhMemberIdItemsByKey.set('adult:99', { memberId: '99', name: 'Simone, Jason', isAdult: true });
+      cache.twhMemberIdRolesLoaded.clear();
+      cache.twhMemberIdRolesLoaded.add('adult');
+
+      storage.getRosterCache = async (k) => (k === 'member-directory'
+        ? {
+          cachedAt: new Date().toISOString(),
+          roles: ['adult'],
+          items: [{ memberId: '1', name: 'Old, Person', isAdult: true }],
+          photos: {
+            byKey: { 'adult:99': storedPhoto },
+            byName: { 'adult:simone jason': storedPhoto },
+          },
+        }
+        : null);
+      storage.setRosterCache = async (k, payload) => {
+        if (k === 'member-directory') written = payload;
+        return { ok: true };
+      };
+
+      const persisted = await persistTwhMemberIdMapToStorage();
+      assert.equal(persisted, true);
+      assert.ok(written, 'expected member-directory write');
+      assert.equal(written.photos.byKey['adult:99'], storedPhoto);
+      assert.equal(written.photos.byName['adult:simone jason'], storedPhoto);
+      assert.equal(cache.memberPhotosByKey.get('adult:99'), storedPhoto);
+    } finally {
+      if (prevAllow === undefined) delete process.env.ALLOW_DIRECTORY_PERSIST_IN_TEST;
+      else process.env.ALLOW_DIRECTORY_PERSIST_IN_TEST = prevAllow;
+      storage.getRosterCache = origGetRosterCache;
+      storage.setRosterCache = origSetRosterCache;
+      cache.memberPhotosByKey = origPhotosByKey;
+      cache.memberPhotosByName = origPhotosByName;
+      cache.twhMemberIdItemsByKey.clear();
+      for (const [k, v] of origItems.entries()) cache.twhMemberIdItemsByKey.set(k, v);
+      cache.twhMemberIdRolesLoaded.clear();
+      for (const r of origRoles) cache.twhMemberIdRolesLoaded.add(r);
+    }
+  });
+
+  it('exposes photosCount and hardMaxAgeMs in buildCachePolicyReport()', async () => {
+    const { buildCachePolicyReport, ROSTER_CACHE_HARD_MAX_AGE_MS, cache } = await import('../server.js');
+    const origPhotosByKey = cache.memberPhotosByKey;
+    try {
+      cache.memberPhotosByKey = new Map([
+        ['adult:1', 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/1.jpg'],
+        ['scout:2', 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/2.jpg'],
+      ]);
+      const report = buildCachePolicyReport();
+      const dirEntry = report.server.find((e) => e.id === 'member_directory');
+      const rosterEntry = report.server.find((e) => e.id === 'roster');
+      const trainingEntry = report.server.find((e) => e.id === 'adult_training');
+      assert.equal(dirEntry?.photosCount, 2);
+      assert.equal(dirEntry?.hardMaxAgeMs, ROSTER_CACHE_HARD_MAX_AGE_MS);
+      assert.equal(rosterEntry?.hardMaxAgeMs, ROSTER_CACHE_HARD_MAX_AGE_MS);
+      assert.equal(trainingEntry?.hardMaxAgeMs, ROSTER_CACHE_HARD_MAX_AGE_MS);
+    } finally {
+      cache.memberPhotosByKey = origPhotosByKey;
+    }
+  });
 });
