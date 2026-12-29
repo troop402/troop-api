@@ -872,6 +872,21 @@
     }
   }
 
+  function renderBootErrorBanner(message) {
+    try {
+      if (!document.body || window.location.pathname === '/login') return;
+      if (document.getElementById('troopAuthBootError')) return;
+      const el = document.createElement('div');
+      el.id = 'troopAuthBootError';
+      el.className = 'troop-banner danger';
+      el.setAttribute('role', 'alert');
+      el.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;border-radius:0;margin:0;display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;padding:0.75rem 1rem;';
+      el.innerHTML = `<span><strong>Connection Error:</strong> ${escapeHtml(message || 'Unable to reach server or load saved offline session.')}</span><div style="display:flex;gap:0.45rem;align-items:center;"><button type="button" class="troop-btn troop-btn-primary troop-btn-xs" id="troopAuthBootRetryBtn">🔄 Retry</button><a href="/login" class="troop-btn troop-btn-secondary troop-btn-xs">Sign In</a></div>`;
+      document.body.insertBefore(el, document.body.firstChild);
+      el.querySelector('#troopAuthBootRetryBtn')?.addEventListener('click', () => window.location.reload());
+    } catch {}
+  }
+
   async function fetchCurrentUser() {
     if (window.location.pathname === '/login') {
       return null;
@@ -888,6 +903,7 @@
         if (res.status >= 500) {
           throw new Error(`Auth endpoint HTTP ${res.status}`);
         }
+        renderBootErrorBanner(`Unable to verify session (HTTP ${res.status}).`);
         return null;
       }
       const data = await res.json();
@@ -946,6 +962,7 @@
         setSyncState('offline', OFFLINE_PILL_LABEL);
         return currentUser;
       }
+      renderBootErrorBanner('Unable to reach server and no offline session is saved on this device.');
       return null;
     }
   }

@@ -397,15 +397,27 @@
         if (cached) {
           renderBoosterControls({ ...cached, canSelfEdit: Boolean(cached.canSelfEdit && !offlineNow) });
         }
-        try {
-          const res = await window.TroopAuth.apiFetch('/api/me/scouts');
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Unable to load family scout info.');
-          renderBoosterControls(data);
-        } catch (err) {
-          if (!cached && listEl) {
-            listEl.innerHTML = `<div class="scout-booster-readonly" style="color:#b91c1c;">${esc(err.message || 'Could not load scout booster preferences.')}</div>`;
+        const loadScouts = async () => {
+          try {
+            const res = await window.TroopAuth.apiFetch('/api/me/scouts');
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.error || 'Unable to load family scout info.');
+            renderBoosterControls(data);
+            return { updated: true };
+          } catch (err) {
+            if (offlineNow && cached) {
+              return { updated: false, offline: true };
+            }
+            if (!cached && listEl) {
+              listEl.innerHTML = `<div class="scout-booster-readonly" style="color:#b91c1c;">${esc(err.message || 'Could not load scout booster preferences.')}</div>`;
+            }
+            return { updated: false, failed: true, errorMessage: cached ? 'Cached' : 'Offline' };
           }
+        };
+        if (window.TroopAuth?.trackSync) {
+          await window.TroopAuth.trackSync('Seat Belt Guide…', loadScouts);
+        } else {
+          await loadScouts();
         }
         try {
           window.addEventListener('troop:connectivity', async (ev) => {

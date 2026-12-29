@@ -1407,10 +1407,11 @@
             forceRefresh: shouldForceRefresh,
             includeDetails: true,
             cachedEntry: etagCandidate,
-            fetchFn: (u, o) => fetch(u, { ...o, credentials: 'same-origin' }),
-          })
+            fetchFn: (u, o) => (window.TroopAuth?.apiFetch ? window.TroopAuth.apiFetch(u, o) : fetch(u, { ...o, credentials: 'same-origin' })),
+            })
           : await (async () => {
-            const res = await fetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
+            const doFetch = window.TroopAuth?.apiFetch || ((u, o) => fetch(u, { ...o, credentials: 'same-origin' }));
+            const res = await doFetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
             if (!res.ok) {
               const errBody = await res.json().catch(() => ({}));
               throw new Error(errBody?.error ? `${errBody.error} (HTTP ${res.status})` : `Server returned HTTP ${res.status}`);
@@ -2303,7 +2304,8 @@
           btn.disabled = true;
         }
         showDownloadToast('Preparing spreadsheet (.xlsx)...', '⏳', false);
-        const res = await fetch(`/api/events/${encodeURIComponent(eventId)}/carpool.xlsx`);
+        const doFetch = window.TroopAuth?.apiFetch || ((u, o) => fetch(u, { ...o, credentials: 'same-origin' }));
+        const res = await doFetch(`/api/events/${encodeURIComponent(eventId)}/carpool.xlsx`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const blob = await res.blob();
         const url = window.URL.createObjectURL(blob);
@@ -2354,9 +2356,9 @@
     });
 
     /* --- Person Detail Popover (delegated to /shared/all-cars-drawer.js) --- */
-    function renderPersonCardTrigger(personName, typeHint = 'scout') {
+    function renderPersonCardTrigger(personName, typeHint = 'scout', memberId = '') {
       if (!personName) return '';
-      return `<span class="person-card-trigger no-print" data-person-name="${escapeHtml(personName)}" data-person-type="${typeHint}" title="View details and contacts">&rsaquo;</span>`;
+      return `<span class="person-card-trigger no-print" data-person-name="${escapeHtml(personName)}" data-person-type="${typeHint}" data-person-id="${escapeHtml(memberId || '')}" title="View details and contacts">&rsaquo;</span>`;
     }
 
     function nameMatches(candidateName, searchName) {
@@ -2375,7 +2377,8 @@
       e.stopPropagation();
       const name = trig.getAttribute('data-person-name') || '';
       const type = trig.getAttribute('data-person-type') || 'scout';
-      window.TroopAllCarsDrawer.openPersonPop(trig, name, type, currentData || {});
+      const memberId = trig.getAttribute('data-person-id') || '';
+      window.TroopAllCarsDrawer.openPersonPop(trig, name, type, currentData || {}, memberId);
     });
 
     function getInitialCarpoolViewMode() {

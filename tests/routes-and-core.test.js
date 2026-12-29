@@ -1395,20 +1395,40 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('navigator.connection'));
     assert.ok(authJs.includes('manualCheck'));
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v8'"));
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v9'"));
     assert.ok(swJs.includes("cache: 'no-cache'"));
     assert.ok(swJs.includes("url.pathname === '/coordinator'"));
     assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
+    for (let i = 1; i <= 5; i += 1) {
+      assert.ok(swJs.includes(`'/images/seatbelt-step-${i}.png'`), `SW must precache seatbelt-step-${i}.png`);
+    }
+    assert.ok(swJs.includes('\\/images\\/'), 'SW STATIC_PATH_RE must include /images/');
+    assert.ok(swJs.includes('/^\\/carpool\\/\\d+$/'), 'SW must handle /carpool/:id offline fallback');
+    assert.ok(swJs.includes('/^\\/coordinator-mobile\\/\\d+$/'), 'SW must handle /coordinator-mobile/:id offline fallback');
     assert.ok(cmHtml.includes('ev?.detail?.manualCheck'));
     assert.ok(cmHtml.includes('coordinator(?:-mobile)?'));
     assert.ok(cmHtml.includes('Syncing ${i + 1} of ${toPush.length}'));
     assert.ok(cmHtml.includes("attending: 'Y'"), 'stageNewDriverFromAdult must set attending: Y so canonical seats/riders count');
     assert.ok(cmHtml.includes('getPickerInitialNames'), 'setRiderPickerLeg must refresh selectedNames per leg');
+    assert.ok(cmHtml.includes('const authFetch ='), 'coordinator-mobile must route API calls through TroopAuth.apiFetch');
+    assert.ok(!cmHtml.includes('await fetch(`/api/events/'), 'coordinator-mobile must not bypass authFetch on /api/events calls');
+    assert.ok(cmHtml.includes('data-person-id='), 'coordinator-mobile person triggers must include canonical member ID');
 
-    // Auth 401 preserves offline queues; explicit logout wipes; 5xx falls back to offline snapshot
+    // Auth 401 preserves offline queues; explicit logout wipes; 5xx falls back to offline snapshot; visible boot error banner
     assert.ok(authJs.includes('preserveOfflineQueues: true'));
     assert.ok(authJs.includes('pruneForeignOfflineQueues'));
     assert.ok(authJs.includes('res.status >= 500'));
+    assert.ok(authJs.includes('troopAuthBootError'));
+
+    // All Cars drawer guards nested photo lightbox & resolves adult passengers before scout lookups
+    const drawerJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'all-cars-drawer.js'), 'utf8');
+    assert.ok(drawerJs.includes("closest?.('#troopPhotoLightbox')"));
+    assert.ok(drawerJs.includes("getElementById('troopPhotoLightbox')?.open"));
+    assert.ok(drawerJs.includes("const wantsAdult = kindHint === 'driver' || kindHint === 'adult'"));
+
+    // Seat Belt guide reports sync lifecycle via trackSync
+    const sbHtml = fs.readFileSync(path.join(__dirname, '..', 'public', 'seatbelt-law.html'), 'utf8');
+    assert.ok(sbHtml.includes('window.TroopAuth.trackSync'));
 
     const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.ok(!serverJs.includes("max-age=3600, stale-while-revalidate=86400"), 'unversioned /public/shared/* must not use 1h+24h SWR cache');
