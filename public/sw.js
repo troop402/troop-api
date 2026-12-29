@@ -6,7 +6,7 @@
  */
 const COLLAPSE_THRESHOLD = 3;
 const DIGEST_TAG = 'troop-digest';
-const SHELL_CACHE = 'troop-shell-v1';
+const SHELL_CACHE = 'troop-shell-v2';
 const PHOTO_CACHE = 'troop-photos-v1';
 const PHOTO_ORIGIN = 'https://troopwebhost.blob.core.windows.net';
 const OFFLINE_READ_ROUTES = new Set(['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law']);
@@ -130,16 +130,16 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       try {
         const cache = await caches.open(PHOTO_CACHE);
-        const cached = await cache.match(req);
+        const cached = await cache.match(req.url, { ignoreVary: true });
         if (cached) return cached;
         const netRes = await fetch(req);
         if (netRes && (netRes.ok || netRes.type === 'opaque')) {
-          cache.put(req, netRes.clone()).catch(() => {});
+          cache.put(req.url, netRes.clone()).catch(() => {});
         }
         return netRes;
       } catch {
         const cache = await caches.open(PHOTO_CACHE);
-        const fallback = await cache.match(req);
+        const fallback = await cache.match(req.url, { ignoreVary: true });
         if (fallback) return fallback;
         return new Response('', { status: 504 });
       }
@@ -342,7 +342,7 @@ self.addEventListener('message', (event) => {
           }
           seen.add(u);
           unique.push(u);
-          if (unique.length >= 120) break;
+          if (unique.length >= 250) break;
         }
         const batchSize = 6;
         for (let i = 0; i < unique.length; i += batchSize) {
@@ -350,7 +350,7 @@ self.addEventListener('message', (event) => {
           await Promise.allSettled(
             slice.map(async (photoUrl) => {
               try {
-                const hit = await cache.match(photoUrl);
+                const hit = await cache.match(photoUrl, { ignoreVary: true });
                 if (hit) return;
                 const res = await fetch(photoUrl, { mode: 'no-cors' });
                 if (res && (res.ok || res.type === 'opaque')) {

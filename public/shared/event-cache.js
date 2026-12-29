@@ -190,33 +190,65 @@
     return out;
   }
 
-  async function ensureRosterCachedForOffline(user = null) {
+  async function ensureRosterCachedForOffline(user = null, { fetchFn = null } = {}) {
     const ls = safeLocalStorage();
     if (!ls) return false;
     try {
-      const scopeKey = getUserKey(user);
+      const activeUser = user || (typeof window !== 'undefined' && window.TroopAuth?.getUser ? window.TroopAuth.getUser() : null);
+      const rosterUserKey = String(activeUser?.userId || activeUser?.name || getUserKey(user).split('|')[0] || '').toLowerCase();
+      const collectRosterPhotos = (data) => {
+        const urls = [];
+        const seen = new Set();
+        const push = (raw) => {
+          const u = String(raw || '').trim();
+          if (!u || seen.has(u) || !PHOTO_ORIGIN_RE.test(u)) return;
+          seen.add(u);
+          urls.push(u);
+        };
+        for (const m of (data?.members || [])) {
+          push(m?.photoThumbUrl);
+          if (Array.isArray(m?.parents)) {
+            for (const p of m.parents) push(p?.photoThumbUrl);
+          }
+        }
+        return urls;
+      };
       const raw = ls.getItem(ROSTER_CACHE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
         const savedMs = parsed?.savedAt ? Date.parse(parsed.savedAt) : 0;
         const fresh = Number.isFinite(savedMs) && savedMs > 0 && (Date.now() - savedMs < rosterMaxAgeMs);
-        if (parsed?.data && Array.isArray(parsed.data.members) && (!scopeKey || parsed.userKey === scopeKey) && fresh) {
+        const keyOk = !rosterUserKey || parsed?.userKey === rosterUserKey || String(parsed?.userKey || '').split('|')[0] === rosterUserKey;
+        if (parsed?.data && Array.isArray(parsed.data.members) && keyOk && fresh) {
+          if (parsed.userKey !== rosterUserKey && rosterUserKey) {
+            parsed.userKey = rosterUserKey;
+            try { ls.setItem(ROSTER_CACHE_KEY, JSON.stringify(parsed)); } catch {}
+          }
+          const photoUrls = collectRosterPhotos(parsed.data);
+          if (photoUrls.length > 0 && typeof window !== 'undefined' && window.TroopAuth?.precachePhotos) {
+            window.TroopAuth.precachePhotos(photoUrls);
+          }
           return true;
         }
       }
-      const doFetch = (typeof window !== 'undefined' && window.TroopAuth && typeof window.TroopAuth.apiFetch === 'function')
-        ? (u, opts) => window.TroopAuth.apiFetch(u, opts)
-        : (u, opts) => fetch(u, { ...opts, credentials: 'same-origin' });
+      const doFetch = fetchFn
+        || (typeof window !== 'undefined' && window.TroopAuth && typeof window.TroopAuth.apiFetch === 'function'
+          ? (u, opts) => window.TroopAuth.apiFetch(u, opts)
+          : (u, opts) => fetch(u, { ...opts, credentials: 'same-origin' }));
       const res = await doFetch('/api/roster', {});
       if (!res || !res.ok) return false;
       const data = await res.json();
       if (!data || !Array.isArray(data.members)) return false;
       ls.setItem(ROSTER_CACHE_KEY, JSON.stringify({
-        userKey: scopeKey,
+        userKey: rosterUserKey,
         savedAt: new Date().toISOString(),
         etag: res.headers?.get?.('ETag') || '',
         data,
       }));
+      const photoUrls = collectRosterPhotos(data);
+      if (photoUrls.length > 0 && typeof window !== 'undefined' && window.TroopAuth?.precachePhotos) {
+        window.TroopAuth.precachePhotos(photoUrls);
+      }
       return true;
     } catch {
       return false;
@@ -448,7 +480,7 @@
     markSavedOffline(idStr, { title: resolvedTitle, auto, user });
 
     if (includeRoster) {
-      await ensureRosterCachedForOffline(user).catch(() => false);
+      await ensureRosterCachedForOffline(user, { fetchFn }).catch(() => false);
     }
 
     const photoUrls = collectEventPhotoUrls(data);
