@@ -18,6 +18,32 @@
   let lastSyncState = { state: 'idle', message: '' };
   let isOfflineMode = (typeof navigator !== 'undefined' && navigator.onLine === false);
   let activeConnectivityProbe = null;
+  let connectivityToastTimer = null;
+
+  function showConnectivityToast(message, icon = '📡', durationMs = 2600) {
+    try {
+      if (document.getElementById('refreshToast') && window.TroopToast?.showRefreshToast) {
+        window.TroopToast.showRefreshToast(message, icon, false, durationMs);
+        return;
+      }
+      if (!document.body) return;
+      let toast = document.getElementById('troopAuthToast');
+      if (!toast) {
+        toast = document.createElement('div');
+        toast.id = 'troopAuthToast';
+        toast.className = 'troop-auth-toast';
+        toast.setAttribute('role', 'status');
+        toast.setAttribute('aria-live', 'polite');
+        document.body.appendChild(toast);
+      }
+      toast.textContent = icon ? `${icon} ${message}` : String(message || '');
+      toast.style.display = 'inline-flex';
+      if (connectivityToastTimer) clearTimeout(connectivityToastTimer);
+      connectivityToastTimer = setTimeout(() => {
+        if (toast) toast.style.display = 'none';
+      }, Math.max(1200, Number(durationMs) || 2600));
+    } catch {}
+  }
 
   function escapeHtml(str) {
     if (global.TroopUtils && global.TroopUtils.escapeHtml) {
@@ -275,11 +301,12 @@
             setSyncState('syncing', 'Checking signal…');
             const probe = await probeConnectivity({ timeoutMs: 4000, manualCheck: true });
             if (probe.online) {
+              showConnectivityToast('Back online — checking updates', '🟢', 2200);
               if (activeAutoRefreshCtrl) activeAutoRefreshCtrl.trigger();
               else setSyncState('fresh', 'Back online', 3000);
             } else {
               setSyncState('offline', OFFLINE_PILL_LABEL);
-              window.TroopToast?.showRefreshToast?.('Still offline — no signal yet', '📡', false, 2600);
+              showConnectivityToast('Still offline — no signal yet', '📡', 2600);
             }
             return;
           }

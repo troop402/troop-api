@@ -1367,6 +1367,13 @@
 
       const hasExistingRender = renderedFromCache || Boolean(currentData && currentData.drivers);
 
+      if (hasExistingRender && isCurrentlyOffline()) {
+        hideRefreshToast();
+        window.TroopAuth?.setSyncState?.('offline', 'Offline - Recheck 🔄');
+        updateOfflineControlsUI();
+        return { updated: false, offline: true, errorMessage: 'Offline - Recheck 🔄' };
+      }
+
       // If expired/missing cache and no prior render, show initial loading spinner
       if (!hasExistingRender) {
         document.getElementById('loadingView').style.display = 'block';
@@ -1474,11 +1481,17 @@
         document.getElementById('carpoolContent').style.display = 'block';
         return { updated: Boolean(hasExistingRender && cachedDriversSignature && freshSignature !== cachedDriversSignature) };
       } catch (err) {
+        if (!err?.status) {
+          window.TroopAuth?.markOffline?.('carpool_network_error');
+        }
         const offline = isCurrentlyOffline();
+        if (offline) {
+          hideRefreshToast();
+        }
         if (!isSilent && window.TroopAuth && window.TroopAuth.setSyncState) {
           window.TroopAuth.setSyncState(
             offline ? 'offline' : 'error',
-            offline ? 'Offline (Cached)' : (hasExistingRender ? 'Cached' : 'Sync failed'),
+            offline ? 'Offline - Recheck 🔄' : (hasExistingRender ? 'Cached' : 'Sync failed'),
           );
         }
         updateOfflineControlsUI();

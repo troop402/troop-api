@@ -1404,5 +1404,12 @@ describe('Performance & Security Hardening', () => {
 
     const serverJs = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
     assert.ok(!serverJs.includes("max-age=3600, stale-while-revalidate=86400"), 'unversioned /public/shared/* must not use 1h+24h SWR cache');
+
+    // Offline toast feedback parity & carpool stuck-toast guard
+    assert.ok(carpoolHtml.includes('if (hasExistingRender && isCurrentlyOffline())'));
+    assert.ok(carpoolHtml.includes('if (offline) {\n          hideRefreshToast();') || carpoolHtml.includes('hideRefreshToast();'));
+    assert.ok(authJs.includes('showConnectivityToast('));
+    const uiCss = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'ui.css'), 'utf8');
+    assert.ok(uiCss.includes('.troop-auth-toast'));
   });
 });
