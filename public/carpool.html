@@ -1247,26 +1247,16 @@
         : 0;
       const pendingBanner = document.getElementById('carpoolPendingOfflineBanner');
       if (pendingBanner) {
-        if (eventId && curUser?.capabilities?.canCoordinate && queuedCount > 0) {
+        if (offline && eventId && curUser?.capabilities?.canCoordinate && queuedCount > 0) {
           const encId = encodeURIComponent(eventId);
           pendingBanner.style.display = 'flex';
-          if (offline) {
-            pendingBanner.style.background = '#fef3c7';
-            pendingBanner.style.border = '2px solid #f59e0b';
-            pendingBanner.style.color = '#78350f';
-            pendingBanner.innerHTML = `
-              <div style="font-size:0.86rem;line-height:1.35;"><strong>📡 Offline · ${queuedCount} pending edit${queuedCount === 1 ? '' : 's'} queued</strong><div style="font-size:0.78rem;opacity:0.9;">Changes are saved on this device until you reconnect.</div></div>
-              <a href="/coordinator-mobile?id=${encId}" class="troop-btn troop-btn-secondary troop-btn-sm">Open Scratchpad →</a>
-            `;
-          } else {
-            pendingBanner.style.background = '#ecfdf5';
-            pendingBanner.style.border = '2px solid #16a34a';
-            pendingBanner.style.color = '#065f46';
-            pendingBanner.innerHTML = `
-              <div style="font-size:0.86rem;line-height:1.35;"><strong>✅ ${queuedCount} offline edit${queuedCount === 1 ? '' : 's'} ready to sync</strong><div style="font-size:0.78rem;opacity:0.9;">You&rsquo;re back online — review for conflicts and commit to the troop.</div></div>
-              <a href="/coordinator-mobile?id=${encId}&sync=1" class="troop-btn troop-btn-positive troop-btn-sm">🚀 Review &amp; Sync Now →</a>
-            `;
-          }
+          pendingBanner.style.background = '#fef3c7';
+          pendingBanner.style.border = '2px solid #f59e0b';
+          pendingBanner.style.color = '#78350f';
+          pendingBanner.innerHTML = `
+            <div style="font-size:0.86rem;line-height:1.35;"><strong>📡 Offline · ${queuedCount} pending edit${queuedCount === 1 ? '' : 's'} queued</strong><div style="font-size:0.78rem;opacity:0.9;">Changes are saved on this device until you reconnect.</div></div>
+            <a href="/coordinator-mobile?id=${encId}" class="troop-btn troop-btn-secondary troop-btn-sm">Open Scratchpad →</a>
+          `;
         } else {
           pendingBanner.style.display = 'none';
           pendingBanner.innerHTML = '';
@@ -1347,6 +1337,12 @@
 
     try {
       window.addEventListener('troop:connectivity', () => updateOfflineControlsUI());
+      window.addEventListener('troop:offline-queue-synced', (ev) => {
+        if (String(ev?.detail?.eventId || '') === String(eventId || '')) {
+          updateOfflineControlsUI();
+          loadCarpool(false, { silent: false }).catch(() => {});
+        }
+      });
     } catch {}
 
     async function loadCarpool(forceRefresh = false, opts = {}) {

@@ -400,7 +400,7 @@
                 ? `<a href="/coordinator-mobile?id=${id}" class="troop-btn troop-btn-secondary">📡 Edit Offline${evQueuedCount > 0 ? ` (${evQueuedCount})` : ''}</a>`
                 : '')
               : (evQueuedCount > 0 && caps.canCoordinate
-                ? `<a href="/coordinator-mobile?id=${id}&sync=1" class="troop-btn troop-btn-positive">📡 Sync Edits (${evQueuedCount})</a>`
+                ? `<button type="button" class="troop-btn troop-btn-positive" data-quick-sync-event="${id}">🚀 Sync Edits (${evQueuedCount})</button>`
                 : (caps.canDrive
                   ? `<a href="/driver?id=${id}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
                   : ''));
@@ -525,6 +525,26 @@
               window.TroopAllCarsDrawer.open({ eventId: evId, eventTitle: evTitle, currentUser });
             } else {
               window.location.href = `/carpool?id=${encodeURIComponent(evId)}`;
+            }
+          });
+        });
+        container.querySelectorAll('[data-quick-sync-event]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const evId = btn.getAttribute('data-quick-sync-event');
+            if (!evId || !window.TroopAuth?.syncOfflineEventNow) {
+              if (evId) window.location.href = `/coordinator-mobile?id=${encodeURIComponent(evId)}&sync=1`;
+              return;
+            }
+            const orig = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '⏳ Syncing…';
+            try {
+              await window.TroopAuth.syncOfflineEventNow(evId);
+            } finally {
+              if (document.body.contains(btn)) {
+                btn.disabled = false;
+                btn.textContent = orig;
+              }
             }
           });
         });
@@ -794,6 +814,9 @@
         window.TroopCoordOfflineQueue?.pruneExpiredQueues?.();
         try {
           window.addEventListener('troop:connectivity', () => {
+            if (allEvents.length > 0) renderEvents();
+          });
+          window.addEventListener('troop:offline-queue-synced', () => {
             if (allEvents.length > 0) renderEvents();
           });
         } catch {}

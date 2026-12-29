@@ -555,7 +555,7 @@
           ? (offline
             ? `<a href="/coordinator-mobile?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-secondary">📡 Edit Offline${queuedCount > 0 ? ` (${queuedCount})` : ''}</a>`
             : (queuedCount > 0
-              ? `<a href="/coordinator-mobile?id=${encodeURIComponent(ev.id)}&sync=1" class="troop-btn troop-btn-positive">📡 Sync Edits (${queuedCount})</a>`
+              ? `<button type="button" class="troop-btn troop-btn-positive" data-quick-sync-event="${esc(ev.id)}">🚀 Sync Edits (${queuedCount})</button>`
               : ''))
           : '';
 
@@ -590,6 +590,26 @@
               window.TroopAllCarsDrawer.open({ eventId: evId, eventTitle: evTitle, currentUser });
             } else {
               window.location.href = `/carpool?id=${encodeURIComponent(evId)}`;
+            }
+          });
+        });
+        bodyEl.querySelectorAll('[data-quick-sync-event]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const evId = btn.getAttribute('data-quick-sync-event');
+            if (!evId || !window.TroopAuth?.syncOfflineEventNow) {
+              if (evId) window.location.href = `/coordinator-mobile?id=${encodeURIComponent(evId)}&sync=1`;
+              return;
+            }
+            const orig = btn.textContent;
+            btn.disabled = true;
+            btn.textContent = '⏳ Syncing…';
+            try {
+              await window.TroopAuth.syncOfflineEventNow(evId);
+            } finally {
+              if (document.body.contains(btn)) {
+                btn.disabled = false;
+                btn.textContent = orig;
+              }
             }
           });
         });
@@ -1139,6 +1159,10 @@
           window.addEventListener('troop:connectivity', () => {
             applyHomeOfflineUiState();
             if (homeData) renderSpotlight();
+          });
+          window.addEventListener('troop:offline-queue-synced', () => {
+            if (homeData) renderSpotlight();
+            refreshHomeData().catch(() => {});
           });
         } catch {}
 
