@@ -1044,4 +1044,91 @@ describe('Performance & Security Hardening', () => {
       resetAppSettingsCache();
     }
   });
+
+  it('TroopEventCache supports Save Offline pinning, upgrade-only auto/manual semantics, non-expiry, eviction protection, and photo allowlist collection', async () => {
+    const fs = await import('node:fs');
+    const vm = await import('node:vm');
+    const path = await import('node:path');
+    const src = fs.readFileSync(path.resolve(process.cwd(), 'public/shared/event-cache.js'), 'utf8');
+
+    const store = new Map();
+    let throwQuotaOnceFor = null;
+    const localStorageStub = {
+      get length() { return store.size; },
+      key(i) { return Array.from(store.keys())[i] ?? null; },
+      getItem(k) { return store.has(k) ? store.get(k) : null; },
+      setItem(k, v) {
+        if (throwQuotaOnceFor === k) {
+          throwQuotaOnceFor = null;
+          const err = new Error('QuotaExceeded');
+          err.name = 'QuotaExceededError';
+          throw err;
+        }
+        store.set(k, String(v));
+      },
+      removeItem(k) { store.delete(k); },
+    };
+    const sandbox = {
+      window: { TroopAuth: { getUser: () => ({ userId: 'u1', previewRole: '' }), isOffline: () => false } },
+      localStorage: localStorageStub,
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      navigator: { onLine: true },
+      Date,
+      JSON,
+      Set,
+      Map,
+      Array,
+      Object,
+      Number,
+      String,
+      Boolean,
+      Infinity,
+      Math,
+    };
+    vm.runInNewContext(src, sandbox, { filename: 'event-cache.js' });
+    const ec = sandbox.window.TroopEventCache;
+
+    const tenDaysAgo = Date.now() - 10 * 24 * 60 * 60 * 1000;
+    ec.writeEvent('101', { drivers: [], meta: { title: 'Campout A' } }, { savedAt: tenDaysAgo });
+    assert.equal(ec.readEvent('101').isExpired, true, 'Unpinned 10-day-old event should expire online');
+
+    // Auto-save, then upgrade to manual, then ensure auto-save never downgrades manual
+    ec.markSavedOffline('101', { title: 'Campout A', auto: true });
+    assert.equal(ec.isSavedOffline('101').auto, true);
+    ec.markSavedOffline('101', { title: 'Campout A', auto: false });
+    assert.equal(ec.isSavedOffline('101').auto, false);
+    ec.markSavedOffline('101', { title: 'Campout A', auto: true });
+    assert.equal(ec.isSavedOffline('101').auto, false, 'Auto-save must not downgrade manual pin');
+
+    assert.equal(ec.readEvent('101').isExpired, false, 'Pinned event must not age-expire');
+    assert.equal(ec.readEvent('101').savedOffline, true);
+    ec.touchEvent('101', { savedAt: Date.now(), etag: 'W/"abc"' });
+    assert.equal(ec.isSavedOffline('101').auto, false, '304 touchEvent must never clear manual offline preference');
+    assert.equal(typeof ec.refreshSavedOfflineEvents, 'function');
+    assert.equal(ec.listSavedOfflineEvents().length, 1);
+
+    // Quota eviction protects saved-offline event 101 while removing unpinned 202
+    ec.writeEvent('202', { drivers: [], meta: { title: 'Other B' } }, { savedAt: tenDaysAgo + 1000 });
+    throwQuotaOnceFor = 'twh_event_carpool_303';
+    assert.equal(ec.writeEvent('303', { drivers: [], meta: { title: 'New C' } }), true);
+    assert.ok(store.has('twh_event_carpool_101'), 'Pinned event must survive quota eviction');
+    assert.ok(!store.has('twh_event_carpool_202'), 'Unpinned older event should be evicted first');
+
+    ec.unmarkSavedOffline('101');
+    assert.equal(ec.isSavedOffline('101'), null);
+
+    // Photo URL collector deduplicates and enforces Azure Blob origin allowlist
+    const urls = ec.collectEventPhotoUrls({
+      drivers: [{ photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/a.jpg' }],
+      adults: [{ photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/a.jpg' }],
+      scouts: [{
+        photoThumbUrl: 'https://evil.example.com/x.jpg',
+        parents: [{ photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/p.jpg' }],
+      }],
+    });
+    assert.deepEqual(Array.from(urls), [
+      'https://troopwebhost.blob.core.windows.net/t/Thumbnails/a.jpg',
+      'https://troopwebhost.blob.core.windows.net/t/Thumbnails/p.jpg',
+    ]);
+  });
 });

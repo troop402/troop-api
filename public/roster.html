@@ -412,7 +412,8 @@
           if (Boolean(parsed.data.canSeeScoutContacts) !== scope.canSeeScoutContacts) return null;
           if (Boolean(parsed.data.canSeeCompliance) !== scope.canSeeCompliance) return null;
           const savedMs = parsed.savedAt ? Date.parse(parsed.savedAt) : NaN;
-          if (!Number.isFinite(savedMs) || (Date.now() - savedMs >= ROSTER_MAX_AGE_MS)) return null;
+          const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
+          if (!offlineNow && (!Number.isFinite(savedMs) || (Date.now() - savedMs >= ROSTER_MAX_AGE_MS))) return null;
           return parsed;
         } catch {
           return null;
@@ -980,16 +981,22 @@
           renderRoster();
           return { updated: true };
         } catch (err) {
+          const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
           if (state.roster) {
-            syncEl.textContent = `Offline — showing saved roster`;
-            if (!silent) {
+            syncEl.textContent = 'Offline — showing saved roster';
+            if (!silent && !offlineNow) {
               errEl.textContent = `Could not refresh roster: ${err.message || err}. Showing cached copy.`;
               errEl.classList.remove('hidden');
             }
+            if (offlineNow) {
+              return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
+            }
           } else {
-            errEl.textContent = err.message || 'Unable to load troop roster.';
+            errEl.textContent = offlineNow
+              ? 'You are offline and no roster copy has been saved on this device yet.'
+              : (err.message || 'Unable to load troop roster.');
             errEl.classList.remove('hidden');
-            gridEl.innerHTML = `<div class="roster-empty" style="grid-column:1 / -1;">Unable to load troop roster.</div>`;
+            gridEl.innerHTML = `<div class="roster-empty" style="grid-column:1 / -1;">${offlineNow ? 'Roster unavailable offline.' : 'Unable to load troop roster.'}</div>`;
           }
           throw err;
         }
@@ -1072,6 +1079,16 @@
           syncEl.textContent = `Cached ${formatSyncTime(cached.data.cachedAt || cached.savedAt)}`;
           renderRoster();
         }
+
+        const syncRosterOfflineUi = () => {
+          const off = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
+          if (refreshBtn) {
+            refreshBtn.disabled = off;
+            refreshBtn.title = off ? 'Reconnect to refresh roster.' : '';
+          }
+        };
+        syncRosterOfflineUi();
+        try { window.addEventListener('troop:connectivity', syncRosterOfflineUi); } catch {}
 
         try {
           await window.TroopAuth.trackSync('Roster…', () => fetchRoster({ forceRefresh: false, silent: Boolean(cached) }));

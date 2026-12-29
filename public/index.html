@@ -546,10 +546,16 @@
           ? `<a href="/driver?id=${encodeURIComponent(ev.id)}" class="troop-btn troop-btn-positive">🚘 My Car</a>`
           : '';
 
+        const savedOffline = window.TroopEventCache?.isSavedOffline?.(ev.id);
+        const savedOfflineBadge = savedOffline
+          ? `<span class="troop-pill troop-pill-info" title="${savedOffline.auto ? 'Auto-saving your next outing offline' : 'Continuously saving latest updates offline'}">📥 Saving Offline</span>`
+          : '';
+
         bodyEl.innerHTML = `
           <div style="display:flex;align-items:center;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.4rem;">
             ${statusBadge}
             <span class="troop-pill troop-pill-muted">${esc(ev.eventType || 'Troop Event')}</span>
+            ${savedOfflineBadge}
           </div>
           <h3 style="margin:0 0 0.3rem;font-size:1.12rem;font-weight:800;"><a href="/carpool?id=${encodeURIComponent(ev.id)}" class="troop-event-title-link">${esc(ev.title || `Event #${ev.id}`)}</a></h3>
           <div style="font-size:0.85rem;color:#334155;display:flex;flex-direction:column;gap:0.18rem;">
@@ -1044,28 +1050,94 @@
       }
       window.addEventListener('hashchange', () => scrollToHashIfNeeded(true));
 
+      function isOfflineNow() {
+        return Boolean(
+          (typeof navigator !== 'undefined' && navigator.onLine === false)
+          || window.TroopAuth?.isOffline?.(),
+        );
+      }
+
+      async function autoCacheSpotlightEvent() {
+        try {
+          if (isOfflineNow() || !window.TroopEventCache?.saveEventForOffline) return;
+          const ev = homeData?.primaryEvent;
+          if (ev && ev.id) {
+            const evId = String(ev.id).trim();
+            if (evId && sessionStorage.getItem('troop_auto_offline_ev') !== evId) {
+              sessionStorage.setItem('troop_auto_offline_ev', evId);
+              await window.TroopEventCache.saveEventForOffline(evId, {
+                title: ev.title || `Event #${evId}`,
+                auto: true,
+                includeRoster: true,
+              }).catch(() => {});
+              renderSpotlight();
+            }
+          }
+          if (sessionStorage.getItem('troop_offline_refreshed_v1') !== '1' && window.TroopEventCache?.refreshSavedOfflineEvents) {
+            sessionStorage.setItem('troop_offline_refreshed_v1', '1');
+            window.TroopEventCache.refreshSavedOfflineEvents({ maxEvents: 3 }).catch(() => {});
+          }
+        } catch {}
+      }
+
+      function applyHomeOfflineUiState() {
+        const offline = isOfflineNow();
+        document.querySelectorAll('[data-dismiss-notif], [data-quick-own-ride-event], #editProfileBtn, #profileSaveBtn').forEach((el) => {
+          if (offline) {
+            el.disabled = true;
+            el.title = 'Available when back online.';
+          } else {
+            el.disabled = false;
+          }
+        });
+      }
+
       async function init() {
         currentUser = await window.TroopAuth.ready();
         if (!currentUser) return;
         consumePendingToast();
 
         const HOME_MAX_AGE_MS = window.TroopEventCache?.NON_EDIT_MAX_AGE_MS || (2 * 24 * 60 * 60 * 1000);
+        const offlineStart = isOfflineNow();
+        let renderedFromCache = false;
         try {
           const raw = localStorage.getItem(CACHE_KEY);
           if (raw) {
             const parsed = JSON.parse(raw);
             const savedAt = Number(parsed?.savedAt) || 0;
-            const isFresh = savedAt > 0 && (Date.now() - savedAt < HOME_MAX_AGE_MS);
+            const isFresh = offlineStart || (savedAt > 0 && (Date.now() - savedAt < HOME_MAX_AGE_MS));
             if (parsed && parsed.userKey === getHomeCacheUserKey() && parsed.data && typeof parsed.data === 'object' && isFresh) {
               homeData = parsed.data;
               homeEtag = typeof parsed.etag === 'string' ? parsed.etag : '';
               renderAll();
               scrollToHashIfNeeded(false);
+              renderedFromCache = true;
             }
           }
         } catch {}
 
-        await window.TroopAuth.trackSync('Home…', refreshHomeData);
+        applyHomeOfflineUiState();
+        try {
+          window.addEventListener('troop:connectivity', () => applyHomeOfflineUiState());
+        } catch {}
+
+        try {
+          await window.TroopAuth.trackSync('Home…', async () => {
+            try {
+              return await refreshHomeData();
+            } catch (err) {
+              if (isOfflineNow() && renderedFromCache) {
+                return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
+              }
+              throw err;
+            }
+          });
+          if (!isOfflineNow()) {
+            autoCacheSpotlightEvent();
+          }
+        } catch (err) {
+          if (!renderedFromCache) throw err;
+        }
         scrollToHashIfNeeded(false);
         homeAutoRefresh = window.TroopAuth.registerAutoRefresh({
           label: 'Checking Home…',

@@ -557,4 +557,16 @@ describe('Design, Contract & Security Guardrails', () => {
       `Retired duplicate event cache keys found in HTML (use /shared/event-cache.js): ${violations.join(', ')}`,
     );
   });
+
+  it('keeps Service Worker excluding /api/* and exposes Phase 1 offline pinning helpers on TroopEventCache', () => {
+    const swSrc = fs.readFileSync(path.join(publicDir, 'sw.js'), 'utf8');
+    assert.match(swSrc, /url\.pathname\.startsWith\('\/api\/'\)/, 'sw.js must explicitly skip /api/* in fetch handler');
+    assert.match(swSrc, /PRECACHE_SHELLS/, 'sw.js must support PRECACHE_SHELLS');
+    assert.match(swSrc, /CLEAR_OFFLINE_CACHES/, 'sw.js must support CLEAR_OFFLINE_CACHES');
+
+    const eventCacheSrc = fs.readFileSync(path.join(publicDir, 'shared', 'event-cache.js'), 'utf8');
+    for (const sym of ['saveEventForOffline', 'isSavedOffline', 'listSavedOfflineEvents', 'markSavedOffline', 'unmarkSavedOffline', 'collectEventPhotoUrls']) {
+      assert.match(eventCacheSrc, new RegExp(`\\b${sym}\\b`), `event-cache.js must expose ${sym}`);
+    }
+  });
 });

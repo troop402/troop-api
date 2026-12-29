@@ -613,27 +613,70 @@
       searchEl.addEventListener('input', () => renderList({ scrollHash: false }));
       window.addEventListener('hashchange', () => renderList({ scrollHash: true }));
 
+      const FAQ_CACHE_KEY = 'troop_faq_cache_v1';
+
+      function readCachedFaqs() {
+        try {
+          const raw = localStorage.getItem(FAQ_CACHE_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (!parsed || !Array.isArray(parsed.faqs)) return null;
+          return parsed;
+        } catch {
+          return null;
+        }
+      }
+
+      function writeCachedFaqs(faqs, categories) {
+        try {
+          localStorage.setItem(FAQ_CACHE_KEY, JSON.stringify({
+            savedAt: Date.now(),
+            faqs: Array.isArray(faqs) ? faqs : [],
+            categories: Array.isArray(categories) ? categories : [],
+          }));
+        } catch {}
+      }
+
       async function init() {
         const user = await window.TroopAuth.ready();
         if (!user) return;
         const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
         document.title = `Frequently Asked Questions — ${brandName}`;
         const caps = user.capabilities || {};
-        canManageFaqs = Boolean(caps.canCoordinate || caps.canAdmin);
+        const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
+        canManageFaqs = Boolean((caps.canCoordinate || caps.canAdmin) && !offlineNow);
         if (canManageFaqs) {
           openNewBtn.classList.remove('hidden');
           resetDefaultsBtn.classList.remove('hidden');
         }
-        await window.TroopAuth.trackSync('FAQs…', async () => {
-          const res = await window.TroopAuth.apiFetch('/api/faqs');
-          if (!res.ok) throw new Error('Failed to load FAQs');
-          const data = await res.json();
-          allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
-          const cats = Array.isArray(data.categories) ? data.categories : [];
-          renderCategories(cats);
+        const cached = readCachedFaqs();
+        if (cached) {
+          allFaqs = cached.faqs;
+          renderCategories(cached.categories || []);
           renderList({ scrollHash: true });
-          return { updated: false };
-        });
+        }
+        try {
+          await window.TroopAuth.trackSync('FAQs…', async () => {
+            try {
+              const res = await window.TroopAuth.apiFetch('/api/faqs');
+              if (!res.ok) throw new Error('Failed to load FAQs');
+              const data = await res.json();
+              allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
+              const cats = Array.isArray(data.categories) ? data.categories : [];
+              writeCachedFaqs(allFaqs, cats);
+              renderCategories(cats);
+              renderList({ scrollHash: true });
+              return { updated: false };
+            } catch (err) {
+              if (cached && ((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.())) {
+                return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
+              }
+              throw err;
+            }
+          });
+        } catch (err) {
+          if (!cached) throw err;
+        }
       }
 
       init().catch((err) => {

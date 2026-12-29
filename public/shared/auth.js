@@ -3,6 +3,10 @@
  * Mobile Navigation Drawer, Background Sync Indicator & API Fetch Wrapper.
  */
 (function (global) {
+  const OFFLINE_USER_KEY = 'troop_offline_user_v1';
+  const SW_SHELLS_WARMED_KEY = 'troop_sw_shells_warmed_v1';
+  const OFFLINE_READ_SHELLS = ['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law'];
+  const PHOTO_URL_RE = /^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i;
   let currentUser = null;
   let currentBranding = { displayName: 'Troop Data', shortName: 'Troop Data', organizationName: '' };
   let currentClientConfig = { autoRefreshMinutes: 5 };
@@ -11,6 +15,7 @@
   let activeSyncCount = 0;
   let syncHideTimer = null;
   let lastSyncState = { state: 'idle', message: '' };
+  let isOfflineMode = (typeof navigator !== 'undefined' && navigator.onLine === false);
 
   function escapeHtml(str) {
     if (global.TroopUtils && global.TroopUtils.escapeHtml) {
@@ -64,6 +69,9 @@
         'twh_my_event_summaries',
         'twh_manager_events_cache',
         'troop_roster_cache_v1',
+        'troop_faq_cache_v1',
+        'troop_offline_saved_events_v1',
+        OFFLINE_USER_KEY,
         'twh_coordinator_token',
         'twh_coordinator_expires_at',
         'twh_coordinator_auth_at',
@@ -75,6 +83,8 @@
         sessionStorage.removeItem(k);
       });
       sessionStorage.removeItem('troop_last_user_key');
+      sessionStorage.removeItem(SW_SHELLS_WARMED_KEY);
+      sessionStorage.removeItem('troop_auto_offline_ev');
       const prefixes = [
         'twh_event_carpool_',
         'twh_coord_carpool_',
@@ -93,6 +103,125 @@
     } catch {}
   }
 
+  async function postToServiceWorker(msg) {
+    try {
+      if (typeof navigator === 'undefined' || !navigator.serviceWorker) return false;
+      const sw = navigator.serviceWorker;
+      if (sw.controller && typeof sw.controller.postMessage === 'function') {
+        sw.controller.postMessage(msg);
+        return true;
+      }
+      if (sw.ready && typeof sw.ready.then === 'function') {
+        const reg = await Promise.race([
+          sw.ready,
+          new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+        if (reg && reg.active && typeof reg.active.postMessage === 'function') {
+          reg.active.postMessage(msg);
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  async function purgeServiceWorkerCaches() {
+    await postToServiceWorker({ type: 'CLEAR_OFFLINE_CACHES' });
+    try {
+      if (typeof caches !== 'undefined' && caches && typeof caches.keys === 'function') {
+        const keys = await caches.keys();
+        await Promise.all(
+          keys
+            .filter((k) => k.startsWith('troop-shell-') || k.startsWith('troop-photos-'))
+            .map((k) => caches.delete(k)),
+        );
+      }
+    } catch {}
+  }
+
+  async function precacheOfflineShells() {
+    try {
+      if (!window.isSecureContext || typeof navigator === 'undefined' || !navigator.serviceWorker) return false;
+      if (navigator.onLine === false) return false;
+      if (sessionStorage.getItem(SW_SHELLS_WARMED_KEY) === '1') return true;
+      const ok = await postToServiceWorker({ type: 'PRECACHE_SHELLS', urls: OFFLINE_READ_SHELLS });
+      if (ok) sessionStorage.setItem(SW_SHELLS_WARMED_KEY, '1');
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async function precachePhotos(urls = []) {
+    try {
+      if (!window.isSecureContext || typeof navigator === 'undefined' || !navigator.serviceWorker) return false;
+      if (navigator.onLine === false) return false;
+      const clean = [];
+      const seen = new Set();
+      for (const raw of (urls || [])) {
+        const u = String(raw || '').trim();
+        if (!u || seen.has(u) || !PHOTO_URL_RE.test(u)) continue;
+        seen.add(u);
+        clean.push(u);
+      }
+      if (!clean.length) return false;
+      return await postToServiceWorker({ type: 'PRECACHE_PHOTOS', urls: clean });
+    } catch {
+      return false;
+    }
+  }
+
+  function setOfflineUiFlag(offline) {
+    isOfflineMode = Boolean(offline);
+    try {
+      if (document?.documentElement?.dataset) {
+        if (isOfflineMode) document.documentElement.dataset.offline = '1';
+        else delete document.documentElement.dataset.offline;
+      }
+    } catch {}
+  }
+
+  function readOfflineUserSnapshot() {
+    try {
+      const raw = localStorage.getItem(OFFLINE_USER_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed || !parsed.user || typeof parsed.user !== 'object') return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeOfflineUserSnapshot(user, branding, clientConfig) {
+    try {
+      if (!user || typeof user !== 'object') return;
+      const safeUser = {
+        userId: user.userId || null,
+        memberId: user.memberId || null,
+        twhMemberId: user.twhMemberId || null,
+        name: user.name || '',
+        displayName: user.displayName || user.name || '',
+        isAdult: Boolean(user.isAdult),
+        roles: Array.isArray(user.roles) ? user.roles : [],
+        capabilities: user.capabilities || {},
+        primaryRole: user.primaryRole || null,
+        isRealAdmin: Boolean(user.isRealAdmin),
+        previewRole: user.previewRole || null,
+        relatedScouts: Array.isArray(user.relatedScouts) ? user.relatedScouts : [],
+        photoThumbUrl: PHOTO_URL_RE.test(String(user.photoThumbUrl || '')) ? user.photoThumbUrl : '',
+        photoUrl: PHOTO_URL_RE.test(String(user.photoUrl || '')) ? user.photoUrl : '',
+        authMethod: user.authMethod || 'twh',
+      };
+      localStorage.setItem(OFFLINE_USER_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        user: safeUser,
+        branding: branding || currentBranding,
+        clientConfig: clientConfig || currentClientConfig,
+      }));
+    } catch {}
+  }
+
   async function logout() {
     try {
       await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });
@@ -100,6 +229,7 @@
       // Proceed to redirect even if network hiccups
     }
     clearUserLocalCaches();
+    await purgeServiceWorkerCaches();
     window.location.href = '/login';
   }
 
@@ -147,6 +277,9 @@
     } else if (state === 'error') {
       if (iconEl) iconEl.textContent = '⚠';
       if (textEl) textEl.textContent = message || 'Cached';
+    } else if (state === 'offline') {
+      if (iconEl) iconEl.textContent = '📡';
+      if (textEl) textEl.textContent = message || 'Offline (Cached)';
     }
   }
 
@@ -177,12 +310,15 @@
     try {
       const result = await asyncFn();
       activeSyncCount = Math.max(0, activeSyncCount - 1);
+      const isOfflineRes = Boolean(result && typeof result === 'object' && result.offline === true);
       const failed = Boolean(result && typeof result === 'object' && result.failed === true);
-      if (!failed && activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.markFresh === 'function') {
+      if (!failed && !isOfflineRes && activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.markFresh === 'function') {
         activeAutoRefreshCtrl.markFresh();
       }
       if (activeSyncCount === 0) {
-        if (failed) {
+        if (isOfflineRes || isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+          setSyncState('offline', (result && result.errorMessage) || 'Offline (Cached)');
+        } else if (failed) {
           setSyncState('error', result.errorMessage || 'Sync issue');
         } else {
           const changed = result && typeof result === 'object' && result.updated === true;
@@ -193,7 +329,11 @@
     } catch (err) {
       activeSyncCount = Math.max(0, activeSyncCount - 1);
       if (activeSyncCount === 0) {
-        setSyncState('error', 'Sync issue');
+        if (isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+          setSyncState('offline', 'Offline (Cached)');
+        } else {
+          setSyncState('error', 'Sync issue');
+        }
       }
       throw err;
     }
@@ -657,11 +797,14 @@
     try {
       const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
       if (res.status === 401) {
+        clearUserLocalCaches();
+        purgeServiceWorkerCaches();
         redirectToLogin();
         return null;
       }
       if (!res.ok) return null;
       const data = await res.json();
+      setOfflineUiFlag(false);
       currentUser = data.user || null;
       try {
         if (currentUser) {
@@ -687,9 +830,33 @@
             .replace(/Troop Data/g, currentBranding.displayName);
         }
       }
+      writeOfflineUserSnapshot(currentUser, currentBranding, currentClientConfig);
+      precacheOfflineShells();
       renderAuthBar(currentUser);
       return currentUser;
     } catch {
+      const offlineSnap = readOfflineUserSnapshot();
+      if (offlineSnap?.user) {
+        setOfflineUiFlag(true);
+        currentUser = offlineSnap.user;
+        if (offlineSnap.branding && typeof offlineSnap.branding === 'object') {
+          currentBranding = offlineSnap.branding;
+        }
+        if (offlineSnap.clientConfig && typeof offlineSnap.clientConfig === 'object') {
+          currentClientConfig = { ...currentClientConfig, ...offlineSnap.clientConfig };
+          if (offlineSnap.clientConfig.cachePolicy && typeof window.TroopEventCache?.applyPolicy === 'function') {
+            window.TroopEventCache.applyPolicy(offlineSnap.clientConfig.cachePolicy);
+          }
+        }
+        try {
+          const uid = String(currentUser.userId || currentUser.memberId || currentUser.name || '').toLowerCase();
+          const role = String(currentUser.previewRole || '');
+          sessionStorage.setItem('troop_last_user_key', uid ? `${uid}|${role}` : '');
+        } catch {}
+        renderAuthBar(currentUser);
+        setSyncState('offline', 'Offline (Cached)');
+        return currentUser;
+      }
       return null;
     }
   }
@@ -707,6 +874,8 @@
       credentials: 'same-origin',
     });
     if (res.status === 401) {
+      clearUserLocalCaches();
+      purgeServiceWorkerCaches();
       redirectToLogin();
       throw new Error('Authentication required.');
     }
@@ -1113,10 +1282,39 @@
     return true;
   }
 
+  try {
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('offline', () => {
+        setOfflineUiFlag(true);
+        setSyncState('offline', 'Offline (Cached)');
+        try {
+          if (typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('troop:connectivity', { detail: { online: false } }));
+          }
+        } catch {}
+      });
+      window.addEventListener('online', () => {
+        setOfflineUiFlag(false);
+        try {
+          if (typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('troop:connectivity', { detail: { online: true } }));
+          }
+        } catch {}
+        if (activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.trigger === 'function') {
+          activeAutoRefreshCtrl.trigger();
+        }
+      });
+    }
+  } catch {}
+
   global.TroopAuth = {
     ready,
     getUser: () => currentUser,
+    isOffline: () => Boolean(isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)),
     updateUserPhoto,
+    precacheOfflineShells,
+    precachePhotos,
+    purgeServiceWorkerCaches,
     getBranding: () => currentBranding,
     getClientConfig: () => ({ ...currentClientConfig }),
     apiFetch,

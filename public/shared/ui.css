@@ -210,6 +210,12 @@
   color: #fde68a;
 }
 
+.troop-sync-pill[data-state="offline"] {
+  background: rgba(148, 163, 184, 0.22);
+  border-color: rgba(203, 213, 225, 0.45);
+  color: #e2e8f0;
+}
+
 .troop-sync-icon {
   display: inline-block;
   font-size: 0.82rem;
