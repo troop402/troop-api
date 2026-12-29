@@ -27,7 +27,12 @@
     const toast = document.getElementById('refreshToast');
     const iconEl = document.getElementById('refreshToastIcon');
     const msgEl = document.getElementById('refreshToastMsg');
-    if (!toast) return;
+    if (!toast) {
+      if (document.getElementById('troopToast')) {
+        showCardToast(icon ? `${icon} ${msg}` : msg, '', 'warning', autoDismissMs || 3500);
+      }
+      return;
+    }
 
     if (refreshToastTimeout) {
       clearTimeout(refreshToastTimeout);
