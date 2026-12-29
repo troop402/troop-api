@@ -564,6 +564,7 @@ describe('Design, Contract & Security Guardrails', () => {
     assert.match(swSrc, /PRECACHE_SHELLS/, 'sw.js must support PRECACHE_SHELLS');
     assert.match(swSrc, /CLEAR_OFFLINE_CACHES/, 'sw.js must support CLEAR_OFFLINE_CACHES');
     assert.match(swSrc, /cache\.match\(req\.url,\s*\{\s*ignoreVary:\s*true\s*\}\)/, 'sw.js must match cached photos by req.url with ignoreVary');
+    assert.match(swSrc, /\/Thumbnails\/\$1/, 'sw.js must fall back full-res photos to cached /Thumbnails/ sibling offline');
 
     const eventCacheSrc = fs.readFileSync(path.join(publicDir, 'shared', 'event-cache.js'), 'utf8');
     for (const sym of ['saveEventForOffline', 'isSavedOffline', 'listSavedOfflineEvents', 'markSavedOffline', 'unmarkSavedOffline', 'collectEventPhotoUrls']) {

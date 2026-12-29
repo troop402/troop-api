@@ -134,7 +134,7 @@
     const url = String(photoThumbUrl || '').trim();
     if (url && /^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(url)) {
       const fullUrl = String(photoFullUrl || url.replace('/Thumbnails/', '/')).trim();
-      return `<button type="button" class="troop-photo-avatar is-zoomable ${safeCls}" data-photo-zoom-url="${escapeHtml(fullUrl)}" data-photo-zoom-name="${escapeHtml(dispName)}" aria-label="View larger photo of ${escapeHtml(dispName)}" title="Tap to enlarge photo"><img src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async" onerror="const btn=this.closest('button');this.remove();if(btn){btn.classList.remove('is-zoomable');btn.disabled=true;btn.removeAttribute('title');}"><span>${initials}</span></button>`;
+      return `<button type="button" class="troop-photo-avatar is-zoomable ${safeCls}" data-photo-zoom-url="${escapeHtml(fullUrl)}" data-photo-thumb-url="${escapeHtml(url)}" data-photo-zoom-name="${escapeHtml(dispName)}" aria-label="View larger photo of ${escapeHtml(dispName)}" title="Tap to enlarge photo"><img src="${escapeHtml(url)}" alt="" loading="lazy" decoding="async" onerror="const btn=this.closest('button');this.remove();if(btn){btn.classList.remove('is-zoomable');btn.disabled=true;btn.removeAttribute('title');}"><span>${initials}</span></button>`;
     }
     return `<span class="troop-photo-avatar ${safeCls}"><span>${initials}</span></span>`;
   }
@@ -172,14 +172,25 @@
     return dlg;
   }
 
-  function openPhotoLightbox(fullUrl, name = '') {
+  function openPhotoLightbox(fullUrl, name = '', thumbUrl = '') {
     const clean = String(fullUrl || '').trim();
     if (!clean || !/^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(clean)) return;
+    const derivedThumb = !/\/Thumbnails\//i.test(clean) ? clean.replace(/\/([^/]+)$/, '/Thumbnails/$1') : '';
+    const fallbackThumb = (thumbUrl && /^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i.test(thumbUrl))
+      ? String(thumbUrl).trim()
+      : derivedThumb;
     const dlg = ensurePhotoLightbox();
     const titleEl = dlg.querySelector('#troopPhotoLightboxTitle');
     const imgEl = dlg.querySelector('#troopPhotoLightboxImg');
     if (titleEl) titleEl.textContent = name || 'Member Photo';
     if (imgEl) {
+      let triedFallback = false;
+      imgEl.onerror = () => {
+        if (!triedFallback && fallbackThumb && fallbackThumb !== clean) {
+          triedFallback = true;
+          imgEl.src = fallbackThumb;
+        }
+      };
       imgEl.src = clean;
       imgEl.alt = name ? `Photo of ${name}` : 'Member photo';
     }
@@ -195,6 +206,7 @@
       openPhotoLightbox(
         trigger.getAttribute('data-photo-zoom-url'),
         trigger.getAttribute('data-photo-zoom-name') || '',
+        trigger.getAttribute('data-photo-thumb-url') || '',
       );
     });
   }
