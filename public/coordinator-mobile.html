@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/shared/ui.css">
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/event-cache.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/tabular-export.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
@@ -1152,7 +1153,7 @@
   <script>
     const urlParams = new URLSearchParams(window.location.search);
     const eventId = urlParams.get('id');
-    const CACHE_KEY_PREFIX = 'twh_coord_mobile_cache_';
+    let currentCarpoolEtag = '';
     const esc = (s) => (window.TroopUtils?.escapeHtml ? window.TroopUtils.escapeHtml(s) : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
     const escJsAttr = (s) => esc(String(s ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
     const toDisp = (n) => (window.TroopUtils?.toDisplayName ? window.TroopUtils.toDisplayName(n) : String(n || '').trim());
@@ -1396,21 +1397,20 @@
       document.getElementById('cmWaitlistSection')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     }
 
-    function getCacheKey() { return `${CACHE_KEY_PREFIX}${eventId || 'none'}`; }
     function loadCachedCarpool() {
-      try {
-        const raw = localStorage.getItem(getCacheKey());
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        if (!parsed || !parsed.data || (currentUserKey && parsed.userKey && parsed.userKey !== currentUserKey)) return null;
-        return parsed.data;
-      } catch { return null; }
+      return window.TroopEventCache
+        ? window.TroopEventCache.readEvent(eventId, { maxAgeMs: Infinity, requireDetails: true })
+        : null;
     }
-    function persistCachedCarpool(data) {
-      try {
-        if (!currentUserKey || !data) return;
-        localStorage.setItem(getCacheKey(), JSON.stringify({ userKey: currentUserKey, savedAt: Date.now(), data }));
-      } catch {}
+    function persistCachedCarpool(data, etag = '') {
+      if (!data) return;
+      if (typeof etag === 'string') currentCarpoolEtag = etag;
+      window.TroopEventCache?.writeEvent(eventId, data, {
+        etag: currentCarpoolEtag,
+        meta: data.meta || null,
+        savedAt: Date.now(),
+        hasDetails: true,
+      });
     }
 
     function switchCoordinatorViewMode(mode) {
@@ -1476,22 +1476,39 @@
         if (forceRefresh) showToast('Refreshing live event data…', '🔄', true);
       }
       try {
-        const url = `/api/events/${encodeURIComponent(eventId)}/carpool${forceRefresh ? '?forceRefresh=true' : ''}`;
-        const res = await fetch(url, { credentials: 'same-origin' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const fresh = await res.json();
-        currentData = fresh;
-        persistCachedCarpool(fresh);
+        const cachedEntry = loadCachedCarpool();
+        const etagCandidate = (cachedEntry && currentCarpoolEtag)
+          ? { ...cachedEntry, etag: currentCarpoolEtag }
+          : cachedEntry;
+        const result = window.TroopEventCache
+          ? await window.TroopEventCache.fetchEvent(eventId, {
+            forceRefresh,
+            includeDetails: true,
+            cachedEntry: etagCandidate,
+            fetchFn: (u, o) => fetch(u, { ...o, credentials: 'same-origin' }),
+          })
+          : await (async () => {
+            const url = `/api/events/${encodeURIComponent(eventId)}/carpool${forceRefresh ? '?forceRefresh=true' : ''}`;
+            const res = await fetch(url, { credentials: 'same-origin' });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return { notModified: false, data: await res.json(), etag: res.headers?.get?.('ETag') || '' };
+          })();
+        if (result.etag) currentCarpoolEtag = result.etag;
+        currentData = result.data;
+        if (!result.notModified) {
+          persistCachedCarpool(result.data, currentCarpoolEtag);
+        }
         renderAll();
         document.getElementById('cmLoading').style.display = 'none';
         document.getElementById('cmError').style.display = 'none';
         document.getElementById('cmContent').style.display = 'block';
         if (!opts.silent) {
-          window.TroopAuth?.setSyncState?.(hasRender ? 'updated' : 'fresh', hasRender ? 'Updated' : 'Up to date', 3500);
+          const isClean304 = Boolean(result.notModified);
+          window.TroopAuth?.setSyncState?.(isClean304 ? 'fresh' : (hasRender ? 'updated' : 'fresh'), isClean304 ? 'Up to date' : (hasRender ? 'Updated' : 'Up to date'), 3500);
           if (forceRefresh) showToast('Event data updated', '✅', false, 2400);
           else hideToast();
         }
-        return { updated: true };
+        return { updated: !result.notModified };
       } catch (err) {
         if (!opts.silent) window.TroopAuth?.setSyncState?.('error', hasRender ? 'Cached' : 'Sync failed');
         if (!hasRender) {
@@ -1577,6 +1594,7 @@
           carpoolOverride: nextEnabled,
           isCarpoolCandidate: nextEnabled !== null ? nextEnabled : Boolean(status.isCarpoolHeuristic),
         };
+        persistCachedCarpool(currentData, '');
         renderCarpoolStatusUI();
         showToast(nextEnabled === false ? 'Carpool disabled for event' : 'Carpool enabled for event', '✅', false, 2400);
       } catch (err) {
@@ -1656,6 +1674,7 @@
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         currentData.logistics = data.logistics || payload;
+        persistCachedCarpool(currentData, '');
         renderLogisticsStrip();
         closeDialog('cmLogisticsDlg');
         showToast('Logistics saved', '✅', false, 2400);
@@ -2555,16 +2574,11 @@
       isBusy: () => savingDriverIds.size > 0,
     });
 
-    (window.TroopAuth ? window.TroopAuth.ready() : Promise.resolve(null)).then((user) => {
+    (window.TroopAuth ? window.TroopAuth.ready() : Promise.resolve(null)).then(async (user) => {
       currentUserKey = user?.userId || user?.memberId || user?.name || '';
-      const cached = loadCachedCarpool();
-      if (cached) {
-        currentData = cached;
-        renderAll();
-        document.getElementById('cmLoading').style.display = 'none';
-        document.getElementById('cmContent').style.display = 'block';
-      }
-      loadCarpool(false);
+      // Option A: Keep splash visible while fast If-None-Match (304 / 200) verifies with server;
+      // defer POST /warmup until after initial load so TWH doesn't contend with carpool fetch.
+      await loadCarpool(false);
       loadAuditHistory(true);
       warmupEventForm();
     });

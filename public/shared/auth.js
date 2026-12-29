@@ -74,7 +74,14 @@
         localStorage.removeItem(k);
         sessionStorage.removeItem(k);
       });
-      const prefixes = ['twh_event_carpool_', 'twh_coord_draft_', 'twh_coord_history_'];
+      sessionStorage.removeItem('troop_last_user_key');
+      const prefixes = [
+        'twh_event_carpool_',
+        'twh_coord_carpool_',
+        'twh_coord_mobile_cache_',
+        'twh_coord_draft_',
+        'twh_coord_history_',
+      ];
       const toRemove = [];
       for (let i = 0; i < localStorage.length; i += 1) {
         const key = localStorage.key(i);
@@ -656,10 +663,20 @@
       if (!res.ok) return null;
       const data = await res.json();
       currentUser = data.user || null;
+      try {
+        if (currentUser) {
+          const uid = String(currentUser.userId || currentUser.memberId || currentUser.name || '').toLowerCase();
+          const role = String(currentUser.previewRole || '');
+          sessionStorage.setItem('troop_last_user_key', uid ? `${uid}|${role}` : '');
+        }
+      } catch {}
       if (data.clientConfig && typeof data.clientConfig === 'object') {
         const rawMins = Number(data.clientConfig.autoRefreshMinutes);
         if (Number.isFinite(rawMins)) {
           currentClientConfig.autoRefreshMinutes = Math.min(120, Math.max(0, Math.round(rawMins)));
+        }
+        if (data.clientConfig.cachePolicy && typeof window.TroopEventCache?.applyPolicy === 'function') {
+          window.TroopEventCache.applyPolicy(data.clientConfig.cachePolicy);
         }
       }
       if (data.branding && typeof data.branding === 'object') {

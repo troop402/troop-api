@@ -949,4 +949,99 @@ describe('Performance & Security Hardening', () => {
       resetAppSettingsCache();
     }
   });
+
+  it('returns ETag and 304 Not Modified on /api/home, /api/roster, /api/events, and /api/events/:id/carpool (role-scoped, bypassed on forceRefresh)', async () => {
+    const { fetchEventCarpoolDetails } = await import('../server.js');
+    const mem = createMemoryStorageStub();
+    const prevSummary = cache.rosterSummary;
+    const prevTs = cache.rosterTimestamp;
+    const prevTrain = cache.adultTrainingMap;
+    const prevTrainTs = cache.adultTrainingTimestamp;
+    const prevEvents = cache.events;
+    const prevEventsTs = cache.eventsTimestamp;
+    const prevCarpoolTtl = cache.carpoolTtlMs;
+    const prevCarpool = cache.carpoolByEventId.get('9991');
+
+    try {
+      cache.rosterSummary = {
+        members: [{ memberId: 'adult:1', twhMemberId: 'adult:1', name: 'Driver, Dan', displayName: 'Dan Driver', isAdult: true, email: 'dan@example.com' }],
+        membersByName: new Map([['driver, dan', { memberId: 'adult:1', twhMemberId: 'adult:1', name: 'Driver, Dan', displayName: 'Dan Driver', isAdult: true, email: 'dan@example.com' }]]),
+        crossRef: { adultToScouts: new Map(), scoutToParents: new Map() },
+      };
+      cache.rosterTimestamp = Date.now();
+      cache.adultTrainingMap = new Map([['driver, dan', { hasAb506: true, hasLiveScan: true, sytStatus: 'Current' }]]);
+      cache.adultTrainingTimestamp = Date.now();
+      cache.events = [{ id: '9991', title: 'ETag Test Campout', start: '12/31/2099 8:00 AM', end: '01/02/2100 12:00 PM', isCarpoolCandidate: true }];
+      cache.eventsTimestamp = Date.now();
+      cache.carpoolTtlMs = 3 * 60 * 1000;
+      cache.carpoolByEventId.set('9991', {
+        data: {
+          eventId: '9991',
+          meta: { id: '9991', title: 'ETag Test Campout', start: '12/31/2099 8:00 AM', end: '01/02/2100 12:00 PM' },
+          twhDetails: { title: 'ETag Test Campout' },
+          drivers: [{ name: 'Driver, Dan', attending: 'Y', seats: 4, drivingToFrom: 'Both', sytStatus: 'Current', stateTraining: 'Missing', bsaRegistered: 'Current', isCompliant: false }],
+          adults: [{ name: 'Driver, Dan', sytStatus: 'Current', stateTraining: 'Missing', registered: 'Current' }],
+          scouts: [],
+          stats: { totalDrivers: 1, totalSeatsOffered: 3, totalAttendingScouts: 0, totalAttendingAdults: 1, adultRidersCount: 0, nonCompliantDriversCount: 1 },
+          cachedAt: new Date().toISOString(),
+        },
+        timestamp: Date.now(),
+        hasTraining: false,
+        hasDetails: true,
+      });
+
+      // Verify in-place training upgrade reuses cached carpool without re-scraping TWH
+      const upgraded = await fetchEventCarpoolDetails({ eventId: '9991', forceRefresh: false, skipTraining: false, includeDetails: true });
+      assert.equal(upgraded.drivers[0].stateTraining, 'Current');
+      assert.equal(upgraded.drivers[0].isCompliant, true);
+      assert.equal(upgraded.stats.nonCompliantDriversCount, 0);
+      assert.equal(cache.carpoolByEventId.get('9991')?.hasTraining, true);
+
+      await withEnv({ TWH_TROOP_URL: 'http://127.0.0.1:1/Test/', TWH_USERNAME: 'u', TWH_PASSWORD: 'p' }, async () => {
+        await withPatchedMethods(storage, mem.patches, async () => {
+          resetAppSettingsCache();
+          await withTestServer(app, async (baseUrl) => {
+            const driverCookie = makeSessionCookie(createSignedToken, { rolePreset: 'driver' });
+            const coordCookie = makeSessionCookie(createSignedToken, { rolePreset: 'coordinator' });
+
+            for (const urlPath of ['/api/home', '/api/roster', '/api/events', '/api/events/9991/carpool']) {
+              const r1 = await fetch(`${baseUrl}${urlPath}`, { headers: { Cookie: driverCookie } });
+              assert.equal(r1.status, 200, `${urlPath} initial GET must return 200`);
+              const etag = r1.headers.get('etag');
+              assert.ok(etag, `${urlPath} must return ETag header`);
+
+              const r304 = await fetch(`${baseUrl}${urlPath}`, { headers: { Cookie: driverCookie, 'If-None-Match': etag } });
+              assert.equal(r304.status, 304, `${urlPath} matching If-None-Match must return 304`);
+
+              const rStale = await fetch(`${baseUrl}${urlPath}`, { headers: { Cookie: driverCookie, 'If-None-Match': 'W/"stale-etag-value"' } });
+              assert.equal(rStale.status, 200, `${urlPath} mismatched If-None-Match must return 200`);
+            }
+
+            // forceRefresh=true bypasses 304 even with matching ETag
+            const rHome1 = await fetch(`${baseUrl}/api/home`, { headers: { Cookie: driverCookie } });
+            const homeEtag = rHome1.headers.get('etag');
+            const rHomeForced = await fetch(`${baseUrl}/api/home?forceRefresh=true`, { headers: { Cookie: driverCookie, 'If-None-Match': homeEtag } });
+            assert.equal(rHomeForced.status, 200, '/api/home?forceRefresh=true must bypass 304');
+
+            // Role-scoped check on /api/events/9991/carpool: driver ETag must NOT give coordinator a false 304
+            const rDriver = await fetch(`${baseUrl}/api/events/9991/carpool`, { headers: { Cookie: driverCookie } });
+            const driverEtag = rDriver.headers.get('etag');
+            const rCoord = await fetch(`${baseUrl}/api/events/9991/carpool`, { headers: { Cookie: coordCookie, 'If-None-Match': driverEtag } });
+            assert.equal(rCoord.status, 200, 'Coordinator must not receive 304 using driver ETag');
+          });
+        });
+      });
+    } finally {
+      cache.rosterSummary = prevSummary;
+      cache.rosterTimestamp = prevTs;
+      cache.adultTrainingMap = prevTrain;
+      cache.adultTrainingTimestamp = prevTrainTs;
+      cache.events = prevEvents;
+      cache.eventsTimestamp = prevEventsTs;
+      cache.carpoolTtlMs = prevCarpoolTtl;
+      if (prevCarpool) cache.carpoolByEventId.set('9991', prevCarpool);
+      else cache.carpoolByEventId.delete('9991');
+      resetAppSettingsCache();
+    }
+  });
 });

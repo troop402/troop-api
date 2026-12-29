@@ -1,6 +1,7 @@
 import fs from 'fs';
 import fsp from 'fs/promises';
 import path from 'path';
+import { CACHE_POLICY } from './src/config/policies.js';
 
 const SYNC_META_FILE = '.sync-meta.json';
 
@@ -69,11 +70,20 @@ export function createStorage(options = {}) {
   const memFileTimestamps = new Map();
   // mtime+size keyed cache for local disk reads in 'fs'/'hybrid' mode (avoids re-reading large JSON files like roster-bundle.json)
   const fsReadCache = new Map();
-  const githubCacheTtlMs = options.githubCacheTtlMs !== undefined ? Math.max(0, Number(options.githubCacheTtlMs) || 0) : 60 * 1000;
+  const githubCacheTtlMs = options.githubCacheTtlMs !== undefined
+    ? Math.max(0, Number(options.githubCacheTtlMs) || 0)
+    : CACHE_POLICY.server.githubShortTtlMs;
+  const githubSlowCacheTtlMs = options.githubSlowCacheTtlMs !== undefined
+    ? Math.max(0, Number(options.githubSlowCacheTtlMs) || 0)
+    : (options.githubCacheTtlMs !== undefined ? githubCacheTtlMs : CACHE_POLICY.server.githubSlowTtlMs);
+  const githubDirCacheTtlMs = options.githubDirCacheTtlMs !== undefined
+    ? Math.max(0, Number(options.githubDirCacheTtlMs) || 0)
+    : CACHE_POLICY.server.githubDirListTtlMs;
   const githubRetryDelayMs = options.githubRetryDelayMs !== undefined ? Math.max(0, Number(options.githubRetryDelayMs) || 0) : 150;
   const githubShaCache = new Map();
   const githubEtagCache = new Map();
   const githubMissingCache = new Map();
+  const githubDirCache = new Map();
   const GITHUB_MISSING_TTL_MS = 60 * 1000;
   const pathLocks = new Map();
 
@@ -90,14 +100,23 @@ export function createStorage(options = {}) {
     return run;
   }
 
-  function isShortTtlGithubPath(cleanPath) {
-    return (
-      cleanPath.startsWith('events/')
-      || cleanPath.startsWith('audit/')
-      || cleanPath.startsWith('users/')
-      || cleanPath.startsWith('config/')
-      || cleanPath.startsWith('notifications/')
-    );
+  function getGithubPathTtlMs(cleanPath) {
+    if (cleanPath.startsWith('events/') || cleanPath.startsWith('audit/') || cleanPath.startsWith('notifications/')) {
+      return githubCacheTtlMs;
+    }
+    if (cleanPath.startsWith('config/') || cleanPath.startsWith('users/')) {
+      return githubSlowCacheTtlMs;
+    }
+    return Infinity;
+  }
+
+  function invalidateGithubDirCache(relPath) {
+    const clean = normalizeRelPath(relPath);
+    const slashIdx = clean.indexOf('/');
+    if (slashIdx > 0) {
+      githubDirCache.delete(clean.slice(0, slashIdx));
+    }
+    githubDirCache.delete('');
   }
 
   function resolveLocalPath(relPath) {
@@ -268,6 +287,12 @@ export function createStorage(options = {}) {
   async function githubListDir(dirRelPath) {
     if (!hasGithub) return [];
     const clean = normalizeRelPath(dirRelPath);
+    if (githubDirCacheTtlMs > 0) {
+      const cached = githubDirCache.get(clean);
+      if (cached && Date.now() - cached.fetchedAt < githubDirCacheTtlMs) {
+        return cached.items;
+      }
+    }
     const url = `https://api.github.com/repos/${githubRepo}/contents/${encodeGitHubPath(clean)}?ref=${encodeURIComponent(githubBranch)}`;
     const res = await fetchImpl(url, {
       method: 'GET',
@@ -279,14 +304,21 @@ export function createStorage(options = {}) {
       },
     });
 
-    if (res.status === 404) return [];
+    if (res.status === 404) {
+      if (githubDirCacheTtlMs > 0) githubDirCache.set(clean, { items: [], fetchedAt: Date.now() });
+      return [];
+    }
     if (!res.ok) return [];
 
     const items = await res.json();
     if (!Array.isArray(items)) return [];
-    return items
+    const mapped = items
       .filter((item) => item.type === 'file' && item.name !== '.gitkeep')
       .map((item) => ({ path: item.path, name: item.name, sha: item.sha, size: Number(item.size) || 0 }));
+    if (githubDirCacheTtlMs > 0) {
+      githubDirCache.set(clean, { items: mapped, fetchedAt: Date.now() });
+    }
+    return mapped;
   }
 
   async function githubPutFile(relPath, contentStr, message, expectedSha = undefined) {
@@ -388,11 +420,9 @@ export function createStorage(options = {}) {
 
     // mode === 'github'
     if (memFiles.has(clean)) {
-      if (!isShortTtlGithubPath(clean)) {
-        return memFiles.get(clean);
-      }
+      const pathTtl = getGithubPathTtlMs(clean);
       const fetchedAt = memFileTimestamps.get(clean) || 0;
-      if (githubCacheTtlMs > 0 && Date.now() - fetchedAt < githubCacheTtlMs) {
+      if (pathTtl === Infinity || (pathTtl > 0 && Date.now() - fetchedAt < pathTtl)) {
         return memFiles.get(clean);
       }
     }
@@ -438,6 +468,7 @@ export function createStorage(options = {}) {
       try {
         const result = await githubPutFile(clean, text, commitMessage || `Update ${clean}`);
         githubEtagCache.delete(clean);
+        invalidateGithubDirCache(clean);
         return { ok: true, mode, sha: result.sha };
       } catch (err) {
         if (err.isConflict && attempt < maxAttempts) {
@@ -530,6 +561,7 @@ export function createStorage(options = {}) {
           memFileTimestamps.set(clean, Date.now());
           githubMissingCache.delete(clean);
           githubEtagCache.delete(clean);
+          invalidateGithubDirCache(clean);
           return { ok: true, mode, sha: putRes.sha, value: next };
         } catch (err) {
           if (err.isConflict && attempt < maxAttempts) {
@@ -648,6 +680,7 @@ export function createStorage(options = {}) {
         );
         memFiles.set(relPath, nextContent);
         memFileTimestamps.set(relPath, Date.now());
+        invalidateGithubDirCache(relPath);
         return { ok: true, entry: enriched, sha: res.sha };
       } catch (err) {
         if (err.isConflict && attempt < maxAttempts) {

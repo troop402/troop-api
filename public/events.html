@@ -169,6 +169,7 @@
 
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/event-cache.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
   <script>
@@ -568,7 +569,14 @@
                 target.carpoolOverride = carpoolEnabled;
                 target.isCarpoolCandidate = carpoolEnabled !== null ? carpoolEnabled : Boolean(target.isCarpoolHeuristic);
               }
-              try { localStorage.setItem('twh_manager_events_cache', JSON.stringify(allEvents)); } catch {}
+              try {
+                const rawEvCache = JSON.parse(localStorage.getItem('twh_manager_events_cache') || 'null');
+                localStorage.setItem('twh_manager_events_cache', JSON.stringify({
+                  savedAt: Date.now(),
+                  etag: '',
+                  events: allEvents,
+                }));
+              } catch {}
               renderEvents();
             } catch (err) {
               btn.disabled = false;
@@ -726,50 +734,82 @@
           }
         } catch {}
 
+        const EVENTS_MAX_AGE_MS = window.TroopEventCache?.NON_EDIT_MAX_AGE_MS || (2 * 24 * 60 * 60 * 1000);
         const cacheKey = 'twh_manager_events_cache';
-        const prevCachedStr = localStorage.getItem(cacheKey) || '';
+        let cachedEventsEtag = '';
+        let cachedEventsSavedAt = 0;
+        let prevCachedStr = '';
         let renderedFromCache = false;
-        if (prevCachedStr) {
-          try {
-            const cached = JSON.parse(prevCachedStr);
-            if (Array.isArray(cached) && cached.length > 0) {
-              allEvents = cached;
+        try {
+          const rawCached = localStorage.getItem(cacheKey);
+          if (rawCached) {
+            const parsed = JSON.parse(rawCached);
+            const evList = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.events) ? parsed.events : null);
+            cachedEventsSavedAt = Array.isArray(parsed) ? 0 : (Number(parsed?.savedAt) || 0);
+            cachedEventsEtag = Array.isArray(parsed) ? '' : (typeof parsed?.etag === 'string' ? parsed.etag : '');
+            const isFreshEnough = cachedEventsSavedAt > 0 && (Date.now() - cachedEventsSavedAt < EVENTS_MAX_AGE_MS);
+            if (evList && evList.length > 0 && isFreshEnough) {
+              allEvents = evList;
+              prevCachedStr = JSON.stringify(allEvents);
               renderEvents();
               renderedFromCache = true;
             }
-          } catch {}
-        }
+          }
+        } catch {}
 
         const syncFn = async () => {
           const prevEventsStr = allEvents.length > 0 ? JSON.stringify(allEvents) : prevCachedStr;
           const prevSidecarStr = JSON.stringify(mySummaries);
           const hadRenderedList = renderedFromCache || allEvents.length > 0;
-          const res = await window.TroopAuth.apiFetch('/api/events');
-          if (!res.ok) throw new Error('Failed to load events');
-          const data = await res.json();
-          allEvents = Array.isArray(data.events) ? data.events : [];
-          const nextStr = JSON.stringify(allEvents);
-          try { localStorage.setItem(cacheKey, nextStr); } catch {}
-          const eventsChanged = Boolean(hadRenderedList && prevEventsStr !== nextStr);
-
-          if (data && data.sidecarSummaries && typeof data.sidecarSummaries === 'object') {
-            for (const [evId, scSummary] of Object.entries(data.sidecarSummaries)) {
-              if (!scSummary || typeof scSummary !== 'object') continue;
-              const existing = mySummaries[evId];
-              const mergedScouts = (Array.isArray(scSummary.myScouts) && scSummary.myScouts.length > 0)
-                ? scSummary.myScouts
-                : (Array.isArray(existing?.myScouts) ? existing.myScouts : []);
-              mySummaries[evId] = {
-                ...scSummary,
-                myScouts: mergedScouts,
-              };
-            }
-            persistMySummaries();
+          const reqHeaders = {};
+          if (cachedEventsEtag && hadRenderedList) {
+            reqHeaders['If-None-Match'] = cachedEventsEtag;
           }
+          const res = await window.TroopAuth.apiFetch('/api/events', { headers: reqHeaders });
+          let eventsChanged = false;
+          let sidecarsChanged = false;
+          if (res.status === 304 && hadRenderedList) {
+            try {
+              localStorage.setItem(cacheKey, JSON.stringify({
+                savedAt: Date.now(),
+                etag: res.headers?.get?.('ETag') || cachedEventsEtag,
+                events: allEvents,
+              }));
+            } catch {}
+          } else {
+            if (!res.ok) throw new Error('Failed to load events');
+            const data = await res.json();
+            allEvents = Array.isArray(data.events) ? data.events : [];
+            cachedEventsEtag = res.headers?.get?.('ETag') || '';
+            const nextStr = JSON.stringify(allEvents);
+            try {
+              localStorage.setItem(cacheKey, JSON.stringify({
+                savedAt: Date.now(),
+                etag: cachedEventsEtag,
+                events: allEvents,
+              }));
+            } catch {}
+            eventsChanged = Boolean(hadRenderedList && prevEventsStr !== nextStr);
 
-          const sidecarsChanged = prevSidecarStr !== JSON.stringify(mySummaries);
-          if (!hadRenderedList || eventsChanged || sidecarsChanged) {
-            renderEvents();
+            if (data && data.sidecarSummaries && typeof data.sidecarSummaries === 'object') {
+              for (const [evId, scSummary] of Object.entries(data.sidecarSummaries)) {
+                if (!scSummary || typeof scSummary !== 'object') continue;
+                const existing = mySummaries[evId];
+                const mergedScouts = (Array.isArray(scSummary.myScouts) && scSummary.myScouts.length > 0)
+                  ? scSummary.myScouts
+                  : (Array.isArray(existing?.myScouts) ? existing.myScouts : []);
+                mySummaries[evId] = {
+                  ...scSummary,
+                  myScouts: mergedScouts,
+                };
+              }
+              persistMySummaries();
+            }
+
+            sidecarsChanged = prevSidecarStr !== JSON.stringify(mySummaries);
+            if (!hadRenderedList || eventsChanged || sidecarsChanged) {
+              renderEvents();
+            }
           }
           renderedFromCache = true;
 

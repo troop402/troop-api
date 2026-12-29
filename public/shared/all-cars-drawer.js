@@ -734,24 +734,52 @@
     }
 
     const reqId = ++activeRequestId;
-    bodyEl.innerHTML = `
-      <div class="troop-loading-card" style="box-shadow:none;border:none;padding:1.75rem 0.5rem;">
-        <div class="troop-spinner" aria-hidden="true"></div>
-        <div class="troop-loading-title">Loading All Cars…</div>
-        <div class="troop-loading-sub">Fetching drivers, open seats, and scout riders from TroopWebHost.</div>
-      </div>
-    `;
+    const eventCache = window.TroopEventCache || null;
+    const cachedEntry = eventCache
+      ? eventCache.readEvent(eventId, {
+        maxAgeMs: eventCache.NON_EDIT_MAX_AGE_MS,
+        requireDetails: false,
+        user: currentUser,
+      })
+      : null;
+    const renderedCached = Boolean(cachedEntry && !cachedEntry.isExpired && cachedEntry.data);
+
+    if (renderedCached) {
+      activeData = cachedEntry.data;
+      renderBody();
+    } else {
+      bodyEl.innerHTML = `
+        <div class="troop-loading-card" style="box-shadow:none;border:none;padding:1.75rem 0.5rem;">
+          <div class="troop-spinner" aria-hidden="true"></div>
+          <div class="troop-loading-title">Loading All Cars…</div>
+          <div class="troop-loading-sub">Fetching drivers, open seats, and scout riders from TroopWebHost.</div>
+        </div>
+      `;
+    }
     try {
       const fetchFn = window.TroopAuth?.apiFetch || fetch;
-      const res = await fetchFn(`/api/events/${encodeURIComponent(eventId)}/carpool?includeDetails=0`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
+      const result = eventCache
+        ? await eventCache.fetchEvent(eventId, {
+          includeDetails: Boolean(cachedEntry?.hasDetails),
+          cachedEntry,
+          fetchFn,
+          user: currentUser,
+        })
+        : await (async () => {
+          const res = await fetchFn(`/api/events/${encodeURIComponent(eventId)}/carpool?includeDetails=0`);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return { notModified: false, data: await res.json() };
+        })();
       if (reqId !== activeRequestId) return;
-      activeData = data;
-      renderBody();
+      if (!result.notModified || !renderedCached) {
+        activeData = result.data;
+        renderBody();
+      }
     } catch (err) {
       if (reqId !== activeRequestId) return;
-      bodyEl.innerHTML = `<div class="troop-banner danger"><div><strong>Could not load carpool data:</strong> ${esc(err.message || err)}</div></div>`;
+      if (!renderedCached) {
+        bodyEl.innerHTML = `<div class="troop-banner danger"><div><strong>Could not load carpool data:</strong> ${esc(err.message || err)}</div></div>`;
+      }
     }
   }
 

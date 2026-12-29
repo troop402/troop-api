@@ -1235,6 +1235,7 @@
   <link rel="stylesheet" href="/shared/ui.css">
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
+  <script src="/shared/event-cache.js"></script>
   <script src="/shared/toast.js"></script>
   <script src="/shared/tabular-export.js"></script>
   <script src="/shared/all-cars-drawer.js"></script>
@@ -2056,9 +2057,9 @@
       if (match) eventId = match[1];
     }
 
-    // Storage keys conforming to Contract 10.6 (kept distinct from Carpool View family summary key)
-    const carpoolStorageKey = `twh_coord_carpool_${eventId}`;
+    // Shared event cache managed via window.TroopEventCache (twh_event_carpool_${eventId}); drafts stay per-event
     const draftStorageKey = `twh_coord_draft_${eventId}`;
+    let currentCarpoolEtag = '';
 
     let carpoolBaseline = null;
     let localDraft = null;
@@ -2503,41 +2504,15 @@
         console.warn('LocalStorage draft read error:', e);
       }
 
-      // 1. Instant Render from LocalStorage if available (even on F5 reload — Contract §10.1 + §10.15.2)
-      if (!(localDraft && (localDraft.toDrivers || localDraft.fromDrivers))) {
-        const prevBaseline = carpoolBaseline;
-        const prevDraft = localDraft;
-        try {
-          const cachedCarpool = localStorage.getItem(carpoolStorageKey);
-          if (cachedCarpool) {
-            const parsed = JSON.parse(cachedCarpool);
-            const hasModernRiders = (parsed?.data?.drivers || []).some(d => d.claimedRidersTo || d.claimedRidersFrom || !d.comment);
-            if (parsed && parsed.data && hasModernRiders) {
-              carpoolBaseline = parsed.data;
-              if (parsed.meta) carpoolBaseline.meta = parsed.meta;
-              if (uncommittedDraftPayload && uncommittedDraftPayload.draft && uncommittedDraftPayload.dirtyDrivers && uncommittedDraftPayload.dirtyDrivers.length > 0) {
-                const trulyDirty = uncommittedDraftPayload.dirtyDrivers.filter(d => isDriverTrulyDirty(d, uncommittedDraftPayload.draft, carpoolBaseline));
-                if (trulyDirty.length > 0) {
-                  localDraft = uncommittedDraftPayload.draft;
-                } else {
-                  localDraft = buildBaselineDraft();
-                }
-              } else {
-                localDraft = buildBaselineDraft();
-              }
-              loadUndoHistory();
-              renderPage();
-              renderedFromCache = true;
-            }
-          }
-        } catch (e) {
-          carpoolBaseline = prevBaseline;
-          localDraft = prevDraft;
-          console.warn('LocalStorage init error:', e);
-        }
+      // Inspect shared cache for ETag / fast 304 revalidation (Option A: Edit pages always verify with server before unlocking)
+      const sharedCached = window.TroopEventCache
+        ? window.TroopEventCache.readEvent(eventId, { maxAgeMs: Infinity, requireDetails: true })
+        : null;
+      if (sharedCached?.etag && !currentCarpoolEtag) {
+        currentCarpoolEtag = sharedCached.etag;
       }
 
-      const hasExistingRender = renderedFromCache || Boolean(localDraft && (localDraft.toDrivers || localDraft.fromDrivers));
+      const hasExistingRender = Boolean(localDraft && (localDraft.toDrivers || localDraft.fromDrivers));
 
       if (hasExistingRender) {
         showRefreshToast('Checking TroopWebHost for latest updates...', '🔄', true);
@@ -2548,12 +2523,27 @@
         window.TroopAuth.setSyncState('syncing', 'Syncing event…');
       }
 
-      // 2. Fetch fresh baseline from server in background (or foreground if no cache)
+      // 2. Verify with server via If-None-Match (fast ~150ms 304 when clean, full 200 when dirty)
       try {
-        const res = await coordinatorFetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
-
-        if (!res.ok) throw new Error('Failed to load event carpool data');
-        const freshData = await res.json();
+        const etagCandidate = (sharedCached && currentCarpoolEtag)
+          ? { ...sharedCached, etag: currentCarpoolEtag }
+          : sharedCached;
+        const result = window.TroopEventCache
+          ? await window.TroopEventCache.fetchEvent(eventId, {
+            forceRefresh: shouldForceRefresh,
+            includeDetails: true,
+            cachedEntry: etagCandidate,
+            fetchFn: coordinatorFetch,
+          })
+          : await (async () => {
+            const res = await coordinatorFetch(`/api/events/${eventId}/carpool${shouldForceRefresh ? '?forceRefresh=true' : ''}`);
+            if (!res.ok) throw new Error('Failed to load event carpool data');
+            const data = await res.json();
+            return { notModified: false, data, etag: res.headers?.get?.('ETag') || '', savedAt: Date.now() };
+          })();
+        if (result.etag) currentCarpoolEtag = result.etag;
+        const freshData = result.data;
+        renderedFromCache = Boolean(result.notModified);
         carpoolBaseline = freshData;
 
         if (!carpoolBaseline.meta || !carpoolBaseline.meta.title) {
@@ -2567,14 +2557,15 @@
           } catch {}
         }
 
-        // Cache fresh baseline in localStorage
-        try {
-          localStorage.setItem(carpoolStorageKey, JSON.stringify({
-            savedAt: Date.now(),
-            data: carpoolBaseline,
+        // Persist fresh baseline in shared event cache
+        if (!result.notModified) {
+          window.TroopEventCache?.writeEvent(eventId, carpoolBaseline, {
+            etag: currentCarpoolEtag,
             meta: carpoolBaseline.meta || null,
-          }));
-        } catch {}
+            savedAt: result.savedAt || Date.now(),
+            hasDetails: true,
+          });
+        }
 
         // Store initial TWH signature for disparity checks
         const freshSignature = computeDriverSignature(carpoolBaseline.drivers, false);
@@ -2962,9 +2953,10 @@
     function resetToBaseline() {
       if (confirm('Reset coordinator worksheet to Website baseline? All local changes will be cleared.')) {
         try {
-            localStorage.removeItem(draftStorageKey);
-          localStorage.removeItem(carpoolStorageKey);
+          localStorage.removeItem(draftStorageKey);
         } catch (e) {}
+        currentCarpoolEtag = '';
+        window.TroopEventCache?.removeEvent(eventId);
         undoStack = [];
         redoStack = [];
         saveUndoHistory();
@@ -3018,16 +3010,30 @@
           isCarpoolCandidate: nextEnabled !== null ? nextEnabled : Boolean(status.isCarpoolHeuristic),
         };
         try {
-          const cachedEvs = JSON.parse(localStorage.getItem('twh_manager_events_cache') || '[]');
-          if (Array.isArray(cachedEvs)) {
-            const match = cachedEvs.find(e => String(e.id) === String(eventId));
+          const parsedEvCache = JSON.parse(localStorage.getItem('twh_manager_events_cache') || 'null');
+          const evList = Array.isArray(parsedEvCache)
+            ? parsedEvCache
+            : (Array.isArray(parsedEvCache?.events) ? parsedEvCache.events : null);
+          if (evList) {
+            const match = evList.find(e => String(e.id) === String(eventId));
             if (match) {
               match.carpoolOverride = nextEnabled;
               match.isCarpoolCandidate = carpoolBaseline.carpoolStatus.isCarpoolCandidate;
-              localStorage.setItem('twh_manager_events_cache', JSON.stringify(cachedEvs));
+              localStorage.setItem('twh_manager_events_cache', JSON.stringify({
+                savedAt: Date.now(),
+                etag: '',
+                events: evList,
+              }));
             }
           }
         } catch {}
+        currentCarpoolEtag = '';
+        window.TroopEventCache?.writeEvent(eventId, carpoolBaseline, {
+          etag: '',
+          meta: carpoolBaseline.meta || null,
+          savedAt: Date.now(),
+          hasDetails: true,
+        });
         updateCoordCarpoolStatusUI();
       } catch (err) {
         alert('Could not update event carpool setting: ' + (err.message || err));
@@ -5514,14 +5520,14 @@
           }
         }
 
-        // Update carpool baseline cache in localStorage
-        try {
-          localStorage.setItem(carpoolStorageKey, JSON.stringify({
-            savedAt: Date.now(),
-            data: carpoolBaseline,
-            meta: carpoolBaseline.meta || null,
-          }));
-        } catch (e) {}
+        // Update shared event cache (clear etag so other views pick up fresh server data)
+        currentCarpoolEtag = '';
+        window.TroopEventCache?.writeEvent(eventId, carpoolBaseline, {
+          etag: '',
+          meta: carpoolBaseline.meta || null,
+          savedAt: Date.now(),
+          hasDetails: true,
+        });
 
         updateSyncBadge('success', '✓ Saved to Website');
         triggerEventWarmup(true);
@@ -6228,14 +6234,13 @@
         if (!res.ok) return;
         const freshData = await res.json();
         carpoolBaseline = freshData;
-
-        try {
-          localStorage.setItem(carpoolStorageKey, JSON.stringify({
-            savedAt: Date.now(),
-            data: carpoolBaseline,
-            meta: carpoolBaseline.meta || null,
-          }));
-        } catch (e) {}
+        currentCarpoolEtag = res.headers?.get?.('ETag') || '';
+        window.TroopEventCache?.writeEvent(eventId, carpoolBaseline, {
+          etag: currentCarpoolEtag,
+          meta: carpoolBaseline.meta || null,
+          savedAt: Date.now(),
+          hasDetails: true,
+        });
 
         lastSignature = computeDriverSignature(carpoolBaseline.drivers, false);
         lastNormalizedSignature = computeDriverSignature(carpoolBaseline.drivers, true);
@@ -6273,20 +6278,20 @@
         const freshData = await res.json();
 
         carpoolBaseline = freshData;
+        currentCarpoolEtag = res.headers?.get?.('ETag') || '';
 
         // Clean up legacy and draft keys
         try {
             localStorage.removeItem(draftStorageKey);
         } catch (e) {}
 
-        // Cache fresh baseline in localStorage
-        try {
-          localStorage.setItem(carpoolStorageKey, JSON.stringify({
-            savedAt: Date.now(),
-            data: carpoolBaseline,
-            meta: carpoolBaseline.meta || null,
-          }));
-        } catch {}
+        // Persist fresh baseline in shared event cache
+        window.TroopEventCache?.writeEvent(eventId, carpoolBaseline, {
+          etag: currentCarpoolEtag,
+          meta: carpoolBaseline.meta || null,
+          savedAt: Date.now(),
+          hasDetails: true,
+        });
 
         lastSignature = computeDriverSignature(carpoolBaseline.drivers, false);
         lastNormalizedSignature = computeDriverSignature(carpoolBaseline.drivers, true);
