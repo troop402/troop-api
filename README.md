@@ -1,8 +1,8 @@
 # Troop Data (`troop-api`)
 
-TroopWebHost integration, mobile-first Member Home & compliance hub, event carpool coordination workspace, driver self-service portal, permalink FAQs, and role-scoped Tools & Settings console.
+TroopWebHost integration, mobile-first Member Home & family compliance hub, dual-mode Event Carpool & Coordinator workspace (Desktop Office-ribbon + Mobile Coordinator companion), My Car driver wizard, Troop Roster with TWH photos & Group SMS builder, PWA Web Push & quantified notifications engine, Offline Campout Mode with 1-tap conflict-safe coordinator sync, severity-batched GitHub diagnostic logs, opt-in Google Analytics 4, permalink FAQs, and role-scoped Tools & Settings console.
 
-> White-label ready: configure `organizationName` / `appName` (e.g., `Troop 123 Data`) in **⚙️ Tools & Settings → Settings → Branding & Compliance** without code edits.
+> White-label ready: configure `organizationName` / `appName` (e.g., `Troop 123 Data`) and `publicBaseUrl` in **⚙️ Tools & Settings → Settings** without code edits.
 
 ---
 
@@ -10,33 +10,48 @@ TroopWebHost integration, mobile-first Member Home & compliance hub, event carpo
 
 ```bash
 npm install
-npm run dev      # Starts on http://0.0.0.0:3080 with auto-reload
-npm test         # Runs syntax check + full automated smoke & style-guide guardrail suite
+npm run dev                   # Starts on http://0.0.0.0:3080 with auto-reload
+npm test                      # Syntax check + 166 offline tests & static/style-guide guardrails
+npm run api:validate          # Redocly OpenAPI 3.0 spec lint
+cd docs-site && npm run build # Build the Astro Starlight documentation site
 ```
 
 ---
 
 ## Deployment & Setup Guides
 
-- **[Persistent Storage Setup (`docs/STORAGE_SETUP.md`)](docs/STORAGE_SETUP.md)** — Configure local filesystem (`fs`), private GitHub repo (`github`), or local dev sync (`hybrid`) modes for caches, event sidecar state, and JSONL audit logs.
-- **[Email Notifications Setup (`docs/EMAIL_SETUP.md`)](docs/EMAIL_SETUP.md)** — Configure **Resend** (free-tier HTTPS API) or **Gmail / SMTP** (App Password) for carpool reassignment conflict alerts, with automatic in-app fallback when unset.
-- **[Project Contract & UI Guardrails (`PROJECT_CONTRACT.md`)](PROJECT_CONTRACT.md)** — Core invariants, security rules, and Living Style Guide (`/style-guide`) conventions.
-- **[Project Context & Historical Memory (`PROJECT_CONTEXT.md`)](PROJECT_CONTEXT.md)** — Architectural history, live configuration policies, and shelved roadmap items.
+Full hosted documentation is also published at **[troop402.github.io/troop-api](https://troop402.github.io/troop-api/)**.
+
+- **[Hosting & Email Options (`docs/HOSTING_AND_EMAIL_OPTIONS.md`)](docs/HOSTING_AND_EMAIL_OPTIONS.md)** — Google Cloud Run Always Free deployment, outbound email support, and host-agnostic `/api/health` scheduling for morning digests & cache sweeps.
+- **[Persistent Storage Setup (`docs/STORAGE_SETUP.md`)](docs/STORAGE_SETUP.md)** — Configure local filesystem (`fs`), private GitHub repo (`github` / `troop-api-data`), or local dev sync (`hybrid` Pull/Push) plus Git history squash maintenance.
+- **[Email Notifications Setup (`docs/EMAIL_SETUP.md`)](docs/EMAIL_SETUP.md)** — Configure **Resend** (free-tier HTTPS API) or **Gmail / SMTP** (App Password) for 6-digit email sign-in, unified morning digests, and conflict alerts.
+- **[Env Vars vs. App Settings (`docs/ENV_AND_SETTINGS.md`)](docs/ENV_AND_SETTINGS.md)** — Read-only host bootstrap environment variables vs. live `/admin` operational settings & encrypted vault (`config/secrets.enc.json`).
+- **[TWH Comment Retirement Plan (`docs/TWH_COMMENT_RETIREMENT_PLAN.md`)](docs/TWH_COMMENT_RETIREMENT_PLAN.md)** — Roadmap for moving from TWH comment-string parsing to canonical app-owned driver state.
+- **[Project Contract & UI Guardrails (`PROJECT_CONTRACT.md`)](PROJECT_CONTRACT.md)** — Active behavioral promises, security rules, and Living Style Guide (`/style-guide`) parity checks.
+- **[Project Context & Technical Memory (`PROJECT_CONTEXT.md`)](PROJECT_CONTEXT.md)** — Durable TroopWebHost integration invariants, architecture summary, release history, and roadmap.
 
 ---
 
-## Operational Configuration vs. Secrets
+## Configuration Split: In-App Settings vs. Bootstrap Env Vars
 
-- **Operational Settings (`config/app-settings.json`)**: Site Admins can tune white-label branding (`organizationName`, `appName`, `publicBaseUrl`), annual Med Form collection deadline (`annualMedFormDeadline`), gas reimbursement rate (`defaultGasCostPerMile`), opportunistic reminder sweeps (`enableAutoReminderEmails`), event horizon (`180` days), past-event grace period (`3` days), default departure location (`Scout Cabin`), coordinator notification emails, cache TTLs, and TWH `Menu_Item_ID=59976` directly from **⚙️ Tools & Settings → Settings** (`/admin`) without restarting the server. Coordinators access **Events**, **Roster**, **Audit Logs**, **FAQs**, and **Reminders** on the same role-scoped console.
-- **Core Environment Variables**: Secrets and environment-specific deployment settings live in `.env` / host environment variables:
+Troop Data uses a two-layer configuration model (see [`docs/ENV_AND_SETTINGS.md`](docs/ENV_AND_SETTINGS.md)):
+
+- **In-App Settings & Encrypted Vault (`/setup` 2-Phase Wizard & `/admin`)** — Stored in `config/app-settings.json` and AES-256-GCM encrypted `config/secrets.enc.json`, editable live with zero restart:
+  - TroopWebHost URL, service account username, and encrypted password (configured in `/setup` Phase 2 or `/admin`, never required as plaintext host env vars outside tests)
+  - Email provider overrides (`emailProvider`, `emailFrom`, SMTP settings, encrypted `resendApiKey` / `smtpPass`)
+  - White-label branding (`organizationName`, `appName`, `publicBaseUrl`), production subdomain redirects, compliance deadlines, and gas reimbursement rate
+  - Outings & carpool rules (`eventHorizonDays`, `pastEventGraceDays`, `defaultDepartureLocation`, exclusion filters, `coordinatorNotifyEmails` / `Reply-To`)
+  - Per-channel notifications engine (`inApp`, `push`, `email`, disabled `sms`), digest schedule, quiet hours, rollout scope, and dev-only tester guardrails
+  - Cache TTLs, severity-batched diagnostic logging & retention (`diagLogLevel`, `diagRetentionDays`, `diagFlushIntervalMinutes`), and opt-in Google Analytics 4 (`analyticsEnabled: false` by default)
+  - **Role scoping on `/admin`:** Coordinators access **Events**, **Roster Health**, **Audit Logs**, **FAQs**, **Cache Policy**, and **Roles & Access**; Site Admins additionally manage **Settings**, **Notifications**, **Storage & Sync**, and **Diagnostics**.
+
+- **Host Bootstrap Environment Variables** — Read-only deployment secrets set on the host (or local `.env`):
 
 | Variable | Required | Purpose |
 | :--- | :---: | :--- |
-| `TWH_TROOP_URL` | Yes | TroopWebHost site URL (e.g., `https://www.troopwebhost.org/Troop123City/`) |
-| `TWH_USERNAME` | Yes | Service account username for TWH sync & writeback |
-| `TWH_PASSWORD` | Yes | Service account password |
-| `SESSION_SECRET` | Recommended | Dedicated HMAC secret for 90-day `twh_session` cookies |
-| `DATA_DIR` / `GITHUB_DATA_REPO` / `GITHUB_DATA_TOKEN` | Optional | Persistent storage backend — see [`docs/STORAGE_SETUP.md`](docs/STORAGE_SETUP.md) |
-| `RESEND_API_KEY` or `GMAIL_USER` + `GMAIL_APP_PASSWORD` | Optional | Conflict alert emails — see [`docs/EMAIL_SETUP.md`](docs/EMAIL_SETUP.md) |
+| `APP_SECRETS_MASTER_KEY` | Yes (prod) | 64-char hex key encrypting `config/secrets.enc.json` and `enc:v1:...` env vars |
+| `OWNER_EMAIL` | Yes (prod) | Bootstrap & recovery Site Admin identity (6-digit email sign-in; use a role alias) |
+| `GITHUB_DATA_REPO` / `GITHUB_DATA_TOKEN` / `DATA_DIR` | Optional | Persistent storage backend (`GITHUB_DATA_TOKEN` encrypted as `enc:v1:...` in prod) — see [`docs/STORAGE_SETUP.md`](docs/STORAGE_SETUP.md) |
+| `RESEND_API_KEY` or `GMAIL_USER` + `GMAIL_APP_PASSWORD` / `SMTP_*` | Optional | Bootstrap outbound email fallback for 6-digit OTP sign-in & alerts (`enc:v1:...` in prod) — see [`docs/EMAIL_SETUP.md`](docs/EMAIL_SETUP.md) |
 | `NOTIFY_COORDINATOR_EMAILS` | Optional | Comma-separated coordinator recipient emails (merged with Admin Settings) |
 | `ENABLE_DEMO_LOGIN` | Optional (`true` in dev) | Enables quick demo-role switching on `/login` |
