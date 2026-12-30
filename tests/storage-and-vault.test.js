@@ -1254,5 +1254,276 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     assert.equal(after.length, 1);
     assert.equal(after[0].path, 'cache/roster/roster-bundle.json');
   });
+
+  it('storage.deleteFile removes files cleanly across memory and GitHub modes', async () => {
+    const { createStorage } = await import('../storage.js');
+    const mem = createStorage({ dataDir: '', githubRepo: '', githubToken: '' });
+    await mem.writeText('logs/diagnostics-2026-01-01.jsonl', '{"level":"warn"}\n');
+    assert.equal((await mem.listFiles('logs')).length, 1);
+    const delMem = await mem.deleteFile('logs/diagnostics-2026-01-01.jsonl');
+    assert.equal(delMem.ok, true);
+    assert.equal((await mem.listFiles('logs')).length, 0);
+
+    const calls = [];
+    const gh = createStorage({
+      dataDir: '',
+      githubRepo: 'org/repo',
+      githubToken: 'tok',
+      fetchImpl: async (url, opts = {}) => {
+        const method = String(opts.method || 'GET').toUpperCase();
+        calls.push({ method, url });
+        if (method === 'GET' && url.includes('diagnostics-2026-01-01.jsonl')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({
+              sha: 'sha_old_log',
+              content: Buffer.from('{"level":"warn"}\n').toString('base64'),
+            }),
+          };
+        }
+        if (method === 'DELETE' && url.includes('diagnostics-2026-01-01.jsonl')) {
+          const body = JSON.parse(opts.body);
+          assert.equal(body.sha, 'sha_old_log');
+          return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({}) };
+        }
+        return { ok: false, status: 404, headers: { get: () => null }, text: async () => '' };
+      },
+    });
+    const delGh = await gh.deleteFile('logs/diagnostics-2026-01-01.jsonl');
+    assert.equal(delGh.ok, true);
+    assert.equal(delGh.deleted, true);
+    assert.ok(calls.some((c) => c.method === 'DELETE'));
+  });
+
+  it('storage.squashGithubHistory creates a parentless root commit with identical treeSha and skips single-commit repos', async () => {
+    const { createStorage } = await import('../storage.js');
+    const requests = [];
+    let parents = [{ sha: 'parent_1' }];
+    const gh = createStorage({
+      dataDir: '',
+      githubRepo: 'org/data-repo',
+      githubToken: 'tok',
+      githubBranch: 'main',
+      fetchImpl: async (url, opts = {}) => {
+        const method = String(opts.method || 'GET').toUpperCase();
+        requests.push({ method, url, body: opts.body ? JSON.parse(opts.body) : null });
+        if (method === 'GET' && url.endsWith('/git/ref/heads/main')) {
+          return { ok: true, status: 200, json: async () => ({ object: { sha: 'head_old' } }) };
+        }
+        if (method === 'GET' && url.endsWith('/git/commits/head_old')) {
+          return { ok: true, status: 200, json: async () => ({ tree: { sha: 'tree_abc' }, parents }) };
+        }
+        if (method === 'POST' && url.endsWith('/git/commits')) {
+          return { ok: true, status: 201, json: async () => ({ sha: 'head_new' }) };
+        }
+        if (method === 'PATCH' && url.endsWith('/git/refs/heads/main')) {
+          return { ok: true, status: 200, json: async () => ({ object: { sha: 'head_new' } }) };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      },
+    });
+
+    const sq = await gh.squashGithubHistory({ message: 'squash test' });
+    assert.equal(sq.ok, true);
+    assert.equal(sq.alreadySquashed, false);
+    assert.equal(sq.previousHeadSha, 'head_old');
+    assert.equal(sq.newHeadSha, 'head_new');
+    assert.equal(sq.treeSha, 'tree_abc');
+    const postReq = requests.find((r) => r.method === 'POST');
+    assert.deepEqual(postReq.body.parents, []);
+    assert.equal(postReq.body.tree, 'tree_abc');
+    const patchReq = requests.find((r) => r.method === 'PATCH');
+    assert.equal(patchReq.body.sha, 'head_new');
+    assert.equal(patchReq.body.force, true);
+
+    parents = [];
+    const sqAgain = await gh.squashGithubHistory();
+    assert.equal(sqAgain.ok, true);
+    assert.equal(sqAgain.alreadySquashed, true);
+  });
+
+  it('diagnosticsLogger deduplicates, redacts secrets, rotates segments, alerts on critical, and prunes expired files', async () => {
+    const { createStorage } = await import('../storage.js');
+    const { createDiagnosticsLogger, redactSensitiveText } = await import('../src/diagnostics/logger.js');
+    assert.ok(!redactSensitiveText('token github_pat_abc12345 enc:v1:AAAA Security Code: 123456 twh_session=xyz').includes('github_pat_abc12345'));
+    assert.ok(!redactSensitiveText('Security Code: 123456').includes('123456'));
+
+    const mem = createStorage({ dataDir: '', githubRepo: '', githubToken: '' });
+    const alerts = [];
+    let fakeNow = Date.parse('2026-06-15T12:00:00.000Z');
+    const logger = createDiagnosticsLogger({
+      storage: mem,
+      now: () => fakeNow,
+      isTest: true,
+      maxSegmentBytes: 1200,
+      emitStructuredStderr: false,
+      getSettings: () => ({
+        diagLoggingEnabled: true,
+        diagRetentionDays: 30,
+        diagFlushIntervalMinutes: 30,
+        diagAdminAlertLevel: 'critical',
+        diagAlertCooldownHours: 6,
+      }),
+      onAdminAlert: (entry) => alerts.push(entry),
+    });
+
+    // Duplicate warn coalesces in RAM
+    logger.record({ level: 'warn', source: 'twh', category: 'retry', route: '/api/events/1/driver-update', message: 'Retry #1 with Bearer secretToken123' });
+    logger.record({ level: 'warn', source: 'twh', category: 'retry', route: '/api/events/2/driver-update', message: 'Retry #2 with Bearer secretToken456' });
+    assert.equal(logger.getUnflushedCount(), 1);
+    const snap = logger.getBufferSnapshot()[0];
+    assert.equal(snap.count, 2);
+    assert.ok(!snap.message.includes('secretToken456'));
+
+    // Flush writes segmented daily file
+    const f1 = await logger.flush({ reason: 'test' });
+    assert.equal(f1.ok, true);
+    assert.equal(f1.path, 'logs/diagnostics-2026-06-15.jsonl');
+
+    // Fill segment past maxSegmentBytes to force rotation to -part2
+    await mem.writeText('logs/diagnostics-2026-06-15.jsonl', 'x'.repeat(1300) + '\n');
+    logger.record({ level: 'error', source: 'server', route: '/api/test', message: 'Overflow entry' });
+    const f2 = await logger.flush({ reason: 'test_rotate' });
+    assert.equal(f2.path, 'logs/diagnostics-2026-06-15-part2.jsonl');
+
+    // Critical triggers alert with cooldown
+    logger.record({ level: 'critical', source: 'twh', category: 'auth', message: 'Master TWH login failed' });
+    logger.record({ level: 'critical', source: 'twh', category: 'auth', message: 'Master TWH login failed' });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(alerts.length, 1);
+
+    // Pruning deletes files older than 30 days and keeps recent files
+    await mem.writeText('logs/diagnostics-2026-04-01.jsonl', '{"level":"warn"}\n');
+    await mem.writeText('logs/diagnostics-2026-06-10.jsonl', '{"level":"warn"}\n');
+    const pruned = await logger.pruneExpiredLogs({ retentionDays: 30 });
+    assert.equal(pruned.ok, true);
+    assert.deepEqual(pruned.deletedFiles, ['logs/diagnostics-2026-04-01.jsonl']);
+    const remaining = await mem.listFiles('logs');
+    assert.ok(remaining.some((f) => f.path === 'logs/diagnostics-2026-06-10.jsonl'));
+  });
+
+  it('diagnosticsLogger respects diagLogLevel, auto-expires diagVerboseUntil, and sanitizes HTTP headers', async () => {
+    const { createStorage } = await import('../storage.js');
+    const { createDiagnosticsLogger, sanitizeHeaders } = await import('../src/diagnostics/logger.js');
+
+    const safeHdrs = sanitizeHeaders({
+      request: { 'user-agent': 'TestUA', cookie: 'twh_session=SUPERSECRET', authorization: 'Bearer tok', cookiePresent: true },
+      response: { 'set-cookie': 'twh_session=abc', 'cache-control': 'no-store' },
+    });
+    assert.equal(safeHdrs.request.cookie, '[REDACTED]');
+    assert.equal(safeHdrs.request.authorization, '[REDACTED]');
+    assert.equal(safeHdrs.request.cookiePresent, true);
+    assert.equal(safeHdrs.response['set-cookie'], '[REDACTED]');
+    assert.equal(safeHdrs.response['cache-control'], 'no-store');
+
+    const mem = createStorage({ dataDir: '', githubRepo: '', githubToken: '' });
+    let fakeNow = Date.parse('2026-06-15T12:00:00.000Z');
+    let cfg = {
+      diagLoggingEnabled: true,
+      diagLogLevel: 'warn',
+      diagVerboseUntil: null,
+      diagFlushIntervalMinutes: 10,
+    };
+    const logger = createDiagnosticsLogger({
+      storage: mem,
+      now: () => fakeNow,
+      isTest: true,
+      emitStructuredStderr: false,
+      getSettings: () => cfg,
+    });
+
+    // Under 'warn', system info & verbose drop, but auth_login is retained
+    assert.equal(logger.record({ level: 'info', source: 'twh', category: 'roster_refresh', message: 'Routine refresh' }), null);
+    assert.equal(logger.record({ level: 'verbose', source: 'http', category: 'http_request', message: 'GET /events' }), null);
+    assert.ok(logger.record({ level: 'info', source: 'server', category: 'auth_login', noCoalesce: true, message: 'Parent signed in' }));
+
+    // Enable 15m timed verbose capture
+    cfg = { ...cfg, diagVerboseUntil: new Date(fakeNow + 15 * 60_000).toISOString() };
+    assert.ok(logger.record({ level: 'verbose', source: 'http', category: 'http_request', noCoalesce: true, message: 'GET /roster' }));
+
+    // Advance past window expiry -> verbose automatically rejected again
+    fakeNow += 16 * 60_000;
+    assert.equal(logger.record({ level: 'verbose', source: 'http', category: 'http_request', noCoalesce: true, message: 'GET /after' }), null);
+    const sum = logger.getSummary24h();
+    assert.equal(sum.info24h, 1);
+    assert.equal(sum.verbose24h, 1);
+  });
+
+  it('storage.appendLines retries GitHub 409 conflicts without clobbering concurrent lines and getOverviewSummary24h survives cold start', async () => {
+    const { createStorage } = await import('../storage.js');
+    const { createDiagnosticsLogger } = await import('../src/diagnostics/logger.js');
+
+    let remoteContent = '{"id":"d1","level":"warn","timestamp":"2026-06-15T10:00:00.000Z"}\n';
+    let remoteSha = 'sha_1';
+    let putCount = 0;
+
+    const gh = createStorage({
+      dataDir: '',
+      githubRepo: 'org/data',
+      githubToken: 'tok',
+      fetchImpl: async (url, opts = {}) => {
+        const method = String(opts.method || 'GET').toUpperCase();
+        if (method === 'GET' && url.includes('diagnostics-2026-06-15.jsonl')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => null },
+            json: async () => ({
+              sha: remoteSha,
+              content: Buffer.from(remoteContent).toString('base64'),
+            }),
+          };
+        }
+        if (method === 'PUT' && url.includes('diagnostics-2026-06-15.jsonl')) {
+          putCount += 1;
+          if (putCount === 1) {
+            // Simulate concurrent write from another Cloud Run container
+            remoteContent += '{"id":"d2_concurrent","level":"error","timestamp":"2026-06-15T11:00:00.000Z"}\n';
+            remoteSha = 'sha_2';
+            return { ok: false, status: 409, headers: { get: () => null }, text: async () => 'sha mismatch' };
+          }
+          const body = JSON.parse(opts.body);
+          assert.equal(body.sha, 'sha_2');
+          remoteContent = Buffer.from(body.content, 'base64').toString('utf8');
+          remoteSha = 'sha_3';
+          return { ok: true, status: 200, headers: { get: () => null }, json: async () => ({ content: { sha: remoteSha } }) };
+        }
+        return { ok: false, status: 404, headers: { get: () => null }, text: async () => '' };
+      },
+    });
+
+    const appRes = await gh.appendLines('logs/diagnostics-2026-06-15.jsonl', '{"id":"d3_local","level":"error","timestamp":"2026-06-15T11:30:00.000Z"}', 'flush');
+    assert.equal(appRes.ok, true);
+    assert.equal(putCount, 2);
+    assert.ok(remoteContent.includes('d1'));
+    assert.ok(remoteContent.includes('d2_concurrent'));
+    assert.ok(remoteContent.includes('d3_local'));
+
+    // Dev hybrid guard: logs/* blocked from pushToGithub when configLocalOnly is true
+    const devHybrid = createStorage({
+      dataDir: '/tmp/nonexistent-dev-hybrid-check',
+      githubRepo: 'org/data',
+      githubToken: 'tok',
+      isProduction: false,
+    });
+    const blockedPush = await devHybrid.pushToGithub('logs/diagnostics-2026-06-15.jsonl');
+    assert.equal(blockedPush.ok, false);
+    assert.equal(blockedPush.configLocalOnly, true);
+
+    // Cold-start 24h overview summary hydrates from persisted logs even after RAM reset
+    const mem = createStorage({ dataDir: '', githubRepo: '', githubToken: '' });
+    const fakeNow = Date.parse('2026-06-15T12:00:00.000Z');
+    await mem.writeText('logs/diagnostics-2026-06-15.jsonl', [
+      JSON.stringify({ id: 'p1', level: 'error', count: 2, lastSeenAt: '2026-06-15T11:00:00.000Z' }),
+      JSON.stringify({ id: 'p2', level: 'critical', count: 1, lastSeenAt: '2026-06-15T11:30:00.000Z' }),
+    ].join('\n') + '\n');
+    const logger = createDiagnosticsLogger({ storage: mem, now: () => fakeNow, isTest: true, emitStructuredStderr: false });
+    logger.resetForTests();
+    const overviewSum = await logger.getOverviewSummary24h();
+    assert.equal(overviewSum.error24h, 2);
+    assert.equal(overviewSum.critical24h, 1);
+  });
 });
 

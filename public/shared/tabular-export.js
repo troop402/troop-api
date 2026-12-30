@@ -255,6 +255,7 @@
       a.click();
       document.body.removeChild(a);
       window.URL.revokeObjectURL(url);
+      window.TroopAuth?.trackEvent?.('carpool_export', { format: 'tabular_xlsx' });
 
       if (typeof onCloseModal === 'function') {
         onCloseModal();

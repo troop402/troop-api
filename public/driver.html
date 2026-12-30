@@ -1284,6 +1284,10 @@
 
           closeConflictModal();
           wiz.baselineComment = data.updatedComment;
+          window.TroopAuth?.trackEvent?.('my_car_saved', {
+            direction: payload.drivingToFrom || (isNotDriving ? 'Not Driving' : 'Both'),
+            passenger_seats: Number(payload.passengerSeats || 0),
+          });
 
           // If parent selected Not Driving and set scout travel plans, persist those too
           if (isNotDriving && scoutTravelChoices.size > 0) {

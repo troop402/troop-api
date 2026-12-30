@@ -2485,6 +2485,7 @@
         a.click();
         a.remove();
         window.URL.revokeObjectURL(url);
+        window.TroopAuth?.trackEvent?.('carpool_export', { format: 'carpool_xlsx' });
         window.TroopToast?.showDownloadToast?.('Downloaded!', '📥', true);
       } catch (err) {
         window.TroopToast?.dismissDownloadToast?.();
@@ -3267,6 +3268,7 @@
         err.status = res.status;
         throw err;
       }
+      window.TroopAuth?.trackEvent?.('coordinator_driver_saved', { surface: 'mobile' });
       return data;
     }
 

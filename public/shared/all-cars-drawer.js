@@ -730,6 +730,7 @@
     fullLinkEl.style.display = '';
     fullLinkEl.href = eventId ? `/carpool?id=${encodeURIComponent(eventId)}` : '/carpool';
     backdropEl.classList.add('open');
+    window.TroopAuth?.trackEvent?.('all_cars_opened', { source_page: window.location.pathname });
 
     if (carpoolData) {
       activeData = carpoolData;

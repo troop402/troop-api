@@ -25,6 +25,210 @@
   const WARMUP_TTL_MS = 4 * 60 * 1000;
   const warmedOfflineEvents = new Map();
 
+  // --- Pathway Breadcrumbs, Client Error Beacon & Opt-In GA4 ---
+  const MAX_BREADCRUMBS = 8;
+  const MAX_CLIENT_ERRORS_PER_SESSION = 10;
+  const breadcrumbTrail = [];
+  const pendingClientErrors = [];
+  let clientErrorFlushTimer = null;
+  let clientErrorsSentCount = 0;
+  let analyticsInitialized = false;
+  let activeGaMeasurementId = '';
+  let globalErrorHooksBound = false;
+
+  function sanitizeClientRoute(rawUrl) {
+    try {
+      const s = String(rawUrl || '').trim();
+      if (!s) return '';
+      const qIdx = s.indexOf('?');
+      let pathPart = qIdx >= 0 ? s.slice(0, qIdx) : s;
+      pathPart = pathPart.replace(/^https?:\/\/[^/]+/i, '').slice(0, 140);
+      if (qIdx < 0) return pathPart;
+      const inParams = new URLSearchParams(s.slice(qIdx + 1));
+      const safe = new URLSearchParams();
+      ['id', 'tab', 'view', 'filter', 'mode', 'includeDetails', 'forceRefresh'].forEach((k) => {
+        if (inParams.has(k)) safe.set(k, String(inParams.get(k) || '').slice(0, 40));
+      });
+      const qs = safe.toString();
+      return qs ? `${pathPart}?${qs}` : pathPart;
+    } catch {
+      return String(rawUrl || '').split('?')[0].slice(0, 140);
+    }
+  }
+
+  function recordBreadcrumb(entry) {
+    try {
+      if (!entry || typeof entry !== 'object') return;
+      const item = {
+        at: new Date().toISOString(),
+        kind: ['nav', 'api', 'action', 'error'].includes(String(entry.kind || '')) ? String(entry.kind) : 'action',
+        target: sanitizeClientRoute(entry.target || ''),
+      };
+      if (entry.method) item.method = String(entry.method).toUpperCase().slice(0, 10);
+      if (entry.status !== undefined && entry.status !== null) item.status = Number(entry.status);
+      if (entry.durationMs !== undefined && entry.durationMs !== null) item.durationMs = Math.round(Number(entry.durationMs) || 0);
+      if (entry.note) item.note = String(entry.note).slice(0, 140);
+      breadcrumbTrail.push(item);
+      while (breadcrumbTrail.length > MAX_BREADCRUMBS) breadcrumbTrail.shift();
+    } catch {}
+  }
+
+  function initAnalyticsIfEnabled(analyticsCfg, user) {
+    try {
+      if (analyticsInitialized) return;
+      const enabled = Boolean(analyticsCfg && analyticsCfg.enabled);
+      const mid = String(analyticsCfg?.measurementId || '').trim().toUpperCase();
+      if (!enabled || !/^G-[A-Z0-9]{4,24}$/.test(mid)) return;
+      if (typeof document === 'undefined' || !document.head || !document.createElement) return;
+
+      analyticsInitialized = true;
+      activeGaMeasurementId = mid;
+      window.dataLayer = window.dataLayer || [];
+      window.gtag = function gtag() { window.dataLayer.push(arguments); };
+      window.gtag('js', new Date());
+
+      const script = document.createElement('script');
+      script.async = true;
+      script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(mid)}`;
+      document.head.appendChild(script);
+
+      const badge = getPrimaryRoleBadge(user);
+      const isStandalone = Boolean(
+        (typeof window.matchMedia === 'function' && window.matchMedia('(display-mode: standalone)').matches)
+        || (typeof navigator !== 'undefined' && navigator.standalone === true),
+      );
+      const safePagePath = (typeof window !== 'undefined' && window.location) ? (window.location.pathname || '/') : '/';
+      const origin = (typeof window !== 'undefined' && window.location && window.location.origin) ? window.location.origin : '';
+      const cfgOpts = {
+        allow_google_signals: false,
+        allow_ad_personalization_signals: false,
+        send_page_view: true,
+        page_location: `${origin}${safePagePath}`,
+      };
+      if (analyticsCfg.userId && typeof analyticsCfg.userId === 'string') {
+        cfgOpts.user_id = analyticsCfg.userId;
+      }
+      window.gtag('config', mid, cfgOpts);
+      window.gtag('set', 'user_properties', {
+        user_role: badge.label,
+        is_preview_role: user?.previewRole ? 'true' : 'false',
+        app_display_mode: isStandalone ? 'standalone_pwa' : 'browser',
+        preferred_view_mode: getViewModePreference(),
+      });
+
+      try {
+        const pendingLoginMethod = sessionStorage.getItem('troop_pending_ga_login');
+        if (pendingLoginMethod) {
+          sessionStorage.removeItem('troop_pending_ga_login');
+          trackEvent('login_success', { method: pendingLoginMethod });
+        }
+      } catch {}
+    } catch {}
+  }
+
+  function trackEvent(eventName, params = {}) {
+    try {
+      if (!analyticsInitialized || !activeGaMeasurementId || typeof window.gtag !== 'function') return;
+      const cleanName = String(eventName || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40);
+      if (!cleanName) return;
+      const cleanParams = {};
+      if (params && typeof params === 'object') {
+        Object.keys(params).slice(0, 12).forEach((k) => {
+          const val = params[k];
+          if (val === undefined || val === null) return;
+          if (typeof val === 'number' || typeof val === 'boolean') cleanParams[k] = val;
+          else cleanParams[k] = String(val).slice(0, 100);
+        });
+      }
+      window.gtag('event', cleanName, cleanParams);
+    } catch {}
+  }
+
+  function flushClientErrors() {
+    try {
+      if (clientErrorFlushTimer) {
+        clearTimeout(clientErrorFlushTimer);
+        clientErrorFlushTimer = null;
+      }
+      if (pendingClientErrors.length === 0) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const batch = pendingClientErrors.splice(0, 10);
+      fetch('/api/telemetry/client-errors', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ entries: batch }),
+      }).catch(() => {});
+    } catch {}
+  }
+
+  function reportClientError(errInfo = {}) {
+    try {
+      if (clientErrorsSentCount >= MAX_CLIENT_ERRORS_PER_SESSION) return;
+      const rawMsg = String(errInfo.message || 'Client error').trim();
+      if (!rawMsg || rawMsg === 'Script error.') return;
+      const route = sanitizeClientRoute(errInfo.route || (typeof window !== 'undefined' && window.location ? `${window.location.pathname}${window.location.search || ''}` : ''));
+      if (route.includes('/api/telemetry/client-errors')) return;
+
+      clientErrorsSentCount += 1;
+      const entry = {
+        level: errInfo.level === 'warn' ? 'warn' : 'error',
+        category: String(errInfo.category || 'client_error').slice(0, 60),
+        route,
+        method: errInfo.method ? String(errInfo.method).toUpperCase().slice(0, 10) : '',
+        statusCode: errInfo.statusCode !== undefined && errInfo.statusCode !== null ? Number(errInfo.statusCode) : null,
+        message: rawMsg.slice(0, 500),
+        stack: errInfo.stack ? String(errInfo.stack).slice(0, 1200) : '',
+        breadcrumbs: breadcrumbTrail.slice(-MAX_BREADCRUMBS),
+      };
+      pendingClientErrors.push(entry);
+      trackEvent('app_error', {
+        category: entry.category,
+        route: String(route || '').split('?')[0].slice(0, 80),
+        ...(entry.statusCode ? { status_code: entry.statusCode } : {}),
+      });
+      if (!clientErrorFlushTimer) {
+        clientErrorFlushTimer = setTimeout(flushClientErrors, 2500);
+      }
+    } catch {}
+  }
+
+  function bindGlobalErrorHooks() {
+    try {
+      if (globalErrorHooksBound || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+      globalErrorHooksBound = true;
+      recordBreadcrumb({
+        kind: 'nav',
+        target: `${window.location?.pathname || '/'}${window.location?.search || ''}`,
+      });
+      window.addEventListener('error', (ev) => {
+        if (!ev) return;
+        const msg = ev.message || ev.error?.message || '';
+        if (!msg || msg === 'Script error.') return;
+        reportClientError({
+          level: 'error',
+          category: 'uncaught_error',
+          message: msg,
+          stack: ev.error?.stack || (ev.filename ? `${ev.filename}:${ev.lineno || 0}:${ev.colno || 0}` : ''),
+        });
+      });
+      window.addEventListener('unhandledrejection', (ev) => {
+        const reason = ev?.reason;
+        const msg = (reason && typeof reason === 'object' && reason.message)
+          ? reason.message
+          : String(reason || '');
+        if (!msg || /AbortError|Authentication required/i.test(msg)) return;
+        reportClientError({
+          level: 'error',
+          category: 'unhandled_rejection',
+          message: msg,
+          stack: reason?.stack || '',
+        });
+      });
+    } catch {}
+  }
+  bindGlobalErrorHooks();
+
   function clearReconnectRetryTimer() {
     if (reconnectRetryTimer) {
       clearTimeout(reconnectRetryTimer);
@@ -1130,6 +1334,9 @@
       saveOfflineQueueStatusCache();
       renderPendingOfflineSyncBar();
       if (res.status === 'synced' || res.status === 'empty') {
+        if (res.syncedCount > 0) {
+          trackEvent('coordinator_driver_saved', { surface: 'offline_sync', count: Number(res.syncedCount) });
+        }
         const msg = res.syncedCount > 0
           ? `Synced ${res.syncedCount} offline edit${res.syncedCount === 1 ? '' : 's'}`
           : 'Offline queue cleared';
@@ -1324,6 +1531,9 @@
         if (data.clientConfig.cachePolicy && typeof window.TroopEventCache?.applyPolicy === 'function') {
           window.TroopEventCache.applyPolicy(data.clientConfig.cachePolicy);
         }
+        if (data.clientConfig.analytics && typeof data.clientConfig.analytics === 'object') {
+          currentClientConfig.analytics = data.clientConfig.analytics;
+        }
       }
       if (data.branding && typeof data.branding === 'object') {
         currentBranding = data.branding;
@@ -1334,6 +1544,7 @@
         }
       }
       writeOfflineUserSnapshot(currentUser, currentBranding, currentClientConfig);
+      initAnalyticsIfEnabled(currentClientConfig.analytics, currentUser);
       if (currentUser?.photoThumbUrl) precachePhotos([currentUser.photoThumbUrl]);
       precacheOfflineShells();
       renderAuthBar(currentUser);
@@ -1441,6 +1652,10 @@
   }
 
   async function apiFetch(url, options = {}) {
+    const startMs = Date.now();
+    const method = String(options?.method || 'GET').toUpperCase();
+    const cleanTarget = sanitizeClientRoute(url);
+    const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
     let res;
     try {
       res = await fetch(url, {
@@ -1448,8 +1663,30 @@
         credentials: 'same-origin',
       });
     } catch (err) {
+      recordBreadcrumb({ kind: 'api', method, target: cleanTarget, status: 0, durationMs: Date.now() - startMs, note: 'network_error' });
+      if (isMutation && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        reportClientError({
+          level: 'error',
+          category: 'api_network_failure',
+          method,
+          route: cleanTarget,
+          statusCode: 0,
+          message: err?.message || `Network error calling ${method} ${cleanTarget}`,
+        });
+      }
       markOffline('network_error');
       throw err;
+    }
+    recordBreadcrumb({ kind: 'api', method, target: cleanTarget, status: res.status, durationMs: Date.now() - startMs });
+    if (res.status >= 500 && !cleanTarget.includes('/api/telemetry/client-errors')) {
+      reportClientError({
+        level: 'error',
+        category: 'api_failure',
+        method,
+        route: cleanTarget,
+        statusCode: res.status,
+        message: `${method} ${cleanTarget} returned HTTP ${res.status}`,
+      });
     }
     if (res.status === 401) {
       clearUserLocalCaches({ preserveOfflineQueues: true });
@@ -1953,12 +2190,24 @@
     getViewModePreference,
     setViewModePreference,
     initInfoTooltips,
+    trackEvent,
+    syncAnalyticsConfig: (analyticsCfg) => {
+      if (analyticsCfg && typeof analyticsCfg === 'object') {
+        currentClientConfig.analytics = analyticsCfg;
+        initAnalyticsIfEnabled(analyticsCfg, currentUser);
+      }
+    },
+    recordBreadcrumb,
+    reportClientError,
     canPromptInstall: () => Boolean(deferredInstallPrompt),
     promptInstall: async () => {
       if (!deferredInstallPrompt) return false;
       deferredInstallPrompt.prompt();
       const choice = await deferredInstallPrompt.userChoice.catch(() => null);
       deferredInstallPrompt = null;
+      if (choice?.outcome === 'accepted') {
+        trackEvent('pwa_install_accepted', { page: window.location?.pathname || '/' });
+      }
       return choice?.outcome === 'accepted';
     },
   };

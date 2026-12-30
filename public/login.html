@@ -543,6 +543,7 @@
             return;
           }
           if (data.status === 'authenticated') {
+            try { sessionStorage.setItem('troop_pending_ga_login', 'email_otp'); } catch {}
             window.location.href = returnTo;
             return;
           }
@@ -588,6 +589,7 @@
             showAlert(data.error || 'Could not complete sign-in.');
             return;
           }
+          try { sessionStorage.setItem('troop_pending_ga_login', 'email_otp'); } catch {}
           window.location.href = returnTo;
         } catch {
           showAlert('Unable to reach server. Please try again.');
@@ -617,6 +619,7 @@
             showAlert(data.error || 'Sign-in failed. Please check your TroopWebHost User ID and password.');
             return;
           }
+          try { sessionStorage.setItem('troop_pending_ga_login', 'twh'); } catch {}
           window.location.href = returnTo;
         } catch (err) {
           showAlert('Unable to reach server. Please try again.');
@@ -643,6 +646,7 @@
               showAlert(data.error || 'Demo login is disabled.');
               return;
             }
+            try { sessionStorage.setItem('troop_pending_ga_login', 'demo'); } catch {}
             window.location.href = returnTo;
           } catch {
             showAlert('Unable to reach server.');

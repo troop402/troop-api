@@ -1307,5 +1307,259 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
     });
     assert.deepEqual(htmlAuthRes, { text: '', authExpired: true });
   });
+
+  it('enforces GA4 opt-in defaults, adult-only numeric twh_<id> user_id, client telemetry clamping, and diagnostics/squash RBAC', async () => {
+    const {
+      app,
+      storage,
+      createSignedToken,
+      resetAppSettingsCache,
+      saveAppSettings,
+      computeAnalyticsUserId,
+      diagnosticsLogger,
+    } = await import('../server.js');
+    const { normalizeGaMeasurementId } = await import('../src/config/settings.js');
+
+    assert.equal(normalizeGaMeasurementId('g-abc123def'), 'G-ABC123DEF');
+    assert.equal(normalizeGaMeasurementId('UA-12345-1'), '');
+    assert.equal(computeAnalyticsUserId({ isAdult: false, twhMemberId: 'scout:999', memberId: 'scout:999' }), null);
+    assert.equal(computeAnalyticsUserId({ isAdult: true, twhMemberId: 'adult:48291', memberId: 'adult:48291' }), 'twh_48291');
+    assert.match(computeAnalyticsUserId({ isAdult: true, userId: 'owner', name: 'Site Owner' }), /^u_[0-9a-f]{10}$/);
+
+    const memFiles = new Map();
+    const origReadJson = storage.readJson;
+    const origWriteJson = storage.writeJson;
+    const origReadText = storage.readText;
+    const origWriteText = storage.writeText;
+    const origAppendLines = storage.appendLines;
+    const origListFiles = storage.listFiles;
+    const origAppendAudit = storage.appendAuditEntry;
+    const origSquash = storage.squashGithubHistory;
+    const origGetStatus = storage.getStatus;
+
+    storage.readJson = async (p) => (memFiles.has(p) ? JSON.parse(memFiles.get(p)) : null);
+    storage.writeJson = async (p, d) => { memFiles.set(p, JSON.stringify(d)); return { ok: true }; };
+    storage.readText = async (p) => (memFiles.has(p) ? memFiles.get(p) : null);
+    storage.writeText = async (p, t) => { memFiles.set(p, String(t)); return { ok: true }; };
+    storage.appendLines = async (p, lines) => {
+      const prev = memFiles.get(p) || '';
+      const blk = String(lines ?? '').trim();
+      memFiles.set(p, prev ? `${prev.trimEnd()}\n${blk}\n` : `${blk}\n`);
+      return { ok: true };
+    };
+    storage.listFiles = async (dir) => Array.from(memFiles.keys())
+      .filter((k) => k.startsWith(`${dir}/`))
+      .map((k) => ({ path: k, bytes: memFiles.get(k).length }));
+    storage.appendAuditEntry = async () => ({ ok: true });
+    storage.getStatus = () => ({ mode: 'github', hasFs: false, hasGithub: true, githubRepo: 'org/repo', githubBranch: 'main' });
+    storage.squashGithubHistory = async () => ({
+      ok: true,
+      alreadySquashed: false,
+      previousHeadSha: 'aaa11111',
+      newHeadSha: 'bbb22222',
+      treeSha: 'ccc33333',
+    });
+
+    const server = app.listen(0);
+    await new Promise((r) => server.once('listening', r));
+    const baseUrl = `http://127.0.0.1:${server.address().port}`;
+    const adultCookie = `twh_session=${createSignedToken({
+      sessionType: 'user_session',
+      userId: 'parent1',
+      memberId: 'adult:48291',
+      twhMemberId: 'adult:48291',
+      name: 'Parent, Test',
+      displayName: 'Test Parent',
+      isAdult: true,
+      capabilities: { canView: true, canDrive: true, canCoordinate: false, canAdmin: false },
+      exp: Date.now() + 3600_000,
+    })}`;
+    const scoutCookie = `twh_session=${createSignedToken({
+      sessionType: 'user_session',
+      userId: 'scout1',
+      memberId: 'scout:99123',
+      twhMemberId: 'scout:99123',
+      name: 'Scout, Test',
+      displayName: 'Test Scout',
+      isAdult: false,
+      capabilities: { canView: true, canDrive: false, canCoordinate: false, canAdmin: false },
+      exp: Date.now() + 3600_000,
+    })}`;
+    const adminCookie = `twh_session=${createSignedToken({
+      sessionType: 'user_session',
+      userId: 'admin1',
+      memberId: 'adult:1001',
+      twhMemberId: 'adult:1001',
+      name: 'Admin, Test',
+      displayName: 'Test Admin',
+      isAdult: true,
+      capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+      exp: Date.now() + 3600_000,
+    })}`;
+
+    try {
+      diagnosticsLogger.resetForTests();
+      resetAppSettingsCache();
+
+      // Default disabled
+      const meDefault = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: adultCookie } })).json();
+      assert.equal(meDefault.clientConfig.analytics.enabled, false);
+      assert.equal(meDefault.clientConfig.analytics.measurementId, '');
+      assert.equal(meDefault.clientConfig.analytics.userId, null);
+
+      // Enable GA4
+      await saveAppSettings({ analyticsEnabled: true, gaMeasurementId: 'G-TEST12345', analyticsSendUserId: true }, { displayName: 'Admin' });
+      const meAdult = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: adultCookie } })).json();
+      assert.equal(meAdult.clientConfig.analytics.enabled, true);
+      assert.equal(meAdult.clientConfig.analytics.measurementId, 'G-TEST12345');
+      assert.equal(meAdult.clientConfig.analytics.userId, 'twh_48291');
+
+      const meScout = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: scoutCookie } })).json();
+      assert.equal(meScout.clientConfig.analytics.enabled, true);
+      assert.equal(meScout.clientConfig.analytics.userId, null);
+
+      // Client telemetry clamps critical -> error
+      const telRes = await fetch(`${baseUrl}/api/telemetry/client-errors`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({
+          entries: [{
+            level: 'critical',
+            category: 'ui_crash',
+            route: '/driver?id=1985',
+            message: 'Simulated client error',
+            breadcrumbs: [{ kind: 'nav', target: '/events' }],
+          }],
+        }),
+      });
+      assert.equal(telRes.status, 202);
+      const telJson = await telRes.json();
+      assert.equal(telJson.flushed, true, 'Priority client error must flush while Cloud Run request CPU is active');
+      assert.equal(diagnosticsLogger.getUnflushedCount(), 0);
+
+      // Diagnostics RBAC & persisted entry check (critical clamped -> error)
+      assert.equal((await fetch(`${baseUrl}/api/admin/diagnostics`, { headers: { Cookie: adultCookie } })).status, 403);
+      const diagRes = await fetch(`${baseUrl}/api/admin/diagnostics`, { headers: { Cookie: adminCookie } });
+      assert.equal(diagRes.status, 200);
+      const diagJson = await diagRes.json();
+      const clientErr = diagJson.entries.find((e) => e.message === 'Simulated client error');
+      assert.ok(clientErr);
+      assert.equal(clientErr.level, 'error');
+      assert.equal(clientErr.source, 'client');
+      assert.equal(clientErr.persisted, true);
+      assert.equal(diagJson.analyticsStatus.enabled, true);
+
+      // Flush endpoint with buffered warn
+      diagnosticsLogger.record({ level: 'warn', source: 'server', message: 'Manual flush test warn' });
+      const flushRes = await fetch(`${baseUrl}/api/admin/diagnostics/flush`, { method: 'POST', headers: { Cookie: adminCookie } });
+      assert.equal(flushRes.status, 200);
+      assert.equal((await flushRes.json()).flushed, 1);
+
+      // Squash endpoint RBAC & confirm check
+      assert.equal((await fetch(`${baseUrl}/api/storage/squash`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ confirm: 'SQUASH' }),
+      })).status, 403);
+      assert.equal((await fetch(`${baseUrl}/api/storage/squash`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ confirm: 'WRONG' }),
+      })).status, 400);
+      const sqRes = await fetch(`${baseUrl}/api/storage/squash`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ confirm: 'SQUASH' }),
+      });
+      assert.equal(sqRes.status, 200);
+      assert.equal((await sqRes.json()).newHeadSha, 'bbb22222');
+
+      // Test log endpoint & timed verbose HTTP capture toggle
+      assert.equal((await fetch(`${baseUrl}/api/admin/diagnostics/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adultCookie },
+        body: JSON.stringify({ level: 'info' }),
+      })).status, 403);
+      const testLogRes = await fetch(`${baseUrl}/api/admin/diagnostics/test`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ level: 'info' }),
+      });
+      assert.equal(testLogRes.status, 200);
+      assert.equal((await testLogRes.json()).entry.category, 'admin_test');
+
+      const vOnRes = await fetch(`${baseUrl}/api/admin/diagnostics/verbose`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ minutes: 15 }),
+      });
+      assert.equal(vOnRes.status, 200);
+      const vOnJson = await vOnRes.json();
+      assert.equal(vOnJson.active, true);
+      assert.ok(Date.parse(vOnJson.diagVerboseUntil) > Date.now());
+
+      const prevAllow = process.env.ALLOW_DIAG_EVENTS_IN_TEST;
+      process.env.ALLOW_DIAG_EVENTS_IN_TEST = 'true';
+      try {
+        await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: adminCookie, 'User-Agent': 'DiagTestAgent/1.0' } });
+      } finally {
+        if (prevAllow === undefined) delete process.env.ALLOW_DIAG_EVENTS_IN_TEST;
+        else process.env.ALLOW_DIAG_EVENTS_IN_TEST = prevAllow;
+      }
+      const httpLogs = diagnosticsLogger.getBufferSnapshot().filter((e) => e.category === 'http_request' && e.route === '/api/auth/me');
+      assert.ok(httpLogs.length >= 1, 'Timed verbose mode must capture GET /api/auth/me');
+      assert.equal(httpLogs[0].headers?.request?.cookiePresent, true);
+      assert.equal(httpLogs[0].headers?.request?.cookie, undefined);
+      assert.equal(httpLogs[0].headers?.request?.['user-agent'], 'DiagTestAgent/1.0');
+
+      const vOffRes = await fetch(`${baseUrl}/api/admin/diagnostics/verbose`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ minutes: 0 }),
+      });
+      assert.equal(vOffRes.status, 200);
+      const vOffJson = await vOffRes.json();
+      assert.equal(vOffJson.active, false);
+      assert.equal(vOffJson.diagVerboseUntil, null);
+
+      // Admin settings rejects enabling GA4 without a valid G-... measurement ID
+      const badGaRes = await fetch(`${baseUrl}/api/admin/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: adminCookie },
+        body: JSON.stringify({ settings: { analyticsEnabled: true, gaMeasurementId: 'invalid' } }),
+      });
+      assert.equal(badGaRes.status, 400);
+
+      // Admin View As preview role suppresses analytics userId so GA4 never tags admin twh_<id> as Scout
+      const previewAdminCookie = `twh_session=${createSignedToken({
+        sessionType: 'user_session',
+        userId: 'admin1',
+        memberId: 'adult:1001',
+        twhMemberId: 'adult:1001',
+        name: 'Admin, Test',
+        displayName: 'Test Admin',
+        isAdult: true,
+        previewRole: 'viewer',
+        capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
+        exp: Date.now() + 3600_000,
+      })}`;
+      const mePreview = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: previewAdminCookie } })).json();
+      assert.equal(mePreview.clientConfig.analytics.enabled, true);
+      assert.equal(mePreview.clientConfig.analytics.userId, null);
+    } finally {
+      diagnosticsLogger.resetForTests();
+      storage.readJson = origReadJson;
+      storage.writeJson = origWriteJson;
+      storage.readText = origReadText;
+      storage.writeText = origWriteText;
+      storage.appendLines = origAppendLines;
+      storage.listFiles = origListFiles;
+      storage.appendAuditEntry = origAppendAudit;
+      storage.squashGithubHistory = origSquash;
+      storage.getStatus = origGetStatus;
+      resetAppSettingsCache();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });
 

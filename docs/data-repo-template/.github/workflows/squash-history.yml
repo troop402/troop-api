@@ -1,0 +1,45 @@
+name: Squash Data Repo History
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type SQUASH to collapse commit history into 1 commit (all current files are preserved)'
+        required: true
+        type: string
+  # Optional seasonal cleanup (uncomment to run twice a year on Jan 1 & Jul 1 at 03:00 UTC):
+  # schedule:
+  #   - cron: '0 3 1 1,7 *'
+
+permissions:
+  contents: write
+
+jobs:
+  squash:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify confirmation
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          if [ "${{ inputs.confirm }}" != "SQUASH" ]; then
+            echo "::error::Confirmation input must be exactly SQUASH."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Squash branch to a single orphan commit
+        run: |
+          BRANCH="${GITHUB_REF_NAME:-main}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git checkout --orphan clean-squash
+          git add -A
+          git commit -m "chore(storage): squash data repository history ($(date -u +%Y-%m-%d))"
+          git branch -D "$BRANCH" || true
+          git branch -m "$BRANCH"
+          git push --force origin "$BRANCH"

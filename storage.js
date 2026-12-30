@@ -20,6 +20,11 @@ function isConfigPath(relPath) {
   return clean === 'config' || clean.startsWith('config/');
 }
 
+function isLogsPath(relPath) {
+  const clean = normalizeRelPath(relPath);
+  return clean === 'logs' || clean.startsWith('logs/');
+}
+
 function encodeGitHubPath(relPath) {
   return normalizeRelPath(relPath)
     .split('/')
@@ -86,6 +91,27 @@ export function createStorage(options = {}) {
   const githubDirCache = new Map();
   const GITHUB_MISSING_TTL_MS = 60 * 1000;
   const pathLocks = new Map();
+  const afterWriteListeners = [];
+
+  function onAfterWrite(fn) {
+    if (typeof fn === 'function') afterWriteListeners.push(fn);
+    return () => {
+      const idx = afterWriteListeners.indexOf(fn);
+      if (idx >= 0) afterWriteListeners.splice(idx, 1);
+    };
+  }
+
+  function emitAfterWrite(relPath) {
+    const clean = normalizeRelPath(relPath);
+    if (!clean || clean === 'logs' || clean.startsWith('logs/')) return;
+    for (const fn of afterWriteListeners) {
+      try {
+        Promise.resolve(fn(clean)).catch(() => {});
+      } catch {
+        // Never break storage writes from passive listeners
+      }
+    }
+  }
 
   function withPathLock(cleanPath, fn) {
     const prev = pathLocks.get(cleanPath) || Promise.resolve();
@@ -101,7 +127,12 @@ export function createStorage(options = {}) {
   }
 
   function getGithubPathTtlMs(cleanPath) {
-    if (cleanPath.startsWith('events/') || cleanPath.startsWith('audit/') || cleanPath.startsWith('notifications/')) {
+    if (
+      cleanPath.startsWith('events/')
+      || cleanPath.startsWith('audit/')
+      || cleanPath.startsWith('notifications/')
+      || cleanPath.startsWith('logs/')
+    ) {
       return githubCacheTtlMs;
     }
     if (cleanPath.startsWith('config/') || cleanPath.startsWith('users/')) {
@@ -454,11 +485,13 @@ export function createStorage(options = {}) {
     githubMissingCache.delete(clean);
 
     if (mode === 'memory') {
+      emitAfterWrite(clean);
       return { ok: true, mode };
     }
 
     if (mode === 'fs' || mode === 'hybrid') {
       await writeLocalTextAtomic(clean, text);
+      emitAfterWrite(clean);
       return { ok: true, mode };
     }
 
@@ -469,6 +502,7 @@ export function createStorage(options = {}) {
         const result = await githubPutFile(clean, text, commitMessage || `Update ${clean}`);
         githubEtagCache.delete(clean);
         invalidateGithubDirCache(clean);
+        emitAfterWrite(clean);
         return { ok: true, mode, sha: result.sha };
       } catch (err) {
         if (err.isConflict && attempt < maxAttempts) {
@@ -562,6 +596,7 @@ export function createStorage(options = {}) {
           githubMissingCache.delete(clean);
           githubEtagCache.delete(clean);
           invalidateGithubDirCache(clean);
+          emitAfterWrite(clean);
           return { ok: true, mode, sha: putRes.sha, value: next };
         } catch (err) {
           if (err.isConflict && attempt < maxAttempts) {
@@ -656,6 +691,7 @@ export function createStorage(options = {}) {
       const prev = memFiles.get(relPath) || '';
       const next = prev ? `${prev.trimEnd()}\n${line}\n` : `${line}\n`;
       memFiles.set(relPath, next);
+      emitAfterWrite(relPath);
       return { ok: true, entry: enriched };
     }
 
@@ -672,6 +708,7 @@ export function createStorage(options = {}) {
       }
       await fsp.appendFile(full, `${line}\n`, 'utf8');
       fsReadCache.delete(relPath);
+      emitAfterWrite(relPath);
       return { ok: true, entry: enriched };
     }
 
@@ -691,6 +728,7 @@ export function createStorage(options = {}) {
         memFiles.set(relPath, nextContent);
         memFileTimestamps.set(relPath, Date.now());
         invalidateGithubDirCache(relPath);
+        emitAfterWrite(relPath);
         return { ok: true, entry: enriched, sha: res.sha };
       } catch (err) {
         if (err.isConflict && attempt < maxAttempts) {
@@ -700,6 +738,78 @@ export function createStorage(options = {}) {
       }
     }
     return { ok: false, entry: enriched };
+  }
+
+  /**
+   * Conflict-safe multi-line append (ideal for daily JSONL diagnostic logs).
+   * - memory/fs/hybrid: serialized per-path via withPathLock and appended cleanly.
+   * - github: retries up to 4 times on 409/422 SHA conflicts by re-fetching remote
+   *   content and appending linesBlock so concurrent Cloud Run writers never clobber.
+   */
+  async function appendLines(relPath, linesText, commitMessage) {
+    const clean = normalizeRelPath(relPath);
+    const linesBlock = String(linesText ?? '').trim();
+    if (!clean || !linesBlock) {
+      return { ok: true, mode, appended: 0 };
+    }
+    githubMissingCache.delete(clean);
+
+    return withPathLock(clean, async () => {
+      if (mode === 'memory') {
+        const prev = memFiles.get(clean) || '';
+        const next = prev ? `${prev.trimEnd()}\n${linesBlock}\n` : `${linesBlock}\n`;
+        memFiles.set(clean, next);
+        memFileTimestamps.set(clean, Date.now());
+        emitAfterWrite(clean);
+        return { ok: true, mode, appended: linesBlock.split('\n').length };
+      }
+
+      if (mode === 'fs' || mode === 'hybrid') {
+        const full = resolveLocalPath(clean);
+        await ensureLocalDirAsync(full);
+        if (mode === 'hybrid' && !(configLocalOnly && (isConfigPath(clean) || isLogsPath(clean)))) {
+          try {
+            await fsp.access(full);
+          } catch {
+            await readText(clean);
+          }
+        }
+        await fsp.appendFile(full, `${linesBlock}\n`, 'utf8');
+        fsReadCache.delete(clean);
+        emitAfterWrite(clean);
+        return { ok: true, mode, appended: linesBlock.split('\n').length };
+      }
+
+      // mode === 'github' with conflict-safe append retry
+      const maxAttempts = 4;
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+        const remote = await githubGetFile(clean);
+        const prevContent = remote ? remote.content : '';
+        const nextContent = prevContent ? `${prevContent.trimEnd()}\n${linesBlock}\n` : `${linesBlock}\n`;
+        try {
+          const res = await githubPutFile(
+            clean,
+            nextContent,
+            commitMessage || `Append ${clean}`,
+            remote ? remote.sha : null,
+          );
+          memFiles.set(clean, nextContent);
+          memFileTimestamps.set(clean, Date.now());
+          githubEtagCache.delete(clean);
+          invalidateGithubDirCache(clean);
+          emitAfterWrite(clean);
+          return { ok: true, mode, sha: res.sha, appended: linesBlock.split('\n').length };
+        } catch (err) {
+          if (err.isConflict && attempt < maxAttempts) {
+            const jitterMs = 80 + Math.floor(Math.random() * 150);
+            await new Promise((r) => setTimeout(r, jitterMs));
+            continue;
+          }
+          throw err;
+        }
+      }
+      return { ok: false, mode, appended: 0 };
+    });
   }
 
   async function getAuditEntries(eventId, filters = {}) {
@@ -780,6 +890,7 @@ export function createStorage(options = {}) {
       ];
       if (!configLocalOnly) {
         dirCalls.push(githubListDir('config'));
+        dirCalls.push(githubListDir('logs'));
       } else {
         skippedConfig = true;
       }
@@ -824,6 +935,14 @@ export function createStorage(options = {}) {
         configLocalOnly: true,
         path: clean,
         error: 'Config files (config/*) are local-only in development mode and cannot be pushed to production GitHub storage.',
+      };
+    }
+    if (configLocalOnly && isLogsPath(clean)) {
+      return {
+        ok: false,
+        configLocalOnly: true,
+        path: clean,
+        error: 'Diagnostic log files (logs/*) are local-only in development mode so dev logs never overwrite production logs.',
       };
     }
     const localContent = await readLocalTextCached(clean);
@@ -953,6 +1072,193 @@ export function createStorage(options = {}) {
     };
   }
 
+  async function deleteFile(relPath, commitMessage) {
+    const clean = normalizeRelPath(relPath);
+    if (!clean) return { ok: false, deleted: false, reason: 'invalid_path' };
+
+    memFiles.delete(clean);
+    memFileTimestamps.delete(clean);
+    fsReadCache.delete(clean);
+    githubEtagCache.delete(clean);
+    invalidateGithubDirCache(clean);
+
+    let deletedLocal = false;
+    if (hasFs) {
+      try {
+        await fsp.unlink(resolveLocalPath(clean));
+        deletedLocal = true;
+      } catch (err) {
+        if (!err || err.code !== 'ENOENT') throw err;
+      }
+      const meta = readSyncMeta();
+      if (meta.files && Object.prototype.hasOwnProperty.call(meta.files, clean)) {
+        delete meta.files[clean];
+        writeSyncMeta(meta);
+      }
+    }
+
+    if (mode === 'memory' || mode === 'fs') {
+      return { ok: true, mode, deleted: mode === 'memory' ? true : deletedLocal };
+    }
+
+    if (!hasGithub) {
+      return { ok: true, mode, deleted: deletedLocal };
+    }
+
+    if (mode === 'hybrid' && configLocalOnly && isConfigPath(clean)) {
+      return { ok: true, mode, deleted: deletedLocal, skippedRemote: 'config_local_only' };
+    }
+
+    const githubDeleteAttempt = async (shaToDelete) => {
+      const url = `https://api.github.com/repos/${githubRepo}/contents/${encodeGitHubPath(clean)}`;
+      const res = await fetchImpl(url, {
+        method: 'DELETE',
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${githubToken}`,
+          'Content-Type': 'application/json',
+          'User-Agent': 'troop-api-storage',
+          'X-GitHub-Api-Version': '2022-11-28',
+        },
+        body: JSON.stringify({
+          message: commitMessage || `Delete ${clean}`,
+          sha: shaToDelete,
+          branch: githubBranch,
+        }),
+      });
+      if (res.status === 404) return { notFound: true };
+      if (res.status === 409 || res.status === 422) return { conflict: true };
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`GitHub DELETE ${clean} failed (${res.status}): ${errText.slice(0, 200)}`);
+      }
+      return { deleted: true };
+    };
+
+    let sha = githubShaCache.get(clean) || null;
+    if (!sha) {
+      const remote = await githubGetFile(clean);
+      sha = remote ? remote.sha : null;
+    }
+    if (!sha) {
+      githubShaCache.delete(clean);
+      githubMissingCache.set(clean, Date.now());
+      return { ok: true, mode, deleted: deletedLocal, reason: 'not_found' };
+    }
+
+    let delRes = await githubDeleteAttempt(sha);
+    if (delRes.conflict) {
+      const latest = await githubGetFile(clean);
+      if (!latest?.sha) {
+        githubShaCache.delete(clean);
+        githubMissingCache.set(clean, Date.now());
+        return { ok: true, mode, deleted: deletedLocal, reason: 'not_found' };
+      }
+      delRes = await githubDeleteAttempt(latest.sha);
+      if (delRes.conflict) {
+        throw new Error(`GitHub DELETE ${clean} failed due to repeated SHA conflict.`);
+      }
+    }
+
+    githubShaCache.delete(clean);
+    githubEtagCache.delete(clean);
+    githubMissingCache.set(clean, Date.now());
+    invalidateGithubDirCache(clean);
+    return {
+      ok: true,
+      mode,
+      deleted: Boolean(delRes.deleted || deletedLocal),
+      ...(delRes.notFound && !deletedLocal ? { reason: 'not_found' } : {}),
+    };
+  }
+
+  async function squashGithubHistory({ message } = {}) {
+    if (!hasGithub) {
+      return { ok: false, error: 'GitHub data repository is not configured.' };
+    }
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${githubToken}`,
+      'Content-Type': 'application/json',
+      'User-Agent': 'troop-api-storage',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    const apiBase = `https://api.github.com/repos/${githubRepo}`;
+    const branchEnc = encodeURIComponent(githubBranch);
+
+    const refRes = await fetchImpl(`${apiBase}/git/ref/heads/${branchEnc}`, { method: 'GET', headers });
+    if (!refRes.ok) {
+      const errText = await refRes.text().catch(() => '');
+      throw new Error(`GitHub GET ref heads/${githubBranch} failed (${refRes.status}): ${errText.slice(0, 200)}`);
+    }
+    const refJson = await refRes.json();
+    const headSha = refJson?.object?.sha;
+    if (!headSha) {
+      throw new Error(`Could not resolve HEAD commit SHA for branch ${githubBranch}.`);
+    }
+
+    const commitRes = await fetchImpl(`${apiBase}/git/commits/${headSha}`, { method: 'GET', headers });
+    if (!commitRes.ok) {
+      const errText = await commitRes.text().catch(() => '');
+      throw new Error(`GitHub GET commit ${headSha} failed (${commitRes.status}): ${errText.slice(0, 200)}`);
+    }
+    const commitJson = await commitRes.json();
+    const treeSha = commitJson?.tree?.sha;
+    const parents = Array.isArray(commitJson?.parents) ? commitJson.parents : [];
+    if (!treeSha) {
+      throw new Error(`Could not resolve root tree SHA for commit ${headSha}.`);
+    }
+
+    if (parents.length === 0) {
+      return {
+        ok: true,
+        alreadySquashed: true,
+        previousHeadSha: headSha,
+        newHeadSha: headSha,
+        treeSha,
+      };
+    }
+
+    const createRes = await fetchImpl(`${apiBase}/git/commits`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        message: message || 'chore(storage): squash data repository history',
+        tree: treeSha,
+        parents: [],
+      }),
+    });
+    if (!createRes.ok) {
+      const errText = await createRes.text().catch(() => '');
+      throw new Error(`GitHub POST orphan commit failed (${createRes.status}): ${errText.slice(0, 200)}`);
+    }
+    const createdJson = await createRes.json();
+    const newCommitSha = createdJson?.sha;
+    if (!newCommitSha) {
+      throw new Error('GitHub POST orphan commit returned no SHA.');
+    }
+
+    const patchRes = await fetchImpl(`${apiBase}/git/refs/heads/${branchEnc}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ sha: newCommitSha, force: true }),
+    });
+    if (!patchRes.ok) {
+      const errText = await patchRes.text().catch(() => '');
+      throw new Error(`GitHub PATCH ref heads/${githubBranch} failed (${patchRes.status}): ${errText.slice(0, 200)}`);
+    }
+
+    githubEtagCache.clear();
+    githubDirCache.clear();
+    return {
+      ok: true,
+      alreadySquashed: false,
+      previousHeadSha: headSha,
+      newHeadSha: newCommitSha,
+      treeSha,
+    };
+  }
+
   const api = {
     mode,
     getStatus,
@@ -960,6 +1266,9 @@ export function createStorage(options = {}) {
     listEventStateIds,
     readText,
     writeText,
+    appendLines,
+    deleteFile,
+    onAfterWrite,
     readJson,
     writeJson,
     updateJson,
@@ -976,6 +1285,7 @@ export function createStorage(options = {}) {
     getAuditEntries,
     pullFromGithub,
     pushToGithub,
+    squashGithubHistory,
   };
   return api;
 }

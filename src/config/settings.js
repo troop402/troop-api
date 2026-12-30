@@ -33,6 +33,20 @@ export function clampFloatSetting(val, fallback, min, max, decimals = 2) {
   return Math.round(clamped * factor) / factor;
 }
 
+export function normalizeGaMeasurementId(raw) {
+  const s = String(raw || '').trim().toUpperCase().slice(0, 32);
+  if (!s) return '';
+  return /^G-[A-Z0-9]{4,24}$/.test(s) ? s : '';
+}
+
+export function normalizeIsoTimestampOrNull(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim().slice(0, 64);
+  if (!s) return null;
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+
 export function normalizePublicBaseUrl(raw) {
   const s = String(raw || '').trim().replace(/\/+$/, '').slice(0, 300);
   if (!s) return '';
@@ -171,6 +185,17 @@ export const DEFAULT_APP_SETTINGS = {
   carpoolExcludeEventTypes: 'Information Only, Holiday',
   sessionMaxAgeDays: DEFAULT_SESSION_MAX_AGE_DAYS,
   setupCompletedAt: null,
+  // Analytics (Opt-in GA4, disabled by default) & Diagnostic Error Logging
+  analyticsEnabled: false,
+  gaMeasurementId: '',
+  analyticsSendUserId: true,
+  diagLoggingEnabled: true,
+  diagLogLevel: 'info',
+  diagVerboseUntil: null,
+  diagRetentionDays: 30,
+  diagFlushIntervalMinutes: 10,
+  diagAdminAlertLevel: 'critical',
+  diagAlertCooldownHours: 6,
   // Notification & PWA Policy Settings
   notifPromptCooldownDays: 7,
   notifNearTermDays: 14,
@@ -458,6 +483,22 @@ export function normalizeAppSettings(raw = {}) {
     carpoolExcludeEventTypes: String(src.carpoolExcludeEventTypes ?? DEFAULT_APP_SETTINGS.carpoolExcludeEventTypes).trim().slice(0, 300),
     sessionMaxAgeDays: clampIntSetting(src.sessionMaxAgeDays, DEFAULT_APP_SETTINGS.sessionMaxAgeDays, 1, 365),
     setupCompletedAt: src.setupCompletedAt ? String(src.setupCompletedAt).trim().slice(0, 64) : null,
+    analyticsEnabled: src.analyticsEnabled === undefined
+      ? DEFAULT_APP_SETTINGS.analyticsEnabled
+      : Boolean(src.analyticsEnabled === true || String(src.analyticsEnabled).toLowerCase() === 'true'),
+    gaMeasurementId: normalizeGaMeasurementId(src.gaMeasurementId ?? DEFAULT_APP_SETTINGS.gaMeasurementId),
+    analyticsSendUserId: normalizeDefaultTrueFlag(src.analyticsSendUserId, DEFAULT_APP_SETTINGS.analyticsSendUserId),
+    diagLoggingEnabled: normalizeDefaultTrueFlag(src.diagLoggingEnabled, DEFAULT_APP_SETTINGS.diagLoggingEnabled),
+    diagLogLevel: ['info', 'warn', 'errors', 'verbose'].includes(String(src.diagLogLevel || '').toLowerCase())
+      ? String(src.diagLogLevel).toLowerCase()
+      : DEFAULT_APP_SETTINGS.diagLogLevel,
+    diagVerboseUntil: normalizeIsoTimestampOrNull(src.diagVerboseUntil),
+    diagRetentionDays: clampIntSetting(src.diagRetentionDays, DEFAULT_APP_SETTINGS.diagRetentionDays, 7, 365),
+    diagFlushIntervalMinutes: clampIntSetting(src.diagFlushIntervalMinutes, DEFAULT_APP_SETTINGS.diagFlushIntervalMinutes, 1, 240),
+    diagAdminAlertLevel: ['off', 'critical', 'error'].includes(String(src.diagAdminAlertLevel || '').toLowerCase())
+      ? String(src.diagAdminAlertLevel).toLowerCase()
+      : DEFAULT_APP_SETTINGS.diagAdminAlertLevel,
+    diagAlertCooldownHours: clampIntSetting(src.diagAlertCooldownHours, DEFAULT_APP_SETTINGS.diagAlertCooldownHours, 1, 72),
     notifPromptCooldownDays: clampIntSetting(src.notifPromptCooldownDays, DEFAULT_APP_SETTINGS.notifPromptCooldownDays, 0, 90),
     notifNearTermDays: clampIntSetting(src.notifNearTermDays, DEFAULT_APP_SETTINGS.notifNearTermDays, 1, 60),
     notifDefaultDeadlineDaysBefore: clampIntSetting(src.notifDefaultDeadlineDaysBefore, DEFAULT_APP_SETTINGS.notifDefaultDeadlineDaysBefore, 1, 90),

@@ -56,7 +56,11 @@ GITHUB_DATA_TOKEN=enc:v1:...your-encrypted-github-pat...
 ```
 
 ### Optional: Squashing Git History (Maintenance)
-Every write to a GitHub data repository creates a Git commit. The app automatically content-hash gates `cache/roster-bundle.json` and stores only explicit `Y`/`N` entries in `cache/event-participation-<id>.json` so repo growth stays minimal. If you ever want to trim old commit history (for example, once every 6–12 months between scouting seasons), you can squash the repo to a single commit without losing any current data:
+Every write to a GitHub data repository creates a Git commit. The app automatically content-hash gates `cache/roster/` files, stores only explicit `Y`/`N` entries in `cache/event-participation-<id>.json`, and buffers diagnostic logs in memory (flushing `warn` entries passively, `error` entries with a 20s coalesced burst delay, and `critical` entries immediately). To trim old commit history without losing any current data, choose any of three methods:
+
+1. **In-App Guarded Button (Recommended):** Open **Tools & Settings → Storage & Sync → Squash Commit History…** and type `SQUASH` to collapse prior commits into 1 clean root commit via GitHub's Git Database API (using your existing PAT permissions).
+2. **Manual GitHub Action (`workflow_dispatch`):** Copy `docs/data-repo-template/.github/workflows/squash-history.yml` into your private data repo to get a one-click **Run workflow** button in GitHub Actions (with an optional commented seasonal cron schedule).
+3. **CLI Orphan Branch Commands:**
 
 ```bash
 git clone https://github.com/<your-org>/troop-api-data.git
@@ -68,7 +72,7 @@ git push --force origin main
 ```
 
 > [!NOTE]
-> The app only reads the latest commit (`HEAD`), so squashing Git history has no impact on normal app behavior. Your operational change audit trail lives inside `audit/audit-event-*.jsonl`.
+> The app only reads the latest commit (`HEAD`), so squashing Git history has no impact on normal app behavior. Your operational change audit trail lives inside `audit/audit-event-*.jsonl`, and diagnostic error logs live in daily segmented files under `logs/diagnostics-YYYY-MM-DD.jsonl` (auto-pruned per `diagRetentionDays`).
 
 ---
 
@@ -102,6 +106,8 @@ troop-api-data/
 │   └── digest-queue.json           # Pending queued digest items
 ├── events/
 │   └── event-<id>-state.json       # Per-event rich sidecar metadata (TO/FROM times, locations, gear space, notes)
-└── audit/
-    └── audit-event-<id>.jsonl      # Append-only timestamped change log & TWH state snapshots
+├── audit/
+│   └── audit-event-<id>.jsonl      # Append-only timestamped change log & TWH state snapshots
+└── logs/
+    └── diagnostics-YYYY-MM-DD.jsonl # Daily segmented diagnostic & error logs (auto-pruned)
 ```
