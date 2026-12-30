@@ -122,7 +122,7 @@ The core vision established during early brainstorming:
   - Capabilities (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) and `primaryRole` (`Site Admin`, `Coordinator`, `Driver`, `Scout`) are defined canonically in `config/security-policy.json` (`src/config/policies.js`), resolved live from `45973`/`46073`/`45897`, and displayed on `/admin?tab=security`.
   - Shared frontend shell modules in `public/shared/` (`auth.js`, `ui.css`, `person-utils.js`, `toast.js`, `tabular-export.js`, `all-cars-drawer.js`, `event-cache.js`, `coord-offline-queue.js`).
 - **Modular Backend & Pluggable Storage (`storage.js`, `secrets-vault.js`):**
-  - Zero-cycle modules under `src/config/` (`settings.js`, `policies.js`), `src/domain/` (`identity.js`, `compliance.js`, `carpool.js`), `src/notifications/engine.js`, `src/twh/comment-bridge.js`, and `src/diagnostics/logger.js`; `server.js` re-exports public/test symbols.
+  - Zero-cycle modules under `src/config/` (`settings.js`, `policies.js`), `src/domain/` (`identity.js`, `compliance.js`, `carpool.js`), `src/auth/sessions.js`, `src/notifications/engine.js`, `src/twh/` (`session.js`, `roster.js`, `events.js`, `comment-bridge.js`), and `src/diagnostics/logger.js`; `server.js` re-exports public/test symbols.
   - Storage modes: `fs`, `github` (private `troop-api-data` repo), `hybrid` (local disk + Pull/Push sync), and `memory` fallback with atomic local writes, merge-safe `storage.updateJson()` / `storage.appendLines()` (jittered 409/422 retries), AES-256-GCM encrypted `config/secrets.enc.json`, and `ensureRuntimeConfigReady()`.
 - **`cache/roster/` Mock-CDN & `ETag`/`304` Dirty Checks:**
   - `config/cache-policy.json` defines all browser & server TTLs (reported read-only on `/admin?tab=caching`).

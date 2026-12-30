@@ -3913,6 +3913,66 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
       assert.equal(fullMerged.preservedPreviousIds, false);
       assert.equal(Object.keys(fullMerged.byKey).length, 15);
       assert.equal(fullMerged.items.length, 15);
+
+      // Prod incident regression: 193 adults (43 photos incl. adult:591) + 127 scouts (68 photos).
+      // When adult pagination fails (100 adults, 16 photos) while scouts succeed (127/68),
+      // per-role guarding must NOT let healthy scouts mask the adult drop.
+      const incPrevItems = new Map();
+      const incPrevPhotos = new Map();
+      for (let i = 1; i <= 193; i += 1) {
+        const id = i === 150 ? '591' : String(1000 + i);
+        incPrevItems.set(`adult:${id}`, { memberId: id, name: `Adult ${i}, Test`, isAdult: true, menuItemId: 45883, formId: 127 });
+        if (i <= 42 || id === '591') {
+          incPrevPhotos.set(`adult:${id}`, `https://troopwebhost.blob.core.windows.net/t/Thumbnails/a${id}.jpg`);
+        }
+      }
+      for (let i = 1; i <= 127; i += 1) {
+        const id = String(2000 + i);
+        incPrevItems.set(`scout:${id}`, { memberId: id, name: `Scout ${i}, Test`, isAdult: false, menuItemId: 45882, formId: 110 });
+        if (i <= 68) {
+          incPrevPhotos.set(`scout:${id}`, `https://troopwebhost.blob.core.windows.net/t/Thumbnails/s${id}.jpg`);
+        }
+      }
+      const incNextItems = [];
+      const incNextPhotos = {};
+      for (let i = 1; i <= 100; i += 1) {
+        const id = String(1000 + i);
+        incNextItems.push({ memberId: id, name: `Adult ${i}, Test`, isAdult: true, menuItemId: 45883, formId: 127 });
+        if (i <= 16) incNextPhotos[`adult:${id}`] = `https://troopwebhost.blob.core.windows.net/t/Thumbnails/a${id}.jpg`;
+      }
+      for (let i = 1; i <= 127; i += 1) {
+        const id = String(2000 + i);
+        incNextItems.push({ memberId: id, name: `Scout ${i}, Test`, isAdult: false, menuItemId: 45882, formId: 110 });
+        if (i <= 68) incNextPhotos[`scout:${id}`] = `https://troopwebhost.blob.core.windows.net/t/Thumbnails/s${id}.jpg`;
+      }
+      const incMerged = mergeDirectorySnapshotSafely({
+        prevItemsMap: incPrevItems,
+        prevPhotosByKey: incPrevPhotos,
+        prevPhotosByName: new Map(),
+        nextItems: incNextItems,
+        nextPhotosByKey: incNextPhotos,
+        nextPhotosByName: {},
+        rolesScraped: ['adult', 'scout'],
+      });
+      assert.equal(incMerged.preservedPreviousPhotos, true);
+      assert.equal(incMerged.preservedPreviousIds, true);
+      assert.equal(incMerged.items.length, 320);
+      assert.equal(incMerged.byKey['adult:591'], 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/a591.jpg');
+
+      // Explicit stillPaginatedRoles preserves adult entries even on a small drop while updating scouts
+      const pagMerged = mergeDirectorySnapshotSafely({
+        prevItemsMap: incPrevItems,
+        prevPhotosByKey: incPrevPhotos,
+        prevPhotosByName: new Map(),
+        nextItems: incNextItems.slice(0, 99).concat(incNextItems.slice(100)),
+        nextPhotosByKey: incNextPhotos,
+        nextPhotosByName: {},
+        rolesScraped: ['adult', 'scout'],
+        stillPaginatedRoles: ['adult'],
+      });
+      assert.equal(pagMerged.preservedPreviousPhotos, true);
+      assert.equal(pagMerged.preservedPreviousIds, true);
+      assert.equal(pagMerged.byKey['adult:591'], 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/a591.jpg');
     } finally {
       storage.getRosterCache = origGetRosterCache;
       storage.getCache = origGetCache;
@@ -4063,9 +4123,9 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
 
       // Simulate source check by verifying getRosterData(true) writes via mock is not easy without TWH HTTP,
       // so assert that legacy hash was not locked by checking source behavior & cache fields directly.
-      const serverSrc = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-      assert.match(serverSrc, /let hydratedFromLegacy = false;/);
-      assert.match(serverSrc, /lastRosterBundleHash = hydratedFromLegacy\s*\?\s*null/);
+      const rosterSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'twh', 'roster.js'), 'utf8');
+      assert.match(rosterSrc, /let hydratedFromLegacy = false;/);
+      assert.match(rosterSrc, /lastRosterBundleHash = hydratedFromLegacy\s*\?\s*null/);
       assert.equal(typeof getRosterData, 'function');
     } finally {
       storage.getRosterCache = origGetRosterCache;
