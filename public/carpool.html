@@ -2343,6 +2343,7 @@
         a.click();
         document.body.removeChild(a);
         window.URL.revokeObjectURL(url);
+        window.TroopAuth?.trackEvent?.('carpool_export', { format: 'carpool_xlsx' });
         showDownloadToast('Downloaded! Saved to your Downloads folder.', '📥', true);
       } catch (err) {
         dismissDownloadToast();

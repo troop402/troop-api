@@ -637,6 +637,7 @@
               a.click();
               a.remove();
               setTimeout(() => URL.revokeObjectURL(url), 4000);
+              window.TroopAuth?.trackEvent?.('carpool_export', { format: 'carpool_xlsx' });
               showToast('✓ Spreadsheet Downloaded', `carpool_${evId}_${safeTitle}.xlsx`, 'success');
             } catch (err) {
               showToast('Download Failed', err.message || 'Could not download spreadsheet.', 'warning');

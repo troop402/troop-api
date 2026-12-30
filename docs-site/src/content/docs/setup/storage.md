@@ -50,7 +50,11 @@ GITHUB_DATA_TOKEN=enc:v1:...
 ```
 
 ### Optional: Squashing Git History (Maintenance)
-Every write to a GitHub data repository creates a Git commit. The app automatically content-hash gates `cache/roster-bundle.json` and stores only explicit `Y`/`N` entries in `cache/event-participation-<id>.json` to keep commit growth minimal. If you ever want to trim old commit history (for example, every 6–12 months between scouting seasons), you can squash the repo to a single commit without losing current data:
+Every write to a GitHub data repository creates a Git commit. The app automatically content-hash gates `cache/roster/` files, stores only explicit `Y`/`N` entries in `cache/event-participation-<id>.json`, and buffers diagnostic logs (`logs/diagnostics-YYYY-MM-DD.jsonl`) in memory using severity-prioritized batch flushing (with automatic retention pruning). To trim old commit history without losing any current files, use any of three options:
+
+1. **In-App Guarded Button (Site Admin):** Open **Tools & Settings → Storage & Sync → Squash Commit History…** and type `SQUASH` to collapse prior commits into 1 clean root commit via GitHub's Git Database API.
+2. **Manual GitHub Action (`workflow_dispatch`):** Copy `docs/data-repo-template/.github/workflows/squash-history.yml` into your private data repo (includes an optional commented seasonal schedule).
+3. **CLI Orphan Branch Commands:**
 
 ```bash
 git clone https://github.com/<your-org>/troop-api-data.git
@@ -62,7 +66,7 @@ git push --force origin main
 ```
 
 :::note
-The app only reads the latest commit (`HEAD`), so squashing Git history does not affect app behavior. Your operational change audit trail lives in `audit/audit-event-*.jsonl`.
+The app only reads the latest commit (`HEAD`), so squashing Git history does not affect app behavior. Your operational change audit trail lives inside `audit/audit-event-*.jsonl`, and diagnostic error logs live in `logs/diagnostics-YYYY-MM-DD.jsonl`.
 :::
 
 ---

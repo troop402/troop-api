@@ -29,6 +29,7 @@ import {
   DEFAULT_APP_SETTINGS,
   clampIntSetting,
   clampFloatSetting,
+  normalizeGaMeasurementId,
   normalizePublicBaseUrl,
   normalizeSubdomainRedirects,
   normalizeHostValue,
@@ -43,6 +44,7 @@ import {
   isProductionRuntime,
   getOwnerEmail,
 } from './src/config/settings.js';
+import { createDiagnosticsLogger, redactSensitiveText } from './src/diagnostics/logger.js';
 import {
   CACHE_POLICY,
   SECURITY_POLICY,
@@ -174,6 +176,108 @@ const notifier = createNotifier(process.env, {
   resolveEnvSecret: (_varName, rawVal) => inspectEncryptedEnvVar(rawVal, getRawMasterKey(process.env), { strict: true }),
   filterEmailPayload: (payload) => applyDevEmailGuard(payload),
 });
+
+async function sendDiagnosticAdminAlert(entry, { cooldownMs } = {}) {
+  if (isTestEnvironment && process.env.ALLOW_DIAG_ALERTS_IN_TEST !== 'true') return;
+  try {
+    const appSettings = cachedAppSettings || await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const emailStatus = notifier.getStatus(appSettings.coordinatorNotifyEmails);
+    if (!emailStatus.emailEnabled) return;
+
+    const ownerEmail = getOwnerEmail();
+    const coordEmails = Array.isArray(emailStatus.coordinatorRecipients) ? emailStatus.coordinatorRecipients : [];
+    const recipients = Array.from(new Set([ownerEmail, ...coordEmails].filter((e) => e && e.includes('@'))));
+    if (recipients.length === 0) return;
+
+    // Persist cooldown check in notifications/dispatch-ledger.json so restarts don't re-alert
+    const ledgerKey = `diag:${entry.fingerprint}`;
+    const nowMs = Date.now();
+    let blockedByLedger = false;
+    await storage.updateJson('notifications/dispatch-ledger.json', (latest) => {
+      const ledger = (latest && typeof latest === 'object') ? latest : { sent: {} };
+      ledger.sent = (ledger.sent && typeof ledger.sent === 'object') ? ledger.sent : {};
+      const prevAt = Date.parse(ledger.sent[ledgerKey]?.lastSentAt || '') || 0;
+      if (prevAt && (nowMs - prevAt) < (cooldownMs || 6 * 3600_000)) {
+        blockedByLedger = true;
+        return undefined;
+      }
+      ledger.sent[ledgerKey] = { lastSentAt: new Date(nowMs).toISOString(), level: entry.level, source: entry.source };
+      return ledger;
+    }, 'notifications: record diagnostic alert cooldown').catch(() => null);
+    if (blockedByLedger) return;
+
+    const brandName = getAppBranding(appSettings).displayName;
+    const baseUrl = normalizePublicBaseUrl(appSettings.publicBaseUrl || '');
+    const diagUrl = baseUrl ? `${baseUrl}/admin?tab=diagnostics` : '';
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const levelLabel = String(entry.level || 'error').toUpperCase();
+    const subject = `[${brandName}] ${levelLabel} Diagnostic Alert (${entry.source})`;
+    const text = [
+      `${brandName} recorded a ${levelLabel} diagnostic event:`,
+      '',
+      `Source: ${entry.source}${entry.category ? ` (${entry.category})` : ''}`,
+      entry.route ? `Route: ${entry.route}` : '',
+      `Message: ${entry.message}`,
+      `Occurrences (this batch): ${entry.count || 1}`,
+      `Time: ${entry.lastSeenAt || entry.timestamp}`,
+      diagUrl ? `\nInspect in Admin Console: ${diagUrl}` : '',
+    ].filter(Boolean).join('\n');
+    const html = `
+      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;line-height:1.5;">
+        <h2 style="margin:0 0 10px;color:${entry.level === 'critical' ? '#b91c1c' : '#c2410c'};">🩺 ${esc(levelLabel)} Diagnostic Alert</h2>
+        <p style="margin:0 0 8px;"><strong>Source:</strong> ${esc(entry.source)}${entry.category ? ` (${esc(entry.category)})` : ''}</p>
+        ${entry.route ? `<p style="margin:0 0 8px;"><strong>Route:</strong> <code>${esc(entry.route)}</code></p>` : ''}
+        <p style="margin:0 0 8px;"><strong>Message:</strong> ${esc(entry.message)}</p>
+        <p style="margin:0 0 8px;"><strong>Occurrences:</strong> ${Number(entry.count || 1)} · <strong>Fingerprint:</strong> <code>${esc(entry.fingerprint)}</code></p>
+        ${diagUrl ? `<p><a href="${esc(diagUrl)}">Open Diagnostics Console &rarr;</a></p>` : ''}
+      </div>
+    `.trim();
+
+    await notifier.sendEmail({
+      to: recipients,
+      subject,
+      text,
+      html,
+      threadKey: 'diagnostics',
+      threadTopic: `${brandName} Diagnostics`,
+    });
+  } catch {
+    // Never throw from diagnostic alerting
+  }
+}
+
+const diagnosticsLogger = createDiagnosticsLogger({
+  storage,
+  getSettings: () => cachedAppSettings || DEFAULT_APP_SETTINGS,
+  onAdminAlert: sendDiagnosticAdminAlert,
+  isProduction: isProductionRuntime(),
+  isTest: isTestEnvironment,
+});
+
+function canRecordAutoServerDiag() {
+  return !isTestEnvironment || process.env.ALLOW_DIAG_EVENTS_IN_TEST === 'true';
+}
+
+function recordAuthLoginDiagnostic({ user, authMethod, detail = '' } = {}) {
+  if (!canRecordAutoServerDiag() || !user) return;
+  const roleLabel = getPrimaryRoleInfo(user.capabilities || {}).label;
+  diagnosticsLogger.record({
+    level: 'info',
+    source: 'server',
+    category: 'auth_login',
+    noCoalesce: true,
+    route: '/api/auth/login',
+    message: `${user.displayName || user.name || user.userId || 'User'} signed in via ${authMethod || 'session'} (${roleLabel})`,
+    detail,
+    actor: {
+      memberId: user.twhMemberId || user.memberId || '',
+      displayName: user.displayName || user.name || '',
+      role: roleLabel,
+    },
+  });
+}
+
+storage.onAfterWrite(() => diagnosticsLogger.maybeFlushOnStorageWrite());
 
 function getDocsBaseUrl() {
   return String(process.env.DOCS_BASE_URL || 'https://troop402.github.io/troop-api').trim().replace(/\/+$/, '');
@@ -975,7 +1079,7 @@ async function getSetupState({ forceRefresh = false } = {}) {
   };
 }
 
-async function saveAppSettings(patch = {}, actor = {}, { allowSetupComplete = false } = {}) {
+async function saveAppSettings(patch = {}, actor = {}, { allowSetupComplete = false, skipAudit = false } = {}) {
   const prev = await getAppSettings();
   const nextPatch = (patch && typeof patch === 'object') ? { ...patch } : {};
   if (!allowSetupComplete) {
@@ -1019,7 +1123,7 @@ async function saveAppSettings(patch = {}, actor = {}, { allowSetupComplete = fa
       changes.push({ field: key, from: prev[key], to: merged[key] });
     }
   }
-  if (changes.length > 0) {
+  if (!skipAudit && changes.length > 0) {
     storage.appendAuditEntry('settings', {
       eventId: 'app-settings',
       entryType: 'setting',
@@ -1055,6 +1159,36 @@ async function canonicalHostRedirectMiddleware(req, res, next) {
 }
 
 app.use(express.json());
+
+// Record API 5xx responses into diagnostics buffer with minimal overhead
+app.use((req, res, next) => {
+  if (!req.path || !req.path.startsWith('/api/') || req.path === '/api/telemetry/client-errors') {
+    return next();
+  }
+  const startMs = Date.now();
+  res.on('finish', () => {
+    if (res.statusCode < 500) return;
+    if (isTestEnvironment && process.env.ALLOW_DIAG_5XX_IN_TEST !== 'true') return;
+    const tok = extractSessionToken(req);
+    const actorPayload = tok ? verifySignedToken(tok) : null;
+    diagnosticsLogger.record({
+      level: 'error',
+      source: 'server',
+      category: 'http_5xx',
+      method: req.method,
+      route: req.originalUrl || req.path,
+      statusCode: res.statusCode,
+      durationMs: Date.now() - startMs,
+      message: `API ${req.method} ${req.path} returned HTTP ${res.statusCode}`,
+      actor: actorPayload ? {
+        memberId: actorPayload.twhMemberId || actorPayload.memberId || '',
+        displayName: actorPayload.displayName || actorPayload.name || '',
+        role: getPrimaryRoleInfo(getEffectiveCapabilities(actorPayload)).label,
+      } : null,
+    });
+  });
+  return next();
+});
 
 // Zero-dependency gzip compression for text/JSON/CSS/JS/SVG/manifest payloads >= 1 KB
 const COMPRESSIBLE_CT_RE = /^(?:text\/|application\/(?:json|javascript|manifest\+json|xml)|image\/svg\+xml)/i;
@@ -1164,6 +1298,72 @@ app.use((req, res, next) => {
   return next();
 });
 app.use(globalPageAuthMiddleware);
+
+// Timed / permanent verbose HTTP request & sanitized header capture (zero overhead when off)
+const VERBOSE_SKIP_PREFIXES = ['/shared/', '/icons/', '/images/', '/favicon', '/api/admin/diagnostics', '/api/telemetry/client-errors'];
+app.use((req, res, next) => {
+  if (!canRecordAutoServerDiag()) return next();
+  const s = cachedAppSettings;
+  const verboseAlways = s?.diagLogLevel === 'verbose';
+  const verboseTimed = Boolean(s?.diagVerboseUntil && Date.parse(s.diagVerboseUntil) > Date.now());
+  if (!verboseAlways && !verboseTimed) return next();
+
+  const p = req.path || '';
+  if (p === '/manifest.webmanifest' || p === '/sw.js' || VERBOSE_SKIP_PREFIXES.some((pfx) => p.startsWith(pfx))) {
+    return next();
+  }
+  if ((p === '/healthz' || p === '/api/health') && req.query && req.query._probe !== undefined) {
+    return next();
+  }
+
+  const startMs = Date.now();
+  res.on('finish', () => {
+    const durationMs = Date.now() - startMs;
+    const tok = extractSessionToken(req);
+    const actorPayload = req.user || (tok ? verifySignedToken(tok) : null);
+    const reqHdrs = req.headers || {};
+    const sanitizedHeaders = {
+      request: {
+        'user-agent': reqHdrs['user-agent'],
+        referer: reqHdrs.referer,
+        accept: reqHdrs.accept,
+        'accept-language': reqHdrs['accept-language'],
+        'sec-ch-ua': reqHdrs['sec-ch-ua'],
+        'sec-ch-ua-mobile': reqHdrs['sec-ch-ua-mobile'],
+        'sec-ch-ua-platform': reqHdrs['sec-ch-ua-platform'],
+        'if-none-match': reqHdrs['if-none-match'],
+        'x-forwarded-for': reqHdrs['x-forwarded-for'],
+        'content-type': reqHdrs['content-type'],
+        cookiePresent: Boolean(reqHdrs.cookie),
+      },
+      response: {
+        'content-type': res.getHeader('content-type'),
+        'cache-control': res.getHeader('cache-control'),
+        etag: res.getHeader('etag'),
+        'content-encoding': res.getHeader('content-encoding'),
+        location: res.getHeader('location'),
+      },
+    };
+    diagnosticsLogger.record({
+      level: 'verbose',
+      source: 'http',
+      category: 'http_request',
+      noCoalesce: true,
+      method: req.method,
+      route: req.originalUrl || p,
+      statusCode: res.statusCode,
+      durationMs,
+      message: `${req.method} ${p} → HTTP ${res.statusCode} (${durationMs}ms)`,
+      actor: actorPayload ? {
+        memberId: actorPayload.twhMemberId || actorPayload.memberId || '',
+        displayName: actorPayload.displayName || actorPayload.name || '',
+        role: getPrimaryRoleInfo(getEffectiveCapabilities(actorPayload)).label,
+      } : null,
+      headers: sanitizedHeaders,
+    });
+  });
+  return next();
+});
 app.use('/api', async (req, _res, next) => {
   if (req.path === '/health') return next();
   if (!cachedAppSettings || (!isTestEnvironment && !runtimeSecrets?.twhPassword)) {
@@ -1372,11 +1572,16 @@ function maybeRunOpportunisticJobs(req) {
   lastOpportunisticCheckMs = now;
   activeOpportunisticSweepPromise = (async () => {
     try {
-      await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
-      // Unified notification digest sweep + proactive background refresh of stale cache/roster/* files
+      const settingsNow = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+      if (settingsNow?.diagVerboseUntil && Date.parse(settingsNow.diagVerboseUntil) <= Date.now()) {
+        await diagnosticsLogger.flush({ reason: 'verbose_window_expired' }).catch(() => null);
+        await saveAppSettings({ diagVerboseUntil: null }, { userId: 'system', displayName: 'System Timer' }, { skipAudit: true }).catch(() => null);
+      }
+      // Unified notification digest sweep + proactive background refresh of stale cache/roster/* files + diagnostic log flush/prune
       await Promise.allSettled([
         runNotificationSweep({ source: 'opportunistic', dryRun: false, req }).catch(() => null),
         maybeRefreshStaleRosterCaches().catch(() => null),
+        diagnosticsLogger.maybeRunMaintenance().catch(() => null),
       ]);
     } catch {
       // Never impact live user requests
@@ -1677,6 +1882,21 @@ async function authenticateTroopWebHost({ troopUrl, username, password }, forceF
       cachedTwhSessionKey = sessionKey;
       cachedTwhSessionExpiresAt = Date.now() + TWH_SESSION_TTL_MS;
       ensureTwhKeepAlive();
+      if (!sessionResult.isLoggedIn) {
+        diagnosticsLogger.record({
+          level: 'critical',
+          source: 'twh',
+          category: 'twh_service_auth_failed',
+          message: 'TroopWebHost rejected the configured server service account login.',
+        });
+      } else if (canRecordAutoServerDiag()) {
+        diagnosticsLogger.record({
+          level: 'info',
+          source: 'twh',
+          category: 'twh_session_ready',
+          message: 'Authenticated TroopWebHost service session.',
+        });
+      }
     }
 
     return sessionResult;
@@ -1687,7 +1907,16 @@ async function authenticateTroopWebHost({ troopUrl, username, password }, forceF
   }
 
   activeTwhAuthKey = sessionKey;
-  activeTwhAuthPromise = runAuth().finally(() => {
+  activeTwhAuthPromise = runAuth().catch((err) => {
+    diagnosticsLogger.record({
+      level: 'critical',
+      source: 'twh',
+      category: 'twh_service_auth_error',
+      message: err?.message || 'TroopWebHost service account authentication failed.',
+      stack: err?.stack || '',
+    });
+    throw err;
+  }).finally(() => {
     if (activeTwhAuthKey === sessionKey) {
       activeTwhAuthPromise = null;
       activeTwhAuthKey = '';
@@ -2522,10 +2751,20 @@ async function getRosterData(forceRefresh = false) {
     rosterBundlePayload.contentHash = nextBundleHash;
 
     // Content-hash gate: skip persisting unchanged roster bundles (avoids noisy 379 KB GitHub commits)
-    if (nextBundleHash !== lastRosterBundleHash) {
+    const bundleChanged = nextBundleHash !== lastRosterBundleHash;
+    if (bundleChanged) {
       lastRosterBundleHash = nextBundleHash;
       storage.setRosterCache('roster-bundle', rosterBundlePayload).catch((err) => {
         console.warn('[Storage] Failed to persist cache/roster/roster-bundle.json:', err.message);
+      });
+    }
+
+    if (canRecordAutoServerDiag()) {
+      diagnosticsLogger.record({
+        level: 'info',
+        source: 'twh',
+        category: 'roster_refresh',
+        message: `Refreshed troop roster from TroopWebHost (${summary?.totalMembers ?? 0} members${bundleChanged ? ', updated snapshot' : ', unchanged'}).`,
       });
     }
 
@@ -5781,6 +6020,51 @@ function buildUserSessionPayload(userRecord, securityMaps, crossRefMaps, authMet
   };
 }
 
+function computeAnalyticsUserId(memberLike) {
+  if (!memberLike || !memberLike.isAdult) return null;
+  const rawTwhId = String(memberLike.twhMemberId || '').trim();
+  const rawMemberId = String(memberLike.memberId || '').trim();
+  const twhMatch = rawTwhId.match(/^adult:(\d+)$/i) || rawMemberId.match(/^adult:(\d+)$/i);
+  if (twhMatch) {
+    return `twh_${twhMatch[1]}`;
+  }
+  const seed = String(rawMemberId || memberLike.userId || memberLike.name || '').trim();
+  if (!seed) return null;
+  const digest = crypto.createHmac('sha256', getActiveSessionSecret()).update(`ga4-adult:${seed}`).digest('hex').slice(0, 10);
+  return `u_${digest}`;
+}
+
+function buildAdultAnalyticsDirectory(summary) {
+  const uniqueMembers = Array.isArray(summary?.members)
+    ? summary.members
+    : (summary?.membersByName instanceof Map
+      ? Array.from(new Set(summary.membersByName.values()))
+      : []);
+  const out = [];
+  for (const m of uniqueMembers) {
+    if (!m || !m.isAdult) continue;
+    const nameLower = String(m.name || '').toLowerCase();
+    const rawSecUser = summary?.security?.usersByRoleName?.get(`adult:${nameLower}`)
+      || summary?.security?.usersByName?.get(nameLower)
+      || null;
+    const secUser = (rawSecUser && rawSecUser.isAdult) ? rawSecUser : null;
+    const caps = secUser
+      ? resolveUserCapabilities(secUser, summary?.security)
+      : { canView: true, canDrive: false, canCoordinate: false, canAdmin: false };
+    const roleInfo = getPrimaryRoleInfo(caps);
+    const analyticsUserId = computeAnalyticsUserId(m);
+    if (!analyticsUserId) continue;
+    out.push({
+      displayName: m.displayName || toDisplayName(m.name),
+      primaryRole: roleInfo.label,
+      twhMemberId: m.twhMemberId || null,
+      analyticsUserId,
+    });
+  }
+  out.sort((a, b) => String(a.displayName || '').localeCompare(String(b.displayName || '')));
+  return out;
+}
+
 function getPrimaryRoleInfo(capabilities) {
   const caps = capabilities || {};
   if (caps.canAdmin) {
@@ -5800,6 +6084,7 @@ function issueUserSession(res, userRecord, securityMaps, crossRefMaps, authMetho
   const token = createSignedToken(payload);
   setSessionCookie(res, token);
   const primaryRole = getPrimaryRoleInfo(payload.capabilities);
+  recordAuthLoginDiagnostic({ user: payload, authMethod });
   return { token, user: { ...payload, primaryRole } };
 }
 
@@ -5826,6 +6111,7 @@ function issueOwnerEmailSession(res, ownerEmail) {
   const token = createSignedToken(payload);
   setSessionCookie(res, token);
   const primaryRole = getPrimaryRoleInfo(capabilities);
+  recordAuthLoginDiagnostic({ user: payload, authMethod: 'owner_email' });
   return { token, user: { ...payload, primaryRole } };
 }
 
@@ -5933,6 +6219,8 @@ app.get('/api/setup/status', async (req, res) => {
         dataDir: String(process.env.DATA_DIR || '').trim(),
         githubRepo: String(process.env.GITHUB_DATA_REPO || '').trim(),
         githubBranch: String(process.env.GITHUB_DATA_BRANCH || 'main').trim() || 'main',
+        analyticsEnabled: Boolean(settings.analyticsEnabled),
+        gaMeasurementId: settings.gaMeasurementId || '',
       },
     });
   } catch (error) {
@@ -6331,6 +6619,15 @@ app.post('/api/setup/complete', async (req, res) => {
     if (typeof body.coordinatorNotifyEmails === 'string') {
       patch.coordinatorNotifyEmails = body.coordinatorNotifyEmails.trim();
     }
+    if (body.gaMeasurementId !== undefined) {
+      const normGaId = normalizeGaMeasurementId(body.gaMeasurementId);
+      patch.gaMeasurementId = normGaId;
+      patch.analyticsEnabled = body.analyticsEnabled !== undefined
+        ? Boolean(body.analyticsEnabled && normGaId)
+        : Boolean(normGaId);
+    } else if (body.analyticsEnabled !== undefined) {
+      patch.analyticsEnabled = Boolean(body.analyticsEnabled);
+    }
 
     const actor = { userId: 'owner', displayName: 'Site Owner', authMethod: 'owner_email' };
     await saveAppSettings(patch, actor, { allowSetupComplete: true });
@@ -6387,6 +6684,15 @@ app.get('/api/auth/me', async (req, res) => {
   const realCaps = getRealCapabilities(payload);
   const capabilities = getEffectiveCapabilities(payload);
   const primaryRole = getPrimaryRoleInfo(capabilities);
+  const analyticsActive = Boolean(appSettings.analyticsEnabled && appSettings.gaMeasurementId);
+  const isPreviewingRole = Boolean(realCaps.canAdmin && payload.previewRole);
+  const analyticsUserId = (analyticsActive && appSettings.analyticsSendUserId && payload.isAdult && !isPreviewingRole)
+    ? computeAnalyticsUserId({
+      ...payload,
+      twhMemberId: payload.twhMemberId || rosterMember?.twhMemberId || '',
+      memberId: payload.memberId || rosterMember?.memberId || '',
+    })
+    : null;
   return res.json({
     authenticated: true,
     branding: getAppBranding(appSettings),
@@ -6397,6 +6703,11 @@ app.get('/api/auth/me', async (req, res) => {
       cachePolicy: {
         nonEditMaxAgeMs: CACHE_POLICY.browser.nonEditMaxAgeMs,
         rosterMaxAgeMs: CACHE_POLICY.browser.rosterMaxAgeMs,
+      },
+      analytics: {
+        enabled: analyticsActive,
+        measurementId: analyticsActive ? appSettings.gaMeasurementId : '',
+        userId: analyticsUserId,
       },
     },
     user: {
@@ -6874,6 +7185,7 @@ app.post('/api/auth/login/demo', (req, res) => {
   };
   const token = createSignedToken(payload);
   setSessionCookie(res, token);
+  recordAuthLoginDiagnostic({ user: payload, authMethod: 'demo', detail: `preset=${preset}` });
   return res.json({ ok: true, status: 'authenticated', user: payload });
 });
 
@@ -8107,6 +8419,14 @@ app.get('/api/events/:id/carpool', requireUserAuth, async (req, res) => {
     }, { forceRefresh });
   } catch (error) {
     console.error(`[Carpool ${eventId}] Error:`, error?.message || error);
+    diagnosticsLogger.record({
+      level: 'error',
+      source: 'twh',
+      category: 'carpool_fetch_failed',
+      route: `/api/events/${eventId}/carpool`,
+      message: error?.message || 'Failed to retrieve event carpool details.',
+      stack: error?.stack || '',
+    });
     return res.status(500).json({ error: error.message || 'Failed to retrieve event carpool details.' });
   }
 });
@@ -8376,6 +8696,16 @@ async function getWarmedEventForm(eventId, forceFresh = false) {
         // Non-blocking participation cache update
       }
       console.log(`[TWH Warmup] Event ${eventId} form pre-warmed in ${warmed.durationMs}ms`);
+      if (canRecordAutoServerDiag()) {
+        diagnosticsLogger.record({
+          level: 'info',
+          source: 'twh',
+          category: 'form_warmup',
+          route: `/api/events/${eventId}/warmup`,
+          durationMs: warmed.durationMs,
+          message: `Pre-warmed TWH form for event #${eventId} (${warmed.durationMs}ms)`,
+        });
+      }
       return warmed;
     } finally {
       activeWarmupPromises.delete(normId);
@@ -8579,6 +8909,14 @@ async function updateEventDriverInTWH({
     // Auto-recovery: if we used a cached form and TWH rejected it, retry fresh once
     if (fromCache) {
       console.log(`[TWH Save] Form submission with cached form failed (HTTP ${postRes.statusCode}), retrying fresh...`);
+      diagnosticsLogger.record({
+        level: 'warn',
+        source: 'twh',
+        category: 'twh_save_retry',
+        route: `/api/events/${eventId}/driver-update`,
+        statusCode: postRes.statusCode,
+        message: `Cached TWH form rejected (HTTP ${postRes.statusCode}); retrying fresh.`,
+      });
       return updateEventDriverInTWH({
         eventId,
         driverName,
@@ -8595,6 +8933,14 @@ async function updateEventDriverInTWH({
     const detail = isInitError
       ? 'TroopWebHost rejected the update with an "Initialization Error" (comment exceeds 100-character limit or session timed out).'
       : `TroopWebHost did not save the changes (returned HTTP ${postRes.statusCode}).`;
+    diagnosticsLogger.record({
+      level: 'error',
+      source: 'twh',
+      category: 'twh_save_failed',
+      route: `/api/events/${eventId}/driver-update`,
+      statusCode: postRes.statusCode,
+      message: detail,
+    });
     throw new Error(`Failed to update driver in TroopWebHost: ${detail}`);
   }
 
@@ -8604,6 +8950,16 @@ async function updateEventDriverInTWH({
   getWarmedEventForm(eventId, true).catch(() => {});
 
   console.log(`[TWH Save] Event ${eventId} driver "${foundMemberName || driverName}": Form GET took ${getDuration}ms (cached: ${fromCache}), POST save took ${postDuration}ms (total: ${totalDuration}ms)`);
+  if (canRecordAutoServerDiag()) {
+    diagnosticsLogger.record({
+      level: 'info',
+      source: 'twh',
+      category: 'twh_driver_saved',
+      route: `/api/events/${eventId}/driver-update`,
+      durationMs: totalDuration,
+      message: `Saved driver "${foundMemberName || driverName}" on event #${eventId} (${totalDuration}ms, cachedForm=${fromCache})`,
+    });
+  }
 
   return {
     success: true,
@@ -11525,6 +11881,7 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       rosterCacheFiles,
       eventFiles,
       auditFiles,
+      logFiles,
       configFiles,
       usersFiles,
       notificationsFiles,
@@ -11537,6 +11894,7 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
       isSiteAdmin ? storage.listFiles('cache/roster') : Promise.resolve([]),
       storage.listFiles('events'),
       storage.listFiles('audit'),
+      isSiteAdmin ? storage.listFiles('logs') : Promise.resolve([]),
       isSiteAdmin ? storage.listFiles('config') : Promise.resolve([]),
       isSiteAdmin ? storage.listFiles('users') : Promise.resolve([]),
       isSiteAdmin ? storage.listFiles('notifications') : Promise.resolve([]),
@@ -11658,14 +12016,19 @@ app.get('/api/admin/overview', requireCoordinatorAuth, async (req, res) => {
         }),
     );
 
+    const diagnosticsSummary = isSiteAdmin
+      ? await diagnosticsLogger.getOverviewSummary24h(logFiles).catch(() => diagnosticsLogger.getSummary24h())
+      : null;
+
     const payload = {
       isSiteAdmin,
       branding,
       docsBaseUrl: getDocsBaseUrl(),
       files: isSiteAdmin
-        ? { cache: mergedCacheFiles, events: eventFiles, audit: enrichedAuditFiles, config: configFiles, users: usersFiles, notifications: notificationsFiles }
+        ? { cache: mergedCacheFiles, events: eventFiles, audit: enrichedAuditFiles, logs: logFiles, config: configFiles, users: usersFiles, notifications: notificationsFiles }
         : { audit: enrichedAuditFiles },
       auditFilesCount: enrichedAuditFiles.length,
+      ...(isSiteAdmin ? { diagnosticsSummary } : {}),
       pinnedEvents,
       eventLogisticsById,
       faqsCount: Array.isArray(faqsList) ? faqsList.length : 0,
@@ -11884,6 +12247,17 @@ app.post('/api/admin/settings', requireAdminAuth, async (req, res) => {
   try {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const patch = body.reset === true ? DEFAULT_APP_SETTINGS : (body.settings || body);
+    if (body.reset !== true && patch && (patch.analyticsEnabled === true || String(patch.analyticsEnabled).toLowerCase() === 'true')) {
+      const prevSettings = await getAppSettings();
+      const candidateGaId = normalizeGaMeasurementId(
+        patch.gaMeasurementId !== undefined ? patch.gaMeasurementId : prevSettings.gaMeasurementId,
+      );
+      if (!candidateGaId) {
+        return res.status(400).json({
+          error: 'Enter a valid GA4 Measurement ID starting with G- (for example, G-XXXXXXXXXX) before enabling Google Analytics 4.',
+        });
+      }
+    }
     const settings = await saveAppSettings(patch, req.user);
 
     const hasSecretOps = (body.secrets && typeof body.secrets === 'object' && Object.keys(body.secrets).length > 0)
@@ -12011,6 +12385,20 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
     invalidateTwhSession();
 
     const cleared = ['events', 'adultTraining', 'carpool', 'eventDetails', 'eventFormWarmup', 'memberDirectory', 'twhSession'];
+    if (canRecordAutoServerDiag()) {
+      diagnosticsLogger.record({
+        level: 'info',
+        source: 'server',
+        category: 'caches_refreshed',
+        route: '/api/admin/caches/refresh',
+        message: `Admin cleared and refreshed server caches (reload=${req.body?.reload !== false})`,
+        actor: {
+          memberId: req.user?.twhMemberId || req.user?.memberId || '',
+          displayName: req.user?.displayName || req.user?.name || 'Site Admin',
+          role: 'Site Admin',
+        },
+      });
+    }
     const refreshed = { roster: null, memberDirectory: null, events: null, adultTraining: null };
 
     if (req.body?.reload !== false) {
@@ -15551,11 +15939,311 @@ app.post('/api/admin/notifications/trigger', requireCoordinatorAuth, async (req,
   }
 });
 
+// ============================================================
+// Diagnostics, Client Telemetry & Git History Squash Endpoints
+// ============================================================
+
+const telemetryRateByIp = new Map();
+
+app.post('/api/telemetry/client-errors', async (req, res) => {
+  try {
+    const ipRate = checkSlidingRateLimit(telemetryRateByIp, getClientIp(req), 30, 15 * 60 * 1000);
+    if (!ipRate.allowed) {
+      return res.status(429).json({
+        ok: false,
+        error: `Too many diagnostic reports. Retry in ${ipRate.retryAfterSeconds}s.`,
+        retryAfterSeconds: ipRate.retryAfterSeconds,
+      });
+    }
+
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const rawEntries = Array.isArray(body.entries) ? body.entries.slice(0, 10) : (body.message ? [body] : []);
+    if (rawEntries.length === 0) {
+      return res.status(400).json({ ok: false, error: 'entries array is required.' });
+    }
+
+    const tok = extractSessionToken(req);
+    const actorPayload = tok ? verifySignedToken(tok) : null;
+    const actor = actorPayload ? {
+      memberId: actorPayload.twhMemberId || actorPayload.memberId || '',
+      displayName: actorPayload.displayName || actorPayload.name || '',
+      role: getPrimaryRoleInfo(getEffectiveCapabilities(actorPayload)).label,
+    } : null;
+    const ua = String(req.headers?.['user-agent'] || '').slice(0, 180);
+
+    let accepted = 0;
+    let shouldFlushNow = false;
+    for (const item of rawEntries) {
+      if (!item || typeof item !== 'object') continue;
+      // Clients cannot spoof 'critical' alerts
+      const rawLevel = String(item.level || 'error').trim().toLowerCase();
+      const level = rawLevel === 'warn' ? 'warn' : 'error';
+      const rec = diagnosticsLogger.record({
+        level,
+        source: 'client',
+        category: item.category || 'client_error',
+        route: item.route || '',
+        method: item.method || '',
+        statusCode: item.statusCode ?? null,
+        message: redactSensitiveText(item.message || 'Client error', 500),
+        detail: item.detail || '',
+        stack: item.stack || '',
+        breadcrumbs: Array.isArray(item.breadcrumbs) ? item.breadcrumbs : [],
+        actor,
+        userAgent: ua,
+        // Cloud Run throttles CPU right after response finishes — flush priority errors synchronously before replying
+        skipPriorityTimer: level === 'error',
+      });
+      if (rec) {
+        accepted += 1;
+        if (level === 'error' && diagnosticsLogger.shouldFlushPriorityNow(rec.fingerprint)) {
+          shouldFlushNow = true;
+        }
+      }
+    }
+
+    if (shouldFlushNow) {
+      await diagnosticsLogger.flush({ reason: 'client_error_priority' }).catch(() => null);
+    }
+
+    return res.status(202).json({ ok: true, accepted, flushed: shouldFlushNow });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to record diagnostic telemetry.' });
+  }
+});
+
+app.get('/api/admin/diagnostics', requireAdminAuth, async (req, res) => {
+  try {
+    const file = req.query.file ? String(req.query.file).trim() : '';
+    const level = req.query.level ? String(req.query.level).trim() : '';
+    const source = req.query.source ? String(req.query.source).trim() : '';
+    const q = req.query.q ? String(req.query.q).trim() : '';
+    const limit = Math.min(500, Math.max(1, parseInt(req.query.limit || '150', 10) || 150));
+
+    if (req.query.download === '1' && file) {
+      if (!/^logs\/diagnostics-\d{4}-\d{2}-\d{2}(?:-part[2-9])?\.jsonl$/.test(file)) {
+        return res.status(400).json({ error: 'Invalid diagnostic log file path.' });
+      }
+      const raw = await storage.readText(file);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file)}"`);
+      return res.send(raw || '');
+    }
+
+    const [result, appSettings] = await Promise.all([
+      diagnosticsLogger.queryDiagnostics({ file, level, source, q, limit }),
+      getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
+    ]);
+
+    if (!cache.rosterSummary) {
+      await hydrateRosterFromStorage().catch(() => null);
+    }
+
+    return res.json({
+      ...result,
+      analyticsStatus: {
+        enabled: Boolean(appSettings.analyticsEnabled && appSettings.gaMeasurementId),
+        measurementId: appSettings.gaMeasurementId || '',
+        sendUserId: Boolean(appSettings.analyticsSendUserId),
+      },
+      adultAnalyticsDirectory: buildAdultAnalyticsDirectory(cache.rosterSummary),
+    });
+  } catch (err) {
+    const status = /Invalid diagnostic log file path/i.test(err?.message || '') ? 400 : 500;
+    return res.status(status).json({ error: err?.message || 'Failed to load diagnostic logs.' });
+  }
+});
+
+app.post('/api/admin/diagnostics/flush', requireAdminAuth, async (_req, res) => {
+  try {
+    const result = await diagnosticsLogger.flush({ reason: 'manual_admin' });
+    return res.status(result.ok ? 200 : 500).json(result);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to flush diagnostic logs.' });
+  }
+});
+
+app.post('/api/admin/diagnostics/verbose', requireAdminAuth, async (req, res) => {
+  try {
+    const rawMins = req.body?.minutes;
+    const minutes = rawMins === undefined || rawMins === null || rawMins === ''
+      ? 15
+      : clampIntSetting(rawMins, 15, 0, 120);
+    const diagVerboseUntil = minutes > 0
+      ? new Date(Date.now() + minutes * 60_000).toISOString()
+      : null;
+
+    const actor = req.user || {};
+    const actorName = actor.displayName || actor.name || 'Site Admin';
+    const updated = await saveAppSettings({ diagVerboseUntil }, actor);
+
+    diagnosticsLogger.record({
+      level: 'info',
+      source: 'server',
+      category: 'verbose_mode',
+      noCoalesce: true,
+      route: '/api/admin/diagnostics/verbose',
+      message: minutes > 0
+        ? `${actorName} enabled timed Verbose HTTP & header capture for ${minutes} min`
+        : `${actorName} stopped timed Verbose HTTP & header capture`,
+      actor: {
+        memberId: actor.twhMemberId || actor.memberId || '',
+        displayName: actorName,
+        role: 'Site Admin',
+      },
+    });
+
+    let flushed = null;
+    if (minutes === 0) {
+      flushed = await diagnosticsLogger.flush({ reason: 'verbose_stopped' }).catch(() => null);
+    }
+
+    return res.json({
+      ok: true,
+      active: minutes > 0,
+      minutes: minutes > 0 ? minutes : 0,
+      diagVerboseUntil: updated.diagVerboseUntil,
+      ...(flushed ? { flushed } : {}),
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to toggle verbose logging.' });
+  }
+});
+
+app.post('/api/admin/diagnostics/test', requireAdminAuth, (req, res) => {
+  try {
+    const rawLevel = String(req.body?.level || 'info').trim().toLowerCase();
+    const level = ['info', 'warn', 'error'].includes(rawLevel) ? rawLevel : 'info';
+    const actor = req.user || {};
+    const actorName = actor.displayName || actor.name || 'Site Admin';
+    const entry = diagnosticsLogger.record({
+      level,
+      source: 'server',
+      category: 'admin_test',
+      noCoalesce: true,
+      skipPriorityTimer: true,
+      route: '/admin?tab=diagnostics',
+      message: `Test ${level.toUpperCase()} diagnostic event triggered by ${actorName}`,
+      breadcrumbs: [
+        { at: new Date(Date.now() - 2000).toISOString(), kind: 'nav', target: '/admin?tab=diagnostics' },
+        { at: new Date().toISOString(), kind: 'api', method: 'POST', target: '/api/admin/diagnostics/test', status: 200 },
+      ],
+      actor: {
+        memberId: actor.twhMemberId || actor.memberId || '',
+        displayName: actorName,
+        role: 'Site Admin',
+      },
+    });
+    return res.json({
+      ok: true,
+      entry,
+      summary: diagnosticsLogger.getSummary24h(),
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to record test diagnostic entry.' });
+  }
+});
+
+app.post('/api/admin/diagnostics/prune', requireAdminAuth, async (req, res) => {
+  try {
+    const appSettings = await getAppSettings().catch(() => DEFAULT_APP_SETTINGS);
+    const retentionDays = req.body?.retentionDays !== undefined
+      ? clampIntSetting(req.body.retentionDays, appSettings.diagRetentionDays, 7, 365)
+      : appSettings.diagRetentionDays;
+    const result = await diagnosticsLogger.pruneExpiredLogs({ retentionDays });
+    if (result.deletedCount > 0) {
+      const actor = req.user || {};
+      await storage.appendAuditEntry('settings', {
+        eventId: 'app-settings',
+        entryType: 'prune',
+        action: 'diagnostics_prune',
+        timestamp: new Date().toISOString(),
+        actor: {
+          userId: actor.userId || 'admin',
+          displayName: actor.displayName || actor.name || 'Site Admin',
+          authMethod: actor.authMethod || 'session',
+        },
+        retentionDays,
+        deletedCount: result.deletedCount,
+        deletedFiles: result.deletedFiles,
+        summary: `Pruned ${result.deletedCount} expired diagnostic log file(s) older than ${retentionDays} days.`,
+      }).catch(() => {});
+    }
+    return res.status(result.ok ? 200 : 500).json(result);
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to prune diagnostic logs.' });
+  }
+});
+
+app.post('/api/storage/squash', requireAdminAuth, async (req, res) => {
+  try {
+    if (String(req.body?.confirm || '') !== 'SQUASH') {
+      return res.status(400).json({ error: 'Confirmation required: pass { confirm: "SQUASH" }.' });
+    }
+    const status = storage.getStatus();
+    if (!status.hasGithub) {
+      return res.status(400).json({ error: 'GitHub data repository is not configured for this deployment.' });
+    }
+
+    await diagnosticsLogger.flush({ reason: 'pre_squash' }).catch(() => null);
+    const actor = req.user || {};
+    const actorName = actor.displayName || actor.name || 'Site Admin';
+    await storage.appendAuditEntry('settings', {
+      eventId: 'app-settings',
+      entryType: 'setting',
+      action: 'storage_git_squash',
+      timestamp: new Date().toISOString(),
+      actor: {
+        userId: actor.userId || 'admin',
+        displayName: actorName,
+        authMethod: actor.authMethod || 'session',
+      },
+      summary: `${actorName} squashed Git commit history on ${status.githubRepo} (${status.githubBranch}).`,
+    }).catch(() => {});
+
+    const squashRes = await storage.squashGithubHistory({
+      message: `chore(storage): squash data repository history by ${actorName} (${new Date().toISOString().slice(0, 10)})`,
+    });
+    if (!squashRes.ok) {
+      return res.status(400).json(squashRes);
+    }
+    return res.json(squashRes);
+  } catch (err) {
+    diagnosticsLogger.record({
+      level: 'error',
+      source: 'storage',
+      category: 'git_squash_failed',
+      route: '/api/storage/squash',
+      message: err?.message || 'Failed to squash GitHub repository history.',
+      stack: err?.stack || '',
+    });
+    return res.status(500).json({ ok: false, error: err?.message || 'Failed to squash GitHub repository history.' });
+  }
+});
+
+// Express uncaught error handler — capture into diagnostics buffer
+app.use((err, req, res, _next) => {
+  diagnosticsLogger.record({
+    level: 'error',
+    source: 'server',
+    category: 'uncaught_express_error',
+    method: req?.method || '',
+    route: req?.originalUrl || req?.path || '',
+    statusCode: 500,
+    message: err?.message || 'Unhandled server error',
+    stack: err?.stack || '',
+  });
+  if (res.headersSent) return;
+  return res.status(500).json({ error: err?.message || 'Internal server error.' });
+});
+
 export {
   app,
   storage,
   notifier,
   secretsVault,
+  diagnosticsLogger,
+  computeAnalyticsUserId,
   evaluatePhase1EnvChecks,
   getSetupState,
   refreshRuntimeConfig,
@@ -15683,10 +16371,30 @@ if (isMainModule) {
   const HOST = process.env.HOST || '0.0.0.0';
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`Server listening on http://${HOST}:${PORT} (storage mode: ${storage.mode})`);
+    if (canRecordAutoServerDiag()) {
+      diagnosticsLogger.record({
+        level: 'info',
+        source: 'server',
+        category: 'server_boot',
+        noCoalesce: true,
+        message: `Server listening on http://${HOST}:${PORT} (storage mode: ${storage.mode})`,
+      });
+    }
   });
 
-  const handleShutdown = (signal) => {
+  const handleShutdown = async (signal) => {
     console.log(`[Server] Received ${signal}, shutting down cleanly...`);
+    try {
+      await Promise.race([
+        diagnosticsLogger.flush({ reason: signal }),
+        new Promise((resolve) => {
+          const t = setTimeout(resolve, 6000);
+          if (typeof t.unref === 'function') t.unref();
+        }),
+      ]);
+    } catch {
+      // Proceed with clean exit
+    }
     httpServer.close(() => {
       process.exit(0);
     });

@@ -5577,6 +5577,7 @@
         }
 
         // Success! Update local baseline and comment
+        window.TroopAuth?.trackEvent?.('coordinator_driver_saved', { surface: 'desktop' });
         if (toDriver) {
           toDriver.baselineComment = updatedComment;
           toDriver.comment = updatedComment;
@@ -6483,6 +6484,7 @@
         a.click();
         document.body.removeChild(a);
         window.URL.revokeObjectURL(url);
+        window.TroopAuth?.trackEvent?.('carpool_export', { format: 'carpool_xlsx' });
         showDownloadToast('Downloaded! Saved to your Downloads folder.', '📥', true);
       } catch (err) {
         dismissDownloadToast();

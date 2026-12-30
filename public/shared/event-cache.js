@@ -495,6 +495,12 @@
       }
     } catch {}
 
+    try {
+      if (typeof window !== 'undefined' && window.TroopAuth?.trackEvent && !auto) {
+        window.TroopAuth.trackEvent('offline_event_saved', { event_id: idStr });
+      }
+    } catch {}
+
     return { ok: true, eventId: idStr, title: resolvedTitle, photoCount: photoUrls.length };
   }
 

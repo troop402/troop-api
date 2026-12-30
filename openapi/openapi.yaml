@@ -2841,6 +2841,216 @@ paths:
         '403':
           description: Coordinator privileges required
 
+  /api/telemetry/client-errors:
+    post:
+      operationId: submitClientTelemetryErrors
+      summary: Submit sanitized client-side error/warning reports with pathway breadcrumbs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entries:
+                  type: array
+                  maxItems: 10
+                  items:
+                    type: object
+                    properties:
+                      level:
+                        type: string
+                        enum: [warn, error]
+                      category:
+                        type: string
+                      route:
+                        type: string
+                      method:
+                        type: string
+                      statusCode:
+                        type: integer
+                        nullable: true
+                      message:
+                        type: string
+                      stack:
+                        type: string
+                      breadcrumbs:
+                        type: array
+                        items:
+                          type: object
+      responses:
+        '202':
+          description: Accepted sanitized diagnostic entries into memory buffer
+        '400':
+          description: Missing entries array
+        '429':
+          description: Rate limit exceeded
+
+  /api/admin/diagnostics:
+    get:
+      operationId: getAdminDiagnostics
+      summary: Query merged in-memory and persisted diagnostic logs plus adult GA4 ID directory (Site Admin only)
+      security:
+        - CookieAuth: []
+      parameters:
+        - name: file
+          in: query
+          schema:
+            type: string
+        - name: level
+          in: query
+          schema:
+            type: string
+            enum: [verbose, info, warn, error, critical]
+        - name: source
+          in: query
+          schema:
+            type: string
+            enum: [http, client, server, twh, email, push, storage]
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: download
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Diagnostic entries, 24h summary counts, log files, and adult analytics ID directory
+        '400':
+          description: Invalid log file path
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Admin privileges required
+
+  /api/admin/diagnostics/flush:
+    post:
+      operationId: flushAdminDiagnostics
+      summary: Flush buffered diagnostic entries to persistent storage immediately (Site Admin only)
+      security:
+        - CookieAuth: []
+      responses:
+        '200':
+          description: Flush result
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Admin privileges required
+        '500':
+          description: Storage flush failure
+
+  /api/admin/diagnostics/verbose:
+    post:
+      operationId: setAdminDiagnosticsVerboseWindow
+      summary: Enable timed verbose HTTP & sanitized header logging (1-120 min) or stop & flush (0) (Site Admin only)
+      security:
+        - CookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                minutes:
+                  type: integer
+                  minimum: 0
+                  maximum: 120
+      responses:
+        '200':
+          description: Updated verbose window status
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Admin privileges required
+
+  /api/admin/diagnostics/test:
+    post:
+      operationId: recordAdminDiagnosticsTestLog
+      summary: Record a synthetic diagnostic entry into the live RAM buffer (Site Admin only)
+      security:
+        - CookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                level:
+                  type: string
+                  enum: [info, warn, error]
+      responses:
+        '200':
+          description: Recorded test entry and updated 24h summary
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Admin privileges required
+
+  /api/admin/diagnostics/prune:
+    post:
+      operationId: pruneAdminDiagnostics
+      summary: Delete expired daily diagnostic log files older than retention window (Site Admin only)
+      security:
+        - CookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                retentionDays:
+                  type: integer
+                  minimum: 7
+                  maximum: 365
+      responses:
+        '200':
+          description: Pruning result
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Admin privileges required
+        '500':
+          description: Pruning failure
+
+  /api/storage/squash:
+    post:
+      operationId: squashGithubStorageHistory
+      summary: Collapse private GitHub data repo commit history into one root commit preserving current files (Site Admin only)
+      security:
+        - CookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - confirm
+              properties:
+                confirm:
+                  type: string
+                  enum: [SQUASH]
+      responses:
+        '200':
+          description: Squash completed or already a single root commit
+        '400':
+          description: Missing confirmation or GitHub storage not configured
+        '401':
+          description: Authentication required
+        '403':
+          description: Site Admin privileges required
+        '500':
+          description: GitHub API squash failure
+
 components:
   securitySchemes:
     CookieAuth:

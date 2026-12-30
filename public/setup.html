@@ -717,6 +717,22 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
           </form>
           <div id="setupTwhResult" style="margin-top:0.7rem;"></div>
 
+          <details style="margin-top:0.9rem;padding:0.7rem 0.85rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);">
+            <summary style="cursor:pointer;font-weight:700;font-size:0.86rem;color:#0f172a;">Optional · App Usage Analytics (Google Analytics 4)</summary>
+            <p style="margin:0.5rem 0 0.65rem;font-size:0.8rem;color:var(--troop-muted);line-height:1.45;">
+              Disabled by default. When enabled, zero names or emails are sent to Google — only numeric TroopWebHost Member IDs (<code>twh_&lt;id&gt;</code>) for <strong>adults only</strong> (Scouts remain anonymous) plus app usage and screen-path events. You can turn this on or off anytime in <strong>Admin Settings</strong>.
+            </p>
+            <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.84rem;font-weight:600;margin-bottom:0.55rem;cursor:pointer;">
+              <input type="checkbox" id="setupAnalyticsEnabled">
+              <span>Enable Google Analytics 4</span>
+            </label>
+            <div class="troop-field" style="margin-bottom:0;">
+              <label class="troop-label" for="setupGaMeasurementId">GA4 Measurement ID</label>
+              <input type="text" id="setupGaMeasurementId" class="troop-input" placeholder="G-XXXXXXXXXX" maxlength="32">
+              <div class="setup-help">Create a Web Data Stream in Google Analytics under your troop Google account to get your <code>G-...</code> ID.</div>
+            </div>
+          </details>
+
           <div style="margin-top:0.9rem;padding:0.7rem 0.85rem;border-radius:10px;background:#f8fafc;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;">
             <strong>Optional Tip — Scheduled Morning Alerts:</strong> On scale-to-zero hosts (like Google Cloud Run), digest emails run automatically on the first visit after your configured digest time (default <code>05:00 PT</code>). For exact morning timing even when nobody visits overnight, point any free uptime monitor or cron (e.g., UptimeRobot, GitHub Actions, or Cloud Scheduler) at <code>GET &lt;your-site&gt;/api/health</code> — no secret or vendor lock-in required (note: Cloud Run reserves <code>/healthz</code> for internal probes and returns 404 externally).
           </div>
@@ -1342,6 +1358,8 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
         if (d.publicBaseUrl && !document.getElementById('setupPublicBaseUrl').value) document.getElementById('setupPublicBaseUrl').value = d.publicBaseUrl;
         if (d.twhTroopUrl && !document.getElementById('setupTwhUrl').value) document.getElementById('setupTwhUrl').value = d.twhTroopUrl;
         if (d.twhUsername && !document.getElementById('setupTwhUser').value) document.getElementById('setupTwhUser').value = d.twhUsername;
+        if (d.analyticsEnabled) document.getElementById('setupAnalyticsEnabled').checked = true;
+        if (d.gaMeasurementId && !document.getElementById('setupGaMeasurementId').value) document.getElementById('setupGaMeasurementId').value = d.gaMeasurementId;
 
         document.getElementById('completeSetupBtn').disabled = !(verified && state.twhConfigured);
       }
@@ -1785,6 +1803,13 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
       document.getElementById('completeSetupBtn').addEventListener('click', async () => {
         const btn = document.getElementById('completeSetupBtn');
         const out = document.getElementById('completeSetupResult');
+        const gaEnabled = Boolean(document.getElementById('setupAnalyticsEnabled').checked);
+        const gaId = document.getElementById('setupGaMeasurementId').value.trim();
+        if (gaEnabled && !/^G-[A-Z0-9]{4,24}$/i.test(gaId)) {
+          out.innerHTML = '<div class="troop-banner danger">Enter a valid GA4 Measurement ID starting with <code>G-</code> (for example, <code>G-XXXXXXXXXX</code>) or uncheck Google Analytics 4.</div>';
+          document.getElementById('setupGaMeasurementId').focus();
+          return;
+        }
         btn.disabled = true;
         btn.textContent = 'Finishing Setup…';
         out.innerHTML = '';
@@ -1797,6 +1822,8 @@ GITHUB_DATA_TOKEN=&lt;paste GitHub PAT above to generate enc:v1:...&gt;</pre>
               organizationName: document.getElementById('setupOrgName').value.trim(),
               appName: document.getElementById('setupAppName').value.trim(),
               publicBaseUrl: document.getElementById('setupPublicBaseUrl').value.trim(),
+              analyticsEnabled: gaEnabled,
+              gaMeasurementId: gaId,
             }),
           });
           const data = await res.json().catch(() => ({}));

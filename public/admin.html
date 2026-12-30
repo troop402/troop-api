@@ -314,6 +314,7 @@
       <button type="button" class="troop-tab-btn" data-tab="audit" role="tab">📜 Audit Logs</button>
       <button type="button" class="troop-tab-btn" data-tab="notifications" role="tab">🔔 Notifications</button>
       <button type="button" class="troop-tab-btn" data-tab="storage" role="tab">📦 Storage &amp; Sync</button>
+      <button type="button" class="troop-tab-btn" data-tab="diagnostics" role="tab">🩺 Diagnostics<span id="diagTabBadge" class="troop-tab-badge" style="display:none;">0</span></button>
       <button type="button" class="troop-tab-btn" data-tab="caching" role="tab">⚡ Cache Policy</button>
       <button type="button" class="troop-tab-btn" data-tab="security" role="tab">🔐 Roles &amp; Access</button>
     </div>
@@ -460,7 +461,170 @@
           </table>
         </div>
       </div>
+
+      <div class="troop-card" id="storageHistoryCard">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0;font-size:1.05rem;">🧹 Git Commit History Maintenance</h2>
+            <div style="font-size:0.82rem;color:var(--troop-muted);margin-top:0.15rem;">
+              Every write to your private GitHub data repo creates a commit. Periodically squashing collapses old commits into 1 clean root commit while preserving 100% of current files, <code>audit/*.jsonl</code>, and <code>logs/*.jsonl</code>.
+            </div>
+          </div>
+          <button type="button" class="troop-btn troop-btn-danger" id="openSquashModalBtn">🧨 Squash Commit History…</button>
+        </div>
+        <div id="squashResultBanner" style="margin-bottom:0.75rem;"></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0.85rem;">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">
+              <strong style="font-size:0.86rem;">CLI Squash Commands</strong>
+              <button type="button" class="troop-btn troop-btn-secondary troop-btn-xs" id="copySquashCliBtn">📋 Copy</button>
+            </div>
+            <pre id="squashCliSnippet" class="troop-code-block">Loading commands…</pre>
+          </div>
+          <div>
+            <strong style="font-size:0.86rem;">GitHub Actions Automation (Optional)</strong>
+            <p style="margin:0.35rem 0 0.5rem;font-size:0.8rem;color:var(--troop-muted);line-height:1.45;">
+              Copy <code>docs/data-repo-template/.github/workflows/squash-history.yml</code> into your private data repo to get a one-click <strong>Run workflow</strong> button in GitHub Actions (plus an optional commented seasonal schedule).
+            </p>
+            <a id="squashDocsLink" href="https://troop402.github.io/troop-api/setup/storage/#optional-squashing-git-history-maintenance" target="_blank" rel="noopener" class="troop-btn troop-btn-ghost troop-btn-sm">📚 Read Squash Guide ↗</a>
+          </div>
+        </div>
+      </div>
     </section>
+
+    <!-- TAB: Diagnostics, Error Logs & GA4 Adult ID Decoder (Site Admin only) -->
+    <section class="admin-tab-panel" id="tab-diagnostics">
+      <div class="troop-card" style="margin-bottom:1rem;">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0;font-size:1.08rem;">🩺 Diagnostic &amp; Error Logs</h2>
+            <div id="diagMetaSummary" style="font-size:0.82rem;color:var(--troop-muted);margin-top:0.15rem;">Loading diagnostic status…</div>
+          </div>
+          <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+            <button type="button" class="troop-btn troop-btn-primary" id="diagFlushBtn">💾 Flush Buffer Now</button>
+            <button type="button" class="troop-btn troop-btn-secondary" id="diagTestBtn">🧪 Send Test Log</button>
+            <button type="button" class="troop-btn troop-btn-secondary" id="diagPruneBtn">🧹 Prune Expired</button>
+            <button type="button" class="troop-btn troop-btn-secondary" id="diagReloadBtn">🔄 Reload</button>
+            <a id="diagDownloadBtn" href="#" class="troop-btn troop-btn-ghost" style="display:none;">⬇️ Download JSONL</a>
+          </div>
+        </div>
+
+        <div id="diagVerboseStrip" class="troop-banner info" style="margin-bottom:0.85rem;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
+          <div id="diagVerboseStatusText"><strong>Verbosity:</strong> Standard (Logins, System Info, Warnings &amp; Errors)</div>
+          <div style="display:flex;gap:0.4rem;flex-wrap:wrap;" id="diagVerboseControls">
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="diagVerbose15Btn">🔬 15m Verbose HTTP</button>
+            <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="diagVerbose30Btn">🔬 30m Verbose HTTP</button>
+            <button type="button" class="troop-btn troop-btn-danger troop-btn-sm" id="diagVerboseStopBtn" style="display:none;">⏹ Stop &amp; Flush Now</button>
+          </div>
+        </div>
+
+        <div class="troop-stat-grid" id="diagStatsGrid" style="margin-bottom:0.9rem;"></div>
+        <div id="diagActionResult" style="margin-bottom:0.75rem;"></div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;margin-bottom:0.75rem;">
+          <select id="diagFileSelect" class="troop-select" style="min-height:40px;width:auto;min-width:220px;">
+            <option value="">Live Buffer + Latest 3 Days</option>
+          </select>
+          <select id="diagLevelSelect" class="troop-select" style="min-height:40px;width:auto;">
+            <option value="">All Levels</option>
+            <option value="critical">Critical</option>
+            <option value="error">Error</option>
+            <option value="warn">Warning</option>
+            <option value="info">Info (Logins &amp; System)</option>
+            <option value="verbose">Verbose (HTTP &amp; Headers)</option>
+          </select>
+          <select id="diagSourceSelect" class="troop-select" style="min-height:40px;width:auto;">
+            <option value="">All Sources</option>
+            <option value="http">HTTP Requests</option>
+            <option value="client">Client PWA</option>
+            <option value="server">Server API</option>
+            <option value="twh">TroopWebHost</option>
+            <option value="email">Email</option>
+            <option value="push">WebPush</option>
+            <option value="storage">Storage</option>
+          </select>
+          <input type="search" id="diagSearchInput" class="troop-input" style="min-height:40px;flex:1;min-width:180px;" placeholder="Filter message, route, actor…">
+        </div>
+
+        <div id="diagEntriesFeed" class="troop-diag-feed">
+          <div style="color:var(--troop-muted);font-size:0.86rem;">Open this tab to load diagnostic events.</div>
+        </div>
+      </div>
+
+      <div class="troop-card">
+        <div class="admin-toolbar">
+          <div>
+            <h2 style="margin:0;font-size:1.05rem;">🔎 GA4 Adult User ID Directory &amp; Bulk Report Decoder</h2>
+            <div id="gaAdminStatusMeta" style="font-size:0.82rem;color:var(--troop-muted);margin-top:0.15rem;">
+              Adults use numeric TroopWebHost IDs (<code>twh_&lt;id&gt;</code>) in GA4; Scouts never send a <code>user_id</code>. Decoding runs 100% locally in your browser with zero GitHub writes.
+            </div>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1rem;">
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;margin-bottom:0.45rem;">
+              <strong style="font-size:0.86rem;">Adult ID Directory</strong>
+              <input type="search" id="gaDirSearchInput" class="troop-input" style="min-height:36px;width:190px;" placeholder="Search name or twh_…">
+            </div>
+            <div class="admin-table-wrap" style="max-height:260px;overflow-y:auto;">
+              <table class="admin-table">
+                <thead>
+                  <tr>
+                    <th>GA4 User ID</th>
+                    <th>Adult Name</th>
+                    <th>Role</th>
+                  </tr>
+                </thead>
+                <tbody id="gaDirTableBody">
+                  <tr><td colspan="3" style="color:var(--troop-muted);">Load diagnostics tab to view adult directory.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div>
+            <strong style="font-size:0.86rem;">📋 Bulk Decode GA4 Report / CSV</strong>
+            <p style="margin:0.25rem 0 0.45rem;font-size:0.78rem;color:var(--troop-muted);">
+              Paste text from GA4 User Explorer or load a downloaded <code>.csv</code> file to swap <code>twh_&lt;id&gt;</code> / <code>u_&lt;hex&gt;</code> tokens into adult names locally.
+            </p>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+              <input type="file" id="gaCsvFileInput" accept=".csv,.txt,.tsv" class="troop-input" style="min-height:36px;padding:0.35rem;flex:1;min-width:160px;">
+              <button type="button" class="troop-btn troop-btn-primary troop-btn-sm" id="gaDecodeBtn">Decode</button>
+              <button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" id="gaCopyDecodedBtn" style="display:none;">📋 Copy</button>
+            </div>
+            <textarea id="gaDecodeInput" class="troop-input" rows="4" placeholder="Paste GA4 User Explorer rows or CSV here (e.g., twh_48291,12,4)…"></textarea>
+            <div id="gaDecodeMeta" style="font-size:0.76rem;color:var(--troop-muted);margin:0.35rem 0;"></div>
+            <pre id="gaDecodeOutput" class="troop-code-block" style="display:none;max-height:200px;overflow-y:auto;"></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Guarded Squash History Modal -->
+    <div id="squashHistoryModal" class="troop-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="squashModalTitle">
+      <div class="troop-modal" style="max-width:500px;width:100%;">
+        <div class="troop-modal-body" style="padding:1.15rem 1.25rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.65rem;">
+            <h3 style="margin:0;font-size:1.05rem;" id="squashModalTitle">🧨 Squash Data Repo Commit History</h3>
+            <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="closeSquashModalBtn" aria-label="Close">✕</button>
+          </div>
+          <div class="troop-banner warning" style="margin-bottom:0.75rem;font-size:0.82rem;">
+            <div>
+              <strong>What happens:</strong> Prior Git commits on your private data repo are replaced by <strong>1 single clean commit</strong> pointing to the exact same current file tree. All current files, <code>audit/*.jsonl</code>, and <code>logs/*.jsonl</code> contents are 100% preserved — only Git commit history shrinks. Run during a quiet period with no concurrent edits.
+            </div>
+          </div>
+          <div class="troop-field">
+            <label class="troop-label" for="squashConfirmInput">Type <code>SQUASH</code> to confirm</label>
+            <input type="text" id="squashConfirmInput" class="troop-input" placeholder="SQUASH" autocomplete="off">
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:0.5rem;">
+            <button type="button" class="troop-btn troop-btn-secondary" id="cancelSquashModalBtn">Cancel</button>
+            <button type="button" class="troop-btn troop-btn-danger" id="confirmSquashBtn" disabled>Squash History Now</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- TAB 2: Roster & Contact Data Health -->
     <section class="admin-tab-panel" id="tab-roster">
@@ -1105,6 +1269,89 @@
               <span class="admin-section-status" data-section-status="advanced" aria-live="polite"></span>
             </div>
           </div>
+
+          <!-- Section: Analytics (Opt-in GA4) & Diagnostic Error Logging -->
+          <div class="admin-settings-section" data-settings-section="diagnostics">
+            <h3>📈 Analytics (GA4) &amp; Diagnostic Logging</h3>
+            <p class="admin-settings-sub">Google Analytics 4 is off by default and completely omitted from pages until enabled. Diagnostic error logging buffers in memory, prioritizes <code>error</code>/<code>critical</code> writes, and prunes expired daily files automatically.</p>
+            <div class="admin-settings-stack">
+              <div class="troop-field">
+                <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.88rem;font-weight:700;cursor:pointer;">
+                  <input type="checkbox" id="settingAnalyticsEnabled">
+                  <span>Enable Google Analytics 4 (Default: Off)</span>
+                </label>
+              </div>
+              <div class="troop-field">
+                <div class="troop-label-row">
+                  <label class="troop-label" for="settingGaMeasurementId">GA4 Measurement ID</label>
+                  <span class="troop-default-hint">Format: G-XXXXXXXXXX</span>
+                </div>
+                <input type="text" id="settingGaMeasurementId" class="troop-input" placeholder="G-XXXXXXXXXX" maxlength="32">
+              </div>
+              <div class="troop-field">
+                <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="settingAnalyticsSendUserId" checked>
+                  <span>Send numeric TWH Member ID (<code>twh_&lt;id&gt;</code>) as GA4 <code>user_id</code> for Adults only (Scouts stay anonymous)</span>
+                </label>
+              </div>
+              <div class="troop-field">
+                <label style="display:flex;align-items:center;gap:0.45rem;font-size:0.84rem;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="settingDiagLoggingEnabled" checked>
+                  <span>Enable Diagnostic &amp; Error Logging (<code>logs/diagnostics-YYYY-MM-DD.jsonl</code>)</span>
+                </label>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0.75rem;">
+                <div class="troop-field">
+                  <div class="troop-label-row">
+                    <label class="troop-label" for="settingDiagLogLevel">Default Logging Verbosity</label>
+                    <span class="troop-default-hint">Default: Info</span>
+                  </div>
+                  <select id="settingDiagLogLevel" class="troop-select">
+                    <option value="info">Info — Logins &amp; System (Default)</option>
+                    <option value="warn">Quiet — Logins &amp; Warnings+</option>
+                    <option value="errors">Minimal — Warnings &amp; Errors only</option>
+                    <option value="verbose">Verbose — Always log HTTP &amp; headers</option>
+                  </select>
+                </div>
+                <div class="troop-field">
+                  <div class="troop-label-row">
+                    <label class="troop-label" for="settingDiagRetentionDays">Log Retention (Days)</label>
+                    <span class="troop-default-hint">Default: 30</span>
+                  </div>
+                  <input type="number" id="settingDiagRetentionDays" class="troop-input" min="7" max="365" value="30" required>
+                </div>
+                <div class="troop-field">
+                  <div class="troop-label-row">
+                    <label class="troop-label" for="settingDiagFlushIntervalMinutes">Batch Flush Delay (Min)</label>
+                    <span class="troop-default-hint">Default: 10 (&lt;15m idle)</span>
+                  </div>
+                  <input type="number" id="settingDiagFlushIntervalMinutes" class="troop-input" min="1" max="240" value="10" required>
+                </div>
+                <div class="troop-field">
+                  <div class="troop-label-row">
+                    <label class="troop-label" for="settingDiagAdminAlertLevel">Admin Email Alert Level</label>
+                    <span class="troop-default-hint">Default: Critical</span>
+                  </div>
+                  <select id="settingDiagAdminAlertLevel" class="troop-select">
+                    <option value="critical">Critical only</option>
+                    <option value="error">Error &amp; Critical</option>
+                    <option value="off">Off (Admin UI only)</option>
+                  </select>
+                </div>
+                <div class="troop-field">
+                  <div class="troop-label-row">
+                    <label class="troop-label" for="settingDiagAlertCooldownHours">Alert Cooldown (Hours)</label>
+                    <span class="troop-default-hint">Default: 6</span>
+                  </div>
+                  <input type="number" id="settingDiagAlertCooldownHours" class="troop-input" min="1" max="72" value="6" required>
+                </div>
+              </div>
+            </div>
+            <div class="admin-section-actions">
+              <button type="button" class="troop-btn troop-btn-positive" data-save-section="diagnostics">💾 Save Analytics &amp; Diagnostics</button>
+              <span class="admin-section-status" data-section-status="diagnostics" aria-live="polite"></span>
+            </div>
+          </div>
         </form>
 
         <!-- Read-Only Host Environment Variables (at Bottom of Settings) -->
@@ -1367,7 +1614,7 @@
 
       function applyRoleScoping(isAdmin) {
         consoleIsAdmin = Boolean(isAdmin);
-        ['settings', 'storage', 'notifications'].forEach((tab) => {
+        ['settings', 'storage', 'notifications', 'diagnostics'].forEach((tab) => {
           document.querySelectorAll(`#adminTabBar [data-tab="${tab}"]`).forEach((b) => { b.style.display = consoleIsAdmin ? '' : 'none'; });
           const panel = document.getElementById(`tab-${tab}`);
           if (panel) panel.style.display = consoleIsAdmin ? '' : 'none';
@@ -1404,7 +1651,7 @@
         if (!consoleIsAdmin) {
           const activeBtn = document.querySelector('#adminTabBar .troop-tab-btn.active');
           const curTab = activeBtn?.getAttribute('data-tab') || '';
-          if (curTab === 'settings' || curTab === 'storage' || curTab === 'notifications' || !curTab) {
+          if (curTab === 'settings' || curTab === 'storage' || curTab === 'notifications' || curTab === 'diagnostics' || !curTab) {
             activateAdminTab('events');
           }
         }
@@ -1490,7 +1737,7 @@
 
       // Tabs
       function activateAdminTab(target) {
-        if (!consoleIsAdmin && (target === 'settings' || target === 'storage' || target === 'notifications')) target = 'events';
+        if (!consoleIsAdmin && (target === 'settings' || target === 'storage' || target === 'notifications' || target === 'diagnostics')) target = 'events';
         if (!target || !document.getElementById(`tab-${target}`)) return;
         document.querySelectorAll('#adminTabBar .troop-tab-btn').forEach((b) => {
           b.classList.toggle('active', b.getAttribute('data-tab') === target);
@@ -1499,6 +1746,7 @@
           p.classList.toggle('active', p.id === `tab-${target}`);
         });
         if (target === 'audit') loadAuditLog();
+        if (target === 'diagnostics' && consoleIsAdmin) loadDiagnostics();
         if ((target === 'settings' || target === 'notifications') && consoleIsAdmin && !overviewData?.appSettings) loadSettings();
         if (target === 'notifications' && consoleIsAdmin) {
           loadUnsubscribedMembers();
@@ -1565,7 +1813,30 @@
             ...(data.files?.cache || []).map((f) => ({ ...f, cat: 'Cache' })),
             ...(data.files?.events || []).map((f) => ({ ...f, cat: 'Events' })),
             ...(data.files?.audit || []).map((f) => ({ ...f, cat: 'Audit' })),
+            ...(data.files?.logs || []).map((f) => ({ ...f, cat: 'Logs' })),
           ];
+          const diagSum = data.diagnosticsSummary || {};
+          const diagAlertCnt = (Number(diagSum.critical24h) || 0) + (Number(diagSum.error24h) || 0);
+          const diagBadgeEl = document.getElementById('diagTabBadge');
+          if (diagBadgeEl) {
+            diagBadgeEl.style.display = diagAlertCnt > 0 ? 'inline-flex' : 'none';
+            diagBadgeEl.textContent = String(diagAlertCnt);
+          }
+          const squashBtn = document.getElementById('openSquashModalBtn');
+          if (squashBtn) squashBtn.disabled = !st.hasGithub;
+          const cliEl = document.getElementById('squashCliSnippet');
+          if (cliEl) {
+            const repoSlug = st.configuredGithubRepo || '<your-org>/troop-api-data';
+            const branchName = st.githubBranch || 'main';
+            cliEl.textContent = [
+              `git clone https://github.com/${repoSlug}.git`,
+              `cd ${repoSlug.split('/').pop() || 'troop-api-data'}`,
+              'git checkout --orphan clean-main',
+              'git add -A && git commit -m "chore: squash history"',
+              `git branch -D ${branchName} && git branch -m ${branchName}`,
+              `git push --force origin ${branchName}`,
+            ].join('\n');
+          }
           const trackedMap = new Map((st.trackedFiles || []).map((t) => [t.path, t]));
           const body = document.getElementById('storageFilesBody');
           if (!allFiles.length) {
@@ -1573,8 +1844,8 @@
           } else {
             body.innerHTML = allFiles.map((f) => {
               const trk = trackedMap.get(f.path);
-              const isDevLocalConfig = Boolean(st.configLocalOnly && String(f.path || '').startsWith('config/'));
-              const pushBtn = isDevLocalConfig
+              const isDevLocalOnly = Boolean(st.configLocalOnly && (String(f.path || '').startsWith('config/') || String(f.path || '').startsWith('logs/')));
+              const pushBtn = isDevLocalOnly
                 ? '<span class="admin-badge amber">Local only (dev)</span>'
                 : (st.hasFs && st.hasGithub && f.source === 'local')
                   ? `<button type="button" class="troop-btn troop-btn-secondary troop-btn-sm" data-push-file="${esc(f.path)}">⬆️ Push</button>`
@@ -2103,6 +2374,16 @@
         setVal('settingEventFormWarmupTtlMinutes', settings.eventFormWarmupTtlMinutes ?? 3);
         setVal('settingTwhSessionTtlMinutes', settings.twhSessionTtlMinutes ?? 20);
         setVal('settingFutureParticipationMenuItemId', settings.futureParticipationMenuItemId ?? 59976);
+        const setDiagChk = (id, v) => { const el = document.getElementById(id); if (el) el.checked = Boolean(v); };
+        setDiagChk('settingAnalyticsEnabled', settings.analyticsEnabled);
+        setVal('settingGaMeasurementId', settings.gaMeasurementId || '');
+        setDiagChk('settingAnalyticsSendUserId', settings.analyticsSendUserId !== false);
+        setDiagChk('settingDiagLoggingEnabled', settings.diagLoggingEnabled !== false);
+        setVal('settingDiagLogLevel', settings.diagLogLevel || 'info');
+        setVal('settingDiagRetentionDays', settings.diagRetentionDays ?? 30);
+        setVal('settingDiagFlushIntervalMinutes', settings.diagFlushIntervalMinutes ?? 10);
+        setVal('settingDiagAdminAlertLevel', settings.diagAdminAlertLevel || 'critical');
+        setVal('settingDiagAlertCooldownHours', settings.diagAlertCooldownHours ?? 6);
 
         if (secretsStatus) {
           const vaultBanner = document.getElementById('secretsVaultBanner');
@@ -2223,6 +2504,22 @@
               eventFormWarmupTtlMinutes: Number(document.getElementById('settingEventFormWarmupTtlMinutes').value),
               twhSessionTtlMinutes: Number(document.getElementById('settingTwhSessionTtlMinutes').value),
               futureParticipationMenuItemId: Number(document.getElementById('settingFutureParticipationMenuItemId').value),
+            },
+            secretMap: [],
+          };
+        }
+        if (sectionKey === 'diagnostics') {
+          return {
+            settings: {
+              analyticsEnabled: Boolean(document.getElementById('settingAnalyticsEnabled')?.checked),
+              gaMeasurementId: String(document.getElementById('settingGaMeasurementId')?.value || '').trim(),
+              analyticsSendUserId: Boolean(document.getElementById('settingAnalyticsSendUserId')?.checked),
+              diagLoggingEnabled: Boolean(document.getElementById('settingDiagLoggingEnabled')?.checked),
+              diagLogLevel: String(document.getElementById('settingDiagLogLevel')?.value || 'info'),
+              diagRetentionDays: Number(document.getElementById('settingDiagRetentionDays')?.value || 30),
+              diagFlushIntervalMinutes: Number(document.getElementById('settingDiagFlushIntervalMinutes')?.value || 10),
+              diagAdminAlertLevel: String(document.getElementById('settingDiagAdminAlertLevel')?.value || 'critical'),
+              diagAlertCooldownHours: Number(document.getElementById('settingDiagAlertCooldownHours')?.value || 6),
             },
             secretMap: [],
           };
@@ -2779,8 +3076,17 @@
           }
         }
 
-        const saveBtn = sectionEl.querySelector(`[data-save-section="${sectionKey}"]`);
         const statusEl = sectionEl.querySelector(`[data-section-status="${sectionKey}"]`);
+        if (sectionKey === 'diagnostics' && payloadSpec.settings.analyticsEnabled && !/^G-[A-Z0-9]{4,24}$/i.test(payloadSpec.settings.gaMeasurementId || '')) {
+          if (statusEl) {
+            statusEl.className = 'admin-section-status err';
+            statusEl.textContent = 'Enter a valid GA4 Measurement ID starting with G- (e.g., G-XXXXXXXXXX) to enable Google Analytics 4.';
+          }
+          document.getElementById('settingGaMeasurementId')?.focus();
+          return;
+        }
+
+        const saveBtn = sectionEl.querySelector(`[data-save-section="${sectionKey}"]`);
         if (saveBtn) saveBtn.disabled = true;
         if (statusEl) {
           statusEl.className = 'admin-section-status';
@@ -2800,9 +3106,22 @@
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           clearSectionSecretInputs(payloadSpec.secretMap);
           if (data.settings) populateSettingsForm(data.settings, data.secretsStatus, data.emailStatus, data.isProduction);
+          if (sectionKey === 'diagnostics' && data.settings?.analyticsEnabled && data.settings?.gaMeasurementId) {
+            try {
+              const meRes = await fetch('/api/auth/me', { credentials: 'same-origin' });
+              if (meRes.ok) {
+                const meData = await meRes.json().catch(() => null);
+                if (meData?.clientConfig?.analytics) {
+                  window.TroopAuth?.syncAnalyticsConfig?.(meData.clientConfig.analytics);
+                }
+              }
+            } catch {}
+          }
           if (statusEl) {
             statusEl.className = 'admin-section-status ok';
-            statusEl.textContent = '✓ Saved and applied immediately.';
+            statusEl.textContent = (sectionKey === 'diagnostics' && data.settings?.analyticsEnabled && data.settings?.gaMeasurementId)
+              ? `✓ Saved — Google Analytics 4 active (${data.settings.gaMeasurementId}).`
+              : '✓ Saved and applied immediately.';
           }
           await loadOverview();
         } catch (err) {
@@ -3360,6 +3679,7 @@
           a.click();
           a.remove();
           setTimeout(() => URL.revokeObjectURL(url), 1000);
+          window.TroopAuth?.trackEvent?.('carpool_export', { format: 'roster_csv' });
         } catch (err) {
           showAlert('danger', `Roster CSV export failed: ${esc(err.message || err)}`);
         } finally {
@@ -3411,6 +3731,363 @@
         }
       });
 
+      let adultAnalyticsDir = [];
+
+      function renderAdultAnalyticsDirectory() {
+        const tbody = document.getElementById('gaDirTableBody');
+        if (!tbody) return;
+        const q = String(document.getElementById('gaDirSearchInput')?.value || '').trim().toLowerCase();
+        const list = q
+          ? adultAnalyticsDir.filter((m) =>
+            String(m.displayName || '').toLowerCase().includes(q)
+            || String(m.analyticsUserId || '').toLowerCase().includes(q)
+            || String(m.primaryRole || '').toLowerCase().includes(q))
+          : adultAnalyticsDir;
+        if (!list.length) {
+          tbody.innerHTML = '<tr><td colspan="3" style="color:var(--troop-muted);">No matching adult accounts.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = list.map((m) => `<tr>
+          <td class="mono-sm"><code>${esc(m.analyticsUserId)}</code></td>
+          <td>${esc(m.displayName)}</td>
+          <td><span class="admin-badge blue">${esc(m.primaryRole || 'Driver')}</span></td>
+        </tr>`).join('');
+      }
+
+      function decodeGaReportText() {
+        const input = String(document.getElementById('gaDecodeInput')?.value || '');
+        const outEl = document.getElementById('gaDecodeOutput');
+        const metaEl = document.getElementById('gaDecodeMeta');
+        const copyBtn = document.getElementById('gaCopyDecodedBtn');
+        if (!outEl || !metaEl) return;
+        if (!input.trim()) {
+          outEl.style.display = 'none';
+          if (copyBtn) copyBtn.style.display = 'none';
+          metaEl.textContent = 'Paste GA4 User Explorer text or select a CSV file first.';
+          return;
+        }
+        const byId = new Map(adultAnalyticsDir.map((m) => [String(m.analyticsUserId).toLowerCase(), m]));
+        let matches = 0;
+        const decoded = input.replace(/\b(?:twh_\d+|u_[0-9a-f]{10})\b/gi, (tok) => {
+          const hit = byId.get(tok.toLowerCase());
+          if (!hit) return tok;
+          matches += 1;
+          return `${hit.displayName} (${hit.primaryRole || 'Adult'}) [${tok}]`;
+        });
+        outEl.textContent = decoded;
+        outEl.style.display = 'block';
+        if (copyBtn) copyBtn.style.display = '';
+        metaEl.textContent = matches > 0
+          ? `Decoded ${matches} adult user ID reference(s) locally in your browser.`
+          : 'No matching adult twh_<id> / u_<hex> tokens found in the pasted text.';
+      }
+
+      async function loadDiagnostics() {
+        const feed = document.getElementById('diagEntriesFeed');
+        const meta = document.getElementById('diagMetaSummary');
+        const statsGrid = document.getElementById('diagStatsGrid');
+        const fileSel = document.getElementById('diagFileSelect');
+        const dlBtn = document.getElementById('diagDownloadBtn');
+        if (!feed) return;
+
+        const file = fileSel?.value || '';
+        const level = document.getElementById('diagLevelSelect')?.value || '';
+        const source = document.getElementById('diagSourceSelect')?.value || '';
+        const q = document.getElementById('diagSearchInput')?.value.trim() || '';
+        const qs = new URLSearchParams({ limit: '150' });
+        if (file) qs.set('file', file);
+        if (level) qs.set('level', level);
+        if (source) qs.set('source', source);
+        if (q) qs.set('q', q);
+
+        if (dlBtn) {
+          if (file) {
+            dlBtn.href = `/api/admin/diagnostics?file=${encodeURIComponent(file)}&download=1`;
+            dlBtn.style.display = '';
+          } else {
+            dlBtn.style.display = 'none';
+          }
+        }
+
+        feed.innerHTML = '<div style="color:var(--troop-muted);font-size:0.86rem;">Loading diagnostics…</div>';
+        try {
+          const res = await window.TroopAuth.apiFetch(`/api/admin/diagnostics?${qs.toString()}`);
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+          if (fileSel) {
+            const prevVal = fileSel.value;
+            const opts = ['<option value="">Live Buffer + Latest 3 Days</option>']
+              .concat((data.files || []).map((f) => `<option value="${esc(f.path)}">${esc(f.path)} (${esc(fmtBytes(f.bytes))})</option>`));
+            fileSel.innerHTML = opts.join('');
+            fileSel.value = (data.files || []).some((f) => f.path === prevVal) ? prevVal : '';
+          }
+
+          const s = data.summary || {};
+          const cfg = data.settings || {};
+          const alertCnt = (Number(s.critical24h) || 0) + (Number(s.error24h) || 0);
+          const badgeEl = document.getElementById('diagTabBadge');
+          if (badgeEl) {
+            badgeEl.style.display = alertCnt > 0 ? 'inline-flex' : 'none';
+            badgeEl.textContent = String(alertCnt);
+          }
+
+          let verboseCountdownTimer = null;
+          const levelLabels = {
+            info: 'Standard (Logins, System Info, Warnings & Errors)',
+            warn: 'Quiet (Logins, Warnings & Errors)',
+            errors: 'Minimal (Warnings & Errors only)',
+            verbose: 'Permanent Verbose HTTP & Headers',
+          };
+          const updateVerboseStrip = (cfgObj, verboseUntilStr) => {
+            const strip = document.getElementById('diagVerboseStrip');
+            const textEl = document.getElementById('diagVerboseStatusText');
+            const stopBtn = document.getElementById('diagVerboseStopBtn');
+            if (!strip || !textEl || !stopBtn) return;
+            const untilMs = verboseUntilStr ? Date.parse(verboseUntilStr) : 0;
+            const remMs = untilMs ? (untilMs - Date.now()) : 0;
+            if (remMs > 0) {
+              const minsLeft = Math.floor(remMs / 60000);
+              const secsLeft = Math.floor((remMs % 60000) / 1000);
+              strip.className = 'troop-banner warning';
+              textEl.innerHTML = `<strong>🔬 Verbose HTTP &amp; Header Capture Active</strong> — <code>${minsLeft}m ${String(secsLeft).padStart(2, '0')}s</code> left (auto-reverts to ${esc(cfgObj.diagLogLevel || 'info')})`;
+              stopBtn.style.display = '';
+            } else {
+              strip.className = 'troop-banner info';
+              textEl.innerHTML = `<strong>Verbosity:</strong> ${esc(levelLabels[cfgObj.diagLogLevel] || levelLabels.info)} · Use timed capture to inspect all GETs &amp; sanitized headers.`;
+              stopBtn.style.display = 'none';
+            }
+          };
+          updateVerboseStrip(cfg, data.verboseUntil || cfg.diagVerboseUntil);
+          if (window.__diagVerboseTimer) clearInterval(window.__diagVerboseTimer);
+          if (data.verboseUntil && Date.parse(data.verboseUntil) > Date.now()) {
+            window.__diagVerboseTimer = setInterval(() => {
+              const left = Date.parse(data.verboseUntil) - Date.now();
+              if (left <= 0) {
+                clearInterval(window.__diagVerboseTimer);
+                window.__diagVerboseTimer = null;
+              }
+              updateVerboseStrip(cfg, data.verboseUntil);
+            }, 1000);
+          }
+
+          if (meta) {
+            meta.textContent = `Level: ${cfg.diagLogLevel || 'info'} · Retention: ${cfg.diagRetentionDays ?? 30}d · Batch flush: ${cfg.diagFlushIntervalMinutes ?? 10}m · Alerts: ${cfg.diagAdminAlertLevel || 'critical'}`;
+          }
+          if (statsGrid) {
+            statsGrid.innerHTML = [
+              { label: 'Unflushed (RAM)', value: s.unflushedCount ?? 0, sub: `${s.totalUnflushedEvents ?? 0} total hit(s)` },
+              { label: 'Critical (24h)', value: s.critical24h ?? 0, sub: 'Immediate flush' },
+              { label: 'Errors (24h)', value: s.error24h ?? 0, sub: 'Active-CPU priority flush' },
+              { label: 'Warnings (24h)', value: s.warn24h ?? 0, sub: 'Batch/SIGTERM flush' },
+              { label: 'Info / HTTP (24h)', value: (Number(s.info24h) || 0) + (Number(s.verbose24h) || 0), sub: `${s.info24h ?? 0} info · ${s.verbose24h ?? 0} http` },
+            ].map((k) => `<div class="troop-stat-card"><div class="troop-stat-label">${esc(k.label)}</div><div class="troop-stat-value">${esc(k.value)}</div><div class="troop-stat-sub">${esc(k.sub)}</div></div>`).join('');
+          }
+
+          const gaStatus = data.analyticsStatus || {};
+          const gaMeta = document.getElementById('gaAdminStatusMeta');
+          if (gaMeta) {
+            gaMeta.innerHTML = gaStatus.enabled
+              ? `<span class="admin-badge green">GA4 Enabled</span> <code>${esc(gaStatus.measurementId)}</code> · Adults send <code>${gaStatus.sendUserId ? 'twh_&lt;id&gt;' : 'anonymous'}</code>; Scouts stay anonymous. Decoding runs 100% locally in your browser.`
+              : `<span class="admin-badge">GA4 Disabled</span> Turn on in <strong>Settings → Analytics (GA4) &amp; Diagnostic Logging</strong>. Adult ID directory shown below for reference.`;
+          }
+          adultAnalyticsDir = Array.isArray(data.adultAnalyticsDirectory) ? data.adultAnalyticsDirectory : [];
+          renderAdultAnalyticsDirectory();
+
+          const entries = Array.isArray(data.entries) ? data.entries : [];
+          if (!entries.length) {
+            feed.innerHTML = '<div style="color:var(--troop-muted);font-size:0.86rem;">No diagnostic entries match the current filters.</div>';
+            return;
+          }
+          feed.innerHTML = entries.map((e) => {
+            const lvl = ['critical', 'error', 'warn', 'info', 'verbose'].includes(e.level) ? e.level : 'error';
+            const bc = Array.isArray(e.breadcrumbs) ? e.breadcrumbs : [];
+            const bcHtml = bc.length
+              ? `<div class="troop-diag-breadcrumbs">${bc.map((step, i) => {
+                const isErr = step.kind === 'error' || Number(step.status) >= 500 || Number(step.status) === 0 && step.note === 'network_error';
+                const lbl = [step.method || step.kind, step.target, step.status !== undefined ? `[${step.status}]` : ''].filter(Boolean).join(' ');
+                return `${i > 0 ? '<span aria-hidden="true">→</span>' : ''}<span class="troop-diag-step${isErr ? ' is-err' : ''}">${esc(lbl)}</span>`;
+              }).join('')}</div>`
+              : '';
+            const actorText = e.actor?.displayName ? `${e.actor.displayName}${e.actor.role ? ` (${e.actor.role})` : ''}` : '';
+            const hasHeaders = Boolean(e.headers && typeof e.headers === 'object');
+            return `<div class="troop-diag-item is-${lvl}">
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.45rem;margin-bottom:0.25rem;">
+                <span class="troop-diag-badge troop-diag-${lvl}">${esc(lvl)}</span>
+                <strong style="font-size:0.88rem;">${esc(e.message)}</strong>
+                ${Number(e.count) > 1 ? `<span class="admin-badge amber">×${esc(e.count)}</span>` : ''}
+                ${e.persisted === false ? '<span class="admin-badge blue">In RAM</span>' : ''}
+                <span style="font-size:0.74rem;color:var(--troop-muted);margin-left:auto;">${esc(e.source || '')}${e.route ? ` · ${esc(e.route)}` : ''} · ${esc(fmtTime(e.lastSeenAt || e.timestamp))}</span>
+              </div>
+              ${actorText ? `<div style="font-size:0.76rem;color:var(--troop-muted);">Actor: ${esc(actorText)} · Fingerprint: <code>${esc(e.fingerprint || '')}</code></div>` : `<div style="font-size:0.76rem;color:var(--troop-muted);">Fingerprint: <code>${esc(e.fingerprint || '')}</code></div>`}
+              ${(bc.length || hasHeaders || e.stack || e.detail) ? `<details style="margin-top:0.35rem;">
+                <summary style="cursor:pointer;font-size:0.76rem;color:var(--troop-primary);font-weight:700;">Details${bc.length ? ` &amp; Pathway (${bc.length})` : ''}${hasHeaders ? ' &amp; Headers' : ''}</summary>
+                ${e.detail ? `<div style="font-size:0.8rem;margin-top:0.35rem;">${esc(e.detail)}</div>` : ''}
+                ${bcHtml}
+                ${hasHeaders ? `<pre class="troop-code-block">${esc(JSON.stringify(e.headers, null, 2))}</pre>` : ''}
+                ${e.stack ? `<pre class="troop-code-block">${esc(e.stack)}</pre>` : ''}
+              </details>` : ''}
+            </div>`;
+          }).join('');
+        } catch (err) {
+          feed.innerHTML = `<div class="troop-banner danger">Failed to load diagnostics: ${esc(err.message || err)}</div>`;
+        }
+      }
+
+      document.getElementById('diagFileSelect')?.addEventListener('change', loadDiagnostics);
+      document.getElementById('diagLevelSelect')?.addEventListener('change', loadDiagnostics);
+      document.getElementById('diagSourceSelect')?.addEventListener('change', loadDiagnostics);
+      document.getElementById('diagSearchInput')?.addEventListener('input', loadDiagnostics);
+      document.getElementById('diagReloadBtn')?.addEventListener('click', loadDiagnostics);
+
+      document.getElementById('diagFlushBtn')?.addEventListener('click', async () => {
+        const out = document.getElementById('diagActionResult');
+        const btn = document.getElementById('diagFlushBtn');
+        btn.disabled = true;
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/diagnostics/flush', { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          out.innerHTML = `<div class="troop-banner success">✓ Flushed ${esc(data.flushed || 0)} buffered entry(ies)${data.path ? ` to <code>${esc(data.path)}</code>` : ''}.</div>`;
+          await loadDiagnostics();
+        } catch (err) {
+          out.innerHTML = `<div class="troop-banner danger">Flush failed: ${esc(err.message || err)}</div>`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('diagTestBtn')?.addEventListener('click', async () => {
+        const out = document.getElementById('diagActionResult');
+        const btn = document.getElementById('diagTestBtn');
+        btn.disabled = true;
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/diagnostics/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ level: 'info' }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          out.innerHTML = '<div class="troop-banner success">✓ Recorded a test INFO entry into the live RAM buffer. Click <strong>Flush Buffer Now</strong> to persist it immediately.</div>';
+          await loadDiagnostics();
+        } catch (err) {
+          out.innerHTML = `<div class="troop-banner danger">Test log failed: ${esc(err.message || err)}</div>`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      async function setVerboseHttpMinutes(minutes) {
+        const out = document.getElementById('diagActionResult');
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/diagnostics/verbose', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ minutes }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          out.innerHTML = minutes > 0
+            ? `<div class="troop-banner warning">🔬 Verbose HTTP &amp; sanitized header capture enabled for <strong>${esc(minutes)} minutes</strong>. It will automatically revert afterward.</div>`
+            : `<div class="troop-banner success">✓ Verbose HTTP capture stopped${data.flushed?.flushed ? ` and flushed ${esc(data.flushed.flushed)} entry(ies)` : ''}.</div>`;
+          await loadDiagnostics();
+        } catch (err) {
+          out.innerHTML = `<div class="troop-banner danger">Could not update verbose mode: ${esc(err.message || err)}</div>`;
+        }
+      }
+      document.getElementById('diagVerbose15Btn')?.addEventListener('click', () => setVerboseHttpMinutes(15));
+      document.getElementById('diagVerbose30Btn')?.addEventListener('click', () => setVerboseHttpMinutes(30));
+      document.getElementById('diagVerboseStopBtn')?.addEventListener('click', () => setVerboseHttpMinutes(0));
+
+      document.getElementById('diagPruneBtn')?.addEventListener('click', async () => {
+        const out = document.getElementById('diagActionResult');
+        const btn = document.getElementById('diagPruneBtn');
+        btn.disabled = true;
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/admin/diagnostics/prune', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          out.innerHTML = `<div class="troop-banner success">✓ Pruned ${esc(data.deletedCount || 0)} expired log file(s) older than ${esc(data.retentionDays)} days.</div>`;
+          await loadDiagnostics();
+        } catch (err) {
+          out.innerHTML = `<div class="troop-banner danger">Prune failed: ${esc(err.message || err)}</div>`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
+
+      document.getElementById('gaDirSearchInput')?.addEventListener('input', renderAdultAnalyticsDirectory);
+      document.getElementById('gaDecodeBtn')?.addEventListener('click', decodeGaReportText);
+      document.getElementById('gaCsvFileInput')?.addEventListener('change', (ev) => {
+        const f = ev.target?.files?.[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          document.getElementById('gaDecodeInput').value = String(reader.result || '');
+          decodeGaReportText();
+        };
+        reader.readAsText(f);
+      });
+      document.getElementById('gaCopyDecodedBtn')?.addEventListener('click', async () => {
+        const txt = document.getElementById('gaDecodeOutput')?.textContent || '';
+        if (!txt) return;
+        try {
+          await navigator.clipboard.writeText(txt);
+          document.getElementById('gaDecodeMeta').textContent = '✓ Copied decoded output to clipboard.';
+        } catch {}
+      });
+
+      // Squash History Modal & Copy CLI
+      document.getElementById('copySquashCliBtn')?.addEventListener('click', async () => {
+        const txt = document.getElementById('squashCliSnippet')?.textContent || '';
+        const out = document.getElementById('squashResultBanner');
+        try {
+          await navigator.clipboard.writeText(txt);
+          if (out) out.innerHTML = '<div class="troop-banner success">✓ Copied CLI squash commands to clipboard.</div>';
+        } catch {}
+      });
+      const squashModal = document.getElementById('squashHistoryModal');
+      const squashInput = document.getElementById('squashConfirmInput');
+      const confirmSquashBtn = document.getElementById('confirmSquashBtn');
+      const closeSquashModal = () => {
+        if (squashModal) squashModal.classList.remove('open');
+        if (squashInput) squashInput.value = '';
+        if (confirmSquashBtn) confirmSquashBtn.disabled = true;
+      };
+      document.getElementById('openSquashModalBtn')?.addEventListener('click', () => squashModal?.classList.add('open'));
+      document.getElementById('closeSquashModalBtn')?.addEventListener('click', closeSquashModal);
+      document.getElementById('cancelSquashModalBtn')?.addEventListener('click', closeSquashModal);
+      squashInput?.addEventListener('input', () => {
+        if (confirmSquashBtn) confirmSquashBtn.disabled = squashInput.value.trim() !== 'SQUASH';
+      });
+      confirmSquashBtn?.addEventListener('click', async () => {
+        const out = document.getElementById('squashResultBanner');
+        confirmSquashBtn.disabled = true;
+        confirmSquashBtn.textContent = 'Squashing…';
+        try {
+          const res = await window.TroopAuth.apiFetch('/api/storage/squash', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ confirm: squashInput.value.trim() }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          closeSquashModal();
+          if (out) {
+            out.innerHTML = data.alreadySquashed
+              ? `<div class="troop-banner info">Repository history is already a single root commit (<code>${esc(String(data.newHeadSha || '').slice(0, 8))}</code>).</div>`
+              : `<div class="troop-banner success">✓ Commit history squashed to 1 root commit (<code>${esc(String(data.previousHeadSha || '').slice(0, 8))}</code> → <code>${esc(String(data.newHeadSha || '').slice(0, 8))}</code>). All current files preserved.</div>`;
+          }
+          await loadOverview();
+        } catch (err) {
+          closeSquashModal();
+          if (out) out.innerHTML = `<div class="troop-banner danger">Squash failed: ${esc(err.message || err)}</div>`;
+        } finally {
+          confirmSquashBtn.textContent = 'Squash History Now';
+        }
+      });
+
       async function init() {
         const params = new URLSearchParams(window.location.search);
         const requestedTab = params.get('tab');
@@ -3427,7 +4104,7 @@
         document.title = `Tools & Settings — ${brandName}`;
         const isAdminFromAuth = Boolean(user.capabilities?.canAdmin || user.isSiteAdmin);
         applyRoleScoping(isAdminFromAuth);
-        if (!requestedTab || (!isAdminFromAuth && (requestedTab === 'settings' || requestedTab === 'storage' || requestedTab === 'notifications'))) {
+        if (!requestedTab || (!isAdminFromAuth && (requestedTab === 'settings' || requestedTab === 'storage' || requestedTab === 'notifications' || requestedTab === 'diagnostics'))) {
           activateAdminTab(isAdminFromAuth ? 'settings' : 'events');
         }
         try {

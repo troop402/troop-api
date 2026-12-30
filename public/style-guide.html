@@ -697,6 +697,38 @@
         </div>
       </div>
     </section>
+
+    <section class="sg-section" id="diagnostics-badges">
+      <h2>Diagnostics Badges, Pathway Breadcrumbs &amp; Code Blocks</h2>
+      <p style="font-size:0.86rem;color:var(--troop-muted);margin:0 0 0.85rem;">
+        Shared primitives used by the Site Admin <strong>Diagnostics</strong> tab and <strong>Storage &amp; Sync</strong> maintenance snippets.
+      </p>
+      <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;margin-bottom:0.85rem;">
+        <span class="troop-diag-badge troop-diag-critical">Critical</span>
+        <span class="troop-diag-badge troop-diag-error">Error</span>
+        <span class="troop-diag-badge troop-diag-warn">Warning</span>
+        <span class="troop-diag-badge troop-diag-info">Info</span>
+        <span class="troop-diag-badge troop-diag-verbose">Verbose</span>
+        <span class="troop-tab-badge">3</span>
+      </div>
+      <div class="troop-diag-feed" style="margin-bottom:0.85rem;">
+        <div class="troop-diag-item is-error">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;gap:0.45rem;margin-bottom:0.25rem;">
+            <span class="troop-diag-badge troop-diag-error">Error</span>
+            <strong style="font-size:0.86rem;">Failed to save driver plan (HTTP 502)</strong>
+            <span style="font-size:0.75rem;color:var(--troop-muted);margin-left:auto;">×2 · client</span>
+          </div>
+          <div class="troop-diag-breadcrumbs">
+            <span class="troop-diag-step">nav /events</span>
+            <span aria-hidden="true">→</span>
+            <span class="troop-diag-step">nav /driver?id=1985</span>
+            <span aria-hidden="true">→</span>
+            <span class="troop-diag-step is-err">PUT /api/events/1985/drivers/me [502]</span>
+          </div>
+        </div>
+      </div>
+      <pre class="troop-code-block">git checkout --orphan clean-main &amp;&amp; git add -A &amp;&amp; git commit -m "chore: squash"</pre>
+    </section>
   </main>
 
   <!-- Interactive Person Contact Card Popover Specimen (shared .troop-person-pop primitive) -->
