@@ -1371,9 +1371,59 @@ app.use('/api', async (req, _res, next) => {
   }
   return next();
 });
-app.get('/', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+const cachedHtmlTemplates = new Map();
+
+function buildStaticGa4HeadSnippet(appSettings, { sendPageView = false } = {}) {
+  if (!appSettings?.analyticsEnabled) return '';
+  const mid = String(appSettings.gaMeasurementId || '').trim().toUpperCase();
+  if (!/^G-[A-Z0-9]{4,24}$/.test(mid)) return '';
+  const safeMid = escapeHtml(mid);
+  const encodedMid = encodeURIComponent(mid);
+  return `  <script async src="https://www.googletagmanager.com/gtag/js?id=${encodedMid}"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    window.gtag = window.gtag || function gtag(){window.dataLayer.push(arguments);};
+    window.__troopStaticGaId = '${safeMid}';
+    window.gtag('js', new Date());
+    window.gtag('config', '${safeMid}', { allow_google_signals: false, allow_ad_personalization_signals: false, send_page_view: ${sendPageView ? 'true' : 'false'} });
+  </script>\n`;
+}
+
+async function sendHtmlWithOptionalGa4(res, filename, { sendPageView = false } = {}) {
+  if (!cachedAppSettings) {
+    await ensureRuntimeConfigReady().catch(() => {});
+  }
+  const appSettings = cachedAppSettings || DEFAULT_APP_SETTINGS;
+  const filePath = path.join(__dirname, 'public', filename);
+  let template = isProductionRuntime() ? cachedHtmlTemplates.get(filename) : null;
+  if (!template) {
+    template = await fs.promises.readFile(filePath, 'utf8');
+    if (isProductionRuntime()) cachedHtmlTemplates.set(filename, template);
+  }
+  const snippet = buildStaticGa4HeadSnippet(appSettings, { sendPageView });
+  res.setHeader('Cache-Control', 'private, no-cache');
+  if (!snippet) {
+    return res.type('html').send(template);
+  }
+  const html = template.replace('</head>', `${snippet}</head>`);
+  return res.type('html').send(html);
+}
+
+app.get('/', async (_req, res, next) => {
+  try {
+    return await sendHtmlWithOptionalGa4(res, 'index.html', { sendPageView: false });
+  } catch (err) {
+    return next(err);
+  }
+});
 app.get('/setup', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'setup.html')));
-app.get('/login', (_req, res) => res.sendFile(path.join(__dirname, 'public', 'login.html')));
+app.get('/login', async (_req, res, next) => {
+  try {
+    return await sendHtmlWithOptionalGa4(res, 'login.html', { sendPageView: true });
+  } catch (err) {
+    return next(err);
+  }
+});
 app.get('/coordinator', (req, res) => {
   const mode = resolvePreferredViewMode(req, res);
   res.setHeader('Vary', 'User-Agent, Sec-CH-UA-Mobile, Cookie');
