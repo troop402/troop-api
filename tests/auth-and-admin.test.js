@@ -1407,8 +1407,27 @@ describe('Event loading (59976), empty-CSV session safety, and Admin App Setting
       assert.equal(meDefault.clientConfig.analytics.measurementId, '');
       assert.equal(meDefault.clientConfig.analytics.userId, null);
 
+      // With GA4 disabled, unauthenticated / and /login emit zero Google script tags
+      const homeOffHtml = await (await fetch(`${baseUrl}/`)).text();
+      const loginOffHtml = await (await fetch(`${baseUrl}/login`)).text();
+      assert.equal(homeOffHtml.includes('googletagmanager.com'), false);
+      assert.equal(loginOffHtml.includes('googletagmanager.com'), false);
+
       // Enable GA4
       await saveAppSettings({ analyticsEnabled: true, gaMeasurementId: 'G-TEST12345', analyticsSendUserId: true }, { displayName: 'Admin' });
+      // Unauthenticated GET / follows 302 -> /login, which emits gtag.js anonymously for Google's tag validator
+      const anonHomeRes = await fetch(`${baseUrl}/`, { redirect: 'manual' });
+      assert.equal(anonHomeRes.status, 302);
+      assert.ok(String(anonHomeRes.headers.get('location') || '').startsWith('/login'));
+      const loginOnHtml = await (await fetch(`${baseUrl}/login`)).text();
+      assert.ok(loginOnHtml.includes('https://www.googletagmanager.com/gtag/js?id=G-TEST12345'));
+      assert.ok(loginOnHtml.includes("window.gtag('config', 'G-TEST12345'"));
+      assert.ok(loginOnHtml.includes('send_page_view: true'));
+      // Authenticated GET / also embeds gtag.js in <head> with send_page_view: false (auth.js attaches user_id without duplicate script)
+      const homeOnHtml = await (await fetch(`${baseUrl}/`, { headers: { Cookie: adminCookie } })).text();
+      assert.ok(homeOnHtml.includes('https://www.googletagmanager.com/gtag/js?id=G-TEST12345'));
+      assert.ok(homeOnHtml.includes("window.gtag('config', 'G-TEST12345'"));
+      assert.ok(homeOnHtml.includes('send_page_view: false'));
       const meAdult = await (await fetch(`${baseUrl}/api/auth/me`, { headers: { Cookie: adultCookie } })).json();
       assert.equal(meAdult.clientConfig.analytics.enabled, true);
       assert.equal(meAdult.clientConfig.analytics.measurementId, 'G-TEST12345');

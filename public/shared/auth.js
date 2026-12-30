@@ -84,13 +84,18 @@
       analyticsInitialized = true;
       activeGaMeasurementId = mid;
       window.dataLayer = window.dataLayer || [];
-      window.gtag = function gtag() { window.dataLayer.push(arguments); };
-      window.gtag('js', new Date());
+      if (typeof window.gtag !== 'function') {
+        window.gtag = function gtag() { window.dataLayer.push(arguments); };
+        window.gtag('js', new Date());
+      }
 
-      const script = document.createElement('script');
-      script.async = true;
-      script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(mid)}`;
-      document.head.appendChild(script);
+      const staticGaId = String(window.__troopStaticGaId || '').trim().toUpperCase();
+      if (staticGaId !== mid) {
+        const script = document.createElement('script');
+        script.async = true;
+        script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(mid)}`;
+        document.head.appendChild(script);
+      }
 
       const badge = getPrimaryRoleBadge(user);
       const isStandalone = Boolean(
