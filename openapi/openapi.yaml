@@ -1,19 +1,21 @@
 openapi: 3.0.3
 info:
   title: troop-api
-  version: 0.3.4-alpha
+  version: 0.3.6-alpha
   description: |
-    Alpha API for troop data integration, TroopWebHost roster exports, upcoming events, self-service driver updates, admin configuration, and carpool intelligence.
+    Alpha API for troop data integration, TroopWebHost roster exports, upcoming events, self-service driver updates, admin configuration, notifications, diagnostics, and carpool intelligence.
     Enforces a 4-capability (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) authentication architecture:
-    - Primary browser session: `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`) issued via `/api/auth/login/*` and resolved against TWH 45973/46073 security maps.
-    - Programmatic / fallback auth: shared application key (`x-troop-key` header or `?key=` query param) for viewer endpoints and signed Bearer tokens (`Authorization: Bearer <token>`) for coordinator/driver API callers.
+    - Primary browser session: `HttpOnly`, `SameSite=Lax` 90-day signed cookie (`twh_session`) issued via `/api/auth/login/email/*` (6-digit Email OTP) or `/api/auth/login/twh` and resolved live against TWH 45973/46073/45897 security maps.
+    - Programmatic API auth: signed Bearer tokens (`Authorization: Bearer <token>`). All live endpoints require authenticated user sessions; `TROOP_APP_KEY` has no default and remains dormant for future opt-in public endpoints.
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
 
 servers:
-  - url: https://troop-api.internal
-    description: Internal deployment URL
+  - url: https://app.troop402.org
+    description: Primary production deployment (Google Cloud Run)
+  - url: http://unraid:3080
+    description: Local development server (Unraid)
 
 security:
   - CookieAuth: []
@@ -208,9 +210,20 @@ paths:
           schema:
             type: boolean
             default: false
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Role-scoped ETag from a prior response for `304 Not Modified` revalidation (bypassed when `forceRefresh=true`)
+          schema:
+            type: string
       responses:
         '200':
           description: List of upcoming events and Stage 1 sidecar summaries
+          headers:
+            ETag:
+              description: Role-scoped content ETag for conditional revalidation
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -255,6 +268,8 @@ paths:
                   eventHorizonDays:
                     type: integer
                     example: 180
+        '304':
+          description: Not Modified — cached payload still current (bypassed when `forceRefresh=true`)
         '400':
           description: Invalid query parameters
           content:
@@ -528,9 +543,20 @@ paths:
           schema:
             type: boolean
             default: true
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Role-scoped ETag from a prior response for `304 Not Modified` revalidation (bypassed when `forceRefresh=true`)
+          schema:
+            type: string
       responses:
         '200':
           description: Detailed carpool and attendance analysis
+          headers:
+            ETag:
+              description: Role-scoped content ETag for conditional revalidation
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -656,6 +682,8 @@ paths:
                           type: string
                         rideNote:
                           type: string
+        '304':
+          description: Not Modified — cached payload still current (bypassed when `forceRefresh=true`)
         '400':
           description: Missing or invalid event ID
           content:
@@ -938,6 +966,35 @@ paths:
               schema:
                 type: object
                 properties:
+                  authenticated:
+                    type: boolean
+                  branding:
+                    type: object
+                    description: Active white-label branding (`organizationName`, `displayName`, `shortName`, `publicBaseUrl`)
+                  clientConfig:
+                    type: object
+                    description: Client runtime settings (`autoRefreshMinutes`, `notifPromptCooldownDays`, `notifAdoptionPreset`, `cachePolicy`, and opt-in `analytics`)
+                    properties:
+                      autoRefreshMinutes:
+                        type: integer
+                      cachePolicy:
+                        type: object
+                        properties:
+                          nonEditMaxAgeMs:
+                            type: integer
+                          rosterMaxAgeMs:
+                            type: integer
+                      analytics:
+                        type: object
+                        properties:
+                          enabled:
+                            type: boolean
+                          measurementId:
+                            type: string
+                          userId:
+                            type: string
+                            nullable: true
+                            description: Direct numeric TroopWebHost Member ID (`twh_<digits>`, HMAC fallback `u_<hex>`) for adults only; always `null` for Scouts and Site Admin View-As `previewRole` sessions.
                   user:
                     type: object
                     properties:
@@ -1781,6 +1838,50 @@ paths:
                     twhCommentWritebackEnabled:
                       type: boolean
                       description: Best-effort project canonical app carpool plans into TWH Form 3707 <=100-char comments.
+                    notifDigestIntervalDays:
+                      type: integer
+                      description: Days between scheduled morning digest emails (`0` = off, `7` = weekly).
+                    notifDigestTime:
+                      type: string
+                      description: Target local PT time (`HH:MM`) for unified morning digests.
+                    notifQuietHoursEnabled:
+                      type: boolean
+                      description: Hold non-urgent outbound push/email alerts during quiet hours.
+                    notifQuietHoursStart:
+                      type: string
+                      description: Quiet hours start time (`HH:MM` PT).
+                    notifQuietHoursEnd:
+                      type: string
+                      description: Quiet hours end time (`HH:MM` PT).
+                    analyticsEnabled:
+                      type: boolean
+                      description: Opt-in Google Analytics 4 flag (default `false`). Requires a valid `G-...` `gaMeasurementId` when enabled.
+                    gaMeasurementId:
+                      type: string
+                      description: GA4 Measurement ID matching `^G-[A-Z0-9]{4,24}$`.
+                    analyticsSendUserId:
+                      type: boolean
+                      description: Send adult-only numeric `twh_<digits>` IDs as GA4 `user_id` (Scouts stay anonymous).
+                    diagLoggingEnabled:
+                      type: boolean
+                      description: Enable daily segmented diagnostic/error logging (`logs/diagnostics-YYYY-MM-DD.jsonl`).
+                    diagLogLevel:
+                      type: string
+                      enum: ['info', 'warn', 'errors', 'verbose']
+                      description: Baseline diagnostic verbosity level (default `info`).
+                    diagRetentionDays:
+                      type: integer
+                      description: Days to retain daily diagnostic log segments before auto-pruning.
+                    diagFlushIntervalMinutes:
+                      type: integer
+                      description: Passive batch flush interval for buffered diagnostic entries (default `10`).
+                    diagAdminAlertLevel:
+                      type: string
+                      enum: ['off', 'critical', 'error']
+                      description: Minimum severity that triggers cooldown-gated admin alert emails.
+                    diagAlertCooldownHours:
+                      type: integer
+                      description: Minimum hours between repeated admin diagnostic alert emails.
       responses:
         '200':
           description: Updated settings object
@@ -1850,13 +1951,27 @@ paths:
       operationId: getMemberHome
       summary: Get personalized Home overview
       description: Returns branding, member profile, family compliance status, Tier 1 sticky compliance alerts, Tier 2 dismissable carpool ride & Venmo gas-share notifications, primary spotlight event, and pinned FAQs.
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Role-scoped ETag from a prior response for `304 Not Modified` revalidation
+          schema:
+            type: string
       responses:
         '200':
           description: Home payload
+          headers:
+            ETag:
+              description: Role-scoped content ETag for conditional revalidation
+              schema:
+                type: string
           content:
             application/json:
               schema:
                 type: object
+        '304':
+          description: Not Modified — cached payload still current
         '401':
           description: Authentication required
 
@@ -2158,9 +2273,16 @@ paths:
   /api/health:
     get:
       operationId: getApiHealth
-      summary: Health check alias
-      description: Alias of `/healthz` confirming the service process is alive without external dependencies.
+      summary: Health check alias & opportunistic sweep trigger
+      description: Alias of `/healthz` confirming the service process is alive (`/healthz` is reserved by Cloud Run internal probes). External uptime pings without `_probe` also trigger bounded opportunistic morning-digest and stale `cache/roster/*` background sweeps.
       security: []
+      parameters:
+        - name: _probe
+          in: query
+          required: false
+          description: Optional cache-buster timestamp passed by client offline/reconnect connectivity checks
+          schema:
+            type: string
       responses:
         '200':
           description: Service is healthy
@@ -2442,16 +2564,27 @@ paths:
     get:
       operationId: getRosterMembers
       summary: Get troop roster filtered by caller role and contact privacy
-      description: Returns roster members and cross-referenced relationships; strips other scouts' contact details and compliance info from non-coordinator callers.
+      description: Returns roster members and cross-referenced relationships; strips other scouts' contact details and compliance info from non-coordinator callers. Adult member records include `vehicle` and `seatBelts` defaults (omitted on scouts).
       parameters:
         - in: query
           name: forceRefresh
           schema:
             type: string
             enum: ['true', 'false']
+        - name: If-None-Match
+          in: header
+          required: false
+          description: Role-scoped ETag from a prior response for `304 Not Modified` revalidation (bypassed when `forceRefresh=true`)
+          schema:
+            type: string
       responses:
         '200':
           description: Role-scoped roster payload
+          headers:
+            ETag:
+              description: Role-scoped content ETag for conditional revalidation
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -2465,6 +2598,8 @@ paths:
                     type: boolean
                   canSeeCompliance:
                     type: boolean
+        '304':
+          description: Not Modified — cached payload still current (bypassed when `forceRefresh=true`)
         '401':
           description: Authentication required
 
