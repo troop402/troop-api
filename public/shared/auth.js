@@ -19,6 +19,69 @@
   let isOfflineMode = (typeof navigator !== 'undefined' && navigator.onLine === false);
   let activeConnectivityProbe = null;
   let connectivityToastTimer = null;
+  const RECONNECT_BACKOFF_MS = [0, 1200, 2500, 4500, 8000];
+  let reconnectRetryTimer = null;
+  let reconnectRetryIndex = 0;
+  const WARMUP_TTL_MS = 4 * 60 * 1000;
+  const warmedOfflineEvents = new Map();
+
+  function clearReconnectRetryTimer() {
+    if (reconnectRetryTimer) {
+      clearTimeout(reconnectRetryTimer);
+      reconnectRetryTimer = null;
+    }
+    reconnectRetryIndex = 0;
+  }
+
+  function scheduleReconnectProbes({ reset = false } = {}) {
+    if (window.location.pathname === '/login') {
+      clearReconnectRetryTimer();
+      return;
+    }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      clearReconnectRetryTimer();
+      return;
+    }
+    if (reset) clearReconnectRetryTimer();
+    if (reconnectRetryTimer) return;
+    if (reconnectRetryIndex >= RECONNECT_BACKOFF_MS.length) return;
+    const delay = RECONNECT_BACKOFF_MS[reconnectRetryIndex];
+    reconnectRetryIndex += 1;
+    reconnectRetryTimer = setTimeout(async () => {
+      reconnectRetryTimer = null;
+      if (!isOfflineMode || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        clearReconnectRetryTimer();
+        return;
+      }
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      const probe = await probeConnectivity({ timeoutMs: 3500 });
+      if (probe.online) {
+        clearReconnectRetryTimer();
+        if (activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.trigger === 'function') {
+          activeAutoRefreshCtrl.trigger();
+        }
+      } else if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        scheduleReconnectProbes({ reset: false });
+      }
+    }, delay);
+  }
+
+  function prewarmOfflineEventForm(eventId) {
+    const id = String(eventId || '').trim();
+    if (!id || !/^\d+$/.test(id) || isOfflineMode) return;
+    const lastWarmedAt = Number(warmedOfflineEvents.get(id) || 0);
+    if (lastWarmedAt > 0 && (Date.now() - lastWarmedAt) < WARMUP_TTL_MS) return;
+    warmedOfflineEvents.set(id, Date.now());
+    // Intentionally use raw fetch (not apiFetch) so a slow/failing TWH warmup never flips the app offline.
+    fetch(`/api/events/${encodeURIComponent(id)}/warmup`, {
+      method: 'POST',
+      credentials: 'same-origin',
+    }).catch(() => {
+      warmedOfflineEvents.delete(id);
+    });
+  }
 
   function showConnectivityToast(message, icon = '📡', durationMs = 2600) {
     try {
@@ -994,6 +1057,9 @@
               updatedAt: q.updatedAt,
               checkedAt: Date.now(),
             });
+            if (insp.status === 'clean') {
+              prewarmOfflineEventForm(q.eventId);
+            }
           }
           saveOfflineQueueStatusCache();
           renderPendingOfflineSyncBar();
@@ -1149,6 +1215,7 @@
             </div>
           `;
         } else if (st?.status === 'clean') {
+          prewarmOfflineEventForm(q.eventId);
           barEl.className = 'troop-pending-sync-bar is-clean no-print';
           barEl.innerHTML = `
             <div>✅ <strong>${q.count} offline edit${q.count === 1 ? '' : 's'} for ${escapeHtml(q.title)}</strong> ready to sync (no conflicts).</div>
@@ -1311,6 +1378,11 @@
     setOfflineUiFlag(true);
     setSyncState('offline', OFFLINE_PILL_LABEL);
     renderPendingOfflineSyncBar();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      clearReconnectRetryTimer();
+    } else {
+      scheduleReconnectProbes({ reset: false });
+    }
     if (changed) {
       try {
         if (typeof CustomEvent === 'function') {
@@ -1321,6 +1393,7 @@
   }
 
   function markOnline({ manualCheck = false } = {}) {
+    clearReconnectRetryTimer();
     const changed = isOfflineMode;
     setOfflineUiFlag(false);
     const pillEl = document.getElementById('troopSyncStatus');
@@ -1809,10 +1882,10 @@
         markOffline('browser_offline');
       });
       window.addEventListener('online', () => {
-        markOnline();
-        if (activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.trigger === 'function') {
-          activeAutoRefreshCtrl.trigger();
+        if (isOfflineMode) {
+          setSyncState('syncing', 'Reconnecting…');
         }
+        scheduleReconnectProbes({ reset: true });
       });
       const maybeProbeReconnect = async () => {
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -1834,11 +1907,13 @@
       if (typeof navigator !== 'undefined' && navigator.connection && typeof navigator.connection.addEventListener === 'function') {
         navigator.connection.addEventListener('change', () => {
           if (window.location.pathname === '/login') return;
-          probeConnectivity({ timeoutMs: 3000 }).then((probe) => {
-            if (probe.online && activeAutoRefreshCtrl && typeof activeAutoRefreshCtrl.trigger === 'function') {
-              activeAutoRefreshCtrl.trigger();
-            }
-          }).catch(() => {});
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+            markOffline('connection_offline');
+            return;
+          }
+          if (isOfflineMode) {
+            scheduleReconnectProbes({ reset: true });
+          }
         });
       }
       window.addEventListener('focus', maybeProbeReconnect);
@@ -1849,7 +1924,7 @@
           renderPendingOfflineSyncBar();
         }
       });
-      setInterval(maybeProbeReconnect, 30000);
+      setInterval(maybeProbeReconnect, 15000);
     }
   } catch {}
 

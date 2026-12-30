@@ -676,9 +676,13 @@
     }
     let liveData = null;
     if (global.TroopEventCache && typeof global.TroopEventCache.fetchEvent === 'function') {
+      const cachedEntry = typeof global.TroopEventCache.readEvent === 'function'
+        ? global.TroopEventCache.readEvent(eventId, { maxAgeMs: Infinity })
+        : null;
       const res = await global.TroopEventCache.fetchEvent(eventId, {
         forceRefresh: false,
-        includeDetails: true,
+        includeDetails: Boolean(cachedEntry && cachedEntry.hasDetails),
+        cachedEntry,
         fetchFn: fn,
       });
       liveData = res && res.data ? res.data : null;

@@ -1395,7 +1395,7 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('navigator.connection'));
     assert.ok(authJs.includes('manualCheck'));
     const swJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'sw.js'), 'utf8');
-    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v11'"));
+    assert.ok(swJs.includes("SHELL_CACHE = 'troop-shell-v12'"));
     assert.ok(swJs.includes("cache: 'no-cache'"));
     assert.ok(swJs.includes("url.pathname === '/coordinator'"));
     assert.ok(swJs.includes("cache.match('/coordinator-mobile')"));
@@ -1410,6 +1410,13 @@ describe('Performance & Security Hardening', () => {
     assert.ok(authJs.includes('syncOfflineEventNow'), 'auth.js must export syncOfflineEventNow for universal 1-tap sync');
     assert.ok(authJs.includes('is-clean'), 'auth.js global bar must support clean green state');
     assert.ok(authJs.includes('is-conflict'), 'auth.js global bar must support conflict red state');
+    assert.ok(authJs.includes('RECONNECT_BACKOFF_MS'), 'auth.js must use fast reconnect retry backoff');
+    assert.ok(authJs.includes('scheduleReconnectProbes'), 'auth.js must verify online via probe before flipping UI');
+    assert.ok(authJs.includes('prewarmOfflineEventForm'), 'auth.js must pre-warm TWH form for clean pending edits');
+    assert.ok(authJs.includes('/warmup'), 'auth.js prewarm must call /api/events/:id/warmup');
+    const qJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared', 'coord-offline-queue.js'), 'utf8');
+    assert.ok(qJs.includes('TroopEventCache.readEvent'), 'coord-offline-queue must read cachedEntry for ETag/304');
+    assert.ok(qJs.includes('cachedEntry,'), 'coord-offline-queue must pass cachedEntry to TroopEventCache.fetchEvent');
     assert.ok(carpoolHtml.includes('carpoolPendingOfflineBanner'), 'carpool.html must include offline pending banner');
     assert.ok(carpoolHtml.includes('troop:offline-queue-synced'), 'carpool.html must refresh after universal 1-tap sync');
     assert.ok(eventsHtml.includes('data-quick-sync-event'), 'events.html must wire 1-tap Sync Edits button');
