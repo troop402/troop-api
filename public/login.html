@@ -238,6 +238,80 @@
       color: #1d4ed8;
       background: #eff6ff;
     }
+    .login-public-links {
+      padding: 1rem 1.5rem 0.9rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+    }
+    .login-public-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.8rem 0.95rem;
+      border-radius: 11px;
+      border: 1.5px solid var(--troop-border);
+      background: var(--troop-bg);
+      color: var(--troop-text);
+      text-decoration: none;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .login-public-link:hover {
+      border-color: var(--troop-primary);
+      background: #eff6ff;
+    }
+    .login-public-link:focus-visible {
+      outline: 2px solid var(--troop-primary);
+      outline-offset: 2px;
+    }
+    .login-public-link-left {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      min-width: 0;
+    }
+    .login-public-link-ico {
+      font-size: 1.2rem;
+      flex-shrink: 0;
+    }
+    .login-public-link-title {
+      font-size: 0.93rem;
+      font-weight: 700;
+      color: var(--troop-text);
+    }
+    .login-public-link-sub {
+      font-size: 0.78rem;
+      color: var(--troop-muted);
+      margin-top: 0.1rem;
+    }
+    .login-public-link-arrow {
+      color: var(--troop-primary);
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+    .login-disclosure {
+      border-top: 1px solid var(--troop-border);
+    }
+    .login-disclosure-summary {
+      justify-content: space-between;
+      padding: 0.95rem 1.5rem;
+      font-size: 0.95rem;
+      font-weight: 800;
+      color: var(--troop-text);
+      background: #ffffff;
+      transition: background 0.15s;
+    }
+    .login-disclosure-summary:hover {
+      background: var(--troop-bg);
+    }
+    .login-disclosure[open] > .login-disclosure-summary {
+      border-bottom: 1px solid var(--troop-border);
+      background: var(--troop-bg);
+    }
+    .login-disclosure .tab-bar {
+      margin: 1.15rem 1.5rem 0;
+    }
   </style>
 </head>
 <body>
@@ -245,15 +319,36 @@
     <div class="login-header">
       <div class="logo">🦉</div>
       <h1 id="loginBrandHeading">Troop App</h1>
-      <p id="loginSubtitle">Sign in with a 6-digit email code or TroopWebHost account</p>
+      <p id="loginSubtitle">Troop guides &amp; member sign-in</p>
     </div>
 
-    <div class="tab-bar" role="tablist">
-      <button type="button" class="tab-btn active" id="tabEmail" role="tab" aria-selected="true">✉️ Email Code</button>
-      <button type="button" class="tab-btn" id="tabTwh" role="tab" aria-selected="false">🦉 TroopWebHost</button>
+    <div class="login-public-links">
+      <a href="/faq" class="login-public-link">
+        <span class="login-public-link-left">
+          <span class="login-public-link-ico" aria-hidden="true">❓</span>
+          <span>
+            <span class="login-public-link-title" style="display:block;">Frequently Asked Questions</span>
+            <span class="login-public-link-sub" style="display:block;">Carpool, compliance &amp; troop guides</span>
+          </span>
+        </span>
+        <span class="login-public-link-arrow" aria-hidden="true">&rarr;</span>
+      </a>
     </div>
 
-    <div class="login-body">
+    <details id="loginDisclosure" class="troop-disclosure login-disclosure">
+      <summary class="troop-disclosure-summary login-disclosure-summary">
+        <span>Sign In</span>
+        <svg class="troop-disclosure-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"/>
+        </svg>
+      </summary>
+
+      <div class="tab-bar" role="tablist">
+        <button type="button" class="tab-btn active" id="tabEmail" role="tab" aria-selected="true">✉️ Email Code</button>
+        <button type="button" class="tab-btn" id="tabTwh" role="tab" aria-selected="false">🦉 TroopWebHost</button>
+      </div>
+
+      <div class="login-body">
       <div id="loginAlert" class="alert" role="alert"></div>
 
       <!-- Tab 1 (Primary): Email 6-Digit Verification Code -->
@@ -317,14 +412,16 @@
           <button type="button" class="demo-btn" data-preset="coordinator">Coordinator</button>
         </div>
       </div>
-    </div>
+      </div>
+    </details>
   </main>
 
   <script src="/shared/person-utils.js"></script>
   <script>
     (function () {
       const params = new URLSearchParams(window.location.search);
-      const rawReturnTo = params.get('returnTo') || '/';
+      const rawReturnToParam = params.get('returnTo');
+      const rawReturnTo = rawReturnToParam || '/';
       // Prevent open redirects: only allow same-origin relative paths without protocol-relative or backslash tricks
       const returnTo = (
         rawReturnTo.startsWith('/')
@@ -332,6 +429,12 @@
         && !rawReturnTo.includes('\\')
         && !/[\r\n]/.test(rawReturnTo)
       ) ? rawReturnTo : '/';
+
+      // Auto-expand Sign In when arriving from a protected-page redirect, session expiry, or explicit ?signin=1
+      const loginDisclosure = document.getElementById('loginDisclosure');
+      if (loginDisclosure && (Boolean(rawReturnToParam) || params.get('signin') === '1')) {
+        loginDisclosure.open = true;
+      }
 
       const alertEl = document.getElementById('loginAlert');
       const tabEmail = document.getElementById('tabEmail');
@@ -436,7 +539,7 @@
           emailEnabled = cfg.enableEmailLogin !== false;
           if (!emailEnabled) {
             switchTab('twh');
-            document.getElementById('loginSubtitle').textContent = 'Sign in with your TroopWebHost account';
+            document.getElementById('loginSubtitle').textContent = 'Troop guides & TroopWebHost sign-in';
           } else {
             switchTab('email');
           }

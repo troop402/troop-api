@@ -133,6 +133,9 @@
       background: #f8fafc;
     }
     .hidden { display: none !important; }
+    body:has(#faqPrivateFooter:not(.hidden)) main.troop-container {
+      padding-bottom: 5.25rem;
+    }
   </style>
 </head>
 <body>
@@ -145,7 +148,6 @@
         <div class="troop-page-hero-actions">
           <a href="/seatbelt-law" class="troop-btn troop-btn-secondary">🚗 CA Seat Belt Law Guide &rarr;</a>
           <button type="button" id="openNewFaqBtn" class="troop-btn troop-btn-primary hidden">➕ Add FAQ</button>
-          <button type="button" id="resetFaqsDefaultBtn" class="troop-btn troop-btn-ghost hidden">↺ Restore Defaults</button>
         </div>
       </div>
     </div>
@@ -203,10 +205,15 @@
 
         <div id="faqEditorStatus" style="font-size:0.84rem;font-weight:600;margin-bottom:0.5rem;"></div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
-          <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.86rem;font-weight:600;cursor:pointer;">
-            <input type="checkbox" id="faqPinnedInput" style="width:17px;height:17px;"> Pin preview onto Home dashboard
-          </label>
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.65rem;">
+          <div style="display:flex;flex-wrap:wrap;gap:0.85rem;align-items:center;">
+            <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.86rem;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="faqPinnedInput" style="width:17px;height:17px;"> Pin preview onto Home dashboard
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:0.45rem;font-size:0.86rem;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="faqMembersOnlyInput" style="width:17px;height:17px;" checked> 🔒 Members only (require sign-in)
+            </label>
+          </div>
           <div style="display:flex;gap:0.45rem;">
             <button type="button" class="troop-btn troop-btn-secondary" id="cancelFaqEditBtn">Cancel</button>
             <button type="submit" class="troop-btn troop-btn-positive" id="saveFaqBtn">💾 Save FAQ</button>
@@ -227,6 +234,8 @@
     </div>
   </main>
 
+  <div id="faqPrivateFooter" class="troop-pwa-toast hidden" role="region" aria-label="Member-only FAQs" aria-live="polite"></div>
+
   <script src="/shared/person-utils.js"></script>
   <script src="/shared/auth.js"></script>
   <script>
@@ -235,7 +244,7 @@
       const pillsEl = document.getElementById('faqCategoryPills');
       const searchEl = document.getElementById('faqSearchInput');
       const openNewBtn = document.getElementById('openNewFaqBtn');
-      const resetDefaultsBtn = document.getElementById('resetFaqsDefaultBtn');
+      const privateFooterEl = document.getElementById('faqPrivateFooter');
       const editorCard = document.getElementById('faqEditorCard');
       const faqBodyInput = document.getElementById('faqBodyInput');
       const faqPreviewWrap = document.getElementById('faqPreviewWrap');
@@ -250,6 +259,10 @@
       let allCategories = [];
       let selectedCategory = 'all';
       let canManageFaqs = false;
+      let isAuthenticated = false;
+      let hasPrivateFaqs = false;
+      let privateFooterDismissed = false;
+      let authScope = 'anon';
 
       function formatInlineMarkdown(raw) {
         const codeTokens = [];
@@ -367,6 +380,7 @@
           document.getElementById('faqAudienceSelect').value = faq.audience || 'All';
           document.getElementById('faqBodyInput').value = faq.body || '';
           document.getElementById('faqPinnedInput').checked = Boolean(faq.pinned);
+          document.getElementById('faqMembersOnlyInput').checked = Boolean(faq.membersOnly);
           document.getElementById('faqFormHeading').textContent = `✏️ Edit FAQ: ${faq.title}`;
         } else {
           document.getElementById('faqOriginalSlug').value = '';
@@ -376,6 +390,8 @@
           document.getElementById('faqAudienceSelect').value = 'All';
           document.getElementById('faqBodyInput').value = '';
           document.getElementById('faqPinnedInput').checked = false;
+          // New FAQs default to private (members-only), configurable before saving
+          document.getElementById('faqMembersOnlyInput').checked = true;
           document.getElementById('faqFormHeading').textContent = '➕ Add FAQ';
         }
         setEditorMode('write');
@@ -408,6 +424,38 @@
         });
       }
 
+      function renderPrivateFooter() {
+        if (!privateFooterEl) return;
+        if (isAuthenticated) {
+          privateFooterEl.classList.add('hidden');
+          privateFooterEl.innerHTML = '';
+          return;
+        }
+        const activeHash = window.location.hash ? window.location.hash.slice(1).toLowerCase() : '';
+        const hashMissed = Boolean(activeHash && !allFaqs.some((f) => f.slug.toLowerCase() === activeHash));
+        if ((!hasPrivateFaqs && !hashMissed) || (privateFooterDismissed && !hashMissed)) {
+          privateFooterEl.classList.add('hidden');
+          privateFooterEl.innerHTML = '';
+          return;
+        }
+        const returnTarget = `${window.location.pathname}${window.location.search || ''}${window.location.hash || ''}`;
+        const signInHref = `/login?returnTo=${encodeURIComponent(returnTarget)}`;
+        const message = hashMissed
+          ? 'Looking for a member-only FAQ? Sign in to view restricted guides.'
+          : 'More member-only FAQs are available when signed in.';
+        privateFooterEl.classList.remove('hidden');
+        privateFooterEl.innerHTML = `
+          <span aria-hidden="true" style="font-size:1.1rem;">🔒</span>
+          <div class="troop-pwa-toast-text">${esc(message)}</div>
+          <a href="${esc(signInHref)}" class="troop-btn troop-btn-primary troop-btn-xs" style="white-space:nowrap;">Sign In</a>
+          <button type="button" class="troop-btn troop-btn-ghost troop-btn-xs" id="faqPrivateFooterClose" aria-label="Dismiss">✕</button>
+        `;
+        privateFooterEl.querySelector('#faqPrivateFooterClose')?.addEventListener('click', () => {
+          privateFooterDismissed = true;
+          privateFooterEl.classList.add('hidden');
+        });
+      }
+
       function renderList({ scrollHash = false } = {}) {
         const q = (searchEl.value || '').trim().toLowerCase();
         const filtered = allFaqs.filter((f) => {
@@ -417,7 +465,12 @@
         });
 
         if (!filtered.length) {
-          listEl.innerHTML = '<div class="troop-card" style="text-align:center;color:var(--troop-muted);">No FAQs match your filter.</div>';
+          if (!q && selectedCategory === 'all' && !isAuthenticated && hasPrivateFaqs) {
+            listEl.innerHTML = '<div class="troop-card" style="text-align:center;color:var(--troop-muted);">No public FAQs are published yet. Sign in to view member-only FAQs.</div>';
+          } else {
+            listEl.innerHTML = '<div class="troop-card" style="text-align:center;color:var(--troop-muted);">No FAQs match your filter.</div>';
+          }
+          renderPrivateFooter();
           return;
         }
 
@@ -425,6 +478,7 @@
         listEl.innerHTML = filtered.map((f) => {
           const isTarget = activeHash && f.slug.toLowerCase() === activeHash;
           const pinBadge = f.pinned ? '<span class="troop-pill troop-pill-info">📌 Pinned</span>' : '';
+          const privBadge = f.membersOnly ? '<span class="troop-pill troop-pill-warn">🔒 Members Only</span>' : '';
           const audBadge = f.audience && f.audience !== 'All'
             ? `<span class="troop-pill troop-pill-muted">${esc(f.audience)}</span>`
             : '';
@@ -442,6 +496,7 @@
                     <span class="troop-pill troop-pill-muted">${esc(f.category || 'General')}</span>
                     ${audBadge}
                     ${pinBadge}
+                    ${privBadge}
                   </div>
                   <h2 class="faq-title">${esc(f.title)}</h2>
                 </div>
@@ -508,13 +563,17 @@
               const data = await res.json().catch(() => ({}));
               if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
               allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
-              renderCategories(Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General'))));
+              const nextCats = Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General')));
+              writeCachedFaqs(allFaqs, nextCats, hasPrivateFaqs);
+              renderCategories(nextCats);
               renderList();
             } catch (err) {
               alert(err.message || 'Delete failed');
             }
           });
         });
+
+        renderPrivateFooter();
 
         if (scrollHash && activeHash) {
           const el = document.getElementById(activeHash);
@@ -568,18 +627,21 @@
           const audience = document.getElementById('faqAudienceSelect').value || 'All';
           const body = faqBodyInput.value.trim();
           const pinned = Boolean(document.getElementById('faqPinnedInput').checked);
+          const membersOnly = Boolean(document.getElementById('faqMembersOnlyInput').checked);
           const res = await window.TroopAuth.apiFetch('/api/faqs', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               action: 'upsert',
-              faq: { originalSlug: origSlug || undefined, slug: slug || undefined, title, category, audience, body, pinned },
+              faq: { originalSlug: origSlug || undefined, slug: slug || undefined, title, category, audience, body, pinned, membersOnly },
             }),
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
           allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
-          renderCategories(Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General'))));
+          const nextCats = Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General')));
+          writeCachedFaqs(allFaqs, nextCats, hasPrivateFaqs);
+          renderCategories(nextCats);
           closeEditor();
           renderList();
         } catch (err) {
@@ -591,27 +653,15 @@
         }
       });
 
-      resetDefaultsBtn?.addEventListener('click', async () => {
-        if (!confirm('Restore built-in default FAQs (replacing current custom edits)?')) return;
-        try {
-          const res = await window.TroopAuth.apiFetch('/api/faqs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'reset' }),
-          });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-          allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
-          renderCategories(Array.isArray(data.categories) ? data.categories : Array.from(new Set(allFaqs.map((x) => x.category || 'General'))));
-          closeEditor();
-          renderList();
-        } catch (err) {
-          alert(err.message || 'Restore failed');
-        }
-      });
-
       searchEl.addEventListener('input', () => renderList({ scrollHash: false }));
-      window.addEventListener('hashchange', () => renderList({ scrollHash: true }));
+      window.addEventListener('hashchange', () => {
+        const activeHash = window.location.hash ? window.location.hash.slice(1).toLowerCase() : '';
+        if (activeHash && !allFaqs.some((f) => f.slug.toLowerCase() === activeHash)) {
+          privateFooterDismissed = false;
+        }
+        renderList({ scrollHash: true });
+        renderPrivateFooter();
+      });
 
       const FAQ_CACHE_KEY = 'troop_faq_cache_v1';
 
@@ -621,16 +671,19 @@
           if (!raw) return null;
           const parsed = JSON.parse(raw);
           if (!parsed || !Array.isArray(parsed.faqs)) return null;
+          if (parsed.authScope !== authScope) return null;
           return parsed;
         } catch {
           return null;
         }
       }
 
-      function writeCachedFaqs(faqs, categories) {
+      function writeCachedFaqs(faqs, categories, privateFlag = false) {
         try {
           localStorage.setItem(FAQ_CACHE_KEY, JSON.stringify({
             savedAt: Date.now(),
+            authScope,
+            hasPrivateFaqs: Boolean(privateFlag),
             faqs: Array.isArray(faqs) ? faqs : [],
             categories: Array.isArray(categories) ? categories : [],
           }));
@@ -643,18 +696,18 @@
 
       async function init() {
         const user = await window.TroopAuth.ready();
-        if (!user) return;
+        isAuthenticated = Boolean(user);
+        authScope = user ? String(user.userId || user.memberId || 'member').toLowerCase() : 'anon';
         const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop App';
         document.title = `Frequently Asked Questions — ${brandName}`;
-        const caps = user.capabilities || {};
-        const canManageRole = Boolean(caps.canCoordinate || caps.canAdmin);
+        const caps = user?.capabilities || {};
+        const canManageRole = Boolean(isAuthenticated && (caps.canCoordinate || caps.canAdmin));
 
         const syncFaqOfflineUi = () => {
           const nextCanManage = Boolean(canManageRole && !isOfflineNow());
           const changed = nextCanManage !== canManageFaqs;
           canManageFaqs = nextCanManage;
           openNewBtn.classList.toggle('hidden', !canManageFaqs);
-          resetDefaultsBtn.classList.toggle('hidden', !canManageFaqs);
           if (!canManageFaqs && !editorCard.classList.contains('hidden')) {
             closeEditor();
           }
@@ -669,22 +722,24 @@
         const cached = readCachedFaqs();
         if (cached) {
           allFaqs = cached.faqs;
+          hasPrivateFaqs = Boolean(cached.hasPrivateFaqs);
           renderCategories(cached.categories || []);
           renderList({ scrollHash: true });
         }
 
         const refreshFaqs = async () => {
-          const prevStr = JSON.stringify(allFaqs);
+          const prevStr = JSON.stringify({ allFaqs, hasPrivateFaqs });
           try {
-            const res = await window.TroopAuth.apiFetch('/api/faqs');
+            const res = await fetch('/api/faqs', { credentials: 'same-origin' });
             if (!res.ok) throw new Error('Failed to load FAQs');
             const data = await res.json();
             allFaqs = Array.isArray(data.faqs) ? data.faqs : [];
+            hasPrivateFaqs = Boolean(data.hasPrivateFaqs);
             const cats = Array.isArray(data.categories) ? data.categories : [];
-            writeCachedFaqs(allFaqs, cats);
+            writeCachedFaqs(allFaqs, cats, hasPrivateFaqs);
             renderCategories(cats);
             renderList({ scrollHash: true });
-            return { updated: prevStr !== JSON.stringify(allFaqs) };
+            return { updated: prevStr !== JSON.stringify({ allFaqs, hasPrivateFaqs }) };
           } catch (err) {
             if ((cached || allFaqs.length > 0) && isOfflineNow()) {
               return { updated: false, offline: true, errorMessage: 'Offline (Cached)' };
@@ -693,17 +748,25 @@
           }
         };
 
-        try {
-          await window.TroopAuth.trackSync('FAQs…', refreshFaqs);
-        } catch (err) {
-          if (!cached) throw err;
-        }
+        if (isAuthenticated) {
+          try {
+            await window.TroopAuth.trackSync('FAQs…', refreshFaqs);
+          } catch (err) {
+            if (!cached) throw err;
+          }
 
-        window.TroopAuth?.registerAutoRefresh?.({
-          label: 'FAQs…',
-          refresh: refreshFaqs,
-          isBusy: () => !editorCard.classList.contains('hidden'),
-        });
+          window.TroopAuth?.registerAutoRefresh?.({
+            label: 'FAQs…',
+            refresh: refreshFaqs,
+            isBusy: () => !editorCard.classList.contains('hidden'),
+          });
+        } else {
+          try {
+            await refreshFaqs();
+          } catch (err) {
+            if (!cached) throw err;
+          }
+        }
       }
 
       init().catch((err) => {

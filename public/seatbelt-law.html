@@ -164,6 +164,7 @@
       font-size: 0.88rem;
       color: #334155;
     }
+    .hidden { display: none !important; }
   </style>
 </head>
 <body>
@@ -180,7 +181,7 @@
         </div>
         <div class="troop-page-hero-actions">
           <a href="/faq" class="troop-btn troop-btn-secondary troop-btn-sm">&larr; FAQs</a>
-          <a href="/" class="troop-btn troop-btn-primary troop-btn-sm">🏠 Home</a>
+          <a href="/" id="seatbeltHomeLink" class="troop-btn troop-btn-primary troop-btn-sm hidden">🏠 Home</a>
         </div>
       </div>
       <p class="troop-page-lead">
@@ -189,8 +190,8 @@
     </div>
 
     <div class="troop-page-stack">
-      <!-- Per-Scout Booster Plan (placed first to encourage adoption) -->
-      <section class="troop-card" id="scoutBoosterSection">
+      <!-- Per-Scout Booster Plan (progressively shown only when signed in) -->
+      <section class="troop-card hidden" id="scoutBoosterSection">
         <h2 class="troop-card-title">Scout Booster Plan</h2>
         <p class="troop-card-sub">
           If your scout might not pass the 5-step test, provide a booster and confirm with your driver or plan to drive them.
@@ -392,6 +393,15 @@
           const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop App';
           document.title = `CA Seat Belt Law (AB 435) — ${brandName}`;
         }
+        const homeLinkEl = document.getElementById('seatbeltHomeLink');
+        const boosterSectionEl = document.getElementById('scoutBoosterSection');
+        if (!user) {
+          if (homeLinkEl) homeLinkEl.classList.add('hidden');
+          if (boosterSectionEl) boosterSectionEl.classList.add('hidden');
+          return;
+        }
+        if (homeLinkEl) homeLinkEl.classList.remove('hidden');
+        if (boosterSectionEl) boosterSectionEl.classList.remove('hidden');
         const cached = readCachedHomeScouts(user);
         const offlineNow = Boolean((typeof navigator !== 'undefined' && navigator.onLine === false) || window.TroopAuth?.isOffline?.());
         if (cached) {

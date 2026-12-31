@@ -1199,6 +1199,23 @@
           <span class="troop-avatar troop-role-admin has-photo"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' fill='%232563eb'/%3E%3Ccircle cx='20' cy='15' r='7' fill='%23f8fafc'/%3E%3Cpath d='M8 35c2-7 8-10 12-10s10 3 12 10' fill='%23f8fafc'/%3E%3C/svg%3E" alt=""><span>SA</span></span>
           <span style="font-size:0.8rem;color:var(--troop-muted);">Top-right avatar &amp; menu show cached TWH profile photo (<code>.has-photo</code>) with initials fallback.</span>
         </div>
+        <div style="margin-bottom:0.75rem;">
+          <div class="troop-label" style="margin-bottom:0.35rem;">Public Unauthenticated Header Bar (<code>.troop-auth-login-btn</code>)</div>
+          <div style="background:#0f172a;border-radius:10px;padding:0.55rem 0.85rem;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+            <span class="troop-auth-brand">🦉 <span>Troop App</span></span>
+            <a href="#sg-public-login" class="troop-auth-login-btn" onclick="return false;">Sign In</a>
+          </div>
+        </div>
+        <div style="margin-bottom:0.75rem;">
+          <div class="troop-label" style="margin-bottom:0.35rem;">Native Disclosure Component (<code>.troop-disclosure</code>)</div>
+          <details class="troop-disclosure" style="border:1px solid var(--troop-border);border-radius:10px;background:#ffffff;overflow:hidden;">
+            <summary class="troop-disclosure-summary" style="padding:0.65rem 0.85rem;font-weight:700;font-size:0.9rem;color:var(--troop-text);justify-content:space-between;">
+              <span>Sign In</span>
+              <svg class="troop-disclosure-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </summary>
+            <div style="padding:0 0.85rem 0.75rem;font-size:0.84rem;color:var(--troop-muted);">Progressive-enhancement animated native <code>&lt;details&gt;</code> disclosure with reduced-motion support.</div>
+          </details>
+        </div>
         <div class="troop-ribbon" role="toolbar" aria-label="Sample coordinator ribbon">
           <div class="troop-ribbon-group" role="group" aria-label="Edit">
             <div class="troop-ribbon-group-body">

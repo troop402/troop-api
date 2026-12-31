@@ -448,7 +448,7 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     await new Promise((resolve) => server.close(resolve));
   });
 
-  it('redirects unauthenticated HTML requests to /login with returnTo while allowing /healthz, /login, and /shared/*', async () => {
+  it('redirects bare / to /login, deep links/expired cookies to /login?returnTo=..., and allows public guides/assets', async () => {
     const health = await fetch(`${baseUrl}/healthz`);
     assert.equal(health.status, 200);
 
@@ -458,9 +458,25 @@ describe('Milestone 2: Global auth gate, HttpOnly cookie sessions, demo login & 
     const sharedJs = await fetch(`${baseUrl}/shared/auth.js`);
     assert.equal(sharedJs.status, 200);
 
+    const faqPage = await fetch(`${baseUrl}/faq`, { redirect: 'manual' });
+    assert.equal(faqPage.status, 200);
+
+    const seatbeltPage = await fetch(`${baseUrl}/seatbelt-law`, { redirect: 'manual' });
+    assert.equal(seatbeltPage.status, 200);
+
+    const seatbeltImg = await fetch(`${baseUrl}/images/seatbelt-step-1.png`, { redirect: 'manual' });
+    assert.equal(seatbeltImg.status, 200);
+
     const rootRes = await fetch(`${baseUrl}/`, { redirect: 'manual' });
     assert.equal(rootRes.status, 302);
-    assert.equal(rootRes.headers.get('location'), '/login?returnTo=%2F');
+    assert.equal(rootRes.headers.get('location'), '/login');
+
+    const expiredRootRes = await fetch(`${baseUrl}/`, {
+      redirect: 'manual',
+      headers: { Cookie: 'twh_session=invalid.expired.token' },
+    });
+    assert.equal(expiredRootRes.status, 302);
+    assert.equal(expiredRootRes.headers.get('location'), '/login?returnTo=%2F');
 
     const carpoolRes = await fetch(`${baseUrl}/carpool?id=1985`, { redirect: 'manual' });
     assert.equal(carpoolRes.status, 302);

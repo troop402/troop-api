@@ -2008,15 +2008,52 @@ paths:
   /api/faqs:
     get:
       operationId: getFaqs
-      summary: List troop FAQs and safety guides
+      summary: List troop FAQs and safety guides (session-optional; private items require sign-in)
+      security: []
       responses:
         '200':
-          description: Array of FAQs and categories
-        '401':
-          description: Authentication required
+          description: Visible FAQs (public only when unauthenticated; all when signed in) and categories
+          headers:
+            Vary:
+              description: Response varies based on Cookie session presence
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  faqs:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        slug:
+                          type: string
+                        title:
+                          type: string
+                        body:
+                          type: string
+                        category:
+                          type: string
+                        audience:
+                          type: string
+                          enum: [All, Parents, Adults, Scouts]
+                        pinned:
+                          type: boolean
+                        membersOnly:
+                          type: boolean
+                  categories:
+                    type: array
+                    items:
+                      type: string
+                  authenticated:
+                    type: boolean
+                  hasPrivateFaqs:
+                    type: boolean
     post:
       operationId: mutateFaqs
-      summary: Add, edit, reorder, delete, or reset troop FAQs (Coordinator or Admin)
+      summary: Add, edit, reorder, or delete troop FAQs (Coordinator or Admin)
       requestBody:
         required: true
         content:
@@ -2026,14 +2063,34 @@ paths:
               properties:
                 action:
                   type: string
-                  enum: [upsert, delete, reorder, reset]
+                  enum: [upsert, delete, reorder]
                 slug:
                   type: string
                 faq:
                   type: object
+                  properties:
+                    slug:
+                      type: string
+                    originalSlug:
+                      type: string
+                    title:
+                      type: string
+                    body:
+                      type: string
+                    category:
+                      type: string
+                    audience:
+                      type: string
+                      enum: [All, Parents, Adults, Scouts]
+                    pinned:
+                      type: boolean
+                    membersOnly:
+                      type: boolean
       responses:
         '200':
           description: Updated FAQ list
+        '400':
+          description: Invalid or unsupported FAQ action/payload
         '401':
           description: Authentication required
         '403':

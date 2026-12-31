@@ -7,7 +7,13 @@
   const OFFLINE_PILL_LABEL = 'Offline - Recheck 🔄';
   const SW_SHELLS_WARMED_KEY = 'troop_sw_shells_warmed_v1';
   const OFFLINE_READ_SHELLS = ['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law'];
+  const PUBLIC_OPTIONAL_AUTH_PATHS = new Set(['/faq', '/seatbelt-law']);
+  let publicSignInHashBound = false;
   const PHOTO_URL_RE = /^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i;
+
+  function isPublicOptionalAuthPage() {
+    return PUBLIC_OPTIONAL_AUTH_PATHS.has(window.location.pathname);
+  }
   let currentUser = null;
   let currentBranding = { displayName: 'Troop App', shortName: 'Troop App', organizationName: '' };
   let currentClientConfig = { autoRefreshMinutes: 5 };
@@ -705,6 +711,51 @@
       closeDrawerFn({ instant });
     } else if (hamburgerBtn) {
       hamburgerBtn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  function renderPublicAuthBar() {
+    if (window.location.pathname === '/login') return;
+
+    ['troopGlobalAuthBar', 'troopAuthBarSpacer', 'troopPendingOfflineSyncBar', 'troopMobileNav'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    closeDrawerFn = null;
+
+    const brandName = (currentBranding && (currentBranding.organizationName || currentBranding.displayName)) || 'Troop App';
+    const currentTarget = `${window.location.pathname}${window.location.search || ''}${window.location.hash || ''}`;
+    const bar = document.createElement('header');
+    bar.id = 'troopGlobalAuthBar';
+    bar.className = 'troop-auth-bar';
+    bar.innerHTML = `
+      <div class="troop-auth-bar-inner">
+        <div class="troop-auth-left">
+          <a href="/login" class="troop-auth-brand">🦉 <span>${escapeHtml(brandName)}</span></a>
+        </div>
+        <div class="troop-auth-right">
+          <a href="/login?returnTo=${encodeURIComponent(currentTarget)}" id="troopPublicSignInLink" class="troop-auth-login-btn">Sign In</a>
+        </div>
+      </div>
+    `;
+
+    const spacer = document.createElement('div');
+    spacer.id = 'troopAuthBarSpacer';
+    spacer.className = 'troop-auth-spacer';
+
+    if (document.body) {
+      document.body.insertBefore(spacer, document.body.firstChild);
+      document.body.insertBefore(bar, spacer);
+    }
+
+    if (!publicSignInHashBound && typeof window.addEventListener === 'function') {
+      publicSignInHashBound = true;
+      window.addEventListener('hashchange', () => {
+        const link = document.getElementById('troopPublicSignInLink');
+        if (!link) return;
+        const nextTarget = `${window.location.pathname}${window.location.search || ''}${window.location.hash || ''}`;
+        link.href = `/login?returnTo=${encodeURIComponent(nextTarget)}`;
+      });
     }
   }
 
@@ -1505,6 +1556,34 @@
     try {
       const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
       if (res.status === 401) {
+        if (isPublicOptionalAuthPage()) {
+          let hadAuthState = Boolean(readOfflineUserSnapshot());
+          try {
+            if (!hadAuthState && sessionStorage.getItem('troop_last_user_key')) hadAuthState = true;
+          } catch {}
+          if (hadAuthState) {
+            clearUserLocalCaches({ preserveOfflineQueues: true });
+            purgeServiceWorkerCaches();
+          }
+          currentUser = null;
+          setOfflineUiFlag(false);
+          try {
+            const cfgRes = await fetch('/api/auth/config', { credentials: 'same-origin' });
+            if (cfgRes && cfgRes.ok) {
+              const cfg = await cfgRes.json().catch(() => null);
+              if (cfg?.branding && typeof cfg.branding === 'object') {
+                currentBranding = cfg.branding;
+                if (currentBranding.displayName && document.title) {
+                  document.title = document.title
+                    .replace(/Troop 402(?: Carpool)?/g, currentBranding.displayName)
+                    .replace(/Troop App/g, currentBranding.displayName);
+                }
+              }
+            }
+          } catch {}
+          renderPublicAuthBar();
+          return null;
+        }
         clearUserLocalCaches({ preserveOfflineQueues: true });
         purgeServiceWorkerCaches();
         redirectToLogin();
@@ -1576,6 +1655,12 @@
         renderAuthBar(currentUser);
         setSyncState('offline', OFFLINE_PILL_LABEL);
         return currentUser;
+      }
+      if (isPublicOptionalAuthPage()) {
+        setOfflineUiFlag(true);
+        currentUser = null;
+        renderPublicAuthBar();
+        return null;
       }
       renderBootErrorBanner('Unable to reach server and no offline session is saved on this device.');
       return null;

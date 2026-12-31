@@ -5251,6 +5251,93 @@ body:has(.troop-sms-bar.open) .troop-pwa-toast {
   color: #ffffff;
 }
 
+/* Minimal Public Header Sign-In Link (used when logged out on public pages) */
+.troop-auth-login-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0.42rem 0.95rem;
+  border-radius: 999px;
+  background: var(--troop-primary);
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 0.86rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.troop-auth-login-btn:hover {
+  background: var(--troop-primary-dark);
+  color: #ffffff;
+}
+
+.troop-auth-login-btn:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 2px;
+}
+
+/* Native <details>/<summary> Disclosure Component */
+.troop-disclosure {
+  display: block;
+}
+
+.troop-disclosure-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 0.5ch;
+  cursor: pointer;
+  user-select: none;
+}
+
+.troop-disclosure-summary::-webkit-details-marker {
+  display: none;
+}
+
+.troop-disclosure-summary:focus-visible {
+  outline: 2px solid var(--troop-primary);
+  outline-offset: -2px;
+}
+
+.troop-disclosure-chevron {
+  inline-size: 1.05em;
+  block-size: 1.05em;
+  flex-shrink: 0;
+  rotate: 0deg;
+}
+
+details.troop-disclosure[open] > .troop-disclosure-summary .troop-disclosure-chevron {
+  rotate: 180deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .troop-disclosure-chevron {
+    transition: rotate 0.2s ease;
+  }
+}
+
+details.troop-disclosure::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details.troop-disclosure:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.troop-disclosure::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.24s;
+    transition-timing-function: ease-in-out;
+    transition-behavior: allow-discrete;
+  }
+}
+
+
 
 
 
