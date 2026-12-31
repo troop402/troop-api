@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 
 describe('Driver comment parsing unit test', () => {
   it('correctly matches scouts and adult passengers, and calculates open seats', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -79,7 +79,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('detects first-name collisions, refuses blind assignments, and logs clarificationsNeeded', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -131,7 +131,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('resolves family matches and full-name disambiguation when multiple scouts share first names', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -187,7 +187,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('prioritizes authoritative connected scouts over surnames when disambiguating ambiguous rider first names', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -247,7 +247,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('resolves adult nicknames, prevents token re-use, and handles capacity', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -282,7 +282,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('intelligently parses discrete TO and FROM structured driver comments with split capacities and riders', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -335,7 +335,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('parses compact Both (seats) comments and preserves custom notes', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -366,7 +366,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('parses factored Both (seats) with discrete TO/FROM additions', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -399,7 +399,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('parses compact discrete TO and FROM comments without the word Taking', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -432,7 +432,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('parses freeform leg prefix and extracts clean note for complex driver comments', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -459,7 +459,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('matches and disambiguates First L. / First L surname initials and rejects same-initial ambiguity', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const withPeriod = parseDriverComments(
       [{ name: 'Keller, Sam', attending: 'Y', seats: 4, drivingToFrom: 'Both', comment: 'BOTH (4): Iris K., Julia P. Arriving Friday night.' }],
@@ -505,7 +505,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('accurately detects functional equivalence between driver comments to prevent false conflicts', async () => {
-    const { areCommentsFunctionallyEquivalent, normalizeCommentForComparison } = await import('../server.js');
+    const { areCommentsFunctionallyEquivalent, normalizeCommentForComparison } = await import('../src/twh/comment-bridge.js');
 
     // Identical comments
     const c1 = 'TO (1): Riley S.. FROM (2): Riley S.. One available seat on return. Departing Sunday morning';
@@ -540,7 +540,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('prioritizes exact primary TWH names over nicknames even with nickname competition and prevents token re-use', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const result = parseDriverComments(
       [{ name: 'Parker, Hannah', attending: 'Y', seats: 3, drivingToFrom: 'Both', comment: 'Driving Tessa, Maddie Carter, and Chloe King' }],
@@ -573,7 +573,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('matches Maddy as a nickname alias for Maddie for attending and non-attending scouts', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const attendingResult = parseDriverComments(
       [{ name: 'Sawyer, Steve', attending: 'N', seats: 4, drivingToFrom: 'Both', comment: 'Taking Lucy, Maddy Sawyer plus my fam no spare seats' }],
@@ -607,7 +607,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('detects duplicate rider claims when multiple drivers claim the same scout on a trip leg (Penny Collins)', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -655,7 +655,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('strictly preserves the original comment order of riders instead of sorting alphabetically', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -712,7 +712,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('correctly matches compound surname with minor typo and discrete TO/FROM split without ambiguity (David Carter & Morgan Di Silvestro)', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -764,7 +764,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('correctly matches scout who shares first name with driver in full name comment (Olivia Norris & Olivia Ellis)', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -803,7 +803,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('handles Ken Fujimoto comment by matching confirmed scouts and flagging nickname surname as ambiguous (Ren Russell -> Adeline Russell)', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -848,7 +848,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('parses Stephen Rogers comment as unified with driver self-token and explicit 0 available', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -888,7 +888,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('parses Dana Baker comment with non-attending roster members (Chris & Nora Baker)', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -936,7 +936,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('parses Todd Walker comment preserving Alice Harlan and flagging repeated Madison as ambiguous', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {
@@ -987,7 +987,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('buildNameDictionary generates deterministic First L compact names without periods and handles compound surnames and disambiguation', async () => {
-    const { buildNameDictionary } = await import('../server.js');
+    const { buildNameDictionary } = await import('../src/twh/comment-bridge.js');
 
     const members = [
       { name: 'Hayes, Aubrey P' },
@@ -1032,7 +1032,7 @@ describe('Driver comment parsing unit test', () => {
   });
 
   it('prevents driver surname from becoming cleanNote when driver enters full name with typo or relative (Christina Price & Jason Simone)', async () => {
-    const { parseDriverComments } = await import('../server.js');
+    const { parseDriverComments } = await import('../src/twh/comment-bridge.js');
 
     const drivers = [
       {

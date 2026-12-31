@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Event Carpool &amp; Departure Roster | Troop Data</title>
+  <title>Event Carpool &amp; Departure Roster | Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <style>
     :root {
       --bg: #f8fafc;
@@ -733,7 +733,7 @@
   <div class="container">
     <div id="loadingView" class="loading-spinner">
       <div style="font-size: 1.5rem; margin-bottom: 0.5rem;">🚗 Loading Carpool Logistics...</div>
-      <p>Fetching driver roster, attendance, and capacity balance from Troop Data.</p>
+      <p>Fetching driver roster, attendance, and capacity balance from Troop App.</p>
     </div>
 
     <div id="errorView" class="card" style="display: none; border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text);">
@@ -1105,7 +1105,7 @@
       </div>
 
       <div style="margin-top: 2rem; font-size: 0.8rem; color: var(--text-muted); text-align: center;" class="no-print">
-        <span id="carpoolBrandFooter">Troop Data</span> • Updated from Website at <span id="cachedAtTime">-</span> • 
+        <span id="carpoolBrandFooter">Troop App</span> • Updated from Website at <span id="cachedAtTime">-</span> • 
         <a href="/events" style="color: var(--primary);">All Events</a>
       </div>
     </div>
@@ -1602,7 +1602,7 @@
 
       // Event Meta
       const title = combinedMeta?.title || `Event #${eventId}`;
-      const brandName = (window.TroopAuth && typeof window.TroopAuth.getBranding === 'function' ? window.TroopAuth.getBranding()?.displayName : '') || 'Troop Data';
+      const brandName = (window.TroopAuth && typeof window.TroopAuth.getBranding === 'function' ? window.TroopAuth.getBranding()?.displayName : '') || 'Troop App';
       document.title = `${title} Carpool | ${brandName}`;
       const footerBrand = document.getElementById('carpoolBrandFooter');
       if (footerBrand) footerBrand.textContent = brandName;
@@ -2753,7 +2753,7 @@
         }
       }
       const myCarSmsRowHtml = myCarRidersCombined.length > 0
-        ? `<div style="display:flex;justify-content:flex-start;margin-top:0.65rem;"><button type="button" id="myCarTextParentsBtn" class="troop-btn troop-btn-secondary troop-btn-sm">💬 Text Parents</button></div>`
+        ? `<div style="display:flex;justify-content:flex-start;margin-top:0.65rem;"><button type="button" id="myCarTextParentsBtn" class="troop-btn troop-btn-secondary troop-btn-sm">💬 Text Parents/Adults</button></div>`
         : '';
       const driveCtaHtml = canDrive
         ? `<a href="/driver?id=${encodeURIComponent(eventId)}" class="troop-btn ${isDriving ? 'troop-btn-primary' : 'troop-btn-positive'} carpool-driver-edit-link">${isDriving ? '🚘 Manage My Car' : '🚘 Register to Drive'}</a>`
@@ -2977,18 +2977,18 @@
           });
         });
 
-        // Wire "💬 Text Parents" -> preselected parent/guardian cell numbers for riders in My Car
+        // Wire "💬 Text Parents/Adults" -> preselected related adult cell numbers for riders in My Car
         personalGrid.querySelector('#myCarTextParentsBtn')?.addEventListener('click', () => {
           if (!window.TroopAllCarsDrawer?.openSmsPicker) return;
           const groups = myCarRidersCombined.map((rName) => {
             const sc = scouts.find((s) => nameMatches(s.name, rName));
             if (sc) {
-              const parents = Array.isArray(sc.parents) ? sc.parents : [];
+              const relatedAdults = Array.isArray(sc.relatedAdults) ? sc.relatedAdults : [];
               return {
                 title: `🎒 ${toDisplayName(sc.name)}`,
-                rows: parents.map((p) => ({
+                rows: relatedAdults.map((p) => ({
                   label: p.displayName || toDisplayName(p.name),
-                  sub: p.relationship || 'Parent',
+                  sub: p.relationship || 'Related',
                   person: p,
                 })),
               };
@@ -3000,8 +3000,8 @@
             };
           });
           window.TroopAllCarsDrawer.openSmsPicker({
-            title: '💬 Text Passenger Parents',
-            subtitle: 'Preselected cell numbers for parents/guardians of riders in your car (max 20, excluding you).',
+            title: '💬 Text Parents/Adults',
+            subtitle: 'Preselected cell numbers for related adults of riders in your car (max 20, excluding you).',
             groups,
             preselectFirstCell: true,
             currentUser: user,
@@ -3921,7 +3921,7 @@
     if (typeof window.TroopAuth?.ready === 'function') {
       window.TroopAuth.ready().then(() => {
         const footerBrand = document.getElementById('carpoolBrandFooter');
-        const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
+        const bName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop App';
         if (footerBrand) footerBrand.textContent = bName;
         syncCarpoolLinksToMobileMenu();
         updateOfflineControlsUI();

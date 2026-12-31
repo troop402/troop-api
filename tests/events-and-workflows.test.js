@@ -23,11 +23,11 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
     assert.deepEqual(getAppBranding({}), {
       organizationName: '',
       appName: '',
-      displayName: 'Troop Data',
-      shortName: 'Troop Data',
+      displayName: 'Troop App',
+      shortName: 'Troop App',
       publicBaseUrl: '',
     });
-    assert.equal(getAppBranding({ organizationName: 'Troop 123' }).displayName, 'Troop 123 Data');
+    assert.equal(getAppBranding({ organizationName: 'Troop 123' }).displayName, 'Troop 123');
     assert.equal(getAppBranding({ organizationName: 'Troop 123', appName: 'Custom Carpool' }).displayName, 'Custom Carpool');
 
     const origReadJson = storage.readJson;
@@ -44,12 +44,12 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       let res = await fetch(`${baseUrl}/manifest.webmanifest`);
       assert.equal(res.status, 200);
       let mf = await res.json();
-      assert.equal(mf.name, 'Troop Data');
+      assert.equal(mf.name, 'Troop App');
 
       await saveAppSettings({ organizationName: 'Troop 777' }, { actor: { userId: 'test' } });
       res = await fetch(`${baseUrl}/manifest.webmanifest`);
       mf = await res.json();
-      assert.equal(mf.name, 'Troop 777 Data');
+      assert.equal(mf.name, 'Troop 777');
     } finally {
       storage.readJson = origReadJson;
       storage.writeJson = origWriteJson;
@@ -268,7 +268,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
             },
           ],
           scouts: [
-            { name: 'Parent, Sam', displayName: 'Sam Parent', assignedDriver: 'Driver, Dan', rideDirection: 'TO', parents: [{ name: 'Parent, Pat', email: 'pat@example.com' }] },
+            { name: 'Parent, Sam', displayName: 'Sam Parent', assignedDriver: 'Driver, Dan', rideDirection: 'TO', relatedAdults: [{ name: 'Parent, Pat', email: 'pat@example.com' }] },
           ],
           adults: [],
           stats: { totalSeatsOffered: 6, totalAttendingScouts: 1, seatBalance: 5, unassignedScoutsCount: 0 },
@@ -610,12 +610,12 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
         <input type="button" id="BUTTON36" name="save exit" value="Save & Exit">
       </form>
     `;
-    const partMap = parseTwhEventFormParticipationMap(sampleSignupFormHtml);
+    const partMap = await parseTwhEventFormParticipationMap(sampleSignupFormHtml);
     assert.equal(partMap.get('simone jason'), 'Y');
     assert.equal(partMap.get('simone morgan'), '?');
     assert.equal(partMap.get('simone riley'), 'Y');
 
-    const preparedFamPost = applyFamilyAttendanceToEasyFormHtml(sampleSignupFormHtml, [
+    const preparedFamPost = await applyFamilyAttendanceToEasyFormHtml(sampleSignupFormHtml, [
       { memberName: 'Simone, Jason', attending: 'N' },
       { twhMemberId: 'adult:590', memberName: 'Simone, M. (nickname variance)', attending: 'Y' },
       { memberId: 'scout:589', memberName: 'Simone, Riley', attending: '?' },
@@ -651,7 +651,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
     const resendReplyNotifier = createNotifier(
       {
         RESEND_API_KEY: 're_fake_key',
-        EMAIL_FROM: 'Troop Data <noreply@example.com>',
+        EMAIL_FROM: 'Troop App <noreply@example.com>',
         NOTIFY_COORDINATOR_EMAILS: 'env1@example.com, COORD1@example.com, coord2@example.com',
       },
       {
@@ -717,7 +717,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
         </table>
       </form>
     `;
-    const parsedDir = parseFormListMemberLinks(sampleTwhFormListHtml, { isAdult: true, menuItemId: 45883, formId: 127 });
+    const parsedDir = await parseFormListMemberLinks(sampleTwhFormListHtml, { isAdult: true, menuItemId: 45883, formId: 127 });
     assert.equal(parsedDir.length, 1);
     assert.deepEqual(parsedDir[0], { memberId: '591', name: 'Simone, Jason', isAdult: true, menuItemId: 45883, formId: 127 });
 
@@ -729,8 +729,8 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       ],
       adults: [{ name: 'Leader, Lee', sytStatus: 'Expired', stateTraining: 'Missing', eventCompliance: { warnings: ['AB-506 missing'] } }],
       scouts: [
-        { name: 'Parent, Sam', parents: [{ name: 'Parent, Pat', email: 'pat@example.com' }], medicalPartA: '', eventCompliance: { warnings: ['Medical A/B missing'] }, boosterStatus: 'needs_booster' },
-        { name: 'Other, Kid', parents: [{ name: 'Other, Mom' }], medicalPartA: '01/01/2020', bsaRegistered: 'Expired', eventCompliance: { warnings: ['BSA Reg expired'] }, boosterStatus: 'needs_booster' },
+        { name: 'Parent, Sam', relatedAdults: [{ name: 'Parent, Pat', email: 'pat@example.com' }], medicalPartA: '', eventCompliance: { warnings: ['Medical A/B missing'] }, boosterStatus: 'needs_booster' },
+        { name: 'Other, Kid', relatedAdults: [{ name: 'Other, Mom' }], medicalPartA: '01/01/2020', bsaRegistered: 'Expired', eventCompliance: { warnings: ['BSA Reg expired'] }, boosterStatus: 'needs_booster' },
       ],
       stats: { nonCompliantDriversCount: 2, totalDrivers: 2 },
     };
@@ -1024,11 +1024,11 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       assert.equal(stdRes.postOptions.form, stdPayload);
 
       assert.equal(
-        extractTwhFormValidationError('<html><script>alert("Registered Gender is required.");</script></html>'),
+        await extractTwhFormValidationError('<html><script>alert("Registered Gender is required.");</script></html>'),
         'Registered Gender is required.',
       );
       assert.equal(
-        extractTwhFormValidationError('<html><div class="alert alert-danger">Phone number format is invalid.</div></html>'),
+        await extractTwhFormValidationError('<html><div class="alert alert-danger">Phone number format is invalid.</div></html>'),
         'Phone number format is invalid.',
       );
       const missingGenderHtml = `
@@ -1039,7 +1039,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
         </form>
       `;
       assert.ok(
-        extractTwhFormValidationError(missingGenderHtml).includes('Registered Gender'),
+        (await extractTwhFormValidationError(missingGenderHtml)).includes('Registered Gender'),
         'Missing required unchecked radio RVALENTRY195658 must surface Registered Gender message',
       );
 
@@ -1067,7 +1067,7 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       assert.equal(onLoadPayload.RVALENTRY195658, 'N', 'Adult gender RVAL must flip to N per TWH onLoad script');
       assert.equal(onLoadPayload.RVALENTRY193725, 'Y', 'Other required RVAL fields must remain Y');
       assert.equal(
-        extractTwhFormValidationError(onLoadFormHtml),
+        await extractTwhFormValidationError(onLoadFormHtml),
         '',
         'Unchecked ENTRY195658 must not trigger validation error when TWH onLoad marks it optional',
       );
@@ -2347,7 +2347,6 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       resetAppSettingsCache,
     } = await import('../server.js');
     const cheerio = await import('cheerio');
-    const { buildCarpoolWorkbook, buildTabularWorkbook, STANDARD_TABULAR_COLUMNS } = await import('../excel-export.js');
 
     // 0. Real TWH Form 5429 DIVENTRY* / DIVENTRY*X markup (hidden RequiredIndicator span inside label)
     const sample5429 = `
@@ -2435,39 +2434,6 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
     assert.equal(enriched[0].label, 'Redwoods Spring Trip (Event #9100)');
     assert.equal(enriched[1].kind, 'system');
     assert.equal(enriched[1].eventTitle, 'Member Profiles & Booster Plans');
-
-    // 4. Excel extracts include Booster Plan
-    const sampleData = {
-      eventId: '9100',
-      meta: { title: 'Redwoods Spring Trip', start: '04/10/2027', end: '04/12/2027', location: 'Big Basin' },
-      stats: { totalAttendingScouts: 1, assignedScoutsCount: 1, unassignedScoutsCount: 0, seatBalance: 1 },
-      drivers: [{
-        name: 'Leader, Pat',
-        phone: '925-555-0100',
-        attending: 'Y',
-        seats: 3,
-        drivingToFrom: 'Both',
-        claimedScouts: [{ name: 'Scout, Riley' }],
-      }],
-      scouts: [{
-        name: 'Scout, Riley',
-        patrol: 'Fox',
-        boosterStatus: 'needs_booster',
-        swimTest: 'Swimmer',
-      }],
-      adults: [{ name: 'Leader, Pat' }],
-    };
-    const carpoolWb = await buildCarpoolWorkbook(sampleData);
-    const scoutSheet = carpoolWb.getWorksheet('Scout roster');
-    assert.equal(scoutSheet.getCell('F1').value, 'Booster Plan');
-    assert.equal(scoutSheet.getCell('F2').value, 'Needs Booster');
-
-    const tabWb = await buildTabularWorkbook(sampleData, null, null, { columns: STANDARD_TABULAR_COLUMNS });
-    const tabSheet = tabWb.getWorksheet('Carpool Tabular');
-    const hdrRow = tabSheet.getRow(1).values;
-    const boosterColIdx = hdrRow.indexOf('Booster Plan');
-    assert.ok(boosterColIdx > 0, 'Standard tabular export should include Booster Plan column');
-    assert.equal(tabSheet.getRow(2).getCell(boosterColIdx).value, 'Needs Booster');
 
     // 5. HTTP checks: GET /api/me/scouts & POST /api/events/:id/family-attendance deadline enforcement + GET /api/admin/audit
     const origReadJson = storage.readJson;
@@ -2627,15 +2593,15 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
         </tr>
       </table>
     `;
-    const adultPhotos = parseMemberPhotosFromHtml(photoHtml, true);
+    const adultPhotos = await parseMemberPhotosFromHtml(photoHtml, true);
     assert.equal(adultPhotos.byKey['adult:401'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg');
     assert.equal(adultPhotos.byName['adult:leader alice'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/alice_401.jpg');
     assert.equal(adultPhotos.byKey['adult:999'], undefined);
 
-    const scoutPhotos = parseMemberPhotosFromHtml(photoHtml, false);
+    const scoutPhotos = await parseMemberPhotosFromHtml(photoHtml, false);
     assert.equal(scoutPhotos.byKey['scout:501'], 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/scout_501.jpg');
 
-    // 2. sanitizeCarpoolForViewer strips other scouts' direct contact info while keeping parents[]
+    // 2. sanitizeCarpoolForViewer strips other scouts' direct contact info while keeping relatedAdults[]
     const sampleCarpool = {
       drivers: [],
       adults: [],
@@ -2648,14 +2614,14 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
           workPhone: '',
           email: 'other-scout@example.com',
           email2: 'other2@example.com',
-          parents: [{ name: 'Parent, Other', cellPhone: '(925) 555-0155', email: 'other-parent@example.com' }],
+          relatedAdults: [{ name: 'Parent, Other', cellPhone: '(925) 555-0155', email: 'other-parent@example.com' }],
         },
         {
           name: 'Scout, Riley',
           phone: '(925) 555-0200',
           cellPhone: '(925) 555-0200',
           email: 'riley@example.com',
-          parents: [{ name: 'Leader, Pat', cellPhone: '(925) 555-0255', email: 'pat@example.com' }],
+          relatedAdults: [{ name: 'Leader, Pat', cellPhone: '(925) 555-0255', email: 'pat@example.com' }],
         },
       ],
     };
@@ -2673,8 +2639,8 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
     assert.equal(otherScout.cellPhone, undefined);
     assert.equal(otherScout.homePhone, undefined);
     assert.equal(otherScout.email, undefined);
-    assert.equal(otherScout.parents.length, 1);
-    assert.equal(otherScout.parents[0].cellPhone, '(925) 555-0155');
+    assert.equal(otherScout.relatedAdults.length, 1);
+    assert.equal(otherScout.relatedAdults[0].cellPhone, '(925) 555-0155');
     assert.equal(ownScout.cellPhone, '(925) 555-0200');
     assert.equal(ownScout.email, 'riley@example.com');
 
@@ -2787,7 +2753,7 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       assert.equal(pOther.cellPhone, undefined);
       assert.equal(pOther.email, undefined);
       assert.equal(pOther.compliance, undefined);
-      assert.equal(pOther.parents[0].cellPhone, '(925) 555-0155');
+      assert.equal(pOther.relatedAdults[0].cellPhone, '(925) 555-0155');
       assert.equal(pOwn.cellPhone, '(925) 555-0200');
       assert.ok(pOwn.compliance);
       assert.equal(pAdult.cellPhone, '(925) 555-0255');

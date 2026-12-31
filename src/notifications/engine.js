@@ -522,7 +522,7 @@ export function createNotificationEngine({
     const keys = await getOrCreateVapidKeys();
     webpush.setVapidDetails(buildVapidSubject(appSettings), keys.publicKey, keys.privateKey);
     const payload = JSON.stringify({
-      title: String(title || 'Troop Data'),
+      title: String(title || 'Troop App'),
       body: String(body || ''),
       url: String(url || '/'),
       tag: String(tag || ''),

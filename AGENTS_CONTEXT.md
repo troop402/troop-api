@@ -37,7 +37,7 @@ The core vision established during early brainstorming:
       - FAQs: `https://app.troop402.org/faq`
       - Living Style Guide: `https://app.troop402.org/style-guide`
   - **Implementation Guardrails:**
-    - **Frontend Scope, Contrast & Mobile Wrapping:** When editing inline HTML `<script>` blocks, verify every helper called is defined in that page or its loaded shared scripts (`node --check` won't catch missing globals). Whenever overriding `background` on an existing CSS class, explicitly verify/set contrasting `color`. Keep mobile header and filter rows unwrapped by placing secondary actions (e.g., `Text Group`, `Text Parents`) on their own bottom row and using `flex-wrap: nowrap` with compact labels on sticky action bars.
+    - **Frontend Scope, Contrast & Mobile Wrapping:** When editing inline HTML `<script>` blocks, verify every helper called is defined in that page or its loaded shared scripts (`node --check` won't catch missing globals). Whenever overriding `background` on an existing CSS class, explicitly verify/set contrasting `color`. Keep mobile header and filter rows unwrapped by placing secondary actions (e.g., `Text Group`, `Text Parents/Adults`) on their own bottom row and using `flex-wrap: nowrap` with compact labels on sticky action bars.
     - **Verify Server Producer Shapes & Past-Record Fallbacks:** Before writing UI consumers or mock tests, inspect the actual server producer shape (e.g., `evaluateMemberCompliance()`, `Map` vs. plain objects, `getNameVariations()` keys without commas) and verify metadata fallbacks for past records that age out of upcoming-only caches (like `cache.events`).
 - **Alpha Framing:** The project is in active alpha development (`0.3.6-alpha`). Breaking changes to internal routes or contracts are acceptable when intentional and documented.
 
@@ -58,7 +58,7 @@ The core vision established during early brainstorming:
 | :--- | :--- | :--- |
 | `Menu_Item_ID=45897` | Troop Roster CSV | Authoritative member details, BSA Reg dates, `Swim Level` / `Swim Date` (absent from Event Section 967 CSV), vehicle & `seatBelts`. Excludes inactive `Left Unit` rows. |
 | `Menu_Item_ID=52053` | Scout → Parent Cross-Ref | Authoritative scout-to-parent mapping with contact phone/email. Handles quoted nicknames (e.g. `Rivera, Cynthia "Cindy"`). |
-| `Menu_Item_ID=52055` | Parent → Scout Cross-Ref | Authoritative parent-to-scout mapping compiled into bidirectional `scoutToParents` / `adultToScouts` Maps. |
+| `Menu_Item_ID=52055` | Parent → Scout Cross-Ref | Authoritative parent-to-scout mapping compiled into internal `scoutToParents` / `adultToScouts` Maps; exposed in APIs as `relatedAdults[]` on scouts (`(Related)` compact labels, **Related Adults** headings) and `relatedScouts[]` on adults. |
 | `Menu_Item_ID=45973` | User Permissions | Live security input for `canView`, `canDrive`, `canCoordinate`, `canAdmin`. |
 | `Menu_Item_ID=46073` | Task Roles | Paired with `45973` & `45897` via `config/security-policy.json` (`src/config/policies.js`). |
 | `Menu_Item_ID=46029` | Required Training By Person | Dual CA AB-506 compliance: **both** `AB-506 - CA Mandated Reporter` AND `Live Scan - Finger Print Registration`. Uses BSA term **SYT** (Safeguarding Youth Training), never legacy "YPT". |
@@ -76,11 +76,11 @@ The core vision established during early brainstorming:
   - Token occurrence tracking prevents one word from matching two scouts.
   - **Order Preservation:** Matched riders are sorted strictly by `textIndex` (comment position), never alphabetically, so dropping the last seat removes the most recently added rider.
   - **Functional Equivalence:** `normalizeCommentForComparison` ignores whitespace, capitalization, and trailing/initial periods to suppress false-positive conflict prompts.
-  - Retirement roadmap for moving away from comment parsing lives in [`docs/TWH_COMMENT_RETIREMENT_PLAN.md`](docs/TWH_COMMENT_RETIREMENT_PLAN.md).
+  - Retirement plan (import/parsing only — **one-way Form `3707` comment writeback stays permanently** via `formatDriverSelfServiceComment` / `twhCommentWritebackEnabled`) lives in [`docs/TWH_COMMENT_RETIREMENT_PLAN.md`](docs/TWH_COMMENT_RETIREMENT_PLAN.md).
 - **Dual Compliance Rule:** Drivers require **both** current SYT and current CA AB-506 (Mandated Reporter + DOJ Live Scan) to be `isCompliant: true`. Non-compliant registered drivers are flagged unconditionally regardless of attendance (`?` vs `Y`).
 - **Cartesian Tabular Export (`excel-export.js`):** `normalizeNameKey()` transposes `"Last, First"` → `"first last"` so `carpoolData.scouts` and comment-parsed riders resolve consistently with full attributes and zero duplicate `(Unassigned)` rows.
 - **Clean View-Mode & Dirty-State Separation:** `twh_event_carpool_${eventId}` is strictly a read-through cache (never implies uncommitted work). Coordinator edits are tracked per-driver via `isDriverTrulyDirty`; clean rows always adopt fresh server data on reload.
-- **Dev Server Restart Guardrail:** `node --watch server.js` tracks a single replaced file inode — restart `npm run dev` cleanly after `git pull`/merge (`AGENTS.md` §12.6.1).
+- **Dev Server Restart Guardrail:** `node --watch server.js` tracks a single replaced file inode — restart `npm run dev` cleanly after `git pull`/merge (moved to personal global `GEMINI.md` rules).
 
 ---
 
@@ -99,10 +99,12 @@ The core vision established during early brainstorming:
 
 ## 4. Documentation, Contract & Release History
 
-- **Three-Doc Hierarchy:**
-  - **`AGENTS.md`:** Self-contained behavioral contract & guardrails (`<= 24,000` bytes, enforced by CI).
-  - **`AGENTS_CONTEXT.md` (this file):** Shared project memory, TWH quirks, decisions, release history, and roadmap.
-  - **`openapi/openapi.yaml`:** Machine-readable OpenAPI 3.0 contract validated in CI via Redocly.
+- **Four-Authority Sync Model & Agent File Split:**
+  - **`AGENTS.md`:** Self-contained, implementation-agnostic behavioral contract & regression guardrails (`<= 24,000` UTF-8 bytes, CI-enforced by `tests/static-guardrails.test.js`, `- ` bullet format). Replaced `PROJECT_CONTRACT.md` so AI agents always load the full contract inline without truncation.
+  - **`AGENTS_CONTEXT.md` (this file):** Renamed from `PROJECT_CONTEXT.md` to sit side-by-side as shared project memory, TWH quirks, decisions, release history, and roadmap when switching between sessions or agents.
+  - **`openapi/openapi.yaml`:** Machine-readable OpenAPI 3.0 contract validated in CI via Redocly (0 errors).
+  - **Living Style Guide (`public/style-guide.html` / `/style-guide` + `public/shared/ui.css`):** Co-equal authoritative UI & design contract — reference before building/styling and update alongside shared UI changes.
+  - **Global `GEMINI.md` (outside repo):** Holds personal environment rules (local Unraid dev URL, prod URL, local `main` branching, summary link rule, `node --watch` restart) so repo docs stay open-source and host-agnostic.
 - **Public Docs Site:** `docs/` markdown guides mirrored to Astro Starlight under `docs-site/` (`https://troop402.github.io/troop-api/`).
 - **Tagged Alpha Milestones (on `main`):**
   - `v0.1.0-alpha` — Pre-security scraping baseline.
@@ -114,7 +116,7 @@ The core vision established during early brainstorming:
   - `v0.3.4-alpha` — Cold-start TWH auth & cache resilience fixes.
   - `v0.3.5-alpha` — Troop Roster (`/roster`), TWH Azure Blob photo sync, Group SMS builder, signup deadlines, slide-out nav drawer, CA Seat Belt Law booster reporting (PRs #44–#47).
   - `v0.3.6-alpha` — PWA Web Push & quantified notifications engine, pre-beta B1–B4 foundation, Office-ribbon UI & mobile coordinator, clean extensionless routes, `cache/roster/` mock-CDN + `ETag`/`304`, offline Campout Mode & Coordinator scratchpad w/ 1-tap sync, severity-batched GitHub diagnostic logs, git squash tools, opt-in GA4 + server-side `<head>` `gtag.js` injection on `/login` & `/` (PRs #48–#87).
-  - Post-`v0.3.6-alpha` on `main` (pre-Beta): PR #88 (`README`/`docs-site` refresh, context compaction, `src/notifications/engine.js`, OpenAPI `0.3.6-alpha` parity) and PR #89 (`src/auth/sessions.js`, `src/twh/{session,roster,events}.js`, 4-layer member-directory/photo scrape guard).
+  - Post-`v0.3.6-alpha` on `main` (pre-Beta): PR #88 (`README`/`docs-site` refresh, context compaction, `src/notifications/engine.js`, OpenAPI `0.3.6-alpha` parity), PR #89 (`src/auth/sessions.js`, `src/twh/{session,roster,events}.js`, 4-layer member-directory/photo scrape guard), PR #90 (`AGENTS.md` / `AGENTS_CONTEXT.md` consolidation, 24 KB CI guardrail, `.vscode/settings.json`, `.env.example`), plus follow-up cleanup (`parents[]` → `relatedAdults[]`, `(Related)` / `Text Parents/Adults` labels, `Troop App` default branding without `" Data"` suffix, removed `/api/roster-summary` & `my-driver-update`, `driver.html` → `PUT /api/events/:id/drivers/me`, keeping one-way TWH comment writeback, Style Guide co-authority, `AGENTS.md` trimmed to ~18.1 KB).
 
 ---
 
@@ -126,14 +128,15 @@ The core vision established during early brainstorming:
   - Shared frontend shell modules in `public/shared/` (`auth.js`, `ui.css`, `person-utils.js`, `toast.js`, `tabular-export.js`, `all-cars-drawer.js`, `event-cache.js`, `coord-offline-queue.js`).
 - **Modular Backend & Pluggable Storage (`storage.js`, `secrets-vault.js`):**
   - Zero-cycle modules under `src/config/` (`settings.js`, `policies.js`), `src/domain/` (`identity.js`, `compliance.js`, `carpool.js`), `src/auth/sessions.js`, `src/notifications/engine.js`, `src/twh/` (`session.js`, `roster.js`, `events.js`, `comment-bridge.js`), and `src/diagnostics/logger.js`; `server.js` re-exports public/test symbols.
-  - Storage modes: `fs`, `github` (private `troop-api-data` repo), `hybrid` (local disk + Pull/Push sync), and `memory` fallback with atomic local writes, merge-safe `storage.updateJson()` / `storage.appendLines()` (jittered 409/422 retries), AES-256-GCM encrypted `config/secrets.enc.json`, and `ensureRuntimeConfigReady()`.
+  - Storage options: **Private GitHub Repository** (preferred prod backing), **Local Disk `DATA_DIR`** (or both composed together with Pull/Push sync), plus `memory` fallback — atomic local writes, merge-safe `storage.updateJson()` / `storage.appendLines()` (jittered 409/422 retries), AES-256-GCM encrypted `config/secrets.enc.json`, and `ensureRuntimeConfigReady()`.
+  - Default white-label branding is `Troop App` when empty; when `organizationName` is set, `displayName` matches it directly without appending `" Data"`.
 - **`cache/roster/` Mock-CDN & `ETag`/`304` Dirty Checks:**
   - `config/cache-policy.json` defines all browser & server TTLs (reported read-only on `/admin?tab=caching`).
   - Consolidated snapshots under `cache/roster/`: `roster-bundle.json` (24h soft SWR), `member-directory.json` (24h soft SWR, 4-layer disposable-session / sequential / CSV-checked / per-role partial-scrape guard — never advances timestamps or writes partial snapshots to GitHub), and `adult-training.json` (12h soft SWR). All three are content-hash gated with a **14-day hard expiry ceiling** and proactive sequential background refreshes via `maybeRefreshStaleRosterCaches()`.
   - Role-scoped `ETag` / `304 Not Modified` on `/api/events/:id/carpool`, `/api/events`, `/api/home`, and `/api/roster` (bypassed on `?forceRefresh=true`). Shared client key `twh_event_carpool_${eventId}` unifies all event pages.
 - **Clean Extensionless Routes, Ribbon UI & Smart View-Mode Routing:**
   - All `*.html` page routes return `404` (guardrail-enforced). Server-side UA + sticky `troop_view_mode` cookie stamp `data-server-view-mode` on `/carpool` and route `/coordinator` between desktop (`coordinator.html`) and mobile (`coordinator-mobile.html`).
-  - Pages: `/` (Member Home), `/events`, `/driver?id=:id` (canonical `PUT /api/events/:id/drivers/:driverId`), `/carpool?id=:id`, `/coordinator?id=:id` & `/coordinator-mobile?id=:id`, `/roster`, `/admin`, `/notifications`, `/faq`, `/seatbelt-law`, `/style-guide`, `/login`, `/setup`, `/unsubscribe`.
+  - Pages: `/` (Member Home), `/events`, `/driver?id=:id` (canonical `PUT /api/events/:id/drivers/me`; `my-driver-update` and `/api/roster-summary` aliases removed), `/carpool?id=:id`, `/coordinator?id=:id` & `/coordinator-mobile?id=:id`, `/roster`, `/admin`, `/notifications`, `/faq`, `/seatbelt-law`, `/style-guide`, `/login`, `/setup`, `/unsubscribe`.
 - **Notifications, Threaded Email & OTP Formatting (`src/notifications/engine.js` + `notifications.js`):**
   - Unified per-channel policy engine (`inApp`, `push`, `email`, disabled `sms`) across 13 types with defaults (`90d` In-App / `90d` Push / `60d` Email, `06:00 PT` digest every 2 days, quiet hours `22:00`–`06:00` PT, compliance footer shown by default, `logistics_change` off), VAPID Web Push with SW unread collapsing, rollout scopes (`admins_only` etc.), dev-only tester guardrails, and zero-cron opportunistic sweeps via `GET` / `/api/health`.
   - **Email Threading & OTP Caveat:** `buildThreadHeaders` emits RFC 5322 `In-Reply-To`/`References` (`login`, `event-<id>`, `general`). Gmail requires matching **subjects** to merge threads, so OTP subjects intentionally use `Security Code: ######` with one contiguous 6-digit block (`123456`) for reliable lock-screen/copy-code detection.
@@ -150,7 +153,7 @@ The core vision established during early brainstorming:
 
 ## 6. Long-Term Architecture Roadmap & Explorations
 
-- **Phase 4 — Free Database Backing & Async Sync:** Optional zero-cost managed DB (e.g., Turso SQLite, Supabase, or Neon PostgreSQL) populated asynchronously by the scraper so reads serve sub-second without cold starts and historical attendance/driver analytics persist long-term.
+- **Storage Direction (Private GitHub Repo Preferred; Managed DB Only a Brainstorm):** The current **private GitHub data repository** is the preferred long-term backing with **no active plans to replace it** — it is simple, free, versioned, auditable, and easy for any troop to set up by creating their own private GitHub organization/repo. A free managed DB (e.g., Turso SQLite, Supabase, or Neon PostgreSQL) remains strictly a low-priority brainstorming possibility if scale or analytics needs ever outgrow GitHub-backed JSON.
 - **Phase 5 — Frontend Extraction:** Once schemas stabilize, extract `public/` into a separate static repo (GitHub Pages / Vercel) consuming `openapi/openapi.yaml` as the decoupled API boundary.
 - **Automated SMS Landscape (Future Consideration):** Carrier email-to-SMS gateways (`@vtext.com`, `@txt.att.net`) are deprecated/throttled, and cloud 10DLC SMS requires EIN vetting + ongoing TCR fees. The zero-cost native `sms:` Group SMS launcher is already shipped; if automated outbound texting is ever funded, **Twilio Toll-Free SMS** (~$2–$3/mo, bypasses 10DLC) is the simplest candidate over Remind (no public API) or self-hosted Android relays.
 - **Why the `0.1.0-alpha` DB Prototype Was Originally Shelved:** Early explorations prototyped a standalone SQL signup portal (`public/wireframe.html`), but it was shelved once HTTP POST persistence to TWH Form `3707` proved viable — keeping TWH as the single source of truth with zero dual-write drift or DB hosting cost. Those designs remain in git history if Troop 402 ever outgrows TWH-backed persistence.

@@ -3079,7 +3079,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               name: scRoster.name || sc.name,
               displayName: scRoster.displayName || sc.displayName || toDisplayName(sc.name),
               patrol: scRoster.patrol || sc.patrol || '',
-              relationship: sc.relationship || 'Parent',
+              relationship: sc.relationship || 'Related',
             };
           });
         } else {
@@ -3093,7 +3093,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               break;
             }
           }
-          base.parents = rawParents.map((p) => {
+          base.relatedAdults = rawParents.map((p) => {
             const pRoster = resolveRosterMemberByIdentity(summary, p, { isAdult: true }) || {};
             const pPhotos = resolveMemberPhotoUrls({
               twhMemberId: p.twhMemberId || pRoster.twhMemberId,
@@ -3109,7 +3109,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               twhMemberId: p.twhMemberId || pRoster.twhMemberId || null,
               name: p.name,
               displayName: p.displayName || toDisplayName(p.name),
-              relationship: p.relationship || 'Parent',
+              relationship: p.relationship || 'Related',
               cellPhone: p.cellPhone || pRoster.cellPhone || '',
               homePhone: p.homePhone || pRoster.homePhone || '',
               workPhone: p.workPhone || pRoster.workPhone || '',
@@ -3151,7 +3151,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
   }
 });
 
-app.get(['/api/roster/summary', '/api/roster-summary'], requireUserAuth, async (req, res) => {
+app.get('/api/roster/summary', requireUserAuth, async (req, res) => {
   const { forceRefresh } = req.query;
 
   try {
@@ -3713,7 +3713,7 @@ function resolveAuthorizedFamilyMembers(user = {}, rosterSummary = null) {
   return family;
 }
 
-function buildEventMySummary({
+async function buildEventMySummary({
   carpool = {},
   eventState = null,
   warmedHtml = null,
@@ -3724,7 +3724,7 @@ function buildEventMySummary({
   appSettings = DEFAULT_APP_SETTINGS,
 } = {}) {
   const family = resolveAuthorizedFamilyMembers(user, rosterSummary);
-  let participationMap = warmedHtml ? parseTwhEventFormParticipationMap(warmedHtml) : null;
+  let participationMap = warmedHtml ? await parseTwhEventFormParticipationMap(warmedHtml) : null;
   if (!participationMap && participationMapOverride) {
     if (participationMapOverride instanceof Map) {
       participationMap = participationMapOverride;
@@ -3939,7 +3939,7 @@ app.get('/api/events/:id/carpool', requireUserAuth, async (req, res) => {
       getWarmedEventForm(evKey, false).catch(() => {});
     }
     const effectiveFetchedAt = warmedEntry?.fetchedAt ?? (fallbackPart?.fetchedAt ?? null);
-    const mySummary = buildEventMySummary({
+    const mySummary = await buildEventMySummary({
       carpool,
       eventState,
       warmedHtml: warmedEntry?.html || null,
@@ -5772,81 +5772,6 @@ app.put('/api/events/:id/drivers/:driverId', requireDriverAuth, async (req, res)
     return res.status(out.status).json(out.body);
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to save driver plan.' });
-  }
-});
-
-app.post('/api/events/:id/my-driver-update', requireDriverAuth, async (req, res) => {
-  const eventId = req.params.id;
-  if (!eventId || !/^\d+$/.test(eventId)) {
-    return res.status(400).json({ error: 'Valid numeric event ID is required.' });
-  }
-
-  if (!cache.rosterSummary) {
-    await hydrateRosterFromStorage().catch(() => null);
-  }
-  const user = req.user || {};
-  const rawUserName = String(user.name || user.displayName || '').trim();
-  const selfRoster = resolveRosterMemberByIdentity(cache.rosterSummary, {
-    twhMemberId: user.twhMemberId,
-    memberId: user.memberId,
-    userId: user.userId,
-    name: rawUserName,
-  });
-  const userName = selfRoster?.name || rawUserName;
-  const selfTwhId = selfRoster?.twhMemberId || user.twhMemberId || '';
-  const selfUserId = selfRoster?.userId || user.userId || '';
-  const selfDriverId = selfTwhId
-    || selfRoster?.memberId
-    || user.memberId
-    || (selfUserId ? `user:${selfUserId.toLowerCase()}` : '')
-    || normalizeFullName(userName);
-
-  if (!userName && !selfDriverId) {
-    return res.status(403).json({ error: 'Authenticated user profile is missing a member identity.' });
-  }
-
-  const body = req.body || {};
-  const requestedDriverId = String(body.driverId || '').trim();
-  if (!requestedDriverId && body.driverName !== undefined) {
-    return res.status(400).json({
-      error: 'driverName is no longer supported; omit driverId or pass your own driverId.',
-    });
-  }
-
-  // Strictly enforce self-scoping: drivers may ONLY edit their own carpool entry
-  if (requestedDriverId) {
-    const matchesSelf = Boolean(
-      (selfTwhId && requestedDriverId.toLowerCase() === selfTwhId.toLowerCase())
-      || (selfDriverId && requestedDriverId === selfDriverId)
-      || (user.twhMemberId && requestedDriverId.toLowerCase() === String(user.twhMemberId).toLowerCase())
-      || (user.memberId && requestedDriverId === user.memberId)
-      || (selfUserId && requestedDriverId.toLowerCase() === `user:${selfUserId.toLowerCase()}`),
-    );
-    if (!matchesSelf) {
-      return res.status(403).json({
-        error: `Self-service updates are scoped strictly to your own account (${selfDriverId}). You cannot modify ${requestedDriverId}.`,
-      });
-    }
-  }
-
-  try {
-    const out = await upsertEventDriverPlan({
-      eventId,
-      targetDriverRef: {
-        twhMemberId: selfTwhId,
-        memberId: selfDriverId,
-        userId: selfUserId,
-        name: userName,
-      },
-      payload: body,
-      actor: user,
-      source: 'driver_self_service',
-      req,
-      strictTwhWriteback: false,
-    });
-    return res.status(out.status).json(out.body);
-  } catch (error) {
-    return res.status(500).json({ error: error.message || 'Failed to save driver self-service update.' });
   }
 });
 
@@ -8215,7 +8140,7 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
       const cachedForm = cachedEventForms.get(evId);
       const cachedPartObj = !cachedForm ? cache.participationByEventId.get(evId) : null;
       const cachedParticipation = cachedForm?.html
-        ? parseTwhEventFormParticipationMap(cachedForm.html)
+        ? await parseTwhEventFormParticipationMap(cachedForm.html)
         : (cachedPartObj?.map ? new Map(Object.entries(cachedPartObj.map)) : null);
       const formFetchedAt = cachedForm?.fetchedAt ?? (cachedPartObj?.fetchedAt ?? null);
       let hydratedCarpoolForEv = cachedCarpool;
@@ -9578,7 +9503,7 @@ app.post('/api/notifications/test', requireUserAuth, async (req, res) => {
     const result = await sendWebPushToUser({
       memberId: user.twhMemberId || user.memberId || user.userId || '',
       userId: user.userId || '',
-      title: '🔔 Troop Data Test Alert',
+      title: '🔔 Troop App Test Alert',
       body: 'Push notifications are working on this device!',
       url: '/notifications',
       tag: 'troop-test-alert',

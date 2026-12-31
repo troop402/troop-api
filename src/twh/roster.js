@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import * as cheerio from 'cheerio';
 import { CACHE_POLICY, SECURITY_POLICY, evaluateCapabilitiesFromPolicy } from '../config/policies.js';
 import { DEFAULT_APP_SETTINGS } from '../config/settings.js';
 import {
@@ -31,6 +30,7 @@ import {
   applyEasyFormOnLoadRules,
   buildEasyFormSubmitOptions,
   extractTwhFormValidationError,
+  loadCheerio,
 } from './session.js';
 
 export const ROSTER_CACHE_HARD_MAX_AGE_MS = CACHE_POLICY.server.rosterCacheHardMaxAgeMs || (14 * 24 * 60 * 60 * 1000);
@@ -73,7 +73,7 @@ export function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buff
           twhMemberId: aInfo?.twhMemberId || null,
           name: aInfo?.name || parentName,
           displayName: aInfo?.name ? toDisplayName(aInfo.name) : toDisplayName(parentName),
-          relationship: relationship || 'Parent',
+          relationship: relationship || 'Related',
           cellPhone: pCell,
           homePhone: pHome,
           workPhone: pWork,
@@ -96,7 +96,7 @@ export function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buff
         list.push({
           name: sInfo?.name || scoutName,
           displayName: sInfo?.name ? toDisplayName(sInfo.name) : toDisplayName(scoutName),
-          relationship: relationship || 'Parent',
+          relationship: relationship || 'Related',
           patrol: sInfo?.patrol || '',
           rank: sInfo?.rank || '',
           age: sInfo?.age || '',
@@ -600,7 +600,8 @@ export const TWH_MEMBER_EDIT_ALLOWLIST = {
   },
 };
 
-export function parseFormListMemberLinks(html, { isAdult, menuItemId, formId }) {
+export async function parseFormListMemberLinks(html, { isAdult, menuItemId, formId }) {
+  const cheerio = await loadCheerio();
   const $ = cheerio.load(html);
   const found = [];
   const rowRegex = new RegExp(`Form_ID=${formId}&(?:amp;)?FK=0&(?:amp;)?ID=(\\d+)`, 'i');
@@ -663,8 +664,9 @@ export function computeMemberDirectoryHash(items = [], byKey = {}, byName = {}) 
     .digest('hex');
 }
 
-export function isFormListStillPaginated(html) {
+export async function isFormListStillPaginated(html) {
   if (!html || typeof html !== 'string') return false;
+  const cheerio = await loadCheerio();
   const $ = cheerio.load(html);
   return $('a[href*="GoToSectionPageNumber"]').length > 0;
 }
@@ -775,10 +777,11 @@ export function mergeDirectorySnapshotSafely({
   };
 }
 
-export function parseMemberPhotosFromHtml(html, isAdult = true) {
+export async function parseMemberPhotosFromHtml(html, isAdult = true) {
   const byKey = {};
   const byName = {};
   if (!html || typeof html !== 'string') return { byKey, byName };
+  const cheerio = await loadCheerio();
   const $ = cheerio.load(html);
   const rolePrefix = isAdult ? 'adult' : 'scout';
 
@@ -1308,6 +1311,7 @@ export function createTwhRoster({
         timeout: { request: 20000 },
       });
       let bodyStr = String(res.body || '');
+      const cheerio = await loadCheerio();
       const $ = cheerio.load(bodyStr);
       if (bodyStr.includes('FormLogin') || ($('table').length === 0 && !bodyStr.includes('FormList'))) {
         const err = new Error('TroopWebHost session expired while fetching member directory.');
@@ -1345,7 +1349,7 @@ export function createTwhRoster({
             // Keep initial page HTML if ALL post fails
           }
         }
-        stillPaginated = isFormListStillPaginated(bodyStr);
+        stillPaginated = await isFormListStillPaginated(bodyStr);
       }
       return { bodyStr, stillPaginated };
     };
@@ -1358,7 +1362,7 @@ export function createTwhRoster({
 
   async function fetchAllFormListMembers(client, loginUrl, rootUrl, opts) {
     const bodyStr = await fetchFormListExpandedHtml(client, loginUrl, rootUrl, { menuItemId: opts.menuItemId });
-    return parseFormListMemberLinks(bodyStr, opts);
+    return await parseFormListMemberLinks(bodyStr, opts);
   }
 
   function rebuildTwhMemberIdMapFromItems() {
@@ -1630,17 +1634,17 @@ export function createTwhRoster({
 
         const expectedAdultCount = Number(cache.rosterSummary?.adultsCount || 0);
         const expectedScoutCount = Number(cache.rosterSummary?.scoutsCount || 0);
-        const isRoleIncomplete = (html, links, expectedCount) => (
+        const isRoleIncomplete = async (html, links, expectedCount) => (
           !html
-          || isFormListStillPaginated(html)
+          || await isFormListStillPaginated(html)
           || (expectedCount >= 20 && links.length < Math.floor(expectedCount * 0.85))
         );
 
         const scrapeSingleRole = async (roleOpts, expectedCount) => {
           const fetchOnce = async (sess) => {
             const html = await fetchFormListExpandedHtml(sess.client, sess.loginUrl, sess.rootUrl, { menuItemId: roleOpts.menuItemId });
-            const links = html ? parseFormListMemberLinks(html, roleOpts) : [];
-            return { html, links, incomplete: isRoleIncomplete(html, links, expectedCount) };
+            const links = html ? await parseFormListMemberLinks(html, roleOpts) : [];
+            return { html, links, incomplete: await isRoleIncomplete(html, links, expectedCount) };
           };
 
           let first;
@@ -1680,8 +1684,8 @@ export function createTwhRoster({
         if (adultRes.incomplete) incompleteRoles.push('adult');
         if (scoutRes.incomplete) incompleteRoles.push('scout');
 
-        const aMap = parseMemberPhotosFromHtml(adultHtml, true);
-        const sMap = parseMemberPhotosFromHtml(scoutHtml, false);
+        const aMap = await parseMemberPhotosFromHtml(adultHtml, true);
+        const sMap = await parseMemberPhotosFromHtml(scoutHtml, false);
 
         const merged = mergeDirectorySnapshotSafely({
           prevItemsMap: cache.twhMemberIdItemsByKey,
@@ -1957,6 +1961,7 @@ export function createTwhRoster({
         timeout: { request: 20000 },
       });
       const body = String(res.body || '');
+      const cheerio = await loadCheerio();
       const $ = cheerio.load(body);
       const form = $('form#easyform');
       const loginBounce = !form.length || body.includes('FormLogin');
@@ -2092,6 +2097,7 @@ export function createTwhRoster({
     }
 
     const submitForm = async (formObj) => {
+      const cheerio = await loadCheerio();
       const $ = cheerio.load(formObj.html);
       const form = $('form#easyform');
       if (!form.length) {
@@ -2157,7 +2163,7 @@ export function createTwhRoster({
       // Save & Exit on TWH FormDetail redirects (HTTP 302) on success; HTTP 200 re-renders indicate validation failure
       const okStatus = isRedirect && !isInitError && !isLoginBounce;
       const validationError = (!okStatus && !isInitError && !isLoginBounce)
-        ? extractTwhFormValidationError(postBody)
+        ? await extractTwhFormValidationError(postBody)
         : '';
       return { noChanges: false, changedFields, okStatus, isInitError, isLoginBounce, validationError, statusCode: postRes.statusCode };
     };

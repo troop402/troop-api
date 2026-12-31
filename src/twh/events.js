@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import * as cheerio from 'cheerio';
 import { DEFAULT_APP_SETTINGS, clampIntSetting } from '../config/settings.js';
 import { CACHE_POLICY } from '../config/policies.js';
 import {
@@ -48,6 +47,7 @@ import {
   buildEasyFormBasePayload,
   buildEasyFormSubmitOptions,
   extractTwhFormValidationError,
+  loadCheerio,
 } from './session.js';
 
 export function extractTwhDetailPairs($, scopeEl) {
@@ -304,9 +304,10 @@ export function indexTwhEventParticipationRows($, form) {
   return Array.from(byFieldName.values()).filter((r) => r.name);
 }
 
-export function parseTwhEventFormParticipationMap(html) {
+export async function parseTwhEventFormParticipationMap(html) {
   const map = new Map();
   if (!html) return map;
+  const cheerio = await loadCheerio();
   const $ = cheerio.load(html);
   const rows = indexTwhEventParticipationRows($, $('form#easyform'));
   for (const row of rows) {
@@ -318,7 +319,8 @@ export function parseTwhEventFormParticipationMap(html) {
   return map;
 }
 
-export function applyFamilyAttendanceToEasyFormHtml(html, updates = []) {
+export async function applyFamilyAttendanceToEasyFormHtml(html, updates = []) {
+  const cheerio = await loadCheerio();
   const $ = cheerio.load(html);
   const form = $('form#easyform');
   if (!form.length) {
@@ -430,6 +432,7 @@ export function createTwhEvents({
       headers: { Referer: `${rootUrl}/Index.htm` },
       timeout: { request: 15000 },
     });
+    const cheerio = await loadCheerio();
     const $ = cheerio.load(res.body);
     const docs = [];
     const seen = new Set();
@@ -477,6 +480,7 @@ export function createTwhEvents({
       headers: { Referer: `${rootUrl}/Index.htm` },
       timeout: { request: 15000 },
     });
+    const cheerio = await loadCheerio();
     const $ = cheerio.load(res.body);
     const fields = extractTwhDetailPairs($, $('form#easyform'));
     const cleanField = (val) => {
@@ -531,6 +535,7 @@ export function createTwhEvents({
       headers: { Referer: `${rootUrl}/Index.htm` },
       timeout: { request: 15000 },
     });
+    const cheerio = await loadCheerio();
     const $ = cheerio.load(evRes.body);
     const form = $('form#easyform');
     const fields = extractTwhDetailPairs($, form);
@@ -643,6 +648,7 @@ export function createTwhEvents({
         timeout: { request: 20000 },
       });
 
+      const cheerio = await loadCheerio();
       let $ = cheerio.load(res.body);
 
       // If tables are missing or redirected to landing page, session expired on TWH
@@ -1354,7 +1360,7 @@ export function createTwhEvents({
               twhMemberId: p.twhMemberId || pRoster.twhMemberId || null,
               name: p.name,
               displayName: p.displayName || toDisplayName(p.name),
-              relationship: p.relationship || 'Parent',
+              relationship: p.relationship || 'Related',
               cellPhone: pCell,
               homePhone: pHome,
               workPhone: pWork,
@@ -1415,7 +1421,7 @@ export function createTwhEvents({
         s.age = s.age || rosterInfo.age || '';
         s.grade = s.grade || rosterInfo.grade || '';
 
-        s.parents = dedupedParents;
+        s.relatedAdults = dedupedParents;
         if (dedupedParents.length > 0) {
           s.parentNames = dedupedParents.map((p) => p.displayName || toDisplayName(p.name)).join(' / ');
           s.parentPhone = cleanAndDedupePhones(...dedupedParents.map((p) => p.phone));
@@ -1715,6 +1721,7 @@ export function createTwhEvents({
           timeout: { request: 25000 },
         });
 
+        const cheerio = await loadCheerio();
         let $ = cheerio.load(getRes.body);
         let form = $('form#easyform');
 
@@ -1756,7 +1763,7 @@ export function createTwhEvents({
 
         cachedEventForms.set(normId, warmed);
         try {
-          const partMap = parseTwhEventFormParticipationMap(warmed.html);
+          const partMap = await parseTwhEventFormParticipationMap(warmed.html);
           // Slim cache: store only explicit Y/N entries keyed by canonical twhMemberId when known
           const slimObj = {};
           for (const [k, v] of partMap.entries()) {
@@ -1824,6 +1831,7 @@ export function createTwhEvents({
     const { form: warmedForm, fromCache, ageMs } = await getWarmedEventForm(eventId, Boolean(force && !cachedEventForms.has(String(eventId))));
     const getDuration = fromCache ? 0 : (warmedForm.durationMs || 0);
 
+    const cheerio = await loadCheerio();
     let $ = cheerio.load(warmedForm.html);
     let form = $('form#easyform');
     const actionUrl = warmedForm.actionUrl;
@@ -2069,7 +2077,7 @@ export function createTwhEvents({
       eventId,
       Boolean(force || !cachedEventForms.has(String(eventId))),
     );
-    const prepared = applyFamilyAttendanceToEasyFormHtml(warmedForm.html, updates);
+    const prepared = await applyFamilyAttendanceToEasyFormHtml(warmedForm.html, updates);
     const actionUrl = new URL(prepared.actionPath || '/FormDetail.aspx', warmedForm.signupDetailUrl).toString();
 
     const postRes = await client.post(actionUrl, {

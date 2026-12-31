@@ -1280,86 +1280,6 @@ paths:
         '500':
           description: Failed to save driver plan
 
-  /api/events/{id}/my-driver-update:
-    post:
-      operationId: updateMyDriverRegistration
-      summary: Self-service driver carpool update (driver capability)
-      description: Allows an adult driver (`canDrive`) to update strictly their own TWH driver registration (`Form 3707`), save rich leg/cargo/departure sidecar state, detect rider conflicts, record an audit entry, and notify coordinators on conflicts.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: Numeric TroopWebHost event ID
-          schema:
-            type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                driverId:
-                  type: string
-                  description: Optional self-verification canonical driver ID (`adult:591`, `user:jsimone`, etc.). Must match the authenticated user (`403` otherwise; legacy `driverName` is rejected with `400`).
-                attending:
-                  type: string
-                drivingToFrom:
-                  type: string
-                toSeats:
-                  type: integer
-                fromSeats:
-                  type: integer
-                toRiderIds:
-                  type: array
-                  description: Canonical member IDs (`scout:589`, etc.) for outbound passengers.
-                  items:
-                    type: string
-                fromRiderIds:
-                  type: array
-                  description: Canonical member IDs (`scout:589`, etc.) for return passengers.
-                  items:
-                    type: string
-                toRiders:
-                  type: array
-                  description: Rider display names (used as fallback for non-roster guests).
-                  items:
-                    type: string
-                fromRiders:
-                  type: array
-                  description: Rider display names (used as fallback for non-roster guests).
-                  items:
-                    type: string
-                departureToTime:
-                  type: string
-                departureToPlace:
-                  type: string
-                departureFromTime:
-                  type: string
-                departureFromPlace:
-                  type: string
-                cargoNotes:
-                  type: string
-                extendedNotes:
-                  type: string
-      responses:
-        '200':
-          description: Driver registration and sidecar saved
-          content:
-            application/json:
-              schema:
-                type: object
-        '400':
-          description: Invalid event ID, driver update parameters, or >100-char TWH comment
-        '401':
-          description: Authentication required
-        '403':
-          description: Driver privileges required or self-scoping violation
-        '409':
-          description: Optimistic concurrency conflict
-        '500':
-          description: TroopWebHost writeback failure
-
   /api/events/{id}/family-attendance:
     post:
       operationId: updateFamilyEventAttendance
@@ -2602,41 +2522,6 @@ paths:
           description: Not Modified — cached payload still current (bypassed when `forceRefresh=true`)
         '401':
           description: Authentication required
-
-  /api/roster-summary:
-    get:
-      operationId: getRosterSummaryAlias
-      summary: Roster summary statistics (reverse-proxy alias)
-      description: Alias of `/api/roster/summary` retained for reverse-proxy routing compatibility (Contract §10.22.1).
-      parameters:
-        - in: query
-          name: forceRefresh
-          schema:
-            type: string
-            enum: ['true', 'false']
-      responses:
-        '200':
-          description: Roster summary statistics
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  totalMembers:
-                    type: integer
-                  scoutsCount:
-                    type: integer
-                  adultsCount:
-                    type: integer
-                  cachedAt:
-                    type: string
-                    format: date-time
-                  fresh:
-                    type: boolean
-        '401':
-          description: Authentication required
-        '500':
-          description: Missing TWH config or scrape failure
 
   /api/admin/twh/test:
     post:

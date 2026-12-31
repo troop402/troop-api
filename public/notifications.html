@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Alerts &amp; App Setup — Troop Data</title>
+  <title>Alerts &amp; App Setup — Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     * { box-sizing: border-box; }
@@ -148,7 +148,7 @@
           const bannerTip = env.isAndroid
             ? '<div style="margin-top:0.55rem;padding:0.55rem 0.7rem;border-radius:9px;background:#f1f5f9;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;"><strong>Want pop-up banners?</strong> Long-press the app icon → <strong>App info (ⓘ)</strong> → <strong>Notifications</strong> → <strong>General</strong> → turn on <strong>Pop on screen</strong> (and <strong>Vibration</strong> if desired).</div>'
             : env.isIOS
-              ? '<div style="margin-top:0.55rem;padding:0.55rem 0.7rem;border-radius:9px;background:#f1f5f9;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;"><strong>Want pop-up banners?</strong> Open iPhone/iPad <strong>Settings → Notifications → Troop Data</strong> and enable <strong>Banners</strong>.</div>'
+              ? '<div style="margin-top:0.55rem;padding:0.55rem 0.7rem;border-radius:9px;background:#f1f5f9;border:1px solid var(--troop-border);font-size:0.82rem;color:#334155;"><strong>Want pop-up banners?</strong> Open iPhone/iPad <strong>Settings → Notifications → Troop App</strong> and enable <strong>Banners</strong>.</div>'
               : '';
           envGuidance.innerHTML = 'Push notifications are enabled on this device. Use "Send Test Alert" to confirm delivery.' + bannerTip;
           testPushBtn.classList.remove('hidden');
@@ -324,7 +324,7 @@
       async function init() {
         const user = await window.TroopAuth.ready();
         if (!user) return;
-        const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
+        const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop App';
         document.title = `Alerts & App Setup — ${brandName}`;
         renderEnvStatus();
         await loadPrefs();

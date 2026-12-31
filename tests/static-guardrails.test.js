@@ -163,7 +163,7 @@ describe('Design, Contract & Security Guardrails', () => {
     const yahooDomain = ['@yahoo', '.com'].join('');
     const gmailDomain = ['@gmail', '.com'].join('');
     const forbiddenBsaIds = [['14171', '3280'].join(''), ['14155', '3648'].join('')];
-    const allowedGmailAddresses = new Set([`troopdata${gmailDomain}`, `smtp${gmailDomain.slice(1)}`]);
+    const allowedGmailAddresses = new Set([`troopdata${gmailDomain}`, `troopapp${gmailDomain}`, `smtp${gmailDomain.slice(1)}`]);
 
     for (const rel of runtimeFiles) {
       const text = fs.readFileSync(path.join(rootDir, rel), 'utf8');
@@ -176,7 +176,7 @@ describe('Design, Contract & Security Guardrails', () => {
       for (const addr of gmailMatches) {
         assert.ok(
           allowedGmailAddresses.has(addr.toLowerCase()),
-          `${rel} contains unexpected Gmail address ${addr}; use @example.com or troopdata`,
+          `${rel} contains unexpected Gmail address ${addr}; use @example.com, troopdata, or troopapp`,
         );
       }
     }

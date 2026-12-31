@@ -179,8 +179,8 @@
       for (const item of list) {
         if (!item || typeof item !== 'object') continue;
         push(item.photoThumbUrl);
-        if (Array.isArray(item.parents)) {
-          for (const p of item.parents) push(p?.photoThumbUrl);
+        if (Array.isArray(item.relatedAdults)) {
+          for (const p of item.relatedAdults) push(p?.photoThumbUrl);
         }
       }
     };
@@ -207,8 +207,8 @@
         };
         for (const m of (data?.members || [])) {
           push(m?.photoThumbUrl);
-          if (Array.isArray(m?.parents)) {
-            for (const p of m.parents) push(p?.photoThumbUrl);
+          if (Array.isArray(m?.relatedAdults)) {
+            for (const p of m.relatedAdults) push(p?.photoThumbUrl);
           }
         }
         return urls;

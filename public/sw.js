@@ -1,5 +1,5 @@
 /**
- * Troop Data Service Worker — Web Push, Tag Replacement, Stale Alert Cleanup,
+ * Troop App Service Worker — Web Push, Tag Replacement, Stale Alert Cleanup,
  * Digest Collapsing (3+), App Icon Badging & Phase 1 Read-Only Offline "Campout Mode".
  * Intentionally does NOT cache /api/* responses — structured troop data stays in
  * user-scoped localStorage (via TroopEventCache & page caches) to prevent double-caching.
@@ -39,7 +39,7 @@ function buildOfflineFallbackResponse(pathname = '/') {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Offline — Troop Data</title>
+  <title>Offline — Troop App</title>
   <style>
     body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0f172a; color: #f8fafc; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1.25rem; box-sizing: border-box; }
     .card { max-width: 440px; width: 100%; background: #1e293b; border: 1px solid #334155; border-radius: 16px; padding: 1.5rem; box-shadow: 0 20px 40px rgba(0,0,0,0.35); }
@@ -240,10 +240,10 @@ self.addEventListener('push', (event) => {
   try {
     payload = event.data ? event.data.json() : {};
   } catch {
-    payload = { title: 'Troop Data', body: event.data ? event.data.text() : '' };
+    payload = { title: 'Troop App', body: event.data ? event.data.text() : '' };
   }
 
-  const title = String(payload.title || 'Troop Data');
+  const title = String(payload.title || 'Troop App');
   const body = String(payload.body || '');
   const url = String(payload.url || '/');
   const tag = String(payload.tag || '');

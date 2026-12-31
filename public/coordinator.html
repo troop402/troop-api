@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Carpool Coordinator Worksheet | Troop Data</title>
+  <title>Carpool Coordinator Worksheet | Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <style>
     :root {
       --bg: #f8fafc;
@@ -3053,7 +3053,7 @@
       const map = (localDraft && localDraft.mapLink !== undefined) ? localDraft.mapLink : (meta.mapLink || '');
 
       const titleText = meta.title || `Event #${eventId}`;
-      const brandName = (window.TroopAuth && typeof window.TroopAuth.getBranding === 'function' ? window.TroopAuth.getBranding()?.displayName : '') || 'Troop Data';
+      const brandName = (window.TroopAuth && typeof window.TroopAuth.getBranding === 'function' ? window.TroopAuth.getBranding()?.displayName : '') || 'Troop App';
       document.title = `${titleText} Coordinator | ${brandName}`;
       document.getElementById('eventTitle').textContent = titleText;
 

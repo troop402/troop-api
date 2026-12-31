@@ -798,5 +798,40 @@ describe('Tabular Cartesian Excel export unit test', () => {
       assert.ok(!ur.rider.includes('Allen'), 'Assigned scout Clara Allen must NOT appear in unassigned rows');
     });
   });
+
+  it('includes Booster Plan column in both Carpool and Standard Tabular Excel exports', async () => {
+    const { buildCarpoolWorkbook, buildTabularWorkbook, STANDARD_TABULAR_COLUMNS } = await import('../excel-export.js');
+    const sampleData = {
+      eventId: '9100',
+      meta: { title: 'Redwoods Spring Trip', start: '04/10/2027', end: '04/12/2027', location: 'Big Basin' },
+      stats: { totalAttendingScouts: 1, assignedScoutsCount: 1, unassignedScoutsCount: 0, seatBalance: 1 },
+      drivers: [{
+        name: 'Leader, Pat',
+        phone: '925-555-0100',
+        attending: 'Y',
+        seats: 3,
+        drivingToFrom: 'Both',
+        claimedScouts: [{ name: 'Scout, Riley' }],
+      }],
+      scouts: [{
+        name: 'Scout, Riley',
+        patrol: 'Fox',
+        boosterStatus: 'needs_booster',
+        swimTest: 'Swimmer',
+      }],
+      adults: [{ name: 'Leader, Pat' }],
+    };
+    const carpoolWb = await buildCarpoolWorkbook(sampleData);
+    const scoutSheet = carpoolWb.getWorksheet('Scout roster');
+    assert.equal(scoutSheet.getCell('F1').value, 'Booster Plan');
+    assert.equal(scoutSheet.getCell('F2').value, 'Needs Booster');
+
+    const tabWb = await buildTabularWorkbook(sampleData, null, null, { columns: STANDARD_TABULAR_COLUMNS });
+    const tabSheet = tabWb.getWorksheet('Carpool Tabular');
+    const hdrRow = tabSheet.getRow(1).values;
+    const boosterColIdx = hdrRow.indexOf('Booster Plan');
+    assert.ok(boosterColIdx > 0, 'Standard tabular export should include Booster Plan column');
+    assert.equal(tabSheet.getRow(2).getCell(boosterColIdx).value, 'Needs Booster');
+  });
 });
 

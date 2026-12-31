@@ -81,55 +81,6 @@ describe('Uncovered Express Routes — Real Input/Output & RBAC', () => {
     });
   });
 
-  it('GET /api/roster-summary reverse-proxy alias matches /api/roster/summary and enforces auth (Contract §10.22.1)', async () => {
-    const prevSummary = cache.rosterSummary;
-    const prevBuffer = cache.rosterBuffer;
-    const prevTs = cache.rosterTimestamp;
-    try {
-      cache.rosterBuffer = Buffer.from('Name\nScout, A\n');
-      cache.rosterSummary = {
-        totalMembers: 3,
-        scoutsCount: 2,
-        adultsCount: 1,
-        members: [],
-        membersByName: new Map(),
-      };
-      cache.rosterTimestamp = Date.now();
-
-      await withEnv({
-        TWH_TROOP_URL: 'https://www.troopwebhost.org/TestTroop/',
-        TWH_USERNAME: 'test-user',
-        TWH_PASSWORD: 'test-password',
-      }, async () => {
-        await withTestServer(app, async (baseUrl) => {
-          const unauth = await fetch(`${baseUrl}/api/roster-summary`);
-          assert.equal(unauth.status, 401);
-
-          const scoutCookie = makeSessionCookie(createSignedToken, { rolePreset: 'scout' });
-          const [resAlias, resPrimary] = await Promise.all([
-            fetch(`${baseUrl}/api/roster-summary`, { headers: { Cookie: scoutCookie } }),
-            fetch(`${baseUrl}/api/roster/summary`, { headers: { Cookie: scoutCookie } }),
-          ]);
-          assert.equal(resAlias.status, 200);
-          assert.equal(resPrimary.status, 200);
-          const aliasJson = await resAlias.json();
-          const primaryJson = await resPrimary.json();
-          assert.equal(aliasJson.totalMembers, 3);
-          assert.equal(aliasJson.scoutsCount, 2);
-          assert.equal(aliasJson.adultsCount, 1);
-          assert.deepEqual(
-            { total: aliasJson.totalMembers, scouts: aliasJson.scoutsCount, adults: aliasJson.adultsCount, cachedAt: aliasJson.cachedAt },
-            { total: primaryJson.totalMembers, scouts: primaryJson.scoutsCount, adults: primaryJson.adultsCount, cachedAt: primaryJson.cachedAt },
-          );
-        });
-      });
-    } finally {
-      cache.rosterSummary = prevSummary;
-      cache.rosterBuffer = prevBuffer;
-      cache.rosterTimestamp = prevTs;
-    }
-  });
-
   it('POST /api/auth/login/twh validates required fields and missing TWH config cleanly', async () => {
     await withEnv({ TWH_TROOP_URL: undefined, TWH_USERNAME: undefined, TWH_PASSWORD: undefined }, async () => {
       await withTestServer(app, async (baseUrl) => {
@@ -451,7 +402,7 @@ describe('Core Backend & Module Unit Behaviors', () => {
     const h1 = buildThreadHeaders({
       threadKey: 'event:1985!',
       threadTopic: 'Mt Lassen Carpool',
-      from: 'Troop Data <alerts@example.org>',
+      from: 'Troop App <alerts@example.org>',
     });
     assert.equal(h1.anchorId, '<thread-event-1985@example.org>');
     assert.deepEqual(h1.headers, {
@@ -1131,7 +1082,7 @@ describe('Performance & Security Hardening', () => {
       adults: [{ photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/a.jpg' }],
       scouts: [{
         photoThumbUrl: 'https://evil.example.com/x.jpg',
-        parents: [{ photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/p.jpg' }],
+        relatedAdults: [{ photoThumbUrl: 'https://troopwebhost.blob.core.windows.net/t/Thumbnails/p.jpg' }],
       }],
     });
     assert.deepEqual(Array.from(urls), [

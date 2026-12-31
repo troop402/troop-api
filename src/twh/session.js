@@ -1,10 +1,32 @@
-import * as cheerio from 'cheerio';
-import { gotScraping } from 'got-scraping';
 import { CookieJar } from 'tough-cookie';
 import {
   DEFAULT_APP_SETTINGS,
   isProductionRuntime,
 } from '../config/settings.js';
+
+let _cheerioPromise = null;
+export function loadCheerio() {
+  if (!_cheerioPromise) {
+    _cheerioPromise = import('cheerio').catch((err) => {
+      _cheerioPromise = null;
+      throw err;
+    });
+  }
+  return _cheerioPromise;
+}
+
+let _gotScrapingPromise = null;
+export function loadGotScraping() {
+  if (!_gotScrapingPromise) {
+    _gotScrapingPromise = import('got-scraping')
+      .then((mod) => mod.gotScraping)
+      .catch((err) => {
+        _gotScrapingPromise = null;
+        throw err;
+      });
+  }
+  return _gotScrapingPromise;
+}
 
 export function parseCsv(text) {
   const lines = [];
@@ -71,7 +93,8 @@ export function parseCsv(text) {
   return records;
 }
 
-export function makeClient() {
+export async function makeClient() {
+  const gotScraping = await loadGotScraping();
   const cookieJar = new CookieJar();
 
   return gotScraping.extend({
@@ -182,8 +205,9 @@ export function buildEasyFormSubmitOptions($, form, payload) {
   return { isMultipart: true, postOptions: { body: fd } };
 }
 
-export function extractTwhFormValidationError(html) {
+export async function extractTwhFormValidationError(html) {
   if (!html || typeof html !== 'string') return '';
+  const cheerio = await loadCheerio();
   const $ = cheerio.load(html);
 
   const inlineScripts = $('script:not([src])')
@@ -336,7 +360,8 @@ export function createTwhSession({
     }
 
     const runAuth = async () => {
-      const client = makeClient();
+      const client = await makeClient();
+      const cheerio = await loadCheerio();
       const rootUrl = getTroopWebHostRootUrl(troopUrl);
 
       let $;

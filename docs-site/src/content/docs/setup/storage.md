@@ -3,7 +3,7 @@ title: Persistent Data Storage
 description: Set up a private GitHub repository (recommended for backups), a local disk directory, or both together.
 ---
 
-Troop Data (`troop-api`) persists operational config (`config/app-settings.json`), AES-256-GCM vault secrets (`config/secrets.enc.json`, including `twhPassword`, email keys, and `vapidPrivateKey`), member profiles & Venmo/booster preferences (`users/member-profiles.json`), custom FAQs (`config/faqs.json`), notification ledger & digest queue (`notifications/`), content-hash gated roster cache, slim event participation cache, event carpool & logistics metadata, and audit logs (`storage.js`).
+Troop App (`troop-api`) persists operational config (`config/app-settings.json`), AES-256-GCM vault secrets (`config/secrets.enc.json`, including `twhPassword`, email keys, and `vapidPrivateKey`), member profiles & Venmo/booster preferences (`users/member-profiles.json`), custom FAQs (`config/faqs.json`), notification ledger & digest queue (`notifications/`), content-hash gated roster cache, slim event participation cache, event carpool & logistics metadata, and audit logs (`storage.js`).
 
 You can configure **either or both** persistent storage options below:
 

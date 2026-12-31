@@ -1,4 +1,4 @@
-/* Shared Troop Data Global Auth Bar & Mobile-First UI Styles */
+/* Shared Troop App Global Auth Bar & Mobile-First UI Styles */
 :root {
   --troop-primary: #2563eb;
   --troop-primary-dark: #1d4ed8;
@@ -883,7 +883,7 @@
 }
 
 /* ============================================================
-   Troop Data Living Style Guide — Shared UI Primitives (.troop-*)
+   Troop App Living Style Guide — Shared UI Primitives (.troop-*)
    See /style-guide (single source of truth)
    ============================================================ */
 

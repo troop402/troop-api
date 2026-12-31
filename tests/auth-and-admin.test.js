@@ -796,7 +796,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     const resendNotifier = createNotifier(
       {
         RESEND_API_KEY: 're_test_123',
-        EMAIL_FROM: 'Troop Data <carpool@troop.example>',
+        EMAIL_FROM: 'Troop App <carpool@troop.example>',
         NOTIFY_COORDINATOR_EMAILS: 'coord@troop.example',
       },
       {
@@ -819,7 +819,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(resendRes.messageId, 'resend_msg_42');
     assert.equal(capturedResendReq.url, 'https://api.resend.com/emails');
     assert.deepEqual(capturedResendReq.body.to, ['coord@troop.example']);
-    assert.ok(capturedResendReq.body.subject.startsWith('[Troop Data]'));
+    assert.ok(capturedResendReq.body.subject.startsWith('[Troop App]'));
     assert.equal(capturedResendReq.body.headers['In-Reply-To'], '<thread-event-2175@troop.example>');
     assert.equal(capturedResendReq.body.headers.References, '<thread-event-2175@troop.example>');
     assert.ok(capturedResendReq.body.headers['Thread-Topic'].includes('2175'));
@@ -862,7 +862,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(capturedSmtpCfg.connectionTimeout, 10_000);
     assert.equal(capturedSmtpCfg.greetingTimeout, 10_000);
     assert.equal(capturedSmtpCfg.socketTimeout, 15_000);
-    assert.ok(capturedMailOpts.subject.startsWith('[Troop Data]'));
+    assert.ok(capturedMailOpts.subject.startsWith('[Troop App]'));
     assert.equal(capturedMailOpts.inReplyTo, '<thread-event-2175@gmail.com>');
     assert.equal(capturedMailOpts.references, '<thread-event-2175@gmail.com>');
     assert.ok(capturedMailOpts.headers['Thread-Topic'].includes('2175'));
@@ -911,7 +911,7 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
     assert.equal(resendRestrictedVerify.provider, 'resend');
   });
 
-  it('enforces self-scoping on /api/events/:id/my-driver-update, gates /admin to Site Admin, retires /manager, and exposes admin overview/audit', async () => {
+  it('enforces self-scoping on PUT /api/events/:id/drivers/:driverId, gates /admin to Site Admin, retires /manager, and exposes admin overview/audit', async () => {
     const http = await import('node:http');
     const { app, cache, createSignedToken } = await import('../server.js');
     const prevRosterSummary = cache.rosterSummary;
@@ -950,30 +950,30 @@ describe('Milestone 3: Driver Self-Service, Notifications, Audit Drawer & Admin 
         capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: true },
       });
 
-      // 1. Scout cannot call /api/events/2175/my-driver-update (403)
-      const scoutRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
-        method: 'POST',
+      // 1. Scout cannot call PUT /api/events/2175/drivers/me (403)
+      const scoutRes = await fetch(`${baseUrl}/api/events/2175/drivers/me`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json', Cookie: scoutCookie },
         body: JSON.stringify({ passengerSeats: 2 }),
       });
       assert.equal(scoutRes.status, 403);
 
-      // 2. Driver cannot edit a DIFFERENT driver's entry (strict self-scoping -> 403) and legacy driverName without driverId is rejected (400)
-      const otherDriverRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
-        method: 'POST',
+      // 2. Driver cannot edit a DIFFERENT driver's entry (strict self-scoping -> 403) and blank driverId is rejected (400)
+      const otherDriverRes = await fetch(`${baseUrl}/api/events/2175/drivers/adult:999`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
-        body: JSON.stringify({ driverId: 'adult:999', passengerSeats: 3 }),
+        body: JSON.stringify({ passengerSeats: 3 }),
       });
       assert.equal(otherDriverRes.status, 403);
       const otherDriverJson = await otherDriverRes.json();
-      assert.ok(otherDriverJson.error.includes('scoped strictly'));
+      assert.ok(otherDriverJson.error.includes('only modify their own entry'));
 
-      const legacyDriverNameRes = await fetch(`${baseUrl}/api/events/2175/my-driver-update`, {
-        method: 'POST',
+      const blankDriverIdRes = await fetch(`${baseUrl}/api/events/2175/drivers/%20`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json', Cookie: driverCookie },
-        body: JSON.stringify({ driverName: 'Turner, Blake', passengerSeats: 3 }),
+        body: JSON.stringify({ passengerSeats: 3 }),
       });
-      assert.equal(legacyDriverNameRes.status, 400);
+      assert.equal(blankDriverIdRes.status, 400);
 
       // 3. Coordinator is blocked from /api/admin/* (403)
       for (const p of ['/api/admin/settings', '/api/storage/status']) {
