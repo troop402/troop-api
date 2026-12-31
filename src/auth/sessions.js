@@ -409,6 +409,7 @@ export function createAuthSessions({
         || p === '/manifest.webmanifest'
         || p === '/sw.js'
         || p.startsWith('/icons/')
+        || p.startsWith('/images/')
         || p.startsWith('/shared/')
       ) {
         return next();
@@ -440,6 +441,8 @@ export function createAuthSessions({
       // Public allowlist after setup completion: login page, auth API, setup status
       if (
         p === '/login'
+        || p === '/faq'
+        || p === '/seatbelt-law'
         || p === '/unsubscribe'
         || p === '/api/setup/status'
         || p.startsWith('/api/setup/')
@@ -464,7 +467,15 @@ export function createAuthSessions({
       const payload = token ? verifySignedToken(token) : null;
 
       if (!payload) {
-        const returnTo = encodeURIComponent(req.originalUrl || '/');
+        if (token) {
+          clearSessionCookie(res);
+        }
+        const origUrl = req.originalUrl || '/';
+        // Bare unauthenticated root lands on collapsed /login front door; expired sessions or deep links auto-expand Sign In
+        if (origUrl === '/' && !token) {
+          return res.redirect(302, '/login');
+        }
+        const returnTo = encodeURIComponent(origUrl);
         return res.redirect(302, `/login?returnTo=${returnTo}`);
       }
 

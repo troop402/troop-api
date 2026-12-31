@@ -1449,6 +1449,7 @@ function normalizeFaqsList(list) {
       category: String(item.category || 'General').trim().slice(0, 60) || 'General',
       audience: ['All', 'Parents', 'Adults', 'Scouts'].includes(item.audience) ? item.audience : 'All',
       pinned: Boolean(item.pinned),
+      membersOnly: Boolean(item.membersOnly),
       updatedAt: item.updatedAt || null,
       updatedBy: item.updatedBy || null,
     });
@@ -1460,17 +1461,15 @@ async function readFaqs() {
   try {
     const data = await storage.readJson(FAQS_PATH);
     if (Array.isArray(data)) {
-      const normalized = normalizeFaqsList(data);
-      return normalized.length > 0 ? normalized : DEFAULT_FAQS.map((f) => ({ ...f }));
+      return normalizeFaqsList(data);
     }
     if (data && Array.isArray(data.faqs)) {
-      const normalized = normalizeFaqsList(data.faqs);
-      return normalized.length > 0 ? normalized : DEFAULT_FAQS.map((f) => ({ ...f }));
+      return normalizeFaqsList(data.faqs);
     }
   } catch {
-    // Fall back to pre-seeded defaults
+    // Fall back to pre-seeded defaults only if storage read fails
   }
-  return DEFAULT_FAQS.map((f) => ({ ...f }));
+  return DEFAULT_FAQS.map((f) => ({ ...f, membersOnly: Boolean(f.membersOnly) }));
 }
 
 async function saveFaqs(faqs, actor = {}) {
@@ -8933,11 +8932,18 @@ app.post('/api/me/email-change-request', requireUserAuth, async (req, res) => {
   }
 });
 
-app.get('/api/faqs', requireUserAuth, async (_req, res) => {
+app.get('/api/faqs', async (req, res) => {
   try {
-    const faqs = await readFaqs();
-    const categories = Array.from(new Set(faqs.map((f) => f.category || 'General')));
-    return res.json({ faqs, categories });
+    const token = extractSessionToken(req);
+    const payload = token ? verifySignedToken(token) : null;
+    const authenticated = Boolean(payload);
+    const allFaqs = await readFaqs();
+    const visibleFaqs = authenticated ? allFaqs : allFaqs.filter((f) => !f.membersOnly);
+    const hasPrivateFaqs = !authenticated && allFaqs.some((f) => Boolean(f.membersOnly));
+    const categories = Array.from(new Set(visibleFaqs.map((f) => f.category || 'General')));
+    res.setHeader('Vary', 'Cookie');
+    res.setHeader('Cache-Control', 'private, no-cache');
+    return res.json({ faqs: visibleFaqs, categories, authenticated, hasPrivateFaqs });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to load FAQs.' });
   }
@@ -8946,6 +8952,12 @@ app.get('/api/faqs', requireUserAuth, async (_req, res) => {
 app.post('/api/faqs', requireCoordinatorAuth, async (req, res) => {
   try {
     const action = String(req.body?.action || 'upsert').toLowerCase();
+    if (action === 'reset') {
+      return res.status(400).json({ error: 'Restoring default FAQs is no longer supported.' });
+    }
+    if (!['upsert', 'delete', 'reorder'].includes(action)) {
+      return res.status(400).json({ error: 'Unsupported FAQ action.' });
+    }
     const current = await readFaqs();
     const nowIso = new Date().toISOString();
     const actor = req.user || {};
@@ -8956,10 +8968,7 @@ app.post('/api/faqs', requireCoordinatorAuth, async (req, res) => {
     let nextList = [...current];
     let summaryMsg = '';
 
-    if (action === 'reset') {
-      nextList = DEFAULT_FAQS.map((f) => ({ ...f }));
-      summaryMsg = `${actorMeta.displayName} reset FAQs to defaults`;
-    } else if (action === 'delete') {
+    if (action === 'delete') {
       const slug = sanitizeFaqSlug(req.body?.slug || '');
       nextList = current.filter((f) => f.slug !== slug);
       summaryMsg = `${actorMeta.displayName} deleted FAQ "${slug}"`;
@@ -8992,6 +9001,7 @@ app.post('/api/faqs', requireCoordinatorAuth, async (req, res) => {
         category: String(incoming.category || 'General').trim().slice(0, 60) || 'General',
         audience: ['All', 'Parents', 'Adults', 'Scouts'].includes(incoming.audience) ? incoming.audience : 'All',
         pinned: Boolean(incoming.pinned),
+        membersOnly: Boolean(incoming.membersOnly),
         updatedAt: nowIso,
         updatedBy: actorMeta,
       };
@@ -9006,6 +9016,7 @@ app.post('/api/faqs', requireCoordinatorAuth, async (req, res) => {
     }
 
     const saved = await saveFaqs(nextList, actor);
+    const categories = Array.from(new Set(saved.map((f) => f.category || 'General')));
     storage.appendAuditEntry('event-settings', {
       eventId: 'faqs',
       entryType: 'setting',
@@ -9015,7 +9026,7 @@ app.post('/api/faqs', requireCoordinatorAuth, async (req, res) => {
       summary: summaryMsg,
     }).catch(() => {});
 
-    return res.json({ ok: true, faqs: saved });
+    return res.json({ ok: true, faqs: saved, categories });
   } catch (error) {
     return res.status(500).json({ error: error.message || 'Failed to update FAQs.' });
   }

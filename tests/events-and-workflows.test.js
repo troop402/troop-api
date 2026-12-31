@@ -434,16 +434,72 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
       assert.ok(!homeAfterDismiss.notifications.some((n) => n.id === venmoNotif.id), 'Dismissed Venmo notification must not reappear');
       assert.ok(!homeAfterDismiss.notifications.some((n) => n.id === rideNotif.id), 'Dismissed non-Venmo ride notification must not reappear');
 
-      // 4. FAQs, Event Pinning, Logistics & Reminder Dry Run
+      // 4. FAQs (public vs membersOnly, reset retired, empty list preserved), Event Pinning, Logistics & Reminder Dry Run
       assert.ok(!DEFAULT_FAQS.some((f) => f.slug.includes('ca-ab-435')), 'CA AB 435 item must be removed from default FAQs');
       const faqUpsert = await fetch(`${baseUrl}/api/faqs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
-        body: JSON.stringify({ action: 'upsert', faq: { title: 'Packing Rain Gear', slug: 'rain-gear', category: 'Gear', body: 'Bring a shell.', pinnedToHome: true } }),
+        body: JSON.stringify({ action: 'upsert', faq: { title: 'Packing Rain Gear', slug: 'rain-gear', category: 'Gear', body: 'Bring a shell.', pinned: true, membersOnly: false } }),
       });
       assert.equal(faqUpsert.status, 200);
+      const privUpsert = await fetch(`${baseUrl}/api/faqs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ action: 'upsert', faq: { title: 'Leader Gate Code', slug: 'gate-code', category: 'LeadersOnly', body: 'Secret code 1234.', membersOnly: true } }),
+      });
+      assert.equal(privUpsert.status, 200);
+
+      // Unauthenticated GET /api/faqs returns public only, no private leaks, sets Vary/Cache-Control, flags hasPrivateFaqs
+      const anonFaqsRes = await fetch(`${baseUrl}/api/faqs`);
+      assert.equal(anonFaqsRes.status, 200);
+      assert.match(String(anonFaqsRes.headers.get('vary') || ''), /cookie/i);
+      assert.match(String(anonFaqsRes.headers.get('cache-control') || ''), /private/i);
+      const anonFaqs = await anonFaqsRes.json();
+      assert.equal(anonFaqs.authenticated, false);
+      assert.equal(anonFaqs.hasPrivateFaqs, true);
+      assert.ok(anonFaqs.faqs.some((f) => f.slug === 'rain-gear'));
+      assert.ok(!anonFaqs.faqs.some((f) => f.slug === 'gate-code'), 'Private FAQ must be hidden unauthenticated');
+      assert.ok(!anonFaqs.categories.includes('LeadersOnly'), 'Private-only category must not leak unauthenticated');
+
+      // Authenticated GET /api/faqs returns both public and private FAQs
       const faqsList = await (await fetch(`${baseUrl}/api/faqs`, { headers: { Cookie: scoutCookie } })).json();
+      assert.equal(faqsList.authenticated, true);
+      assert.equal(faqsList.hasPrivateFaqs, false);
       assert.ok(faqsList.faqs.some((f) => f.slug === 'rain-gear'));
+      assert.ok(faqsList.faqs.some((f) => f.slug === 'gate-code'));
+
+      // Reset action is retired
+      const resetDenied = await fetch(`${baseUrl}/api/faqs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+        body: JSON.stringify({ action: 'reset' }),
+      });
+      assert.equal(resetDenied.status, 400);
+
+      // Deleting all FAQs persists an empty list without resurrecting DEFAULT_FAQS
+      for (const f of [...faqsList.faqs]) {
+        const delRes = await fetch(`${baseUrl}/api/faqs`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Cookie: coordCookie },
+          body: JSON.stringify({ action: 'delete', slug: f.slug }),
+        });
+        assert.equal(delRes.status, 200);
+      }
+      const emptyFaqs = await (await fetch(`${baseUrl}/api/faqs`, { headers: { Cookie: scoutCookie } })).json();
+      assert.deepEqual(emptyFaqs.faqs, [], 'Explicitly empty faqs.json must not resurrect DEFAULT_FAQS');
+
+      // HTML guardrails for updated faq.html & login.html
+      const faqHtmlSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'faq.html'), 'utf8');
+      assert.ok(!faqHtmlSrc.includes('resetFaqsDefaultBtn') && !faqHtmlSrc.includes('Restore Defaults'));
+      assert.ok(faqHtmlSrc.includes('faqMembersOnlyInput') && faqHtmlSrc.includes("getElementById('faqMembersOnlyInput').checked = true;"));
+      assert.ok(faqHtmlSrc.includes('id="faqPrivateFooter" class="troop-pwa-toast hidden"'));
+      assert.ok(faqHtmlSrc.includes('faqPrivateFooterClose'));
+
+      const loginHtmlSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'login.html'), 'utf8');
+      assert.ok(loginHtmlSrc.includes('href="/faq"'));
+      assert.ok(!loginHtmlSrc.includes('/seatbelt-law'), 'Login page must link to FAQ only, not Seat Belt Law');
+      assert.ok(/<details id="loginDisclosure"[^>]*>/.test(loginHtmlSrc) && !/<details id="loginDisclosure"[^>]*\bopen\b/.test(loginHtmlSrc));
+      assert.ok(loginHtmlSrc.includes("params.get('signin') === '1'"));
 
       const pinDeniedCoord = await fetch(`${baseUrl}/api/events/2050/pin`, {
         method: 'POST',
@@ -782,7 +838,16 @@ describe('v0.3.1-alpha White-Label, Compliance Engine, Home, FAQs, Logistics & D
     const baseUrl = `http://127.0.0.1:${server.address().port}`;
     try {
       const anonRes = await fetch(`${baseUrl}/seatbelt-law`, { redirect: 'manual' });
-      assert.equal(anonRes.status, 302);
+      assert.equal(anonRes.status, 200);
+      const anonHtml = await anonRes.text();
+      assert.ok(/id="scoutBoosterSection"/.test(anonHtml) && /class="troop-card hidden" id="scoutBoosterSection"/.test(anonHtml), 'Booster section must start hidden for unauthenticated visitors');
+      assert.ok(/id="seatbeltHomeLink" class="[^"]*\bhidden\b/.test(anonHtml), 'Home button must start hidden for unauthenticated visitors');
+      const anonImgRes = await fetch(`${baseUrl}/images/seatbelt-step-1.png`, { redirect: 'manual' });
+      assert.equal(anonImgRes.status, 200);
+      assert.ok((anonImgRes.headers.get('content-type') || '').includes('image/png'));
+      const anonScoutsApi = await fetch(`${baseUrl}/api/me/scouts`);
+      assert.equal(anonScoutsApi.status, 401, '/api/me/scouts must remain authenticated');
+
       const userCookie = `twh_session=${encodeURIComponent(createSignedToken({
         userId: 'pleader',
         name: 'Leader, Pat',
