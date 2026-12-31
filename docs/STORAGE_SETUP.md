@@ -104,6 +104,7 @@ troop-api-data/
 │   │   ├── roster-bundle.json      # Content-hash gated Roster (45897), Cross-Ref (52053/52055), Security (45973/46073)
 │   │   ├── member-directory.json   # Member IDs & Azure Blob photo URLs (4-layer scrape guard)
 │   │   └── adult-training.json     # SYT / AB-506 / Live Scan training compliance cache
+│   ├── event-details.json          # Content-hash gated SWR cache of TWH event details, deadlines, locations & docs (15m SWR / 14d cap)
 │   └── event-participation-<id>.json # Slim Y/N-only participation cache keyed by twhMemberId
 ├── users/
 │   ├── member-profiles.json        # Member preferences, Venmo consent, booster status

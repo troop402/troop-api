@@ -50,6 +50,14 @@ import {
   loadCheerio,
 } from './session.js';
 
+export const EVENT_DETAILS_CACHE_KEY = 'event-details';
+export const EVENT_DETAILS_HARD_MAX_AGE_MS = CACHE_POLICY.server.eventDetailsHardMaxAgeMs || (14 * 24 * 60 * 60 * 1000);
+
+export function computeEventDetailsHash(details) {
+  if (!details || typeof details !== 'object') return '';
+  return crypto.createHash('sha256').update(JSON.stringify(details)).digest('hex');
+}
+
 export function extractTwhDetailPairs($, scopeEl) {
   const fields = new Map();
   const root = scopeEl && scopeEl.length ? scopeEl : $('form#easyform');
@@ -421,6 +429,115 @@ export function createTwhEvents({
   let activeEventsPromise = null;
   let activeParticipationPromise = null;
   const activeCarpoolPromises = new Map();
+  let eventDetailsHydratedFromStorage = false;
+  let activeEventDetailsHydratePromise = null;
+  const activeEventDetailsRefreshPromises = new Map();
+  let lastPersistedEventDetailsHash = '';
+  let activePersistEventDetailsPromise = null;
+
+  function resetEventDetailsCacheState() {
+    eventDetailsHydratedFromStorage = false;
+    activeEventDetailsHydratePromise = null;
+    activeEventDetailsRefreshPromises.clear();
+    lastPersistedEventDetailsHash = '';
+  }
+
+  async function hydrateEventDetailsCache({ force = false } = {}) {
+    if (!force && eventDetailsHydratedFromStorage) return cache.eventDetailsByEventId.size;
+    if (!force && activeEventDetailsHydratePromise) return activeEventDetailsHydratePromise;
+
+    activeEventDetailsHydratePromise = (async () => {
+      try {
+        const stored = await storage.getCache(EVENT_DETAILS_CACHE_KEY).catch(() => null);
+        const eventsMap = stored && typeof stored.events === 'object' && stored.events ? stored.events : null;
+        if (eventsMap) {
+          const now = Date.now();
+          for (const [rawId, entry] of Object.entries(eventsMap)) {
+            const evId = String(rawId || '').trim();
+            if (!evId || !entry || typeof entry !== 'object' || !entry.data) continue;
+            const ts = Number(entry.ts) || 0;
+            if (!ts || (now - ts) >= EVENT_DETAILS_HARD_MAX_AGE_MS) continue;
+            const existing = cache.eventDetailsByEventId.get(evId);
+            if (!existing || (Number(existing.ts) || 0) < ts) {
+              cache.eventDetailsByEventId.set(evId, {
+                data: entry.data,
+                ts,
+                checkedAt: Number(entry.checkedAt) || ts,
+                contentHash: String(entry.contentHash || computeEventDetailsHash(entry.data)),
+              });
+            }
+          }
+          if (stored.contentHash) {
+            lastPersistedEventDetailsHash = String(stored.contentHash);
+          }
+        }
+        eventDetailsHydratedFromStorage = true;
+        return cache.eventDetailsByEventId.size;
+      } finally {
+        activeEventDetailsHydratePromise = null;
+      }
+    })();
+
+    return activeEventDetailsHydratePromise;
+  }
+
+  async function persistEventDetailsCache() {
+    if (activePersistEventDetailsPromise) {
+      await activePersistEventDetailsPromise.catch(() => {});
+    }
+    if (!eventDetailsHydratedFromStorage) {
+      await hydrateEventDetailsCache().catch(() => null);
+    }
+    const now = Date.now();
+    const freshEntries = [];
+    for (const [evId, entry] of cache.eventDetailsByEventId.entries()) {
+      if (!entry?.data) continue;
+      const ts = Number(entry.ts) || 0;
+      if (!ts || (now - ts) >= EVENT_DETAILS_HARD_MAX_AGE_MS) continue;
+      freshEntries.push([
+        String(evId),
+        {
+          ts,
+          contentHash: entry.contentHash || computeEventDetailsHash(entry.data),
+          data: entry.data,
+        },
+      ]);
+    }
+    // Keep file compact: sort by most recently updated and retain up to 100 events, then sort by key for stable JSON
+    freshEntries.sort((a, b) => b[1].ts - a[1].ts);
+    const bounded = freshEntries.slice(0, 100).sort((a, b) => a[0].localeCompare(b[0]));
+    if (bounded.length === 0) {
+      return { written: false, skippedEmpty: true, count: 0 };
+    }
+    const eventsObj = Object.fromEntries(bounded);
+    const aggregateHash = crypto
+      .createHash('sha256')
+      .update(JSON.stringify(bounded.map(([id, rec]) => [id, rec.contentHash])))
+      .digest('hex');
+
+    if (aggregateHash === lastPersistedEventDetailsHash) {
+      return { written: false, skippedUnchanged: true, count: bounded.length };
+    }
+
+    const payload = {
+      schemaVersion: 1,
+      updatedAt: new Date(now).toISOString(),
+      contentHash: aggregateHash,
+      events: eventsObj,
+    };
+
+    activePersistEventDetailsPromise = (async () => {
+      try {
+        await storage.setCache(EVENT_DETAILS_CACHE_KEY, payload);
+        lastPersistedEventDetailsHash = aggregateHash;
+        return { written: true, skippedUnchanged: false, count: bounded.length };
+      } finally {
+        activePersistEventDetailsPromise = null;
+      }
+    })();
+
+    return activePersistEventDetailsPromise;
+  }
 
   async function fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh = false) {
     const TTL_MS = CACHE_POLICY.server.eventDocumentsTtlMs;
@@ -514,112 +631,196 @@ export function createTwhEvents({
     return data;
   }
 
-  async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle = '' } = {}) {
+  async function refreshEventTwhDetailsLive({ eventId, forceRefresh = false, eventTitle = '' } = {}) {
     const evId = String(eventId || '').trim();
     if (!evId) return null;
 
+    if (!forceRefresh && activeEventDetailsRefreshPromises.has(evId)) {
+      return activeEventDetailsRefreshPromises.get(evId);
+    }
+
+    const run = (async () => {
+      const config = getTroopWebHostConfig();
+      const session = await authenticateTroopWebHost(config);
+      let activeClient = session.client;
+      let activeLoginUrl = session.loginUrl;
+      let activeRootUrl = session.rootUrl;
+
+      let evUrl = new URL(`/FormDetail.aspx?Menu_Item_ID=45922&Form_ID=5429&Stack=0&Application_ID=2858&ID=${evId}`, activeLoginUrl).toString();
+      // Kick off independent Event Documents fetch (30m cache) in parallel with Event Detail HTML (Form_ID=5429)
+      let docsPromise = fetchTwhEventDocuments(activeClient, activeLoginUrl, activeRootUrl, forceRefresh).catch(() => []);
+      let evRes = await activeClient.get(evUrl, {
+        headers: { Referer: `${activeRootUrl}/Index.htm` },
+        timeout: { request: 15000 },
+      });
+      const cheerio = await loadCheerio();
+      let $ = cheerio.load(evRes.body);
+      let form = $('form#easyform');
+
+      if (!form.length || String(evRes.body || '').includes('FormLogin')) {
+        invalidateTwhSession();
+        const freshSession = await authenticateTroopWebHost(config, true);
+        activeClient = freshSession.client;
+        activeLoginUrl = freshSession.loginUrl;
+        activeRootUrl = freshSession.rootUrl;
+        evUrl = new URL(`/FormDetail.aspx?Menu_Item_ID=45922&Form_ID=5429&Stack=0&Application_ID=2858&ID=${evId}`, activeLoginUrl).toString();
+        docsPromise = fetchTwhEventDocuments(activeClient, activeLoginUrl, activeRootUrl, forceRefresh).catch(() => []);
+        evRes = await activeClient.get(evUrl, {
+          headers: { Referer: `${activeRootUrl}/Index.htm` },
+          timeout: { request: 15000 },
+        });
+        $ = cheerio.load(evRes.body);
+        form = $('form#easyform');
+      }
+
+      if (!form.length || String(evRes.body || '').includes('FormLogin')) {
+        throw new Error('TroopWebHost event details form could not be loaded (session expired or unavailable).');
+      }
+
+      const fields = extractTwhDetailPairs($, form);
+
+      const parsedTitle = fields.get('event name') || eventTitle || '';
+      const parsedEventType = fields.get('event type') || fields.get('type') || '';
+      const parsedStart = fields.get('start date & time') || fields.get('start date') || fields.get('begin date/time') || '';
+      const parsedEnd = fields.get('end date & time') || fields.get('end date') || fields.get('end date/time') || '';
+      const signupStartDate = fields.get('sign-up start date') || '';
+      const signupDeadline = fields.get('sign-up deadline') || '';
+      const estimatedCost = fields.get('estimated cost per person') || '';
+      const departingFrom = fields.get('departing from / returning to') || '';
+      const leaders = fields.get('leaders') || '';
+      const locationLabel = fields.get('location') || '';
+
+      let locationId = '';
+      const locLink = form.find('a[onclick*="Form_ID=180"], a[href*="Form_ID=180"]').first();
+      const locRaw = locLink.attr('onclick') || locLink.attr('href') || '';
+      const locMatch = locRaw.match(/Form_ID=180&(?:amp;)?ID=(\d+)/i);
+      if (locMatch) locationId = locMatch[1];
+
+      const externalLinks = [];
+      const seenExt = new Set();
+      form.find('a[href]').each((_, a) => {
+        const href = String($(a).attr('href') || '').trim();
+        const txt = $(a).text().replace(/\s+/g, ' ').trim();
+        if (!href || !/^https?:\/\//i.test(href)) return;
+        if (/troopwebhost\.com|youtube\.com\/playlist|javascript:/i.test(href)) return;
+        if (/^(Upload |Mobile App Tutorials|TroopWebHost)/i.test(txt)) return;
+        if (seenExt.has(href)) return;
+        seenExt.add(href);
+        externalLinks.push({ title: txt || href, url: href });
+      });
+
+      const [locationDetails, allDocs] = await Promise.all([
+        locationId ? fetchTwhLocationDetail(activeClient, activeLoginUrl, activeRootUrl, locationId, forceRefresh).catch(() => null) : Promise.resolve(null),
+        docsPromise,
+      ]);
+
+      const normEvTitle = String(parsedTitle || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      const matchedDocuments = (allDocs || []).filter((doc) => {
+        const lbl = String(doc.eventLabel || '').replace(/\s*\(\d{2}\/\d{2}\/\d{2,4}\)\s*$/, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (!lbl || !normEvTitle) return false;
+        return lbl === normEvTitle || normEvTitle.includes(lbl) || lbl.includes(normEvTitle);
+      });
+
+      const descMapLink = externalLinks.find((l) => /google\.com\/maps/i.test(l.url)) || null;
+      const fullAddress = locationDetails?.fullAddress
+        || (descMapLink && descMapLink.title && descMapLink.title !== descMapLink.url ? descMapLink.title : '')
+        || (/^\d+/.test(locationLabel) ? locationLabel : '');
+      const directions = locationDetails?.directions || '';
+
+      const missingFields = {
+        missingDeadline: !signupDeadline,
+        missingAddress: !fullAddress,
+        missingDirections: !directions,
+        missingDocuments: matchedDocuments.length === 0 && externalLinks.length === 0,
+      };
+      const missingCoordinatorWarnings = [];
+      if (missingFields.missingDeadline) missingCoordinatorWarnings.push('No TWH Sign-Up Deadline');
+      if (missingFields.missingAddress) missingCoordinatorWarnings.push('Missing Location Street Address');
+      if (missingFields.missingDirections) missingCoordinatorWarnings.push('Missing Driving Directions');
+
+      const details = {
+        eventId: evId,
+        title: parsedTitle,
+        eventType: parsedEventType,
+        start: parsedStart,
+        end: parsedEnd,
+        signupStartDate,
+        signupDeadline,
+        estimatedCost,
+        departingFrom,
+        leaders,
+        locationLabel,
+        locationDetails: locationDetails || (fullAddress ? { fullAddress, directions: '', mapUrl: descMapLink?.url || '' } : null),
+        documents: matchedDocuments,
+        externalLinks,
+        missingFields,
+        missingCoordinatorWarnings,
+      };
+
+      const now = Date.now();
+      const prev = cache.eventDetailsByEventId.get(evId);
+      const prevHash = prev?.contentHash || (prev?.data ? computeEventDetailsHash(prev.data) : '');
+      const nextHash = computeEventDetailsHash(details);
+
+      cache.eventDetailsByEventId.set(evId, {
+        data: details,
+        ts: now,
+        checkedAt: now,
+        contentHash: nextHash,
+      });
+
+      // Keep any warm RAM carpool snapshot synchronized in place if details changed
+      if (nextHash !== prevHash) {
+        const warmCarpool = cache.carpoolByEventId.get(evId);
+        if (warmCarpool?.data) {
+          warmCarpool.data = { ...warmCarpool.data, twhDetails: details };
+          warmCarpool.hasDetails = true;
+        }
+        persistEventDetailsCache().catch(() => {});
+      }
+
+      return details;
+    })();
+
+    activeEventDetailsRefreshPromises.set(evId, run);
+    try {
+      return await run;
+    } finally {
+      if (activeEventDetailsRefreshPromises.get(evId) === run) {
+        activeEventDetailsRefreshPromises.delete(evId);
+      }
+    }
+  }
+
+  async function fetchEventTwhDetails({ eventId, forceRefresh = false, eventTitle = '', allowBackgroundRevalidate = true } = {}) {
+    const evId = String(eventId || '').trim();
+    if (!evId) return null;
+
+    if (!cache.eventDetailsByEventId.has(evId) && !eventDetailsHydratedFromStorage) {
+      await hydrateEventDetailsCache().catch(() => null);
+    }
+
     const TTL_MS = CACHE_POLICY.server.eventDetailsTtlMs;
     const cached = cache.eventDetailsByEventId.get(evId);
-    if (!forceRefresh && cached && Date.now() - cached.ts < TTL_MS) {
+    const now = Date.now();
+    const checkedAge = cached ? (now - (cached.checkedAt || cached.ts || 0)) : Infinity;
+    const hardAge = cached ? (now - (cached.ts || 0)) : Infinity;
+
+    // 1. Fresh hit (<15m): return immediately with zero TWH requests
+    if (!forceRefresh && cached?.data && checkedAge < TTL_MS) {
       return cached.data;
     }
 
-    const config = getTroopWebHostConfig();
-    const session = await authenticateTroopWebHost(config);
-    const { client, loginUrl, rootUrl } = session;
+    // 2. Stale-While-Revalidate (15m..14d): return cached immediately and quietly refresh in background
+    if (!forceRefresh && cached?.data && hardAge < EVENT_DETAILS_HARD_MAX_AGE_MS) {
+      if (allowBackgroundRevalidate) {
+        refreshEventTwhDetailsLive({ eventId: evId, forceRefresh: false, eventTitle }).catch(() => {});
+      }
+      return cached.data;
+    }
 
-    const evUrl = new URL(`/FormDetail.aspx?Menu_Item_ID=45922&Form_ID=5429&Stack=0&Application_ID=2858&ID=${evId}`, loginUrl).toString();
-    // Kick off independent Event Documents fetch (30m cache) in parallel with Event Detail HTML (Form_ID=5429)
-    const docsPromise = fetchTwhEventDocuments(client, loginUrl, rootUrl, forceRefresh).catch(() => []);
-    const evRes = await client.get(evUrl, {
-      headers: { Referer: `${rootUrl}/Index.htm` },
-      timeout: { request: 15000 },
-    });
-    const cheerio = await loadCheerio();
-    const $ = cheerio.load(evRes.body);
-    const form = $('form#easyform');
-    const fields = extractTwhDetailPairs($, form);
-
-    const parsedTitle = fields.get('event name') || eventTitle || '';
-    const parsedEventType = fields.get('event type') || fields.get('type') || '';
-    const parsedStart = fields.get('start date & time') || fields.get('start date') || fields.get('begin date/time') || '';
-    const parsedEnd = fields.get('end date & time') || fields.get('end date') || fields.get('end date/time') || '';
-    const signupStartDate = fields.get('sign-up start date') || '';
-    const signupDeadline = fields.get('sign-up deadline') || '';
-    const estimatedCost = fields.get('estimated cost per person') || '';
-    const departingFrom = fields.get('departing from / returning to') || '';
-    const leaders = fields.get('leaders') || '';
-    const locationLabel = fields.get('location') || '';
-
-    let locationId = '';
-    const locLink = form.find('a[onclick*="Form_ID=180"], a[href*="Form_ID=180"]').first();
-    const locRaw = locLink.attr('onclick') || locLink.attr('href') || '';
-    const locMatch = locRaw.match(/Form_ID=180&(?:amp;)?ID=(\d+)/i);
-    if (locMatch) locationId = locMatch[1];
-
-    const externalLinks = [];
-    const seenExt = new Set();
-    form.find('a[href]').each((_, a) => {
-      const href = String($(a).attr('href') || '').trim();
-      const txt = $(a).text().replace(/\s+/g, ' ').trim();
-      if (!href || !/^https?:\/\//i.test(href)) return;
-      if (/troopwebhost\.com|youtube\.com\/playlist|javascript:/i.test(href)) return;
-      if (/^(Upload |Mobile App Tutorials|TroopWebHost)/i.test(txt)) return;
-      if (seenExt.has(href)) return;
-      seenExt.add(href);
-      externalLinks.push({ title: txt || href, url: href });
-    });
-
-    const [locationDetails, allDocs] = await Promise.all([
-      locationId ? fetchTwhLocationDetail(client, loginUrl, rootUrl, locationId, forceRefresh).catch(() => null) : Promise.resolve(null),
-      docsPromise,
-    ]);
-
-    const normEvTitle = String(parsedTitle || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    const matchedDocuments = (allDocs || []).filter((doc) => {
-      const lbl = String(doc.eventLabel || '').replace(/\s*\(\d{2}\/\d{2}\/\d{2,4}\)\s*$/, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-      if (!lbl || !normEvTitle) return false;
-      return lbl === normEvTitle || normEvTitle.includes(lbl) || lbl.includes(normEvTitle);
-    });
-
-    const descMapLink = externalLinks.find((l) => /google\.com\/maps/i.test(l.url)) || null;
-    const fullAddress = locationDetails?.fullAddress
-      || (descMapLink && descMapLink.title && descMapLink.title !== descMapLink.url ? descMapLink.title : '')
-      || (/^\d+/.test(locationLabel) ? locationLabel : '');
-    const directions = locationDetails?.directions || '';
-
-    const missingFields = {
-      missingDeadline: !signupDeadline,
-      missingAddress: !fullAddress,
-      missingDirections: !directions,
-      missingDocuments: matchedDocuments.length === 0 && externalLinks.length === 0,
-    };
-    const missingCoordinatorWarnings = [];
-    if (missingFields.missingDeadline) missingCoordinatorWarnings.push('No TWH Sign-Up Deadline');
-    if (missingFields.missingAddress) missingCoordinatorWarnings.push('Missing Location Street Address');
-    if (missingFields.missingDirections) missingCoordinatorWarnings.push('Missing Driving Directions');
-
-    const details = {
-      eventId: evId,
-      title: parsedTitle,
-      eventType: parsedEventType,
-      start: parsedStart,
-      end: parsedEnd,
-      signupStartDate,
-      signupDeadline,
-      estimatedCost,
-      departingFrom,
-      leaders,
-      locationLabel,
-      locationDetails: locationDetails || (fullAddress ? { fullAddress, directions: '', mapUrl: descMapLink?.url || '' } : null),
-      documents: matchedDocuments,
-      externalLinks,
-      missingFields,
-      missingCoordinatorWarnings,
-    };
-
-    cache.eventDetailsByEventId.set(evId, { data: details, ts: Date.now() });
-    return details;
+    // 3. Cache miss, hard-expired (>=14d), or explicit forceRefresh: await live TWH scrape
+    return refreshEventTwhDetailsLive({ eventId: evId, forceRefresh, eventTitle });
   }
 
   async function fetchUpcomingEvents({ days = DEFAULT_APP_SETTINGS.eventHorizonDays, forceRefresh = false, pastEventGraceDays } = {}) {
@@ -980,8 +1181,8 @@ export function createTwhEvents({
       const { client, loginUrl, rootUrl } = session;
 
       // Fetch drivers (38199), adults (730), scouts (967), member profiles, event state, training, and optionally event HTML details in parallel.
-      // On normal forceRefresh=true, re-scrape the 3 live event CSVs while keeping slow rarely-changing caches
-      // (2h Adult Training 46029, 15m Event Details HTML 5429/180/45925) warm unless forceAll=true is explicitly passed.
+      // Normal loads serve persisted cache/event-details.json via 15m soft SWR (14d hard cap) and Adult Training (46029) from cache.
+      // Explicit ?forceRefresh=true refreshes live event CSVs + event details immediately; ?forceAll=true also refreshes Adult Training.
       let [driversRes, adultsRes, scoutsRes, adultTrainingMap, profilesDoc, eventState, appSettings, twhDetails] = await Promise.all([
         fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 38199 }),
         fetchEventSectionCsvWithStatus({ client, loginUrl, rootUrl, eventId: evKey, sectionId: 730 }),
@@ -995,7 +1196,7 @@ export function createTwhEvents({
           ? Promise.resolve(prefetchedAppSettings)
           : getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
         includeDetails
-          ? fetchEventTwhDetails({ eventId: evKey, forceRefresh: forceAll, eventTitle: knownTitle }).catch(() => null)
+          ? fetchEventTwhDetails({ eventId: evKey, forceRefresh: forceRefresh || forceAll, eventTitle: knownTitle }).catch(() => null)
           : Promise.resolve(null),
         ensureRosterSnapshotHydrated({ includeTraining: !skipTraining }).catch(() => null),
       ]);
@@ -2112,6 +2313,9 @@ export function createTwhEvents({
 
   return {
     cachedEventForms,
+    hydrateEventDetailsCache,
+    persistEventDetailsCache,
+    resetEventDetailsCacheState,
     fetchTwhEventDocuments,
     fetchTwhLocationDetail,
     fetchEventTwhDetails,

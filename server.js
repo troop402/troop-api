@@ -111,6 +111,8 @@ import {
   createTwhRoster,
 } from './src/twh/roster.js';
 import {
+  EVENT_DETAILS_HARD_MAX_AGE_MS,
+  computeEventDetailsHash,
   extractTwhDetailPairs,
   parseKeywordList,
   filterEventsByDays,
@@ -533,6 +535,9 @@ const {
 
 const {
   cachedEventForms,
+  hydrateEventDetailsCache,
+  persistEventDetailsCache,
+  resetEventDetailsCacheState,
   fetchTwhEventDocuments,
   fetchTwhLocationDetail,
   fetchEventTwhDetails,
@@ -3217,6 +3222,46 @@ function enrichEventsWithCarpoolSettings(rawEvents, settings = {}) {
   });
 }
 
+function maybePrewarmNextCarpoolOuting(eventsList, { canSeeGroupComp = false, preferredEventId = null, allowInTests = false } = {}) {
+  if (isTestEnvironment && !allowInTests) return false;
+  try {
+    getTroopWebHostConfig();
+  } catch {
+    return false;
+  }
+  let targetId = preferredEventId ? String(preferredEventId).trim() : '';
+  if (!targetId && Array.isArray(eventsList) && eventsList.length > 0) {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const carpoolOnly = eventsList.filter((ev) => ev && ev.id && ev.isCarpoolCandidate);
+    const upcoming = carpoolOnly.find((ev) => {
+      const endOrStart = parseEventDate(ev.end || ev.start);
+      return !endOrStart || endOrStart.getTime() >= startOfToday.getTime();
+    });
+    const chosen = upcoming || carpoolOnly[0] || null;
+    if (chosen) targetId = String(chosen.id).trim();
+  }
+  if (!targetId) return false;
+
+  const existing = cache.carpoolByEventId.get(targetId);
+  const isFresh = Boolean(
+    existing?.timestamp
+    && cache.carpoolTtlMs > 0
+    && (Date.now() - existing.timestamp < cache.carpoolTtlMs)
+    && existing.hasDetails
+    && (!canSeeGroupComp || existing.hasTraining),
+  );
+  if (isFresh) return false;
+
+  fetchEventCarpoolDetails({
+    eventId: targetId,
+    forceRefresh: false,
+    skipTraining: !canSeeGroupComp,
+    includeDetails: true,
+  }).catch(() => {});
+  return true;
+}
+
 app.get('/api/events', requireUserAuth, async (req, res) => {
   const appSettings = await getAppSettings();
   const days = req.query.days ? parseInt(req.query.days, 10) : appSettings.eventHorizonDays;
@@ -3273,9 +3318,13 @@ app.get('/api/events', requireUserAuth, async (req, res) => {
       }));
     }
 
-    // Non-blocking background training warmup so All Cars compliance checks are warm before user interaction
-    if (!isTestEnvironment && (!cache.adultTrainingMap || Date.now() - cache.adultTrainingTimestamp >= cache.adultTrainingTtlMs)) {
-      getAdultTrainingData(false).catch(() => {});
+    // Non-blocking background training warmup + single closest Next Outing pre-warm
+    if (!isTestEnvironment) {
+      if (!cache.adultTrainingMap || Date.now() - cache.adultTrainingTimestamp >= cache.adultTrainingTtlMs) {
+        getAdultTrainingData(false).catch(() => {});
+      }
+      const canSeeComp = Boolean(req.user?.capabilities?.canCoordinate || req.user?.capabilities?.canAdmin);
+      maybePrewarmNextCarpoolOuting(events, { canSeeGroupComp: canSeeComp });
     }
 
     return sendJsonWithEtag(req, res, {
@@ -3861,25 +3910,44 @@ app.get('/api/events/:id/carpool', requireUserAuth, async (req, res) => {
     return res.status(400).json({ error: 'Valid numeric event ID is required.' });
   }
 
+  let twhConfig;
   try {
-    getTroopWebHostConfig();
+    twhConfig = getTroopWebHostConfig();
   } catch (error) {
     return res.status(500).json({ error: error.message });
   }
 
   try {
-    if (!cache.rosterSummary) {
-      await hydrateRosterFromStorage().catch(() => null);
-    }
+    const evKey = String(eventId);
     const includeDetails = req.query.includeDetails !== '0' && req.query.includeDetails !== 'false';
     const canSeeGroupComp = Boolean(req.user?.capabilities?.canCoordinate || req.user?.capabilities?.canAdmin);
     const skipTraining = !includeDetails && !canSeeGroupComp;
-    const [settings, eventState, appSettings] = await Promise.all([
+    const warmedEntry = cachedEventForms.get(evKey);
+    const existingCarpool = !forceRefresh ? cache.carpoolByEventId.get(evKey) : null;
+    const carpoolCacheWarm = Boolean(
+      existingCarpool?.data
+      && existingCarpool.timestamp
+      && cache.carpoolTtlMs > 0
+      && (Date.now() - existingCarpool.timestamp < cache.carpoolTtlMs),
+    );
+
+    // Overlap TWH session auth with storage hydration (roster, event details cache, settings, state, participation)
+    if (!carpoolCacheWarm && !isTestEnvironment) {
+      authenticateTroopWebHost(twhConfig).catch(() => null);
+    }
+
+    const diskPartPromise = (!warmedEntry && !cache.participationByEventId.get(evKey) && !isTestEnvironment)
+      ? storage.getCache(`event-participation-${evKey}`).catch(() => null)
+      : Promise.resolve(null);
+
+    const [, , settings, eventState, appSettings] = await Promise.all([
+      !cache.rosterSummary ? hydrateRosterFromStorage().catch(() => null) : Promise.resolve(null),
+      includeDetails ? hydrateEventDetailsCache().catch(() => null) : Promise.resolve(null),
       readEventSettings(),
       storage.getEventState(eventId).catch(() => null),
       getAppSettings().catch(() => DEFAULT_APP_SETTINGS),
     ]);
-    const evKey = String(eventId);
+
     const cachedCarpool = await fetchEventCarpoolDetails({
       eventId,
       forceRefresh,
@@ -3926,10 +3994,9 @@ app.get('/api/events/:id/carpool', requireUserAuth, async (req, res) => {
       : (carpool.meta && typeof carpool.meta.isCarpoolCandidate === 'boolean' ? carpool.meta.isCarpoolCandidate : true);
     const carpoolOverride = typeof setting?.carpoolEnabled === 'boolean' ? setting.carpoolEnabled : null;
     const isCarpoolCandidate = carpoolOverride !== null ? carpoolOverride : isCarpoolHeuristic;
-    const warmedEntry = cachedEventForms.get(evKey);
     let fallbackPart = cache.participationByEventId.get(evKey) || null;
     if (!warmedEntry && !fallbackPart && !isTestEnvironment) {
-      const diskPart = await storage.getCache(`event-participation-${evKey}`).catch(() => null);
+      const diskPart = await diskPartPromise;
       if (diskPart && diskPart.map && typeof diskPart.map === 'object') {
         fallbackPart = diskPart;
         cache.participationByEventId.set(evKey, diskPart);
@@ -6869,7 +6936,19 @@ function buildCachePolicyReport(appSettings = DEFAULT_APP_SETTINGS) {
       effectiveTtlMs: (appSettings.adultTrainingCacheTtlMinutes || DEFAULT_APP_SETTINGS.adultTrainingCacheTtlMinutes) * 60 * 1000,
       hardMaxAgeMs: ROSTER_CACHE_HARD_MAX_AGE_MS,
     },
-    event_details: { cachedAt: null, count: cache.eventDetailsByEventId.size, effectiveTtlMs: CACHE_POLICY.server.eventDetailsTtlMs },
+    event_details: (() => {
+      let newestTs = 0;
+      for (const entry of cache.eventDetailsByEventId.values()) {
+        const ts = Number(entry?.ts) || 0;
+        if (ts > newestTs) newestTs = ts;
+      }
+      return {
+        cachedAt: newestTs ? new Date(newestTs).toISOString() : null,
+        count: cache.eventDetailsByEventId.size,
+        effectiveTtlMs: CACHE_POLICY.server.eventDetailsTtlMs,
+        hardMaxAgeMs: EVENT_DETAILS_HARD_MAX_AGE_MS,
+      };
+    })(),
     event_form_warmup: {
       cachedAt: null,
       count: cachedEventForms.size,
@@ -7428,6 +7507,7 @@ app.post('/api/admin/caches/refresh', requireAdminAuth, async (req, res) => {
     cache.plannedParticipationCsv = null;
     cache.plannedParticipationTimestamp = 0;
     cache.eventDetailsByEventId.clear();
+    resetEventDetailsCacheState();
     cache.locationById.clear();
     cache.eventDocumentsList = null;
     cache.eventDocumentsTimestamp = 0;
@@ -8303,23 +8383,11 @@ app.get('/api/home', requireUserAuth, async (req, res) => {
     }
 
     if (!isTestEnvironment && primaryEvent?.id) {
-      try {
-        getTroopWebHostConfig();
-        const evKey = String(primaryEvent.id);
-        const existing = cache.carpoolByEventId.get(evKey);
-        const isFresh = Boolean(existing?.timestamp && cache.carpoolTtlMs > 0 && Date.now() - existing.timestamp < cache.carpoolTtlMs);
-        if (!isFresh) {
-          const canSeeComp = Boolean(req.user?.capabilities?.canCoordinate || req.user?.capabilities?.canAdmin);
-          fetchEventCarpoolDetails({
-            eventId: evKey,
-            forceRefresh: false,
-            skipTraining: !canSeeComp,
-            includeDetails: false,
-          }).catch(() => {});
-        }
-      } catch {
-        // Ignore when TWH credentials are unconfigured
-      }
+      const canSeeComp = Boolean(req.user?.capabilities?.canCoordinate || req.user?.capabilities?.canAdmin);
+      maybePrewarmNextCarpoolOuting(carpoolEvents, {
+        canSeeGroupComp: canSeeComp,
+        preferredEventId: primaryEvent.id,
+      });
     }
 
     const pinnedFaqs = (faqs || []).filter((f) => f.pinned).slice(0, 4);
@@ -10079,6 +10147,13 @@ export {
   getTwhMemberIdMap,
   persistTwhMemberIdMapToStorage,
   buildCachePolicyReport,
+  EVENT_DETAILS_HARD_MAX_AGE_MS,
+  computeEventDetailsHash,
+  hydrateEventDetailsCache,
+  persistEventDetailsCache,
+  resetEventDetailsCacheState,
+  fetchEventTwhDetails,
+  maybePrewarmNextCarpoolOuting,
   buildCanonicalMemberId,
   attachTwhMemberIdsToRosterSummary,
   resolveRosterMemberByIdentity,
@@ -10114,9 +10189,17 @@ export {
 const isMainModule = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
 
 if (isMainModule) {
-  ensureRuntimeConfigReady().catch((err) => {
-    console.warn('[Config] Initial runtime config load warning:', err?.message || err);
-  });
+  ensureRuntimeConfigReady()
+    .then(() => {
+      if (isTestEnvironment) return null;
+      return Promise.all([
+        hydrateRosterFromStorage().catch(() => null),
+        hydrateEventDetailsCache().catch(() => null),
+      ]);
+    })
+    .catch((err) => {
+      console.warn('[Config] Initial runtime config load warning:', err?.message || err);
+    });
   const HOST = process.env.HOST || '0.0.0.0';
   const httpServer = app.listen(PORT, HOST, () => {
     console.log(`Server listening on http://${HOST}:${PORT} (storage mode: ${storage.mode})`);
