@@ -51,5 +51,5 @@ Two Admin feature flags (`Admin → Settings → TroopWebHost`) control this bri
 - [ ] `public/driver.html`: Remove TWH 100-char comment preview meter (notes remain unlimited up to `extendedNotes` 600 chars).
 
 ### Tests & Docs
-- [ ] Remove comment-parser-specific unit tests (`parseDriverComments`, `areCommentsFunctionallyEquivalent`, `formatDriverSelfServiceComment` truncation tests) and bridge references in `PROJECT_CONTRACT.md` §E.5 / §H.3–H.7.
+- [ ] Remove comment-parser-specific unit tests (`parseDriverComments`, `areCommentsFunctionallyEquivalent`, `formatDriverSelfServiceComment` truncation tests) and bridge references in `AGENTS.md` §E.5 / §H.3–H.7.
 - [ ] Run `npm test`, `npm run api:validate`, and `cd docs-site && npm run build`.
