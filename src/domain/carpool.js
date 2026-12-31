@@ -847,13 +847,13 @@ export function sanitizeCarpoolForViewer(carpool, user) {
   const myName = String(user?.name || user?.displayName || '').trim();
   const myEmail = String(user?.verifiedEmail || user?.email || '').trim().toLowerCase();
   const linked = Array.isArray(user?.relatedScouts) ? user.relatedScouts : [];
-  const isFamilyPerson = (name, parents) => {
+  const isFamilyPerson = (name, relatedAdults) => {
     if (myName && areExactSamePersonName(name, myName)) return true;
     if (linked.some((sc) => areExactSamePersonName(typeof sc === 'string' ? sc : (sc?.name || sc?.displayName || ''), name))) {
       return true;
     }
-    if (Array.isArray(parents)) {
-      return parents.some((p) => (
+    if (Array.isArray(relatedAdults)) {
+      return relatedAdults.some((p) => (
         (myName && areExactSamePersonName(p.name, myName))
         || (myEmail && String(p.email || '').trim().toLowerCase() === myEmail)
       ));
@@ -885,7 +885,7 @@ export function sanitizeCarpoolForViewer(carpool, user) {
     return rest;
   };
   const sanitizeScout = (s) => {
-    if (isFamilyPerson(s.name, s.parents)) return s;
+    if (isFamilyPerson(s.name, s.relatedAdults)) return s;
     const {
       eventCompliance: _ec,
       permissionGiven: _perm,

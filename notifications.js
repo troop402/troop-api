@@ -18,7 +18,7 @@ function formatEmailError(err, cfg) {
 }
 
 /**
- * Pluggable Notification Dispatcher for Troop Data
+ * Pluggable Notification Dispatcher for Troop App
  *
  * Transport selection (automatic via environment variables, or forced via EMAIL_PROVIDER):
  *  1. Resend HTTPS API (free tier: 3,000/mo, zero extra deps):
@@ -198,7 +198,7 @@ export function createNotifier(env = process.env, deps = {}) {
       else if (hasSmtp) provider = 'smtp';
     }
 
-    const appDisplayName = String(ov.appDisplayName || 'Troop Data').trim() || 'Troop Data';
+    const appDisplayName = String(ov.appDisplayName || 'Troop App').trim() || 'Troop App';
     const from = String(
       ov.emailFrom
       || env.EMAIL_FROM

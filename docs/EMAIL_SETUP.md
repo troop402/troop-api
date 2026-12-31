@@ -1,8 +1,8 @@
 # Email Notifications & Sign-In Setup Guide (Resend & Gmail / SMTP)
 
-> 📚 **Public Docs:** Also published at [Troop Data Docs — Email Setup](https://troop402.github.io/troop-api/setup/email/).
+> 📚 **Public Docs:** Also published at [Troop App Docs — Email Setup](https://troop402.github.io/troop-api/setup/email/).
 
-Troop Data (`troop-api`) uses outbound email for:
+Troop App (`troop-api`) uses outbound email for:
 - **6-Digit Email Sign-In** (`/login` primary sign-in tab and `/setup` Phase 2 Owner Email verification)
 - **Carpool Reassignment Conflict Alerts** (`notifications.js`, when a driver claims a scout already assigned to another driver)
 
@@ -42,7 +42,7 @@ You can also control whether admin notices (such as member email-change requests
 
 ```env
 RESEND_API_KEY=enc:v1:...your-encrypted-resend-key...
-EMAIL_FROM=Troop Data <carpool@your-verified-domain.org>
+EMAIL_FROM=Troop App <carpool@your-verified-domain.org>
 NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com,coordinator2@example.com
 ```
 
@@ -53,7 +53,7 @@ NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com,coordinator2@example.com
 If your troop already uses a shared Gmail or Google Workspace account:
 
 1. Enable **2-Step Verification** on the Google account.
-2. Open **Google Account → Security → App passwords** and create a 16-character App Password labeled `Troop Data`.
+2. Open **Google Account → Security → App passwords** and create a 16-character App Password labeled `Troop App`.
 3. Encrypt the 16-character App Password in `/setup` Section 3 and add the generated variables to your host environment settings (or local `.env`):
 
 ```env
@@ -76,7 +76,7 @@ SMTP_PORT=587
 SMTP_SECURE=false
 SMTP_USER=your-smtp-username
 SMTP_PASS=enc:v1:...your-encrypted-smtp-password...
-EMAIL_FROM=Troop Data <carpool@example.com>
+EMAIL_FROM=Troop App <carpool@example.com>
 NOTIFY_COORDINATOR_EMAILS=coordinator1@example.com
 ```
 

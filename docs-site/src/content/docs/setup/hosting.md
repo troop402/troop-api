@@ -17,7 +17,7 @@ Choosing a host and an email provider go hand-in-hand because several free PaaS 
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Google Cloud Run** *(Recommended free PaaS)* | **Yes** (Cloud Build + included `Dockerfile`) | **Allowed** *(only port `25` blocked)* | **Always Free** (US regions: 2M req/mo, 180k vCPU-sec, 360k GiB-sec) | ~1–3 sec | Requires billing card + budget alert; set **Max instances = `1`** (for in-memory OTP codes) and an Artifact Registry cleanup policy; use Private GitHub storage (`troop-api-data`). |
 | **Render** | **Yes** | **Blocked on Free** (`25`/`465`/`587` blocked; Paid lifts `465`/`587`) | Free tier spins down after 15m idle; Starter **\$7/mo** always-on | ~45–60s on Free | On Render Free, use **port `2525`** SMTP (e.g., SMTP2GO/Brevo/Mailjet) or an **HTTPS API** email provider. |
-| **Self-Hosted Docker / Unraid** | Watchtower / git pull | **Allowed** | **\$0** on existing hardware | None | Native `DATA_DIR` disk + GitHub backup sync (`hybrid` mode); pair with a Cloudflare Tunnel for HTTPS. |
+| **Self-Hosted Docker / Unraid** | Watchtower / git pull | **Allowed** | **\$0** on existing hardware | None | Native `DATA_DIR` disk + Private GitHub backup sync; pair with a Cloudflare Tunnel for HTTPS. |
 
 ---
 
@@ -68,5 +68,5 @@ When picking an email transport, check **two things**: whether the host allows t
 
 All notification scheduling, quiet hours, cooldowns, and daily/weekly digest timing live inside the app itself (configured under **Tools & Settings → 🔔 Notifications**), backed by a persisted dispatch ledger so digests never double-send.
 
-- **Zero setup:** Any incoming `GET` page load after the configured digest time (default `05:00 PT`) triggers the non-blocking background sweep automatically.
+- **Zero setup:** Any incoming `GET` page load after the configured digest time (default `06:00 PT`) triggers the non-blocking background sweep automatically.
 - **Exact morning timing on scale-to-zero hosts (optional):** Point any free uptime pinger or cron (e.g., UptimeRobot, GitHub Actions schedule, home cron, or Google Cloud Scheduler) at `GET https://<your-site>/api/health` around your digest time. No secret token, extra endpoint, or vendor lock-in is required because `/api/health` only nudges the app to check its own clock. *(Note: Google Cloud Run reserves `/healthz` for internal container liveness probes and returns `404` externally.)*

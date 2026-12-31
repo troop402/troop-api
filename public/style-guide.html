@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Style Guide — Troop Data</title>
+  <title>Style Guide — Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body {
@@ -581,7 +581,7 @@
                 <td data-label="Note" style="text-align:center;"><button type="button" class="sg-note-btn">💬</button></td>
                 <td data-label="Assigned Scouts &amp; Open Seats" class="troop-cell-stack">
                   <div style="display:flex;flex-wrap:wrap;gap:0.3rem;">
-                    <button type="button" class="sg-badge sg-b-blue" data-sg-person="Sam Parent" data-sg-role="Scout" data-sg-phone="Parent: (925) 555-0110" data-sg-email="parent@example.com" data-sg-family="Parent: Pat Parent">Scout: Sam Parent ›</button>
+                    <button type="button" class="sg-badge sg-b-blue" data-sg-person="Sam Parent" data-sg-role="Scout" data-sg-phone="Related: (925) 555-0110" data-sg-email="parent@example.com" data-sg-family="Related: Pat Parent">Scout: Sam Parent ›</button>
                     <span class="sg-badge sg-b-amber">⚠ Ambiguous "sam"</span>
                     <span class="sg-badge sg-b-open">1 Open Seat</span>
                   </div>
@@ -621,7 +621,7 @@
             </thead>
             <tbody>
               <tr class="sg-row-warn">
-                <td><button type="button" class="sg-person-link" data-sg-person="Rivera, Riley" data-sg-role="Scout • Eagles" data-sg-phone="Parent: (925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Parent: Alex Rivera">Rivera, Riley ›</button></td>
+                <td><button type="button" class="sg-person-link" data-sg-person="Rivera, Riley" data-sg-role="Scout • Eagles" data-sg-phone="Related: (925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Related: Alex Rivera">Rivera, Riley ›</button></td>
                 <td data-label="Patrol">Eagles</td>
                 <td data-label="Ride TO"><span class="sg-badge sg-b-amber">⚠ Needs Ride</span></td>
                 <td data-label="Ride FROM"><span class="sg-badge sg-b-amber">⚠ Needs Ride</span></td>
@@ -632,7 +632,7 @@
                 <td data-label="Swim Test" style="text-align:center;"><span class="sg-badge sg-b-slate">Swimmer (6/26/2026)</span></td>
               </tr>
               <tr>
-                <td><button type="button" class="sg-person-link" data-sg-person="Brooks, Taylor" data-sg-role="Scout • Hawks" data-sg-phone="Parent: (925) 555-0166" data-sg-email="brooks@example.com" data-sg-family="Parent: Jamie Brooks">Brooks, Taylor ›</button></td>
+                <td><button type="button" class="sg-person-link" data-sg-person="Brooks, Taylor" data-sg-role="Scout • Hawks" data-sg-phone="Related: (925) 555-0166" data-sg-email="brooks@example.com" data-sg-family="Related: Jamie Brooks">Brooks, Taylor ›</button></td>
                 <td data-label="Patrol">Hawks</td>
                 <td data-label="Ride TO"><span class="sg-badge sg-b-green">🚗 With Brooks, Jamie</span></td>
                 <td data-label="Ride FROM"><span class="sg-badge sg-b-green">🚙 With Brooks, Jamie</span></td>
@@ -898,8 +898,8 @@
                 <span class="troop-pill troop-pill-ok">✓ Compliant</span>
               </div>
               <div class="troop-rider-pills">
-                <button type="button" class="troop-rider-pill" data-sg-person="Sam Parent" data-sg-role="Scout" data-sg-phone="Parent: (925) 555-0110" data-sg-email="parent@example.com" data-sg-family="Parent: Pat Parent">Sam P.</button>
-                <button type="button" class="troop-rider-pill" data-sg-person="Riley Rivera" data-sg-role="Scout • Eagles" data-sg-phone="Parent: (925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Parent: Alex Rivera">Riley R.</button>
+                <button type="button" class="troop-rider-pill" data-sg-person="Sam Parent" data-sg-role="Scout" data-sg-phone="Related: (925) 555-0110" data-sg-email="parent@example.com" data-sg-family="Related: Pat Parent">Sam P.</button>
+                <button type="button" class="troop-rider-pill" data-sg-person="Riley Rivera" data-sg-role="Scout • Eagles" data-sg-phone="Related: (925) 555-0144" data-sg-email="alex.rivera@example.com" data-sg-family="Related: Alex Rivera">Riley R.</button>
                 <span class="troop-rider-pill-open">+1 open</span>
               </div>
             </div>
@@ -1160,7 +1160,7 @@
         <div class="troop-label" style="margin-bottom:0.45rem;">Mobile-Standard Top Bar &amp; Left Slide-Out Navigation Drawer (<code>&lt;dialog&gt;</code>)</div>
         <div class="troop-nav-drawer-sheet" style="height:auto;max-width:300px;border-radius:12px;border:1px solid #1e293b;">
           <div class="troop-nav-drawer-head">
-            <span class="troop-auth-brand">🦉 <span>Troop Data</span></span>
+            <span class="troop-auth-brand">🦉 <span>Troop App</span></span>
             <button type="button" class="troop-nav-drawer-close" aria-label="Close menu preview">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
@@ -1403,10 +1403,10 @@
           <article class="troop-roster-card">
             <span class="troop-photo-avatar sm"><span>JS</span></span>
             <div class="troop-roster-card-body">
-              <div class="troop-pop-section-lbl">Parents / Guardians</div>
+              <div class="troop-pop-section-lbl">Related Adults</div>
               <div class="troop-pop-parent-block">
                 <a href="#roster" class="troop-pop-parent-name" onclick="return false;">Morgan Parent</a>
-                <span class="troop-pop-rel">(Parent)</span>
+                <span class="troop-pop-rel">(Related)</span>
               </div>
               <div class="troop-pop-muted">Direct scout contact hidden for non-coordinators.</div>
               <div class="troop-pop-extra">Patrol: Owl</div>

@@ -1,8 +1,8 @@
 # Host Environment Variables vs. App Settings
 
-> 📚 **Public Docs:** Also published at [Troop Data Docs — Env Vars vs. App Settings](https://troop402.github.io/troop-api/configuration/env-vs-settings/).
+> 📚 **Public Docs:** Also published at [Troop App Docs — Env Vars vs. App Settings](https://troop402.github.io/troop-api/configuration/env-vs-settings/).
 
-Troop Data (`troop-api`) splits configuration cleanly across two layers:
+Troop App (`troop-api`) splits configuration cleanly across two layers:
 
 1. **Host Environment Variables (Read-Only Bootstrap Layer)** — set in your host environment settings or local `.env`.
 2. **In-App Settings & Encrypted Vault (`config/app-settings.json` & `config/secrets.enc.json`)** — editable live in `/admin` without restarting the server.

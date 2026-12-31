@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Tools &amp; Settings — Troop Data</title>
+  <title>Tools &amp; Settings — Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body {
@@ -779,15 +779,15 @@
                   <label class="troop-label" for="settingOrganizationName">Organization Name</label>
                   <span class="troop-default-hint">Example: Troop 123</span>
                 </div>
-                <input type="text" id="settingOrganizationName" class="troop-input" maxlength="80" placeholder="Troop 123 (leave blank for generic &quot;Troop Data&quot;)">
+                <input type="text" id="settingOrganizationName" class="troop-input" maxlength="80" placeholder="Troop 123 (leave blank for generic &quot;Troop App&quot;)">
               </div>
 
               <div class="troop-field">
                 <div class="troop-label-row">
                   <label class="troop-label" for="settingAppName">App Name Override (Optional)</label>
-                  <span class="troop-default-hint">Default: [Org Name] Data</span>
+                  <span class="troop-default-hint">Default: [Org Name]</span>
                 </div>
-                <input type="text" id="settingAppName" class="troop-input" maxlength="80" placeholder="e.g. Troop 123 Data or Troop Data">
+                <input type="text" id="settingAppName" class="troop-input" maxlength="80" placeholder="e.g. Troop 123 or Troop App">
               </div>
 
               <div class="troop-field">
@@ -1035,11 +1035,11 @@
                     <span class="troop-info-wrap">
                       <label class="troop-label troop-info-label" for="settingEmailFrom">From Address</label>
                       <button type="button" class="troop-info-btn" aria-label="More info about From Address" aria-expanded="false" aria-controls="tipEmailFrom" aria-describedby="tipEmailFrom">i</button>
-                      <div id="tipEmailFrom" class="troop-tooltip" role="tooltip">Sender header shown on security codes and alerts (e.g. Troop Data &lt;carpool@example.com&gt;). Leave blank to inherit from host environment or SMTP user.</div>
+                      <div id="tipEmailFrom" class="troop-tooltip" role="tooltip">Sender header shown on security codes and alerts (e.g. Troop App &lt;carpool@example.com&gt;). Leave blank to inherit from host environment or SMTP user.</div>
                     </span>
                     <span class="troop-default-hint" id="hintSrcEmailFrom">Default: Host env / provider</span>
                   </div>
-                  <input type="text" id="settingEmailFrom" class="troop-input" maxlength="200" placeholder="Troop Data <carpool@example.com>">
+                  <input type="text" id="settingEmailFrom" class="troop-input" maxlength="200" placeholder="Troop App <carpool@example.com>">
                 </div>
 
                 <div class="troop-field">
@@ -4100,7 +4100,7 @@
         }
         const user = await window.TroopAuth.ready();
         if (!user) return;
-        const brandName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop Data';
+        const brandName = (window.TroopAuth.getBranding && window.TroopAuth.getBranding()?.displayName) || 'Troop App';
         document.title = `Tools & Settings — ${brandName}`;
         const isAdminFromAuth = Boolean(user.capabilities?.canAdmin || user.isSiteAdmin);
         applyRoleScoping(isAdminFromAuth);

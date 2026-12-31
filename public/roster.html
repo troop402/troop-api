@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Troop Roster — Troop Data</title>
+  <title>Troop Roster — Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     * { box-sizing: border-box; }
@@ -479,8 +479,8 @@
           };
           for (const m of (data?.members || [])) {
             push(m?.photoThumbUrl);
-            if (Array.isArray(m?.parents)) {
-              for (const p of m.parents) push(p?.photoThumbUrl);
+            if (Array.isArray(m?.relatedAdults)) {
+              for (const p of m.relatedAdults) push(p?.photoThumbUrl);
             }
           }
           if (urls.length > 0) window.TroopAuth.precachePhotos(urls);
@@ -615,7 +615,7 @@
           m.displayName, m.name, m.patrol, m.rank, m.leadership,
           m.isAdult ? m.vehicle : '',
           m.email, m.email2, m.cellPhone, m.homePhone, m.workPhone,
-          ...(m.parents || []).flatMap((p) => [p.displayName, p.name, p.email, p.cellPhone, p.homePhone, p.workPhone]),
+          ...(m.relatedAdults || []).flatMap((p) => [p.displayName, p.name, p.email, p.cellPhone, p.homePhone, p.workPhone]),
           ...(m.relatedScouts || []).flatMap((s) => [s.displayName, s.name, s.patrol]),
         ];
         const hay = parts.filter(Boolean).join(' ').toLowerCase();
@@ -718,7 +718,7 @@
       function memberHasSelectedPhone(m) {
         const direct = extractPhones(m);
         if (direct.some((p) => state.selectedSms.has(p.key))) return true;
-        return (m.parents || []).some((p) => extractPhones(p).some((ph) => state.selectedSms.has(ph.key)));
+        return (m.relatedAdults || []).some((p) => extractPhones(p).some((ph) => state.selectedSms.has(ph.key)));
       }
 
       function renderRoster() {
@@ -757,13 +757,13 @@
                 ${buildSmsCheckboxGroupHtml(directPhones, disp)}
               </div>`);
             }
-            if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
-              for (const p of m.parents) {
+            if (!m.isAdult && Array.isArray(m.relatedAdults) && m.relatedAdults.length) {
+              for (const p of m.relatedAdults) {
                 const pPhones = extractPhones(p);
                 if (!pPhones.length) continue;
                 const pDisp = p.displayName || p.name;
                 blocks.push(`<div class="roster-sms-wrap">
-                  <span class="troop-sms-parent-lbl">${esc(pDisp)} <span class="troop-pop-rel">(${esc(p.relationship || 'Parent')})</span></span>
+                  <span class="troop-sms-parent-lbl">${esc(pDisp)} <span class="troop-pop-rel">(${esc(p.relationship || 'Related')})</span></span>
                   ${buildSmsCheckboxGroupHtml(pPhones, pDisp)}
                 </div>`);
               }
@@ -785,14 +785,14 @@
               </div>`;
             }
 
-            if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
+            if (!m.isAdult && Array.isArray(m.relatedAdults) && m.relatedAdults.length) {
               contactHtml += `<div class="roster-parent-preview">
-                ${m.parents.map((p) => {
+                ${m.relatedAdults.map((p) => {
                   const pPhones = extractPhones(p);
                   const firstPhone = pPhones[0];
                   return `<div class="roster-parent-mini">
                     <span class="roster-parent-mini-name">${esc(p.displayName || p.name)}</span>
-                    <span class="troop-pop-rel">(${esc(p.relationship || 'Parent')})</span>
+                    <span class="troop-pop-rel">(${esc(p.relationship || 'Related')})</span>
                     ${firstPhone ? `<div class="troop-phone-line ${firstPhone.type === 'cell' ? 'is-cell' : 'is-other'}">
                       <span class="troop-phone-icon" aria-hidden="true">${firstPhone.icon}</span>
                       <a href="tel:${esc(firstPhone.digits)}" class="troop-phone-link">${esc(firstPhone.raw)}</a>
@@ -808,8 +808,8 @@
           if (m.isAdult && Array.isArray(m.relatedScouts) && m.relatedScouts.length) {
             relBadges.push(`<span class="troop-pill" style="font-size:0.69rem;">${m.relatedScouts.length} scout${m.relatedScouts.length === 1 ? '' : 's'}</span>`);
           }
-          if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
-            relBadges.push(`<span class="troop-pill" style="font-size:0.69rem;">${m.parents.length} parent${m.parents.length === 1 ? '' : 's'}</span>`);
+          if (!m.isAdult && Array.isArray(m.relatedAdults) && m.relatedAdults.length) {
+            relBadges.push(`<span class="troop-pill" style="font-size:0.69rem;">${m.relatedAdults.length} related adult${m.relatedAdults.length === 1 ? '' : 's'}</span>`);
           }
           const compHtml = summarizeComplianceBadges(m);
           const badgesHtml = (relBadges.length || compHtml)
@@ -943,10 +943,10 @@
           </section>`);
         }
 
-        if (!m.isAdult && Array.isArray(m.parents) && m.parents.length) {
+        if (!m.isAdult && Array.isArray(m.relatedAdults) && m.relatedAdults.length) {
           sections.push(`<section class="roster-dialog-section">
-            <h2>Parents / Guardians</h2>
-            ${m.parents.map((p) => {
+            <h2>Related Adults</h2>
+            ${m.relatedAdults.map((p) => {
               const pDisp = p.displayName || p.name;
               const pPhones = extractPhones(p);
               const targetKey = p.memberId || p.name;
@@ -957,7 +957,7 @@
                     <button type="button" class="roster-name-btn" data-jump-member="${esc(targetKey)}" data-jump-role="adult">
                       <span class="troop-pop-parent-name">${esc(pDisp)}</span>
                     </button>
-                    <div class="troop-pop-rel">${esc(p.relationship || 'Parent')}</div>
+                    <div class="troop-pop-rel">${esc(p.relationship || 'Related')}</div>
                   </div>
                 </div>
                 ${renderPhoneLinesHtml(pPhones)}
@@ -1128,7 +1128,7 @@
         const user = await window.TroopAuth.ready();
         if (!user) return;
         state.user = user;
-        const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop Data';
+        const brandName = window.TroopAuth.getBranding?.()?.displayName || 'Troop App';
         document.title = `Troop Roster — ${brandName}`;
 
         const cached = readCachedRoster(user);

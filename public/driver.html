@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>My Car — Troop Data</title>
+  <title>My Car — Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     body {
@@ -1270,8 +1270,8 @@
 
         let didRedirect = false;
         try {
-          const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/my-driver-update`, {
-            method: 'POST',
+          const res = await window.TroopAuth.apiFetch(`/api/events/${encodeURIComponent(eventId)}/drivers/me`, {
+            method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload),
           });
@@ -1548,7 +1548,7 @@
             end: meta.end || '',
           };
           document.getElementById('drvEventTitle').textContent = eventInfo.title;
-          document.title = `My Car — ${eventInfo.title} — ${(window.TroopAuth?.getBranding?.()?.displayName || 'Troop Data')}`;
+          document.title = `My Car — ${eventInfo.title} — ${(window.TroopAuth?.getBranding?.()?.displayName || 'Troop App')}`;
           document.getElementById('step1StatusText').textContent = `Signed in as ${currentUser.name || currentUser.displayName || 'Driver'}. Updates apply only to your own signup.`;
 
           const myDrv = (data.drivers || []).find((d) => sameMember(d, currentUser)) || null;

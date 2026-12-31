@@ -186,18 +186,18 @@
         photoThumbUrl: p.photoThumbUrl || '',
         phones: typedPhones(p),
         email: p.email || '',
-        parents: [],
+        relatedAdults: [],
         venmoHandle: (p.venmoShareConsent && p.venmoHandle) ? p.venmoHandle : '',
         extra: [veh ? `🚗 ${veh}` : '', drv?.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
       };
     }
     if (sc) {
-      const structuredParents = Array.isArray(sc.parents) && sc.parents.length
-        ? sc.parents.map((p) => ({
+      const structuredRelatedAdults = Array.isArray(sc.relatedAdults) && sc.relatedAdults.length
+        ? sc.relatedAdults.map((p) => ({
           memberId: p.twhMemberId || p.memberId || '',
           name: p.name,
           displayName: p.displayName || (utils.toDisplayName ? utils.toDisplayName(p.name) : p.name),
-          relationship: p.relationship || 'Parent',
+          relationship: p.relationship || 'Related',
           phones: typedPhones(p),
           email: p.email || '',
           photoThumbUrl: p.photoThumbUrl || '',
@@ -212,7 +212,7 @@
         photoThumbUrl: sc.photoThumbUrl || '',
         phones: typedPhones(sc),
         email: sc.email || '',
-        parents: structuredParents,
+        relatedAdults: structuredRelatedAdults,
         venmoHandle: '',
         extra: [
           sc.boosterStatus === 'needs_booster' ? '🪑 Booster noted (CA AB 435)' : '',
@@ -232,12 +232,12 @@
         photoThumbUrl: p.photoThumbUrl || '',
         phones: typedPhones(p),
         email: p.email || '',
-        parents: [],
+        relatedAdults: [],
         venmoHandle: (p.venmoShareConsent && p.venmoHandle) ? p.venmoHandle : '',
         extra: veh ? [`🚗 ${veh}`] : [],
       };
     }
-    return { memberId: '', name, displayName: name, role: 'Member', isScout: false, photoThumbUrl: '', phones: [], email: '', parents: [], venmoHandle: '', extra: [] };
+    return { memberId: '', name, displayName: name, role: 'Member', isScout: false, photoThumbUrl: '', phones: [], email: '', relatedAdults: [], venmoHandle: '', extra: [] };
   }
 
   function ensurePopoverMounted() {
@@ -313,9 +313,9 @@
     popNameEl.textContent = info.displayName || info.name;
     popRoleEl.textContent = info.role;
     const lines = [];
-    if (info.isScout && info.parents.length) {
-      lines.push(`<div class="troop-pop-section-lbl">Parents / Guardians</div>`);
-      info.parents.forEach((p) => {
+    if (info.isScout && info.relatedAdults.length) {
+      lines.push(`<div class="troop-pop-section-lbl">Related Adults</div>`);
+      info.relatedAdults.forEach((p) => {
         const pLink = p.memberId
           ? `<a href="/roster?member=${encodeURIComponent(p.memberId)}" class="troop-pop-parent-name">${esc(p.displayName)}</a>`
           : `<span class="troop-pop-parent-name">${esc(p.displayName)}</span>`;
@@ -325,7 +325,7 @@
           : '';
         lines.push(`
           <div class="troop-pop-parent-block">
-            <div>${pLink} <span class="troop-pop-rel">${esc(p.relationship)}</span></div>
+            <div>${pLink} <span class="troop-pop-rel">(${esc(p.relationship)})</span></div>
             ${pPhones}${pEmail}
             ${(!pPhones && !pEmail) ? '<div class="troop-pop-muted">No contact on file</div>' : ''}
           </div>
@@ -347,7 +347,7 @@
         lines.push(`<div class="troop-phone-line"><span class="troop-phone-icon" aria-hidden="true">💳</span><a href="https://venmo.com/u/${encodeURIComponent(h)}" target="_blank" rel="noopener" class="troop-phone-link">Venmo (@${esc(h)}) ↗</a></div>`);
       }
     }
-    if (!info.phones.length && !info.email && !info.parents.length && !info.venmoHandle) {
+    if (!info.phones.length && !info.email && !info.relatedAdults.length && !info.venmoHandle) {
       lines.push('<div class="troop-pop-muted">No phone or email on file.</div>');
     }
     if (info.extra.length) {
@@ -449,11 +449,11 @@
           ? '<div class="troop-banner success"><div>🎉 Every attending scout has a ride both ways!</div></div>'
           : `<div class="troop-sms-hint">Select parent/guardian numbers (cell 📱 recommended; hard max ${SMS_MAX}).</div>
              <div class="troop-sms-list">${needsRide.map((s) => {
-               const parents = Array.isArray(s.parents) ? s.parents : [];
+               const relatedAdults = Array.isArray(s.relatedAdults) ? s.relatedAdults : [];
                const sName = compactName(s.name, data);
-               const pRows = parents.length
-                 ? parents.map((p) => `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(p.displayName || p.name)} <span class="troop-pop-rel">${esc(p.relationship || 'Parent')}</span></span>${renderSmsPhoneChecks(p, p.displayName || p.name)}</div>`).join('')
-                 : '<span class="troop-pop-muted">No parent phone on file</span>';
+               const pRows = relatedAdults.length
+                 ? relatedAdults.map((p) => `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(p.displayName || p.name)} <span class="troop-pop-rel">(${esc(p.relationship || 'Related')})</span></span>${renderSmsPhoneChecks(p, p.displayName || p.name)}</div>`).join('')
+                 : '<span class="troop-pop-muted">No related adult phone on file</span>';
                return `<div class="troop-sms-card"><div class="troop-sms-card-title">⚠️ ${esc(sName)}</div>${pRows}</div>`;
              }).join('')}</div>`;
       } else {
@@ -858,7 +858,7 @@
                         </label>`;
                       }).join('')}</div>`
                     : `<span class="troop-pop-muted">No phone on file</span>`;
-                  return `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(row.label || '')}${row.sub ? ` <span class="troop-pop-rel">${esc(row.sub)}</span>` : ''}</span>${checks}</div>`;
+                  return `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(row.label || '')}${row.sub ? ` <span class="troop-pop-rel">(${esc(row.sub)})</span>` : ''}</span>${checks}</div>`;
                 }).join('')
               : `<span class="troop-pop-muted">No contact phone on file</span>`;
             return `<div class="troop-sms-card"><div class="troop-sms-card-title">${esc(g.title || '')}</div>${rowsHtml}</div>`;

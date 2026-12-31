@@ -1,4 +1,10 @@
-import ExcelJS from 'exceljs';
+let _excelJsPromise = null;
+async function loadExcelJS() {
+  if (!_excelJsPromise) {
+    _excelJsPromise = import('exceljs').then((mod) => mod.default || mod);
+  }
+  return _excelJsPromise;
+}
 
 /**
  * Standardizes a name to "Last, First" format if it isn't already.
@@ -36,6 +42,7 @@ export function formatLastFirst(fullName) {
 export async function buildCarpoolWorkbook(carpoolData, rosterSummary = null, customState = null) {
   const { meta = {}, stats = {}, drivers = [], scouts = [], adults = [] } = carpoolData;
 
+  const ExcelJS = await loadExcelJS();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Troop 402 API';
   workbook.created = new Date();
@@ -1473,6 +1480,7 @@ export async function buildTabularWorkbook(
   // -------------------------------------------------------------
   // WORKBOOK GENERATION
   // -------------------------------------------------------------
+  const ExcelJS = await loadExcelJS();
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Troop 402 API';
   workbook.created = new Date();

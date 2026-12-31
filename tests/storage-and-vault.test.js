@@ -534,9 +534,9 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
         .join('; ');
       assert.ok(startOtpCookie.includes('twh_email_otp='), 'OTP start must set signed HttpOnly twh_email_otp backup cookie');
       const singleCode = sentEmails[0].text.match(/\b(\d{6})\b/)[1];
-      assert.ok(sentEmails[0].text.includes('Troop Data') && sentEmails[0].text.includes('OTP') && !sentEmails[0].text.includes('Carpool'));
+      assert.ok(sentEmails[0].text.includes('Troop App') && sentEmails[0].text.includes('OTP') && !sentEmails[0].text.includes('Carpool'));
       assert.ok(sentEmails[0].html.includes(`>${singleCode}<`), 'OTP code must render as one contiguous 6-digit block');
-      assert.ok(sentEmails[0].html.includes('Troop Data') && sentEmails[0].html.includes('OTP') && !sentEmails[0].html.includes('Carpool'));
+      assert.ok(sentEmails[0].html.includes('Troop App') && sentEmails[0].html.includes('OTP') && !sentEmails[0].html.includes('Carpool'));
 
       const wrongCodeRes = await fetch(`${baseUrl}/api/auth/login/email/verify`, {
         method: 'POST',
@@ -739,7 +739,7 @@ describe('Encrypted Vault, First-Run Setup Wizard & 6-Digit Email Login', () => 
     const testNotifier = createNotifier({
       GMAIL_USER: 'troopdata@gmail.com',
       GMAIL_APP_PASSWORD: secretVal,
-      EMAIL_FROM: 'Troop Data <troopdata@gmail.com>',
+      EMAIL_FROM: 'Troop App <troopdata@gmail.com>',
       NOTIFY_COORDINATOR_EMAILS: 'coord1@example.com, coord2@example.com',
     });
     const st = testNotifier.getStatus();

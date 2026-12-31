@@ -3,7 +3,7 @@ title: First-Run Deployment Setup
 description: Walkthrough of the two-phase /setup wizard, accordion env sections, strict enc:v1:... encryption, and Owner Email verification.
 ---
 
-When you deploy **Troop Data** (`troop-api`) for the first time (or whenever required host environment variables are missing or invalid), every page and API route directs you safely to `/setup`.
+When you deploy **Troop App** (`troop-api`) for the first time (or whenever required host environment variables are missing or invalid), every page and API route directs you safely to `/setup`.
 
 The setup flow has **two phases** so you only need **one host restart** once your environment variables are set.
 

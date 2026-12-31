@@ -1,7 +1,7 @@
 {
   "version": 1,
   "configFile": "config/security-policy.json",
-  "description": "Canonical codebase policy mapping TroopWebHost roles (Menu_Item_ID=45973) and authorized tasks (Menu_Item_ID=46073) to Troop Data app capabilities.",
+  "description": "Canonical codebase policy mapping TroopWebHost roles (Menu_Item_ID=45973) and authorized tasks (Menu_Item_ID=46073) to Troop App app capabilities.",
   "sources": {
     "userPermissionsMenuItemId": 45973,
     "taskRoleMenuItemId": 46073

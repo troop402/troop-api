@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "Troop Data",
-  "short_name": "Troop Data",
-  "description": "Troop Data — troop events, carpool coordination, compliance, and member logistics.",
+  "name": "Troop App",
+  "short_name": "Troop App",
+  "description": "Troop App — troop events, carpool coordination, compliance, and member logistics.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

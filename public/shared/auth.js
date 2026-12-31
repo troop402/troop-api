@@ -1,5 +1,5 @@
 /**
- * Shared Troop Data Global Authentication Bar, Account Menu,
+ * Shared Troop App Global Authentication Bar, Account Menu,
  * Mobile Navigation Drawer, Background Sync Indicator & API Fetch Wrapper.
  */
 (function (global) {
@@ -9,7 +9,7 @@
   const OFFLINE_READ_SHELLS = ['/', '/events', '/carpool', '/roster', '/faq', '/seatbelt-law'];
   const PHOTO_URL_RE = /^https:\/\/troopwebhost\.blob\.core\.windows\.net\//i;
   let currentUser = null;
-  let currentBranding = { displayName: 'Troop Data', shortName: 'Troop Data', organizationName: '' };
+  let currentBranding = { displayName: 'Troop App', shortName: 'Troop App', organizationName: '' };
   let currentClientConfig = { autoRefreshMinutes: 5 };
   let activeAutoRefreshCtrl = null;
   let readyPromise = null;
@@ -797,7 +797,7 @@
             ? 'Demo Mode'
             : 'Signed In';
 
-    const brandName = (currentBranding && (currentBranding.organizationName || currentBranding.displayName)) || 'Troop Data';
+    const brandName = (currentBranding && (currentBranding.organizationName || currentBranding.displayName)) || 'Troop App';
     const bar = document.createElement('header');
     bar.id = 'troopGlobalAuthBar';
     bar.className = 'troop-auth-bar';
@@ -1545,7 +1545,7 @@
         if (currentBranding.displayName && document.title) {
           document.title = document.title
             .replace(/Troop 402(?: Carpool)?/g, currentBranding.displayName)
-            .replace(/Troop Data/g, currentBranding.displayName);
+            .replace(/Troop App/g, currentBranding.displayName);
         }
       }
       writeOfflineUserSnapshot(currentUser, currentBranding, currentClientConfig);

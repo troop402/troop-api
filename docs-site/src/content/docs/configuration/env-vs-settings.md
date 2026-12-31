@@ -3,7 +3,7 @@ title: Environment Variables vs. App Settings
 description: Why root secrets and owner identity live in host env vars, how to rotate keys, and what admins can edit live.
 ---
 
-In Troop Data (`troop-api`), configuration is intentionally divided between **read-only host environment variables** (managed in your host environment settings or local `.env`) and **live in-app settings** (managed inside **⚙️ Tools & Settings** at `/admin` by Site Admins).
+In Troop App (`troop-api`), configuration is intentionally divided between **read-only host environment variables** (managed in your host environment settings or local `.env`) and **live in-app settings** (managed inside **⚙️ Tools & Settings** at `/admin` by Site Admins).
 
 This separation keeps your deployment secure and recoverable even if TroopWebHost or persistent storage goes down.
 

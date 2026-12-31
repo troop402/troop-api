@@ -392,8 +392,8 @@ export function getAppBranding(settings = DEFAULT_APP_SETTINGS) {
   const s = (settings && typeof settings === 'object') ? settings : DEFAULT_APP_SETTINGS;
   const organizationName = String(s.organizationName || '').trim().slice(0, 80);
   const appName = String(s.appName || '').trim().slice(0, 80);
-  const displayName = appName || (organizationName ? `${organizationName} Data` : 'Troop Data');
-  const shortName = appName || organizationName || 'Troop Data';
+  const displayName = appName || organizationName || 'Troop App';
+  const shortName = appName || organizationName || 'Troop App';
   const publicBaseUrl = normalizePublicBaseUrl(s.publicBaseUrl || '');
   return {
     organizationName,

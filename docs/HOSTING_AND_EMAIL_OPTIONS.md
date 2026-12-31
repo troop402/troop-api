@@ -1,6 +1,6 @@
 # Hosting & Outbound Email Options
 
-> 📚 **Public Docs:** Also published at [Troop Data Docs — Hosting & Email Options](https://troop402.github.io/troop-api/setup/hosting/).
+> 📚 **Public Docs:** Also published at [Troop App Docs — Hosting & Email Options](https://troop402.github.io/troop-api/setup/hosting/).
 >
 > *Disclaimer: Hosting free tiers, outbound SMTP port rules, and email vendor plans change over time. Details below were verified as of December 2026.*
 
@@ -45,5 +45,5 @@ For diagnostic testing during first-run setup, `/setup` Phase 2 includes **🔌 
 
 All notification scheduling, quiet hours, cooldowns, and daily/weekly digest timing live inside the app itself (configured under **Tools & Settings → 🔔 Notifications**), backed by a persisted dispatch ledger so digests never double-send.
 
-- **Zero setup:** Any incoming `GET` page load after the configured digest time (default `05:00 PT`) triggers the non-blocking background sweep automatically.
+- **Zero setup:** Any incoming `GET` page load after the configured digest time (default `06:00 PT`) triggers the non-blocking background sweep automatically.
 - **Exact morning timing on scale-to-zero hosts (optional):** Point any free uptime pinger or cron (e.g., UptimeRobot, GitHub Actions schedule, home cron, or Google Cloud Scheduler) at `GET https://<your-site>/api/health` around your digest time. No secret token, extra endpoint, or vendor lock-in is required because `/api/health` only nudges the app to check its own clock. *(Note: Google Cloud Run reserves `/healthz` for internal container liveness probes and returns `404` externally.)*

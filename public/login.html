@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sign In — Troop Data</title>
+  <title>Sign In — Troop App</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32x32.png">
   <link rel="icon" href="/favicon.ico" sizes="any">
@@ -13,7 +13,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Troop Data">
+  <meta name="apple-mobile-web-app-title" content="Troop App">
   <link rel="stylesheet" href="/shared/ui.css">
   <style>
     * { box-sizing: border-box; }
@@ -244,7 +244,7 @@
   <main class="login-card">
     <div class="login-header">
       <div class="logo">🦉</div>
-      <h1 id="loginBrandHeading">Troop Data</h1>
+      <h1 id="loginBrandHeading">Troop App</h1>
       <p id="loginSubtitle">Sign in with a 6-digit email code or TroopWebHost account</p>
     </div>
 
@@ -426,7 +426,7 @@
       fetch('/api/auth/config', { credentials: 'same-origin' })
         .then((r) => r.ok ? r.json() : {})
         .then((cfg) => {
-          const brandName = cfg?.branding?.displayName || 'Troop Data';
+          const brandName = cfg?.branding?.displayName || 'Troop App';
           const brandHeadingEl = document.getElementById('loginBrandHeading');
           if (brandHeadingEl) brandHeadingEl.textContent = brandName;
           document.title = `Sign In — ${brandName}`;

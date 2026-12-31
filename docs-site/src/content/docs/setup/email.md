@@ -3,7 +3,7 @@ title: Outbound Email Setup
 description: Configure Resend, Gmail App Passwords, or Custom SMTP with enc:v1:... host encryption.
 ---
 
-Troop Data (`troop-api`) sends email for:
+Troop App (`troop-api`) sends email for:
 - **6-Digit Email Sign-In** (primary `/login` method and `/setup` Phase 2 Owner Email verification)
 - **Carpool Reassignment Conflict Alerts** (when a driver claims a scout already assigned to another driver)
 - **Compliance & Deadline Reminders** (manual or optional piggybacked sweeps triggered from Tools & Settings → Reminders; email change requests from Home)
@@ -32,7 +32,7 @@ Plaintext secrets in these environment variables are **rejected at runtime** and
 
 ```dotenv
 RESEND_API_KEY=enc:v1:...
-EMAIL_FROM=Troop Data <carpool@your-verified-domain.org>
+EMAIL_FROM=Troop App <carpool@your-verified-domain.org>
 ```
 
 ---
@@ -40,13 +40,13 @@ EMAIL_FROM=Troop Data <carpool@your-verified-domain.org>
 ## Option B: Gmail / Google Workspace SMTP (App Password)
 
 1. Enable **2-Step Verification** on the Google account.
-2. Open **Google Account → Security → App passwords** and create a 16-character App Password labeled `Troop Data`.
+2. Open **Google Account → Security → App passwords** and create a 16-character App Password labeled `Troop App`.
 3. Paste the 16-character App Password into `/setup` Section 3 and copy the generated variables:
 
 ```dotenv
 GMAIL_USER=troopdata@gmail.com
 GMAIL_APP_PASSWORD=enc:v1:...
-EMAIL_FROM=Troop Data <troopdata@gmail.com>
+EMAIL_FROM=Troop App <troopdata@gmail.com>
 ```
 
 `GMAIL_USER` automatically selects `smtp.gmail.com` on port `465` (`TLS`).
@@ -61,7 +61,7 @@ SMTP_PORT=587
 SMTP_SECURE=false
 SMTP_USER=your-smtp-username
 SMTP_PASS=enc:v1:...
-EMAIL_FROM=Troop Data <carpool@example.com>
+EMAIL_FROM=Troop App <carpool@example.com>
 ```
 
 ---

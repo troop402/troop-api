@@ -6,8 +6,8 @@ export default defineConfig({
   base: '/troop-api',
   integrations: [
     starlight({
-      title: 'Troop Data Docs',
-      description: 'Setup, security, outbound email, and persistent storage guides for Troop Data (troop-api).',
+      title: 'Troop App Docs',
+      description: 'Setup, security, outbound email, and persistent storage guides for Troop App (troop-api).',
       favicon: '/favicon.svg',
       social: [
         {
