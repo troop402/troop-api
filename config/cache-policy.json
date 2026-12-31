@@ -150,6 +150,7 @@
     "carpoolTtlMs": 180000,
     "plannedParticipationTtlMs": 300000,
     "eventDetailsTtlMs": 900000,
+    "eventDetailsHardMaxAgeMs": 1209600000,
     "locationTtlMs": 3600000,
     "eventDocumentsTtlMs": 1800000,
     "rosterCacheDir": "cache/roster",
@@ -222,8 +223,8 @@
         "policyKey": "eventDetailsTtlMs",
         "envOverride": null,
         "settingKey": null,
-        "invalidatedOn": "?forceAll=true or Admin Clear Caches",
-        "notes": "Parsed location, map links, attached documents, and sign-up deadlines."
+        "invalidatedOn": "?forceRefresh=true, ?forceAll=true, or Admin Clear Caches",
+        "notes": "Persisted in cache/event-details.json with content-hash gating (15m soft SWR revalidation, 14-day hard expiry ceiling). Serves cached location, map links, attached documents, and sign-up deadlines immediately and quietly revalidates in the background when stale."
       },
       {
         "id": "event_form_warmup",

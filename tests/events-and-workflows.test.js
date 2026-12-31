@@ -4410,4 +4410,134 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
       resetAppSettingsCache();
     }
   });
+
+  it('persists and hydrates cache/event-details.json with content-hash gating, 15m SWR / 14d hard cap, cache report, and Next-Outing prewarm guard', async () => {
+    const {
+      cache,
+      storage,
+      EVENT_DETAILS_HARD_MAX_AGE_MS,
+      computeEventDetailsHash,
+      hydrateEventDetailsCache,
+      persistEventDetailsCache,
+      resetEventDetailsCacheState,
+      fetchEventTwhDetails,
+      buildCachePolicyReport,
+      maybePrewarmNextCarpoolOuting,
+    } = await import('../server.js');
+
+    const prevMap = new Map(cache.eventDetailsByEventId);
+    const prevCarpool9901 = cache.carpoolByEventId.get('9901');
+    const origGetCache = storage.getCache;
+    const origSetCache = storage.setCache;
+    const memCache = new Map();
+    let setCacheCalls = 0;
+
+    try {
+      storage.getCache = async (k) => (memCache.has(k) ? JSON.parse(JSON.stringify(memCache.get(k))) : null);
+      storage.setCache = async (k, v) => {
+        setCacheCalls += 1;
+        memCache.set(k, JSON.parse(JSON.stringify(v)));
+      };
+
+      cache.eventDetailsByEventId.clear();
+      resetEventDetailsCacheState();
+
+      const now = Date.now();
+      const freshDetails = { eventId: '9901', title: 'Yosemite Trip', signupDeadline: '05/01/2027' };
+      const staleDetails = { eventId: '9902', title: 'Coast Hike', signupDeadline: '06/01/2027' };
+      const expiredDetails = { eventId: '9903', title: 'Ancient Outing', signupDeadline: '01/01/2025' };
+
+      cache.eventDetailsByEventId.set('9901', {
+        data: freshDetails,
+        ts: now - 60_000,
+        checkedAt: now - 60_000,
+        contentHash: computeEventDetailsHash(freshDetails),
+      });
+      cache.eventDetailsByEventId.set('9902', {
+        data: staleDetails,
+        ts: now - (2 * 60 * 60 * 1000), // 2h old -> SWR window (15m..14d)
+        checkedAt: now - (2 * 60 * 60 * 1000),
+        contentHash: computeEventDetailsHash(staleDetails),
+      });
+      cache.eventDetailsByEventId.set('9903', {
+        data: expiredDetails,
+        ts: now - EVENT_DETAILS_HARD_MAX_AGE_MS - 60_000, // >14d hard-expired
+        checkedAt: now - EVENT_DETAILS_HARD_MAX_AGE_MS - 60_000,
+        contentHash: computeEventDetailsHash(expiredDetails),
+      });
+
+      // 1. Persist writes non-expired entries once and skips unchanged re-writes (content-hash gated)
+      const firstWrite = await persistEventDetailsCache();
+      assert.equal(firstWrite.written, true);
+      assert.equal(firstWrite.count, 2, 'Hard-expired >14d entry must be pruned before persisting');
+      assert.equal(setCacheCalls, 1);
+      const savedDoc = memCache.get('event-details');
+      assert.ok(savedDoc?.events?.['9901'] && savedDoc?.events?.['9902'] && !savedDoc?.events?.['9903']);
+
+      const secondWrite = await persistEventDetailsCache();
+      assert.equal(secondWrite.written, false);
+      assert.equal(secondWrite.skippedUnchanged, true);
+      assert.equal(setCacheCalls, 1, 'Unchanged event-details hash must not trigger another GitHub write');
+
+      // 2. Cold hydration restores both entries from storage into RAM
+      cache.eventDetailsByEventId.clear();
+      resetEventDetailsCacheState();
+      const hydratedCount = await hydrateEventDetailsCache();
+      assert.equal(hydratedCount, 2);
+      assert.equal(cache.eventDetailsByEventId.get('9901')?.data?.title, 'Yosemite Trip');
+      assert.equal(cache.eventDetailsByEventId.get('9902')?.data?.title, 'Coast Hike');
+
+      // 3. Fresh (<15m) and SWR (15m..14d) hits both return cached immediately without blocking on TWH
+      const hitFresh = await fetchEventTwhDetails({ eventId: '9901', allowBackgroundRevalidate: false });
+      assert.equal(hitFresh.signupDeadline, '05/01/2027');
+      const hitSwr = await fetchEventTwhDetails({ eventId: '9902', allowBackgroundRevalidate: false });
+      assert.equal(hitSwr.signupDeadline, '06/01/2027');
+
+      // 4. buildCachePolicyReport reports count, cachedAt, and 14d hardMaxAgeMs for event_details
+      const report = buildCachePolicyReport();
+      const evEntry = report.server.find((e) => e.id === 'event_details');
+      assert.ok(evEntry, 'event_details entry must exist in cachePolicyReport');
+      assert.equal(evEntry.count, 2);
+      assert.ok(evEntry.cachedAt, 'event_details report should include cachedAt ISO timestamp');
+      assert.equal(evEntry.hardMaxAgeMs, EVENT_DETAILS_HARD_MAX_AGE_MS);
+
+      // 5. maybePrewarmNextCarpoolOuting stays disabled in tests by default and skips already-warm outings
+      assert.equal(maybePrewarmNextCarpoolOuting([{ id: '9901', isCarpoolCandidate: true }]), false);
+      cache.carpoolByEventId.set('9901', {
+        data: { drivers: [] },
+        timestamp: Date.now(),
+        hasDetails: true,
+        hasTraining: true,
+      });
+      assert.equal(
+        maybePrewarmNextCarpoolOuting([{ id: '9901', isCarpoolCandidate: true }], { allowInTests: true }),
+        false,
+        'Already-warm event with details must not re-trigger prewarm',
+      );
+
+      // 6. Cold partial persist merges with existing stored cache/event-details.json instead of clobbering it
+      cache.eventDetailsByEventId.clear();
+      resetEventDetailsCacheState();
+      const extraDetails = { eventId: '9904', title: 'Desert Camp', signupDeadline: '07/01/2027' };
+      cache.eventDetailsByEventId.set('9904', {
+        data: extraDetails,
+        ts: now,
+        checkedAt: now,
+        contentHash: computeEventDetailsHash(extraDetails),
+      });
+      const mergedWrite = await persistEventDetailsCache();
+      assert.equal(mergedWrite.written, true);
+      assert.equal(mergedWrite.count, 3, 'Cold partial write must merge with existing persisted events');
+      const mergedDoc = memCache.get('event-details');
+      assert.ok(mergedDoc?.events?.['9901'] && mergedDoc?.events?.['9902'] && mergedDoc?.events?.['9904']);
+    } finally {
+      storage.getCache = origGetCache;
+      storage.setCache = origSetCache;
+      cache.eventDetailsByEventId.clear();
+      for (const [k, v] of prevMap.entries()) cache.eventDetailsByEventId.set(k, v);
+      if (prevCarpool9901) cache.carpoolByEventId.set('9901', prevCarpool9901);
+      else cache.carpoolByEventId.delete('9901');
+      resetEventDetailsCacheState();
+    }
+  });
 });
