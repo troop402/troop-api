@@ -1,12 +1,22 @@
 {
   "commands.workspaceCommands": {
     "Antigravity": {
-      "command": "workbench.action.browser.open",
+      "command": "simpleBrowser.show",
       "args": "https://antigravity.google.com",
       "statusBar": {
         "alignment": "right",
         "text": "🚀 Antigravity",
-        "tooltip": "Open Antigravity in Integrated Browser",
+        "tooltip": "Open Antigravity in Simple Browser",
+        "priority": 100
+      }
+    },
+    "AntigravityTab": {
+      "command": "vscode.open",
+      "args": "https://antigravity.google.com",
+      "statusBar": {
+        "alignment": "right",
+        "text": "🚀 AGY +tab",
+        "tooltip": "Open Antigravity in New Tab",
         "priority": 100
       }
     }

@@ -571,4 +571,14 @@ describe('Design, Contract & Security Guardrails', () => {
       assert.match(eventCacheSrc, new RegExp(`\\b${sym}\\b`), `event-cache.js must expose ${sym}`);
     }
   });
+
+  it('keeps repo-root AGENTS.md within the 24,000-byte inline rule cap', () => {
+    const agentsPath = path.join(rootDir, 'AGENTS.md');
+    assert.ok(fs.existsSync(agentsPath), 'repo-root AGENTS.md must exist');
+    const byteSize = Buffer.byteLength(fs.readFileSync(agentsPath, 'utf8'), 'utf8');
+    assert.ok(
+      byteSize <= 24000,
+      `AGENTS.md is ${byteSize} bytes, exceeding the 24,000-byte inline rule cap by ${byteSize - 24000} bytes`,
+    );
+  });
 });

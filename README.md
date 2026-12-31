@@ -2,7 +2,7 @@
 
 TroopWebHost integration, mobile-first Member Home & family compliance hub, dual-mode Event Carpool & Coordinator workspace (Desktop Office-ribbon + Mobile Coordinator companion), My Car driver wizard, Troop Roster with TWH photos & Group SMS builder, PWA Web Push & quantified notifications engine, Offline Campout Mode with 1-tap conflict-safe coordinator sync, severity-batched GitHub diagnostic logs, opt-in Google Analytics 4, permalink FAQs, and role-scoped Tools & Settings console.
 
-> White-label ready: configure `organizationName` / `appName` (e.g., `Troop 123 Data`) and `publicBaseUrl` in **⚙️ Tools & Settings → Settings** without code edits.
+> White-label ready: configure `organizationName` / `appName` (e.g., `Troop 123 Data`) and `publicBaseUrl` in **⚙️ Tools & Settings → Settings** without code edits. All browser pages use clean extensionless routes (e.g., `/events`, `/roster`, `/admin`).
 
 ---
 
@@ -23,12 +23,12 @@ cd docs-site && npm run build # Build the Astro Starlight documentation site
 Full hosted documentation is also published at **[troop402.github.io/troop-api](https://troop402.github.io/troop-api/)**.
 
 - **[Hosting & Email Options (`docs/HOSTING_AND_EMAIL_OPTIONS.md`)](docs/HOSTING_AND_EMAIL_OPTIONS.md)** — Google Cloud Run Always Free deployment, outbound email support, and host-agnostic `/api/health` scheduling for morning digests & cache sweeps.
-- **[Persistent Storage Setup (`docs/STORAGE_SETUP.md`)](docs/STORAGE_SETUP.md)** — Configure local filesystem (`fs`), private GitHub repo (`github` / `troop-api-data`), or local dev sync (`hybrid` Pull/Push) plus Git history squash maintenance.
+- **[Persistent Storage Setup (`docs/STORAGE_SETUP.md`)](docs/STORAGE_SETUP.md)** — Configure local disk (`DATA_DIR`), a private GitHub repo, or both together with Pull/Push sync plus Git history squash maintenance.
 - **[Email Notifications Setup (`docs/EMAIL_SETUP.md`)](docs/EMAIL_SETUP.md)** — Configure **Resend** (free-tier HTTPS API) or **Gmail / SMTP** (App Password) for 6-digit email sign-in, unified morning digests, and conflict alerts.
 - **[Env Vars vs. App Settings (`docs/ENV_AND_SETTINGS.md`)](docs/ENV_AND_SETTINGS.md)** — Read-only host bootstrap environment variables vs. live `/admin` operational settings & encrypted vault (`config/secrets.enc.json`).
 - **[TWH Comment Retirement Plan (`docs/TWH_COMMENT_RETIREMENT_PLAN.md`)](docs/TWH_COMMENT_RETIREMENT_PLAN.md)** — Roadmap for moving from TWH comment-string parsing to canonical app-owned driver state.
-- **[Project Contract & UI Guardrails (`PROJECT_CONTRACT.md`)](PROJECT_CONTRACT.md)** — Active behavioral promises, security rules, and Living Style Guide (`/style-guide`) parity checks.
-- **[Project Context & Technical Memory (`PROJECT_CONTEXT.md`)](PROJECT_CONTEXT.md)** — Durable TroopWebHost integration invariants, architecture summary, release history, and roadmap.
+- **[Agents Contract & UI Guardrails (`AGENTS.md`)](AGENTS.md)** — Self-contained behavioral promises, security/regression guardrails, and Living Style Guide (`/style-guide`) parity checks (enforced `<= 24 KB`).
+- **[Agents Context & Project Memory (`AGENTS_CONTEXT.md`)](AGENTS_CONTEXT.md)** — Shared project history, TroopWebHost integration invariants, release history, and roadmap.
 
 ---
 

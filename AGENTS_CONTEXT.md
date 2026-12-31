@@ -1,6 +1,8 @@
-# PROJECT_CONTEXT: troop-api
+# AGENTS_CONTEXT: troop-api
 
-This file is a project memory file for AI-assisted work. It exists to carry forward the user’s intent, goals, decisions, trade-offs, and historical context across development sessions, ensuring that any AI working on this codebase understands the full trajectory and doesn't introduce architectural or functional regressions.
+> Companion shared project memory & conversation history for AI-assisted work across sessions and agents. For the self-contained behavioral contract, active promises, and regression guardrails (always loaded inline), see [`AGENTS.md`](AGENTS.md).
+
+This file carries forward the user’s intent, goals, decisions, trade-offs, and historical context so any agent switching into this codebase understands the full trajectory and avoids architectural or functional regressions.
 
 ---
 
@@ -60,10 +62,10 @@ The core vision established during early brainstorming:
 | `Menu_Item_ID=45973` | User Permissions | Live security input for `canView`, `canDrive`, `canCoordinate`, `canAdmin`. |
 | `Menu_Item_ID=46073` | Task Roles | Paired with `45973` & `45897` via `config/security-policy.json` (`src/config/policies.js`). |
 | `Menu_Item_ID=46029` | Required Training By Person | Dual CA AB-506 compliance: **both** `AB-506 - CA Mandated Reporter` AND `Live Scan - Finger Print Registration`. Uses BSA term **SYT** (Safeguarding Youth Training), never legacy "YPT". |
-| `Menu_Item_ID=45883` / `45882` | Member Directory HTML | Single-pass scrape combining canonical numeric `twhMemberId`s and permanent Azure Blob photo URLs (`116×120` thumbs + `257×267` full-size). |
+| `Menu_Item_ID=45883` / `45882` | Member Directory HTML | Single-pass scrape combining canonical numeric `twhMemberId`s and permanent Azure Blob photo URLs (`116×120` thumbs + `257×267` full-size). Guarded by 4 layers (PR #89): isolated disposable session (`cacheSession: false`), sequential Adult/Scout scraping, pagination + Roster CSV (`45897`) `>=85%` count check w/ retry, and per-role `<70%` ID / `<75%` photo monotonic merge guard. |
 | `Menu_Item_ID=59976` | Planned Participation | Single ~950ms UTF-8 CSV covering 6+ months of Scout & Adult future signups (catches Summer Camp beyond default event list window). |
 | `Menu_Item_ID=45922` / Form `5429` | Event Details & Deadlines | Direct URL requires `Stack=0&Application_ID=2858&ID=${eventId}` (no troop slug prefix). Source of truth for `signupDeadline` and past-event fallback titles. |
-| `Menu_Item_ID=45926` (or `45888`) / Form `3707` | Event Member Sign-Ups | Direct URL requires `FK=0&ID=${eventId}&Stack=0` (`Stack=2` triggers ASP.NET errors). **Hard 100-char comment limit** (`VARCHAR(100)`); writes via `OLDCB...` delta inputs. |
+| `Menu_Item_ID=45926` / Form `3707` | Event Member Sign-Ups | Direct browser URL uses `FK=0&ID=${eventId}&Stack=0` (server warmup GETs use `Stack=2`; `45888` is the Training report `Form_ID=403`, not sign-ups). **Hard 100-char comment limit** (`VARCHAR(100)`); writes via `OLDCB...` delta inputs. |
 | Forms `127` / `110` | Member Profile Write-Back | `multipart/form-data` atomic profile saves; respects TWH `onLoad` gender rule without enforcing binary gender in app UI. |
 
 ### 2.3 Durable Domain Invariants
@@ -78,7 +80,7 @@ The core vision established during early brainstorming:
 - **Dual Compliance Rule:** Drivers require **both** current SYT and current CA AB-506 (Mandated Reporter + DOJ Live Scan) to be `isCompliant: true`. Non-compliant registered drivers are flagged unconditionally regardless of attendance (`?` vs `Y`).
 - **Cartesian Tabular Export (`excel-export.js`):** `normalizeNameKey()` transposes `"Last, First"` → `"first last"` so `carpoolData.scouts` and comment-parsed riders resolve consistently with full attributes and zero duplicate `(Unassigned)` rows.
 - **Clean View-Mode & Dirty-State Separation:** `twh_event_carpool_${eventId}` is strictly a read-through cache (never implies uncommitted work). Coordinator edits are tracked per-driver via `isDriverTrulyDirty`; clean rows always adopt fresh server data on reload.
-- **Dev Server Restart Guardrail:** `node --watch server.js` tracks a single replaced file inode — restart `npm run dev` cleanly after `git pull`/merge (`PROJECT_CONTRACT.md` §12.6.1).
+- **Dev Server Restart Guardrail:** `node --watch server.js` tracks a single replaced file inode — restart `npm run dev` cleanly after `git pull`/merge (`AGENTS.md` §12.6.1).
 
 ---
 
@@ -98,8 +100,8 @@ The core vision established during early brainstorming:
 ## 4. Documentation, Contract & Release History
 
 - **Three-Doc Hierarchy:**
-  - **`PROJECT_CONTEXT.md` (this file):** Durable architecture memory, TWH invariants, decisions, and roadmap.
-  - **`PROJECT_CONTRACT.md`:** Plain-language numbered contract of active behavioral promises and endpoint requirements.
+  - **`AGENTS.md`:** Self-contained behavioral contract & guardrails (`<= 24,000` bytes, enforced by CI).
+  - **`AGENTS_CONTEXT.md` (this file):** Shared project memory, TWH quirks, decisions, release history, and roadmap.
   - **`openapi/openapi.yaml`:** Machine-readable OpenAPI 3.0 contract validated in CI via Redocly.
 - **Public Docs Site:** `docs/` markdown guides mirrored to Astro Starlight under `docs-site/` (`https://troop402.github.io/troop-api/`).
 - **Tagged Alpha Milestones (on `main`):**
@@ -112,6 +114,7 @@ The core vision established during early brainstorming:
   - `v0.3.4-alpha` — Cold-start TWH auth & cache resilience fixes.
   - `v0.3.5-alpha` — Troop Roster (`/roster`), TWH Azure Blob photo sync, Group SMS builder, signup deadlines, slide-out nav drawer, CA Seat Belt Law booster reporting (PRs #44–#47).
   - `v0.3.6-alpha` — PWA Web Push & quantified notifications engine, pre-beta B1–B4 foundation, Office-ribbon UI & mobile coordinator, clean extensionless routes, `cache/roster/` mock-CDN + `ETag`/`304`, offline Campout Mode & Coordinator scratchpad w/ 1-tap sync, severity-batched GitHub diagnostic logs, git squash tools, opt-in GA4 + server-side `<head>` `gtag.js` injection on `/login` & `/` (PRs #48–#87).
+  - Post-`v0.3.6-alpha` on `main` (pre-Beta): PR #88 (`README`/`docs-site` refresh, context compaction, `src/notifications/engine.js`, OpenAPI `0.3.6-alpha` parity) and PR #89 (`src/auth/sessions.js`, `src/twh/{session,roster,events}.js`, 4-layer member-directory/photo scrape guard).
 
 ---
 
@@ -126,12 +129,12 @@ The core vision established during early brainstorming:
   - Storage modes: `fs`, `github` (private `troop-api-data` repo), `hybrid` (local disk + Pull/Push sync), and `memory` fallback with atomic local writes, merge-safe `storage.updateJson()` / `storage.appendLines()` (jittered 409/422 retries), AES-256-GCM encrypted `config/secrets.enc.json`, and `ensureRuntimeConfigReady()`.
 - **`cache/roster/` Mock-CDN & `ETag`/`304` Dirty Checks:**
   - `config/cache-policy.json` defines all browser & server TTLs (reported read-only on `/admin?tab=caching`).
-  - Consolidated snapshots under `cache/roster/`: `roster-bundle.json` (24h soft SWR), `member-directory.json` (24h soft SWR, monotonic partial-scrape guard), and `adult-training.json` (12h soft SWR). All three are content-hash gated with a **14-day hard expiry ceiling** and proactive background refreshes via `maybeRefreshStaleRosterCaches()`.
+  - Consolidated snapshots under `cache/roster/`: `roster-bundle.json` (24h soft SWR), `member-directory.json` (24h soft SWR, 4-layer disposable-session / sequential / CSV-checked / per-role partial-scrape guard — never advances timestamps or writes partial snapshots to GitHub), and `adult-training.json` (12h soft SWR). All three are content-hash gated with a **14-day hard expiry ceiling** and proactive sequential background refreshes via `maybeRefreshStaleRosterCaches()`.
   - Role-scoped `ETag` / `304 Not Modified` on `/api/events/:id/carpool`, `/api/events`, `/api/home`, and `/api/roster` (bypassed on `?forceRefresh=true`). Shared client key `twh_event_carpool_${eventId}` unifies all event pages.
 - **Clean Extensionless Routes, Ribbon UI & Smart View-Mode Routing:**
   - All `*.html` page routes return `404` (guardrail-enforced). Server-side UA + sticky `troop_view_mode` cookie stamp `data-server-view-mode` on `/carpool` and route `/coordinator` between desktop (`coordinator.html`) and mobile (`coordinator-mobile.html`).
   - Pages: `/` (Member Home), `/events`, `/driver?id=:id` (canonical `PUT /api/events/:id/drivers/:driverId`), `/carpool?id=:id`, `/coordinator?id=:id` & `/coordinator-mobile?id=:id`, `/roster`, `/admin`, `/notifications`, `/faq`, `/seatbelt-law`, `/style-guide`, `/login`, `/setup`, `/unsubscribe`.
-- **Notifications, Threaded Email & OTP Formatting (`notifications.js`):**
+- **Notifications, Threaded Email & OTP Formatting (`src/notifications/engine.js` + `notifications.js`):**
   - Unified per-channel policy engine (`inApp`, `push`, `email`, disabled `sms`) across 13 types with defaults (`90d` In-App / `90d` Push / `60d` Email, `06:00 PT` digest every 2 days, quiet hours `22:00`–`06:00` PT, compliance footer shown by default, `logistics_change` off), VAPID Web Push with SW unread collapsing, rollout scopes (`admins_only` etc.), dev-only tester guardrails, and zero-cron opportunistic sweeps via `GET` / `/api/health`.
   - **Email Threading & OTP Caveat:** `buildThreadHeaders` emits RFC 5322 `In-Reply-To`/`References` (`login`, `event-<id>`, `general`). Gmail requires matching **subjects** to merge threads, so OTP subjects intentionally use `Security Code: ######` with one contiguous 6-digit block (`123456`) for reliable lock-screen/copy-code detection.
 - **Offline Campout Mode & Phase 2 Coordinator Scratchpad:**
