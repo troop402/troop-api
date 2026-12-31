@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: troop-api
-  version: 0.3.6-alpha
+  version: 0.3.7-alpha
   description: |
     Alpha API for troop data integration, TroopWebHost roster exports, upcoming events, self-service driver updates, admin configuration, notifications, diagnostics, and carpool intelligence.
     Enforces a 4-capability (`canView`, `canDrive`, `canCoordinate`, `canAdmin`) authentication architecture:
