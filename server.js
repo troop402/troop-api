@@ -3222,7 +3222,18 @@ function enrichEventsWithCarpoolSettings(rawEvents, settings = {}) {
   });
 }
 
-function maybePrewarmNextCarpoolOuting(eventsList, { canSeeGroupComp = false, preferredEventId = null, allowInTests = false } = {}) {
+const activePrewarmPromises = new Map();
+
+function maybePrewarmNextCarpoolOuting(
+  eventsList,
+  {
+    canSeeGroupComp = false,
+    preferredEventId = null,
+    allowInTests = false,
+    fetchCarpoolFn = fetchEventCarpoolDetails,
+    fetchDetailsFn = fetchEventTwhDetails,
+  } = {},
+) {
   if (isTestEnvironment && !allowInTests) return false;
   try {
     getTroopWebHostConfig();
@@ -3230,6 +3241,7 @@ function maybePrewarmNextCarpoolOuting(eventsList, { canSeeGroupComp = false, pr
     return false;
   }
   let targetId = preferredEventId ? String(preferredEventId).trim() : '';
+  let chosen = null;
   if (!targetId && Array.isArray(eventsList) && eventsList.length > 0) {
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
@@ -3238,10 +3250,14 @@ function maybePrewarmNextCarpoolOuting(eventsList, { canSeeGroupComp = false, pr
       const endOrStart = parseEventDate(ev.end || ev.start);
       return !endOrStart || endOrStart.getTime() >= startOfToday.getTime();
     });
-    const chosen = upcoming || carpoolOnly[0] || null;
+    chosen = upcoming || carpoolOnly[0] || null;
     if (chosen) targetId = String(chosen.id).trim();
   }
   if (!targetId) return false;
+
+  const chosenTitle = chosen?.title
+    || (Array.isArray(eventsList) ? eventsList.find((e) => e && String(e.id).trim() === targetId)?.title : '')
+    || '';
 
   const existing = cache.carpoolByEventId.get(targetId);
   const isFresh = Boolean(
@@ -3253,12 +3269,45 @@ function maybePrewarmNextCarpoolOuting(eventsList, { canSeeGroupComp = false, pr
   );
   if (isFresh) return false;
 
-  fetchEventCarpoolDetails({
-    eventId: targetId,
-    forceRefresh: false,
-    skipTraining: !canSeeGroupComp,
-    includeDetails: true,
-  }).catch(() => {});
+  const prewarmKey = `${targetId}:${canSeeGroupComp ? 'train' : 'notrain'}`;
+  if (activePrewarmPromises.has(prewarmKey)) return false;
+
+  const prewarmTask = (async () => {
+    // Warm TWH Form 5429/180/45925 details in parallel without blocking fast lite CSV callers (e.g. /api/events/my-summary)
+    const detailsWarmPromise = Promise.resolve()
+      .then(() => fetchDetailsFn({
+        eventId: targetId,
+        forceRefresh: false,
+        eventTitle: chosenTitle,
+      }))
+      .catch(() => null);
+
+    // Stage 1: Warm fast 3 CSVs under `notrain:lite` so /api/events/my-summary joins immediately without waiting on HTML/training
+    await fetchCarpoolFn({
+      eventId: targetId,
+      forceRefresh: false,
+      skipTraining: true,
+      includeDetails: false,
+    });
+
+    await detailsWarmPromise;
+
+    // Stage 2: Upgrade the already-warm RAM carpool snapshot in place with twhDetails (+ Adult Training if authorized) — zero duplicate CSV fetches
+    await fetchCarpoolFn({
+      eventId: targetId,
+      forceRefresh: false,
+      skipTraining: !canSeeGroupComp,
+      includeDetails: true,
+    });
+  })()
+    .catch(() => {})
+    .finally(() => {
+      if (activePrewarmPromises.get(prewarmKey) === prewarmTask) {
+        activePrewarmPromises.delete(prewarmKey);
+      }
+    });
+
+  activePrewarmPromises.set(prewarmKey, prewarmTask);
   return true;
 }
 

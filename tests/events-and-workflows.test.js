@@ -4540,4 +4540,167 @@ describe('Step B3: Canonical Driver Source-of-Truth, Comment Bridge Isolation & 
       resetEventDetailsCacheState();
     }
   });
+
+  it('decouples Next-Outing pre-warm into parallel lite CSV + details warm followed by in-place upgrade with dedupe and error cleanup', async () => {
+    const {
+      cache,
+      maybePrewarmNextCarpoolOuting,
+    } = await import('../server.js');
+
+    const prevUrl = process.env.TWH_TROOP_URL;
+    const prevUser = process.env.TWH_USERNAME;
+    const prevPass = process.env.TWH_PASSWORD;
+    const prev9905 = cache.carpoolByEventId.get('9905');
+    const prev9906 = cache.carpoolByEventId.get('9906');
+
+    const makeDeferred = () => {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    };
+    const flushMicrotasks = async (ticks = 5) => {
+      for (let i = 0; i < ticks; i += 1) await Promise.resolve();
+    };
+
+    try {
+      process.env.TWH_TROOP_URL = 'https://www.troopwebhost.org/Troop000/Index.htm';
+      process.env.TWH_USERNAME = 'test-user';
+      process.env.TWH_PASSWORD = 'test-password';
+      cache.carpoolByEventId.delete('9905');
+      cache.carpoolByEventId.delete('9906');
+
+      const carpoolCalls = [];
+      const detailsCalls = [];
+      const stage1Def = makeDeferred();
+      const detailsDef = makeDeferred();
+      const stage2Def = makeDeferred();
+
+      const fetchCarpoolFn = (opts) => {
+        carpoolCalls.push(opts);
+        if (carpoolCalls.length === 1) return stage1Def.promise;
+        return stage2Def.promise;
+      };
+      const fetchDetailsFn = (opts) => {
+        detailsCalls.push(opts);
+        return detailsDef.promise;
+      };
+
+      const started = maybePrewarmNextCarpoolOuting(
+        [{ id: '9905', title: 'Sierra Hike', isCarpoolCandidate: true }],
+        {
+          canSeeGroupComp: true,
+          allowInTests: true,
+          fetchCarpoolFn,
+          fetchDetailsFn,
+        },
+      );
+      assert.equal(started, true);
+      await flushMicrotasks();
+
+      // Stage 1 (lite CSV) and details warm start immediately in parallel
+      assert.equal(carpoolCalls.length, 1);
+      assert.deepEqual(carpoolCalls[0], {
+        eventId: '9905',
+        forceRefresh: false,
+        skipTraining: true,
+        includeDetails: false,
+      });
+      assert.equal(detailsCalls.length, 1);
+      assert.deepEqual(detailsCalls[0], {
+        eventId: '9905',
+        forceRefresh: false,
+        eventTitle: 'Sierra Hike',
+      });
+
+      // Duplicate in-flight call is single-flight deduped
+      const duplicateStarted = maybePrewarmNextCarpoolOuting(
+        [{ id: '9905', title: 'Sierra Hike', isCarpoolCandidate: true }],
+        {
+          canSeeGroupComp: true,
+          allowInTests: true,
+          fetchCarpoolFn,
+          fetchDetailsFn,
+        },
+      );
+      assert.equal(duplicateStarted, false);
+      assert.equal(carpoolCalls.length, 1);
+
+      // Resolving Stage 1 alone does NOT start Stage 2 while details are still in flight
+      stage1Def.resolve({});
+      await flushMicrotasks();
+      assert.equal(carpoolCalls.length, 1);
+
+      // Once details resolve, Stage 2 runs the full in-place upgrade
+      detailsDef.resolve({ eventId: '9905', title: 'Sierra Hike' });
+      await flushMicrotasks();
+      assert.equal(carpoolCalls.length, 2);
+      assert.deepEqual(carpoolCalls[1], {
+        eventId: '9905',
+        forceRefresh: false,
+        skipTraining: false,
+        includeDetails: true,
+      });
+
+      stage2Def.resolve({});
+      await flushMicrotasks();
+
+      // Error cleanup: if Stage 1 rejects, Stage 2 is NOT called and in-flight key is cleared
+      const errCalls = [];
+      let shouldFail = true;
+      const errCarpoolFn = (opts) => {
+        errCalls.push(opts);
+        if (shouldFail) return Promise.reject(new Error('transient csv failure'));
+        return Promise.resolve({});
+      };
+      const errDetailsFn = () => {
+        throw new Error('sync details boom');
+      };
+
+      const errStarted = maybePrewarmNextCarpoolOuting(
+        [{ id: '9906', title: 'Coastal Camp', isCarpoolCandidate: true }],
+        {
+          canSeeGroupComp: false,
+          allowInTests: true,
+          fetchCarpoolFn: errCarpoolFn,
+          fetchDetailsFn: errDetailsFn,
+        },
+      );
+      assert.equal(errStarted, true);
+      await flushMicrotasks(10);
+      assert.equal(errCalls.length, 1, 'Stage 2 must not run when Stage 1 rejects');
+
+      shouldFail = false;
+      const retried = maybePrewarmNextCarpoolOuting(
+        [{ id: '9906', title: 'Coastal Camp', isCarpoolCandidate: true }],
+        {
+          canSeeGroupComp: false,
+          allowInTests: true,
+          fetchCarpoolFn: errCarpoolFn,
+          fetchDetailsFn: () => Promise.resolve(null),
+        },
+      );
+      assert.equal(retried, true, 'In-flight guard must clear in finally after Stage 1 failure');
+      await flushMicrotasks(10);
+      assert.equal(errCalls.length, 3, 'Retry should run Stage 1 (lite) then Stage 2 (upgrade)');
+      assert.deepEqual(errCalls[1], {
+        eventId: '9906',
+        forceRefresh: false,
+        skipTraining: true,
+        includeDetails: false,
+      });
+      assert.deepEqual(errCalls[2], {
+        eventId: '9906',
+        forceRefresh: false,
+        skipTraining: true,
+        includeDetails: true,
+      });
+    } finally {
+      if (prevUrl === undefined) delete process.env.TWH_TROOP_URL; else process.env.TWH_TROOP_URL = prevUrl;
+      if (prevUser === undefined) delete process.env.TWH_USERNAME; else process.env.TWH_USERNAME = prevUser;
+      if (prevPass === undefined) delete process.env.TWH_PASSWORD; else process.env.TWH_PASSWORD = prevPass;
+      if (prev9905) cache.carpoolByEventId.set('9905', prev9905); else cache.carpoolByEventId.delete('9905');
+      if (prev9906) cache.carpoolByEventId.set('9906', prev9906); else cache.carpoolByEventId.delete('9906');
+    }
+  });
 });
