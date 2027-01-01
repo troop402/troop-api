@@ -869,6 +869,8 @@ export function sanitizeCarpoolForViewer(carpool, user) {
       stateTraining: _st,
       bsaRegistered: _bsa,
       bsaRegistrationEnds: _bsaEnd,
+      allergies: _alg,
+      dietary: _diet,
       ...rest
     } = d;
     return { ...rest, isCompliant: true, isCompliantForEvent: true };
@@ -880,6 +882,8 @@ export function sanitizeCarpoolForViewer(carpool, user) {
       sytStatus: _syt,
       stateTraining: _st,
       registered: _reg,
+      allergies: _alg,
+      dietary: _diet,
       ...rest
     } = a;
     return rest;
@@ -895,6 +899,8 @@ export function sanitizeCarpoolForViewer(carpool, user) {
       medicalPartC: _medC,
       bsaRegistered: _bsa,
       bsaRegistrationEnds: _bsaEnd,
+      allergies: _alg,
+      dietary: _diet,
       phone: _ph,
       cellPhone: _cp,
       homePhone: _hp,

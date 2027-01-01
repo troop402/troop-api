@@ -90,6 +90,7 @@
     pushList(person.homePhone, 'home', '🏠', 'Home');
     pushList(person.workPhone, 'work', '💼', 'Work');
     pushList(person.phone, 'other', '📞', 'Phone');
+    pushList(person.emergencyPhone, 'other', '🆘', 'Emergency');
     return out;
   }
 

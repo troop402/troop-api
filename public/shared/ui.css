@@ -1923,6 +1923,8 @@
   z-index: 1200;
   width: 300px;
   max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
   background: var(--troop-surface);
   color: var(--troop-text);
   border: 1px solid var(--troop-border-strong);
@@ -5335,6 +5337,42 @@ details.troop-disclosure:not([open])::details-content {
     transition-timing-function: ease-in-out;
     transition-behavior: allow-discrete;
   }
+}
+
+/* Emergency Contact Badge & Health/Dietary Callout */
+.troop-ec-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.22rem;
+  padding: 0.08rem 0.38rem;
+  border-radius: 999px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.3;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.troop-pop-health {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 9px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #78350f;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.troop-pop-health-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
 }
 
 

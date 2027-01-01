@@ -274,7 +274,7 @@
         <option value="rank">Sort: Rank</option>
         <option value="patrol">Sort: Patrol</option>
       </select>
-      <input type="search" id="rosterSearchInput" class="roster-search" placeholder="Search name, patrol, phone, email, parent…" aria-label="Search roster">
+      <input type="search" id="rosterSearchInput" class="roster-search" placeholder="Search name, patrol, phone, email, related…" aria-label="Search roster">
     </div>
 
     <div id="rosterSmsHint" class="troop-sms-hint hidden">
@@ -328,6 +328,10 @@
       const utils = window.TroopUtils || {};
       const SMS_MAX = utils.SMS_MAX_RECIPIENTS || 20;
       const esc = (s) => (utils.escapeHtml ? utils.escapeHtml(s) : String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+      const isMeaningfulHealthVal = (v) => {
+        const s = String(v || '').trim();
+        return Boolean(s) && !/^(?:none|n\/a|na|no|nothing|nil|-+|none known|no known allergies|nka|nkda)\.?$/i.test(s);
+      };
       const extractPhones = (p) => (utils.extractTypedPhones ? utils.extractTypedPhones(p) : []);
       const renderAvatar = (name, url, cls, fullUrl) => (utils.renderAvatarHtml ? utils.renderAvatarHtml(name, url, cls, fullUrl) : `<span class="troop-photo-avatar ${esc(cls || '')}"><span>?</span></span>`);
 
@@ -615,7 +619,8 @@
           m.displayName, m.name, m.patrol, m.rank, m.leadership,
           m.isAdult ? m.vehicle : '',
           m.email, m.email2, m.cellPhone, m.homePhone, m.workPhone,
-          ...(m.relatedAdults || []).flatMap((p) => [p.displayName, p.name, p.email, p.cellPhone, p.homePhone, p.workPhone]),
+          ...(m.relatedAdults || []).flatMap((p) => [p.displayName, p.name, p.email, p.cellPhone, p.homePhone, p.workPhone, p.emergencyPhone]),
+          ...(m.emergencyContacts || []).flatMap((ec) => [ec.displayName, ec.name, ec.phone]),
           ...(m.relatedScouts || []).flatMap((s) => [s.displayName, s.name, s.patrol]),
         ];
         const hay = parts.filter(Boolean).join(' ').toLowerCase();
@@ -763,7 +768,7 @@
                 if (!pPhones.length) continue;
                 const pDisp = p.displayName || p.name;
                 blocks.push(`<div class="roster-sms-wrap">
-                  <span class="troop-sms-parent-lbl">${esc(pDisp)} <span class="troop-pop-rel">(${esc(p.relationship || 'Related')})</span></span>
+                  <span class="troop-sms-parent-lbl">${esc(pDisp)} <span class="troop-pop-rel">(Related)</span></span>
                   ${buildSmsCheckboxGroupHtml(pPhones, pDisp)}
                 </div>`);
               }
@@ -785,22 +790,35 @@
               </div>`;
             }
 
-            if (!m.isAdult && Array.isArray(m.relatedAdults) && m.relatedAdults.length) {
-              contactHtml += `<div class="roster-parent-preview">
-                ${m.relatedAdults.map((p) => {
-                  const pPhones = extractPhones(p);
-                  const firstPhone = pPhones[0];
-                  return `<div class="roster-parent-mini">
-                    <span class="roster-parent-mini-name">${esc(p.displayName || p.name)}</span>
-                    <span class="troop-pop-rel">(${esc(p.relationship || 'Related')})</span>
-                    ${firstPhone ? `<div class="troop-phone-line ${firstPhone.type === 'cell' ? 'is-cell' : 'is-other'}">
-                      <span class="troop-phone-icon" aria-hidden="true">${firstPhone.icon}</span>
-                      <a href="tel:${esc(firstPhone.digits)}" class="troop-phone-link">${esc(firstPhone.raw)}</a>
-                      <span class="troop-phone-tag">${esc(firstPhone.label)}</span>
-                    </div>` : ''}
-                  </div>`;
-                }).join('')}
-              </div>`;
+            if (!m.isAdult && ((Array.isArray(m.relatedAdults) && m.relatedAdults.length) || (Array.isArray(m.emergencyContacts) && m.emergencyContacts.length))) {
+              const relRows = (m.relatedAdults || []).map((p) => {
+                const pPhones = extractPhones(p);
+                const firstPhone = pPhones[0];
+                const ecBadge = p.isEmergencyContact ? ' <span class="troop-ec-badge" title="Emergency Contact" aria-label="Emergency Contact">🆘</span>' : '';
+                return `<div class="roster-parent-mini">
+                  <span class="roster-parent-mini-name">${esc(p.displayName || p.name)}</span>
+                  <span class="troop-pop-rel">(Related)</span>${ecBadge}
+                  ${firstPhone ? `<div class="troop-phone-line ${firstPhone.type === 'cell' ? 'is-cell' : 'is-other'}">
+                    <span class="troop-phone-icon" aria-hidden="true">${firstPhone.icon}</span>
+                    <a href="tel:${esc(firstPhone.digits)}" class="troop-phone-link">${esc(firstPhone.raw)}</a>
+                    <span class="troop-phone-tag">${esc(firstPhone.label)}</span>
+                  </div>` : ''}
+                </div>`;
+              });
+              const extRows = (m.emergencyContacts || []).map((ec) => {
+                const ecPhones = extractPhones(ec);
+                const firstPhone = ecPhones[0];
+                return `<div class="roster-parent-mini">
+                  <span class="roster-parent-mini-name">${esc(ec.displayName || ec.name)}</span>
+                  <span class="troop-pop-rel">(Emergency Contact)</span> <span class="troop-ec-badge" title="Emergency Contact" aria-label="Emergency Contact">🆘</span>
+                  ${firstPhone ? `<div class="troop-phone-line ${firstPhone.type === 'cell' ? 'is-cell' : 'is-other'}">
+                    <span class="troop-phone-icon" aria-hidden="true">${firstPhone.icon}</span>
+                    <a href="tel:${esc(firstPhone.digits)}" class="troop-phone-link">${esc(firstPhone.raw)}</a>
+                    <span class="troop-phone-tag">${esc(firstPhone.label)}</span>
+                  </div>` : ''}
+                </div>`;
+              });
+              contactHtml += `<div class="roster-parent-preview">${relRows.concat(extRows).join('')}</div>`;
             }
           }
 
@@ -939,7 +957,7 @@
         } else if (!m.isAdult && !state.roster?.canSeeScoutContacts && !m.isOwnFamily) {
           sections.push(`<section class="roster-dialog-section">
             <h2>Contact</h2>
-            <div class="troop-pop-muted">Direct scout contact info is visible to coordinators, site admins, and the scout's own family. Reach out via a parent or guardian below.</div>
+            <div class="troop-pop-muted">Direct scout contact info is visible to coordinators, site admins, and the scout's own family. Reach out via a related adult below.</div>
           </section>`);
         }
 
@@ -950,6 +968,9 @@
               const pDisp = p.displayName || p.name;
               const pPhones = extractPhones(p);
               const targetKey = p.memberId || p.name;
+              const ecBadge = p.isEmergencyContact
+                ? ' <span class="troop-ec-badge">🆘 Emergency Contact</span>'
+                : '';
               return `<div class="troop-pop-parent-block" style="padding:0.55rem 0.65rem;">
                 <div style="display:flex;align-items:center;gap:0.55rem;margin-bottom:0.32rem;">
                   ${renderAvatar(pDisp, p.photoThumbUrl, 'sm')}
@@ -957,13 +978,52 @@
                     <button type="button" class="roster-name-btn" data-jump-member="${esc(targetKey)}" data-jump-role="adult">
                       <span class="troop-pop-parent-name">${esc(pDisp)}</span>
                     </button>
-                    <div class="troop-pop-rel">${esc(p.relationship || 'Related')}</div>
+                    <div class="troop-pop-rel" style="display:flex;align-items:center;gap:0.35rem;flex-wrap:wrap;"><span>${esc(p.relationship || 'Related')}</span>${ecBadge}</div>
                   </div>
                 </div>
                 ${renderPhoneLinesHtml(pPhones)}
                 ${dedupeEmails([p.email, p.email2]).map((em) => `<div class="troop-phone-line"><span aria-hidden="true">✉️</span><a href="mailto:${esc(em)}" class="troop-phone-link">${esc(em)}</a></div>`).join('')}
               </div>`;
             }).join('')}
+          </section>`);
+        }
+
+        if (Array.isArray(m.emergencyContacts) && m.emergencyContacts.length) {
+          sections.push(`<section class="roster-dialog-section">
+            <h2>Emergency Contact${m.emergencyContacts.length > 1 ? 's' : ''}</h2>
+            ${m.emergencyContacts.map((ec) => {
+              const ecDisp = ec.displayName || ec.name;
+              const ecPhones = extractPhones(ec);
+              return `<div class="troop-pop-parent-block" style="padding:0.55rem 0.65rem;">
+                <div style="display:flex;align-items:center;gap:0.4rem;flex-wrap:wrap;margin-bottom:${ecPhones.length ? '0.28rem' : '0'};">
+                  <strong style="font-size:0.88rem;color:var(--troop-text);">${esc(ecDisp)}</strong>
+                  <span class="troop-ec-badge">🆘 Emergency Contact</span>
+                </div>
+                ${renderPhoneLinesHtml(ecPhones)}
+              </div>`;
+            }).join('')}
+          </section>`);
+        }
+
+        const rawAllergies = String(m.allergies || '').trim();
+        const rawDietary = String(m.dietary || '').trim();
+        if (rawAllergies || rawDietary) {
+          const hasRealAlg = isMeaningfulHealthVal(rawAllergies);
+          const hasRealDiet = isMeaningfulHealthVal(rawDietary);
+          const alertRows = [];
+          if (hasRealAlg) alertRows.push(`<div class="troop-pop-health-row"><span aria-hidden="true">⚠️</span><span><strong>Allergies:</strong> ${esc(rawAllergies)}</span></div>`);
+          if (hasRealDiet) alertRows.push(`<div class="troop-pop-health-row"><span aria-hidden="true">🍽️</span><span><strong>Dietary:</strong> ${esc(rawDietary)}</span></div>`);
+          const neutralItems = [];
+          if (rawAllergies && !hasRealAlg) {
+            neutralItems.push(`<div class="roster-comp-item"><div class="roster-comp-label">Allergies</div><div><strong>${esc(rawAllergies)}</strong></div></div>`);
+          }
+          if (rawDietary && !hasRealDiet) {
+            neutralItems.push(`<div class="roster-comp-item"><div class="roster-comp-label">Dietary Restrictions</div><div><strong>${esc(rawDietary)}</strong></div></div>`);
+          }
+          sections.push(`<section class="roster-dialog-section">
+            <h2>Health &amp; Dietary</h2>
+            ${alertRows.length ? `<div class="troop-pop-health" style="margin-bottom:${neutralItems.length ? '0.45rem' : '0'};">${alertRows.join('')}</div>` : ''}
+            ${neutralItems.length ? `<div class="roster-comp-grid">${neutralItems.join('')}</div>` : ''}
           </section>`);
         }
 
@@ -989,7 +1049,7 @@
                 const targetKey = sc.memberId || sc.name;
                 return `<button type="button" class="roster-rel-btn" data-jump-member="${esc(targetKey)}" data-jump-role="scout">
                   <span>${esc(scDisp)} ${scPatrol ? `<span class="troop-pop-rel">· ${esc(scPatrol)}</span>` : ''}</span>
-                  <span class="troop-pop-rel">${esc(sc.relationship || 'Scout')} →</span>
+                  <span class="troop-pop-rel">${esc(sc.relationship || 'Related')} →</span>
                 </button>`;
               }).join('')}
             </div>

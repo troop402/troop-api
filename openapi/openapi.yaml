@@ -2541,7 +2541,7 @@ paths:
     get:
       operationId: getRosterMembers
       summary: Get troop roster filtered by caller role and contact privacy
-      description: Returns roster members and cross-referenced relationships; strips other scouts' contact details and compliance info from non-coordinator callers. Adult member records include `vehicle` and `seatBelts` defaults (omitted on scouts).
+      description: Returns roster members and cross-referenced relationships; strips other scouts' contact details, compliance info, and all non-family `allergies`/`dietary` from non-coordinator callers. `emergencyContacts` and `relatedAdults[].isEmergencyContact` remain visible to all authenticated roster callers. Adult member records include `vehicle` and `seatBelts` defaults (omitted on scouts).
       parameters:
         - in: query
           name: forceRefresh

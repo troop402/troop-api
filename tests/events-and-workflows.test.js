@@ -2668,8 +2668,22 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
 
     // 2. sanitizeCarpoolForViewer strips other scouts' direct contact info while keeping relatedAdults[]
     const sampleCarpool = {
-      drivers: [],
-      adults: [],
+      drivers: [
+        {
+          name: 'Driver, Other',
+          allergies: 'Latex',
+          dietary: 'Gluten-Free',
+          emergencyContacts: [{ name: 'Spouse Driver', displayName: 'Spouse Driver', phone: '(925) 555-0901', isEmergencyContact: true }],
+        },
+      ],
+      adults: [
+        {
+          name: 'Adult, Other',
+          allergies: 'Bee stings',
+          dietary: 'Vegan',
+          emergencyContacts: [{ name: 'Adult EC', displayName: 'Adult EC', phone: '(925) 555-0902', isEmergencyContact: true }],
+        },
+      ],
       scouts: [
         {
           name: 'Scout, Other',
@@ -2679,14 +2693,20 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
           workPhone: '',
           email: 'other-scout@example.com',
           email2: 'other2@example.com',
-          relatedAdults: [{ name: 'Parent, Other', cellPhone: '(925) 555-0155', email: 'other-parent@example.com' }],
+          allergies: 'Peanuts',
+          dietary: 'Kosher',
+          relatedAdults: [{ name: 'Parent, Other', cellPhone: '(925) 555-0155', email: 'other-parent@example.com', isEmergencyContact: true }],
+          emergencyContacts: [{ name: 'Grandma Other', displayName: 'Grandma Other', phone: '(925) 555-0199', isEmergencyContact: true }],
         },
         {
           name: 'Scout, Riley',
           phone: '(925) 555-0200',
           cellPhone: '(925) 555-0200',
           email: 'riley@example.com',
-          relatedAdults: [{ name: 'Leader, Pat', cellPhone: '(925) 555-0255', email: 'pat@example.com' }],
+          allergies: 'Tree nuts',
+          dietary: 'Vegetarian',
+          relatedAdults: [{ name: 'Leader, Pat', cellPhone: '(925) 555-0255', email: 'pat@example.com', isEmergencyContact: true }],
+          emergencyContacts: [{ name: 'Aunt Riley', displayName: 'Aunt Riley', phone: '(925) 555-0299', isEmergencyContact: true }],
         },
       ],
     };
@@ -2704,10 +2724,29 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
     assert.equal(otherScout.cellPhone, undefined);
     assert.equal(otherScout.homePhone, undefined);
     assert.equal(otherScout.email, undefined);
+    assert.equal(otherScout.allergies, undefined);
+    assert.equal(otherScout.dietary, undefined);
     assert.equal(otherScout.relatedAdults.length, 1);
     assert.equal(otherScout.relatedAdults[0].cellPhone, '(925) 555-0155');
+    assert.equal(otherScout.relatedAdults[0].isEmergencyContact, true);
+    assert.equal(otherScout.emergencyContacts[0].displayName, 'Grandma Other');
+    assert.equal(sanitized.drivers[0].allergies, undefined);
+    assert.equal(sanitized.drivers[0].dietary, undefined);
+    assert.equal(sanitized.drivers[0].emergencyContacts[0].displayName, 'Spouse Driver');
+    assert.equal(sanitized.adults[0].allergies, undefined);
+    assert.equal(sanitized.adults[0].dietary, undefined);
+    assert.equal(sanitized.adults[0].emergencyContacts[0].displayName, 'Adult EC');
     assert.equal(ownScout.cellPhone, '(925) 555-0200');
     assert.equal(ownScout.email, 'riley@example.com');
+    assert.equal(ownScout.allergies, 'Tree nuts');
+    assert.equal(ownScout.dietary, 'Vegetarian');
+
+    const coordSanitized = sanitizeCarpoolForViewer(sampleCarpool, {
+      ...viewerUser,
+      capabilities: { canView: true, canDrive: true, canCoordinate: true, canAdmin: false },
+    });
+    assert.equal(coordSanitized.scouts.find((s) => s.name === 'Scout, Other').allergies, 'Peanuts');
+    assert.equal(coordSanitized.drivers[0].allergies, 'Latex');
 
     // 3. GET /api/roster RBAC privacy
     const prevRosterSummary = cache.rosterSummary;
@@ -2729,6 +2768,10 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       email: 'pat@example.com',
       email2: '',
       bsaRegistrationEnds: '12/31/2027',
+      emergencyContact1: 'Emergency Adult',
+      emergencyContact1Phone: '(925) 555-0888',
+      allergies: 'Shellfish',
+      dietary: 'No dairy',
     };
     const ownScoutMember = {
       memberId: 'scout:501',
@@ -2740,6 +2783,10 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       cellPhone: '(925) 555-0200',
       email: 'riley@example.com',
       medicalPartA: '05/01/2026',
+      allergies: 'Tree nuts',
+      dietary: 'Vegetarian',
+      emergencyContact1: 'Pat Leader',
+      emergencyContact1Phone: '(925) 555-0255',
     };
     const otherScoutMember = {
       memberId: 'scout:502',
@@ -2752,6 +2799,12 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       homePhone: '(925) 555-0101',
       email: 'other-scout@example.com',
       medicalPartA: '05/01/2026',
+      allergies: 'Peanuts',
+      dietary: 'Halal',
+      emergencyContact1: 'Other Parent',
+      emergencyContact1Phone: '(925) 555-0155',
+      emergencyContact2: 'Grandma Other',
+      emergencyContact2Phone: '(510) 555-0199',
     };
 
     cache.rosterSummary = {
@@ -2818,10 +2871,20 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       assert.equal(pOther.cellPhone, undefined);
       assert.equal(pOther.email, undefined);
       assert.equal(pOther.compliance, undefined);
+      assert.equal(pOther.allergies, undefined);
+      assert.equal(pOther.dietary, undefined);
       assert.equal(pOther.relatedAdults[0].cellPhone, '(925) 555-0155');
+      assert.equal(pOther.relatedAdults[0].isEmergencyContact, true);
+      assert.equal(pOther.emergencyContacts[0].displayName, 'Grandma Other');
       assert.equal(pOwn.cellPhone, '(925) 555-0200');
       assert.ok(pOwn.compliance);
+      assert.equal(pOwn.allergies, 'Tree nuts');
+      assert.equal(pOwn.dietary, 'Vegetarian');
+      assert.equal(pOwn.relatedAdults[0].isEmergencyContact, true);
       assert.equal(pAdult.cellPhone, '(925) 555-0255');
+      assert.equal(pAdult.allergies, 'Shellfish');
+      assert.equal(pAdult.dietary, 'No dairy');
+      assert.equal(pAdult.emergencyContacts[0].displayName, 'Emergency Adult');
       assert.equal(pAdult.photoThumbUrl, 'https://troopwebhost.blob.core.windows.net/troop402/Thumbnails/pat_401.jpg');
 
       const coordRes = await fetch(`${portBase}/api/roster`, { headers: { Cookie: coordCookie } });
@@ -2832,6 +2895,8 @@ describe('Left Nav Drawer, Audit Event Titles, Signup Deadlines, Split Event Car
       const cOther = coordJson.members.find((m) => m.memberId === 'scout:502');
       assert.equal(cOther.cellPhone, '(925) 555-0100');
       assert.ok(cOther.compliance);
+      assert.equal(cOther.allergies, 'Peanuts');
+      assert.equal(cOther.dietary, 'Halal');
     } finally {
       storage.readJson = origReadJson;
       cache.rosterSummary = prevRosterSummary;
