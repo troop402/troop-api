@@ -14,6 +14,7 @@ import {
   normalizeMemberRef,
   buildCanonicalMemberId,
   resolveRosterMemberByIdentity,
+  mergeEmergencyContactsWithRelated,
 } from '../domain/identity.js';
 import {
   evaluateStateTrainingStatus,
@@ -1268,6 +1269,15 @@ export function createTwhEvents({
           vehicle: rosterInfo.vehicle || '',
           seatBelts: Number(rosterInfo.seatBelts) || 0,
           licensePlate: rosterInfo.licensePlate || '',
+          allergies: rosterInfo.allergies || '',
+          dietary: rosterInfo.dietary || '',
+          emergencyContacts: mergeEmergencyContactsWithRelated({
+            relatedAdults: [],
+            emergencyContact1: rosterInfo.emergencyContact1,
+            emergencyContact1Phone: rosterInfo.emergencyContact1Phone,
+            emergencyContact2: rosterInfo.emergencyContact2,
+            emergencyContact2Phone: rosterInfo.emergencyContact2Phone,
+          }).emergencyContacts,
         };
       });
 
@@ -1377,6 +1387,15 @@ export function createTwhEvents({
           bsaRegistered,
           isCompliant,
           relatedScouts,
+          allergies: rosterInfo.allergies || '',
+          dietary: rosterInfo.dietary || '',
+          emergencyContacts: mergeEmergencyContactsWithRelated({
+            relatedAdults: [],
+            emergencyContact1: rosterInfo.emergencyContact1,
+            emergencyContact1Phone: rosterInfo.emergencyContact1Phone,
+            emergencyContact2: rosterInfo.emergencyContact2,
+            emergencyContact2Phone: rosterInfo.emergencyContact2Phone,
+          }).emergencyContacts,
         };
       });
 
@@ -1561,7 +1580,7 @@ export function createTwhEvents({
               twhMemberId: p.twhMemberId || pRoster.twhMemberId || null,
               name: p.name,
               displayName: p.displayName || toDisplayName(p.name),
-              relationship: p.relationship || 'Related',
+              relationship: String(p.relationship || '').trim() || 'Related',
               cellPhone: pCell,
               homePhone: pHome,
               workPhone: pWork,
@@ -1574,43 +1593,19 @@ export function createTwhEvents({
           }
         }
 
-        // Merge external emergency contacts from scout record if not already present
+        // Optimistically link TWH Emergency Contact 1/2 to authoritative related adults; keep unmatched as external ECs
         const p1 = s.emergencyContact1 || rosterInfo.emergencyContact1 || '';
         const p1Phone = cleanAndDedupePhones(s.emergencyContact1Phone || rosterInfo.emergencyContact1Phone || '');
         const p2 = s.emergencyContact2 || rosterInfo.emergencyContact2 || '';
         const p2Phone = cleanAndDedupePhones(s.emergencyContact2Phone || rosterInfo.emergencyContact2Phone || '');
 
-        if (p1) {
-          const existing = dedupedParents.find((p) => areExactSamePersonName(p.name, p1));
-          if (existing) {
-            existing.phone = cleanAndDedupePhones(existing.phone, p1Phone);
-          } else {
-            dedupedParents.push({
-              name: p1,
-              displayName: toDisplayName(p1),
-              relationship: 'Emergency Contact',
-              phone: p1Phone,
-              email: '',
-              isEmergencyContact: true,
-            });
-          }
-        }
-
-        if (p2) {
-          const existing = dedupedParents.find((p) => areExactSamePersonName(p.name, p2));
-          if (existing) {
-            existing.phone = cleanAndDedupePhones(existing.phone, p2Phone);
-          } else {
-            dedupedParents.push({
-              name: p2,
-              displayName: toDisplayName(p2),
-              relationship: 'Emergency Contact',
-              phone: p2Phone,
-              email: '',
-              isEmergencyContact: true,
-            });
-          }
-        }
+        const mergedEc = mergeEmergencyContactsWithRelated({
+          relatedAdults: dedupedParents,
+          emergencyContact1: p1,
+          emergencyContact1Phone: p1Phone,
+          emergencyContact2: p2,
+          emergencyContact2Phone: p2Phone,
+        });
 
         s.emergencyContact1 = p1;
         s.emergencyContact1Phone = p1Phone;
@@ -1622,10 +1617,12 @@ export function createTwhEvents({
         s.age = s.age || rosterInfo.age || '';
         s.grade = s.grade || rosterInfo.grade || '';
 
-        s.relatedAdults = dedupedParents;
-        if (dedupedParents.length > 0) {
-          s.parentNames = dedupedParents.map((p) => p.displayName || toDisplayName(p.name)).join(' / ');
-          s.parentPhone = cleanAndDedupePhones(...dedupedParents.map((p) => p.phone));
+        s.relatedAdults = mergedEc.relatedAdults;
+        s.emergencyContacts = mergedEc.emergencyContacts;
+        const allContactEntries = [...mergedEc.relatedAdults, ...mergedEc.emergencyContacts];
+        if (allContactEntries.length > 0) {
+          s.parentNames = allContactEntries.map((p) => p.displayName || toDisplayName(p.name)).join(' / ');
+          s.parentPhone = cleanAndDedupePhones(...allContactEntries.map((p) => p.emergencyPhone ? `${p.phone || ''} ${p.emergencyPhone}` : p.phone));
         } else {
           s.parentNames = s.parentNames || rosterInfo.parentNames || [p1, p2].filter(Boolean).map(toDisplayName).join(' / ');
           s.parentPhone = s.parentPhone || rosterInfo.parentPhone || cleanAndDedupePhones(p1Phone, p2Phone);

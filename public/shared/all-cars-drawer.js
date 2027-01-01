@@ -172,6 +172,11 @@
     const sc = (d?.scouts || []).find((s) => (memberId ? sameMember(s, targetRef) : samePerson(s.name, name)));
     const ad = adPool.find((a) => (memberId ? sameMember(a, targetRef) : samePerson(a.name, name)));
     const typedPhones = (obj) => (utils.extractTypedPhones ? utils.extractTypedPhones(obj) : []);
+    const mapEcs = (list) => (Array.isArray(list) ? list : []).map((ec) => ({
+      name: ec.name || 'Emergency Contact',
+      displayName: ec.displayName || (utils.toDisplayName ? utils.toDisplayName(ec.name) : (ec.name || 'Emergency Contact')),
+      phones: typedPhones(ec),
+    }));
     const wantsAdult = kindHint === 'driver' || kindHint === 'adult' || /^adult:/i.test(String(memberId || ''));
 
     if (wantsAdult && (drv || ad)) {
@@ -187,6 +192,9 @@
         phones: typedPhones(p),
         email: p.email || '',
         relatedAdults: [],
+        emergencyContacts: mapEcs(p.emergencyContacts),
+        allergies: String(p.allergies || '').trim(),
+        dietary: String(p.dietary || '').trim(),
         venmoHandle: (p.venmoShareConsent && p.venmoHandle) ? p.venmoHandle : '',
         extra: [veh ? `🚗 ${veh}` : '', drv?.comment ? `💬 "${drv.comment}"` : ''].filter(Boolean),
       };
@@ -198,6 +206,7 @@
           name: p.name,
           displayName: p.displayName || (utils.toDisplayName ? utils.toDisplayName(p.name) : p.name),
           relationship: p.relationship || 'Related',
+          isEmergencyContact: Boolean(p.isEmergencyContact),
           phones: typedPhones(p),
           email: p.email || '',
           photoThumbUrl: p.photoThumbUrl || '',
@@ -213,6 +222,9 @@
         phones: typedPhones(sc),
         email: sc.email || '',
         relatedAdults: structuredRelatedAdults,
+        emergencyContacts: mapEcs(sc.emergencyContacts),
+        allergies: String(sc.allergies || '').trim(),
+        dietary: String(sc.dietary || '').trim(),
         venmoHandle: '',
         extra: [
           sc.boosterStatus === 'needs_booster' ? '🪑 Booster noted (CA AB 435)' : '',
@@ -233,11 +245,14 @@
         phones: typedPhones(p),
         email: p.email || '',
         relatedAdults: [],
+        emergencyContacts: mapEcs(p.emergencyContacts),
+        allergies: String(p.allergies || '').trim(),
+        dietary: String(p.dietary || '').trim(),
         venmoHandle: (p.venmoShareConsent && p.venmoHandle) ? p.venmoHandle : '',
         extra: veh ? [`🚗 ${veh}`] : [],
       };
     }
-    return { memberId: '', name, displayName: name, role: 'Member', isScout: false, photoThumbUrl: '', phones: [], email: '', relatedAdults: [], venmoHandle: '', extra: [] };
+    return { memberId: '', name, displayName: name, role: 'Member', isScout: false, photoThumbUrl: '', phones: [], email: '', relatedAdults: [], emergencyContacts: [], allergies: '', dietary: '', venmoHandle: '', extra: [] };
   }
 
   function ensurePopoverMounted() {
@@ -312,6 +327,15 @@
     }
     popNameEl.textContent = info.displayName || info.name;
     popRoleEl.textContent = info.role;
+    const isMeaningfulHealthVal = (v) => {
+      const s = String(v || '').trim();
+      return Boolean(s) && !/^(?:none|n\/a|na|no|nothing|nil|-+|none known|no known allergies|nka|nkda)\.?$/i.test(s);
+    };
+    const hasAllergies = isMeaningfulHealthVal(info.allergies);
+    const hasDietary = isMeaningfulHealthVal(info.dietary);
+    const hasMeaningfulHealth = hasAllergies || hasDietary;
+    const emergencyContacts = Array.isArray(info.emergencyContacts) ? info.emergencyContacts : [];
+
     const lines = [];
     if (info.isScout && info.relatedAdults.length) {
       lines.push(`<div class="troop-pop-section-lbl">Related Adults</div>`);
@@ -319,15 +343,30 @@
         const pLink = p.memberId
           ? `<a href="/roster?member=${encodeURIComponent(p.memberId)}" class="troop-pop-parent-name">${esc(p.displayName)}</a>`
           : `<span class="troop-pop-parent-name">${esc(p.displayName)}</span>`;
+        const ecBadge = p.isEmergencyContact
+          ? ' <span class="troop-ec-badge" title="Emergency Contact" aria-label="Emergency Contact">🆘</span>'
+          : '';
         const pPhones = p.phones.map(renderTypedPhoneLine).join('');
         const pEmail = p.email
           ? `<div class="troop-phone-line"><span class="troop-phone-icon" aria-hidden="true">✉️</span><a href="mailto:${esc(p.email)}" class="troop-phone-link" style="word-break:break-all;">${esc(p.email)}</a></div>`
           : '';
         lines.push(`
           <div class="troop-pop-parent-block">
-            <div>${pLink} <span class="troop-pop-rel">(${esc(p.relationship)})</span></div>
+            <div>${pLink} <span class="troop-pop-rel">(Related)</span>${ecBadge}</div>
             ${pPhones}${pEmail}
             ${(!pPhones && !pEmail) ? '<div class="troop-pop-muted">No contact on file</div>' : ''}
+          </div>
+        `);
+      });
+    }
+    if (emergencyContacts.length) {
+      lines.push(`<div class="troop-pop-section-lbl" style="margin-top:0.35rem;">Emergency Contact${emergencyContacts.length > 1 ? 's' : ''}</div>`);
+      emergencyContacts.forEach((ec) => {
+        const ecPhones = ec.phones.map(renderTypedPhoneLine).join('');
+        lines.push(`
+          <div class="troop-pop-parent-block">
+            <div><strong style="color:var(--troop-text);">${esc(ec.displayName)}</strong> <span class="troop-ec-badge" title="Emergency Contact" aria-label="Emergency Contact">🆘</span></div>
+            ${ecPhones || '<div class="troop-pop-muted">No phone on file</div>'}
           </div>
         `);
       });
@@ -347,7 +386,14 @@
         lines.push(`<div class="troop-phone-line"><span class="troop-phone-icon" aria-hidden="true">💳</span><a href="https://venmo.com/u/${encodeURIComponent(h)}" target="_blank" rel="noopener" class="troop-phone-link">Venmo (@${esc(h)}) ↗</a></div>`);
       }
     }
-    if (!info.phones.length && !info.email && !info.relatedAdults.length && !info.venmoHandle) {
+    if (hasMeaningfulHealth) {
+      lines.push(`<div class="troop-pop-section-lbl" style="margin-top:0.4rem;">Health &amp; Dietary</div>`);
+      lines.push(`<div class="troop-pop-health">
+        ${hasAllergies ? `<div class="troop-pop-health-row"><span aria-hidden="true">⚠️</span><span><strong>Allergies:</strong> ${esc(info.allergies)}</span></div>` : ''}
+        ${hasDietary ? `<div class="troop-pop-health-row"><span aria-hidden="true">🍽️</span><span><strong>Dietary:</strong> ${esc(info.dietary)}</span></div>` : ''}
+      </div>`);
+    }
+    if (!info.phones.length && !info.email && !info.relatedAdults.length && !emergencyContacts.length && !info.venmoHandle && !hasMeaningfulHealth) {
       lines.push('<div class="troop-pop-muted">No phone or email on file.</div>');
     }
     if (info.extra.length) {
@@ -360,9 +406,13 @@
     const rect = targetEl.getBoundingClientRect();
     const popW = Math.min(310, window.innerWidth - 24);
     personPopEl.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - popW - 12))}px`;
-    personPopEl.style.top = `${Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - 280))}px`;
+    personPopEl.style.top = `${Math.max(12, rect.bottom + 6)}px`;
     personPopEl.classList.add('open');
     personPopEl.setAttribute('aria-hidden', 'false');
+    // Clamp vertical position after rendering so taller popovers stay inside viewport
+    const popH = personPopEl.offsetHeight || 280;
+    const clampedTop = Math.max(12, Math.min(rect.bottom + 6, window.innerHeight - popH - 12));
+    personPopEl.style.top = `${clampedTop}px`;
   }
 
   function renderRiderPillsHtml(names, openCount, data) {
@@ -452,7 +502,7 @@
                const relatedAdults = Array.isArray(s.relatedAdults) ? s.relatedAdults : [];
                const sName = compactName(s.name, data);
                const pRows = relatedAdults.length
-                 ? relatedAdults.map((p) => `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(p.displayName || p.name)} <span class="troop-pop-rel">(${esc(p.relationship || 'Related')})</span></span>${renderSmsPhoneChecks(p, p.displayName || p.name)}</div>`).join('')
+                 ? relatedAdults.map((p) => `<div class="troop-sms-parent-row"><span class="troop-sms-parent-lbl">${esc(p.displayName || p.name)} <span class="troop-pop-rel">(Related)</span></span>${renderSmsPhoneChecks(p, p.displayName || p.name)}</div>`).join('')
                  : '<span class="troop-pop-muted">No related adult phone on file</span>';
                return `<div class="troop-sms-card"><div class="troop-sms-card-title">⚠️ ${esc(sName)}</div>${pRows}</div>`;
              }).join('')}</div>`;

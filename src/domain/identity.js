@@ -500,3 +500,114 @@ export function resolveCanonicalStorageId(ref, rosterSummary = null) {
   if (bsaDigits) return `bsa:${bsaDigits}`;
   return normalizeFullName(norm.name);
 }
+
+function namesLooselyOverlap(ecName, adultName) {
+  const ecDisp = toDisplayName(String(ecName || '').trim()).toLowerCase().replace(/[^a-z\s]/g, ' ').trim();
+  const adDisp = toDisplayName(String(adultName || '').trim()).toLowerCase().replace(/[^a-z\s]/g, ' ').trim();
+  const ecFirst = ecDisp.split(/\s+/).filter(Boolean)[0] || '';
+  const adFirst = adDisp.split(/\s+/).filter(Boolean)[0] || '';
+  if (!ecFirst || !adFirst) return false;
+  if (ecFirst === adFirst) return true;
+  if (ecFirst.length >= 3 && adFirst.length >= 3 && (ecFirst.startsWith(adFirst) || adFirst.startsWith(ecFirst))) {
+    return true;
+  }
+  const ecNicks = Array.isArray(NICKNAMES[ecFirst]) ? NICKNAMES[ecFirst] : [];
+  const adNicks = Array.isArray(NICKNAMES[adFirst]) ? NICKNAMES[adFirst] : [];
+  return ecNicks.includes(adFirst) || adNicks.includes(ecFirst);
+}
+
+export function mergeEmergencyContactsWithRelated({
+  relatedAdults = [],
+  emergencyContact1 = '',
+  emergencyContact1Phone = '',
+  emergencyContact2 = '',
+  emergencyContact2Phone = '',
+} = {}) {
+  const linkedAdults = (Array.isArray(relatedAdults) ? relatedAdults : []).map((p) => ({
+    ...p,
+    isEmergencyContact: Boolean(p?.isEmergencyContact),
+  }));
+  const emergencyContacts = [];
+  const slots = [
+    [emergencyContact1, emergencyContact1Phone, 1],
+    [emergencyContact2, emergencyContact2Phone, 2],
+  ];
+
+  for (const [rawName, rawPhone, slot] of slots) {
+    const ecName = String(rawName || '').trim();
+    const ecPhoneClean = cleanAndDedupePhones(rawPhone || '');
+    if (!ecName && !ecPhoneClean) continue;
+
+    const ecDigits = extract10DigitPhones(ecPhoneClean);
+    let target = null;
+
+    // Pass 1: exact name match against authoritative related adults
+    if (ecName) {
+      target = linkedAdults.find((p) => (
+        areExactSamePersonName(p.name, ecName)
+        || (p.displayName && areExactSamePersonName(p.displayName, ecName))
+      )) || null;
+    }
+
+    // Pass 2: 10-digit phone match with guarded name disambiguation (avoids merging unrelated relatives on shared landlines)
+    if (!target && ecDigits.length > 0) {
+      const phoneMatches = linkedAdults.filter((p) => {
+        const allDigits = extract10DigitPhones(p.cellPhone, p.homePhone, p.workPhone, p.phone);
+        return ecDigits.some((d) => allDigits.includes(d));
+      });
+      if (phoneMatches.length === 1) {
+        const candidate = phoneMatches[0];
+        const directDigits = extract10DigitPhones(candidate.cellPhone, candidate.workPhone);
+        const matchedDirect = ecDigits.some((d) => directDigits.includes(d));
+        if (matchedDirect || !ecName || namesLooselyOverlap(ecName, candidate.displayName || candidate.name)) {
+          target = candidate;
+        }
+      } else if (phoneMatches.length > 1 && ecName) {
+        const disambig = phoneMatches.filter((p) => namesLooselyOverlap(ecName, p.displayName || p.name));
+        if (disambig.length === 1) {
+          target = disambig[0];
+        }
+      }
+    }
+
+    if (target) {
+      target.isEmergencyContact = true;
+      target.emergencyContactOrder = target.emergencyContactOrder
+        ? Math.min(target.emergencyContactOrder, slot)
+        : slot;
+      if (ecPhoneClean && ecDigits.length > 0) {
+        const existingDigits = new Set(extract10DigitPhones(target.cellPhone, target.homePhone, target.workPhone, target.phone, target.emergencyPhone));
+        const hasExtra = ecDigits.some((d) => !existingDigits.has(d));
+        if (hasExtra) {
+          target.emergencyPhone = cleanAndDedupePhones(target.emergencyPhone, ecPhoneClean);
+        }
+      }
+      continue;
+    }
+
+    // Unmatched: keep as external emergency contact (deduped against earlier slot)
+    const dupEc = emergencyContacts.find((ec) => {
+      if (ecName && ec.name && areExactSamePersonName(ec.name, ecName)) return true;
+      if (ecDigits.length > 0) {
+        const existingEcDigits = extract10DigitPhones(ec.phone);
+        if (ecDigits.some((d) => existingEcDigits.includes(d)) && (!ecName || namesLooselyOverlap(ecName, ec.displayName || ec.name))) {
+          return true;
+        }
+      }
+      return false;
+    });
+    if (dupEc) {
+      dupEc.phone = cleanAndDedupePhones(dupEc.phone, ecPhoneClean);
+    } else {
+      emergencyContacts.push({
+        name: ecName || 'Emergency Contact',
+        displayName: ecName ? toDisplayName(ecName) : 'Emergency Contact',
+        phone: ecPhoneClean,
+        slot,
+        isEmergencyContact: true,
+      });
+    }
+  }
+
+  return { relatedAdults: linkedAdults, emergencyContacts };
+}

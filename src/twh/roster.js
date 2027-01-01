@@ -73,7 +73,7 @@ export function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buff
           twhMemberId: aInfo?.twhMemberId || null,
           name: aInfo?.name || parentName,
           displayName: aInfo?.name ? toDisplayName(aInfo.name) : toDisplayName(parentName),
-          relationship: relationship || 'Related',
+          relationship: String(relationship || '').trim() || 'Related',
           cellPhone: pCell,
           homePhone: pHome,
           workPhone: pWork,
@@ -96,7 +96,7 @@ export function computeCrossReferenceMaps(crossRef52053Buffer, crossRef52055Buff
         list.push({
           name: sInfo?.name || scoutName,
           displayName: sInfo?.name ? toDisplayName(sInfo.name) : toDisplayName(scoutName),
-          relationship: relationship || 'Related',
+          relationship: String(relationship || '').trim() || 'Related',
           patrol: sInfo?.patrol || '',
           rank: sInfo?.rank || '',
           age: sInfo?.age || '',

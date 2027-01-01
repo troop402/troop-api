@@ -294,6 +294,26 @@ describe('Scout and roster enrichment unit test', () => {
     assert.equal(kiraParents[0].name, 'Lin, Grace');
     assert.equal(kiraParents[0].email, 'glin@example.com');
     assert.equal(kiraParents[0].phone, '(925) 555-0111');
+    assert.equal(kiraParents[0].relationship, 'Parent', 'Raw TWH entered relationship must be retained in the data model');
+    assert.equal(graceScouts[0].relationship, 'Parent', 'Raw TWH entered relationship must be retained on adultToScouts');
+
+    // Blank relationship in CSV falls back to 'Related'
+    const { computeCrossReferenceMaps } = await import('../src/twh/roster.js');
+    const blankRelMap = computeCrossReferenceMaps(
+      Buffer.from('Scout,Parent/Guardian,Relationship,"Parent\'s Phone","Parent\'s E-Mail"\n"Doe, Sam","Doe, Pat",,"C: (925) 555-0199",pdoe@example.com\n', 'utf8'),
+      null,
+      new Map(),
+    );
+    assert.equal(blankRelMap.scoutToParents.get('sam doe')[0].relationship, 'Related', 'Blank CSV relationship must fall back to "Related"');
+
+    // Compact parenthesized labels render "(Related)" while detail subheadings keep entered relationship
+    const fsMod = await import('node:fs');
+    const pathMod = await import('node:path');
+    const rosterHtmlSrc = fsMod.readFileSync(pathMod.join(__dirname, '..', 'public', 'roster.html'), 'utf8');
+    assert.ok(rosterHtmlSrc.includes('<span class="troop-pop-rel">(Related)</span>'), 'roster.html compact labels must render (Related)');
+    assert.ok(rosterHtmlSrc.includes('<span>${esc(p.relationship || \'Related\')}</span>${ecBadge}'), 'roster.html detail subheading must show raw TWH relationship with optional EC badge');
+    const drawerSrc = fsMod.readFileSync(pathMod.join(__dirname, '..', 'public', 'shared', 'all-cars-drawer.js'), 'utf8');
+    assert.ok(drawerSrc.includes('<span class="troop-pop-rel">(Related)</span>'), 'all-cars-drawer.js compact labels must render (Related)');
 
     // Check Paul Cooper -> Nina Cooper
     const paulScouts = adultToScouts.get('paul cooper');
@@ -321,6 +341,65 @@ describe('Scout and roster enrichment unit test', () => {
     assert.ok(tessaParents, 'Tessa Sloan should resolve Cindy Sutton');
     assert.equal(tessaParents.length, 1);
     assert.equal(tessaParents[0].phone, '(925) 555-0114');
+  });
+
+  it('optimistically links Emergency Contacts to related adults without false shared-landline merges', async () => {
+    const { mergeEmergencyContactsWithRelated } = await import('../src/domain/identity.js');
+
+    // 1. Exact name match flags isEmergencyContact and preserves extra emergency phone
+    const r1 = mergeEmergencyContactsWithRelated({
+      relatedAdults: [
+        { name: 'Lin, Grace', displayName: 'Grace Lin', cellPhone: '(925) 555-0111', homePhone: '(925) 555-0100' },
+        { name: 'Lin, David', displayName: 'David Lin', cellPhone: '(925) 555-0122', homePhone: '(925) 555-0100' },
+      ],
+      emergencyContact1: 'Grace Lin',
+      emergencyContact1Phone: '(925) 555-0199',
+      emergencyContact2: 'Grandma Rosa',
+      emergencyContact2Phone: '(510) 555-0200',
+    });
+    assert.equal(r1.relatedAdults[0].isEmergencyContact, true);
+    assert.equal(r1.relatedAdults[0].emergencyPhone, '(925) 555-0199');
+    assert.equal(r1.relatedAdults[1].isEmergencyContact, false);
+    assert.equal(r1.emergencyContacts.length, 1);
+    assert.equal(r1.emergencyContacts[0].displayName, 'Grandma Rosa');
+
+    // 2. Unique cell phone match links nickname variant to related adult
+    const r2 = mergeEmergencyContactsWithRelated({
+      relatedAdults: [
+        { name: 'Sutton, Cynthia', displayName: 'Cynthia Sutton', cellPhone: '(925) 555-0114' },
+      ],
+      emergencyContact1: 'Cindy Sutton',
+      emergencyContact1Phone: '(925) 555-0114',
+    });
+    assert.equal(r2.relatedAdults[0].isEmergencyContact, true);
+    assert.equal(r2.emergencyContacts.length, 0);
+
+    // 3. Shared home landline across 2 adults does NOT falsely merge an unrelated EC name
+    const r3 = mergeEmergencyContactsWithRelated({
+      relatedAdults: [
+        { name: 'Alpha, Alex', displayName: 'Alex Alpha', homePhone: '(925) 555-0500', cellPhone: '(925) 555-0501' },
+        { name: 'Alpha, Sam', displayName: 'Sam Alpha', homePhone: '(925) 555-0500', cellPhone: '(925) 555-0502' },
+      ],
+      emergencyContact1: 'Neighbor Pat',
+      emergencyContact1Phone: '(925) 555-0500',
+    });
+    assert.equal(r3.relatedAdults[0].isEmergencyContact, false);
+    assert.equal(r3.relatedAdults[1].isEmergencyContact, false);
+    assert.equal(r3.emergencyContacts.length, 1);
+    assert.equal(r3.emergencyContacts[0].displayName, 'Neighbor Pat');
+
+    // 4. Shared home landline WITH matching first name disambiguates to the right adult
+    const r4 = mergeEmergencyContactsWithRelated({
+      relatedAdults: [
+        { name: 'Alpha, Alex', displayName: 'Alex Alpha', homePhone: '(925) 555-0500', cellPhone: '(925) 555-0501' },
+        { name: 'Alpha, Sam', displayName: 'Sam Alpha', homePhone: '(925) 555-0500', cellPhone: '(925) 555-0502' },
+      ],
+      emergencyContact1: 'Sam A.',
+      emergencyContact1Phone: '(925) 555-0500',
+    });
+    assert.equal(r4.relatedAdults[0].isEmergencyContact, false);
+    assert.equal(r4.relatedAdults[1].isEmergencyContact, true);
+    assert.equal(r4.emergencyContacts.length, 0);
   });
 
   it('excludes Left Unit rows, keeps role-aware parent/scout links and security mappings, dedupes Email #2, and avoids duplicate Excel roster rows', async () => {

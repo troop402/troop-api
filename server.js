@@ -150,6 +150,7 @@ import {
   buildCanonicalMemberId,
   resolveRosterMemberByIdentity,
   resolveCanonicalStorageId,
+  mergeEmergencyContactsWithRelated,
 } from './src/domain/identity.js';
 import {
   DEFAULT_TROOP_TIMEZONE,
@@ -3083,9 +3084,17 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               name: scRoster.name || sc.name,
               displayName: scRoster.displayName || sc.displayName || toDisplayName(sc.name),
               patrol: scRoster.patrol || sc.patrol || '',
-              relationship: sc.relationship || 'Related',
+              relationship: String(sc.relationship || '').trim() || 'Related',
             };
           });
+          const adultEc = mergeEmergencyContactsWithRelated({
+            relatedAdults: [],
+            emergencyContact1: m.emergencyContact1,
+            emergencyContact1Phone: m.emergencyContact1Phone,
+            emergencyContact2: m.emergencyContact2,
+            emergencyContact2Phone: m.emergencyContact2Phone,
+          });
+          base.emergencyContacts = adultEc.emergencyContacts;
         } else {
           base.boosterStatus = prof.boosterStatus || '';
           const sVars = getNameVariations(m.name);
@@ -3097,7 +3106,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               break;
             }
           }
-          base.relatedAdults = rawParents.map((p) => {
+          const mappedAdults = rawParents.map((p) => {
             const pRoster = resolveRosterMemberByIdentity(summary, p, { isAdult: true }) || {};
             const pPhotos = resolveMemberPhotoUrls({
               twhMemberId: p.twhMemberId || pRoster.twhMemberId,
@@ -3113,7 +3122,7 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               twhMemberId: p.twhMemberId || pRoster.twhMemberId || null,
               name: p.name,
               displayName: p.displayName || toDisplayName(p.name),
-              relationship: p.relationship || 'Related',
+              relationship: String(p.relationship || '').trim() || 'Related',
               cellPhone: p.cellPhone || pRoster.cellPhone || '',
               homePhone: p.homePhone || pRoster.homePhone || '',
               workPhone: p.workPhone || pRoster.workPhone || '',
@@ -3122,9 +3131,20 @@ app.get('/api/roster', requireUserAuth, async (req, res) => {
               photoThumbUrl: pPhotos.photoThumbUrl,
             };
           });
+          const scoutEc = mergeEmergencyContactsWithRelated({
+            relatedAdults: mappedAdults,
+            emergencyContact1: m.emergencyContact1,
+            emergencyContact1Phone: m.emergencyContact1Phone,
+            emergencyContact2: m.emergencyContact2,
+            emergencyContact2Phone: m.emergencyContact2Phone,
+          });
+          base.relatedAdults = scoutEc.relatedAdults;
+          base.emergencyContacts = scoutEc.emergencyContacts;
         }
 
         if (canSeeGroupComp || ownFamily) {
+          base.allergies = String(m.allergies || '').trim();
+          base.dietary = String(m.dietary || '').trim();
           const tInfo = isAdult ? resolveAdultTrainingInfo(trainingMap, m.name) : null;
           base.compliance = evaluateMemberCompliance(
             { ...m, boosterStatus: prof.boosterStatus || '' },
